@@ -98,7 +98,7 @@ Identification of the client of an accepted loopback TCP connection:
 Decision (pure, unit-tested): own-process match → allow; foreign uid → reject; INVALID_UID / our uid in
 another process / walk failed / Android < 10 → reject (fail-closed). Rejected clients get an RST.
 
-Where it applies today: the guard is a library + a guarded listener. It is proven on the emulator in
+Where it applied at the end of phase 2 (superseded by §8.1 for the real cores): the guard is a library + a guarded listener. It is proven on the emulator in
 front of the CI SOCKS stub (zeptun → guarded listener admitted; shell uid 2000 and root rejected —
 results in `family-shield-testing.md` §5). It does **not** protect the real cores yet, because each core
 binds its own TCP listener on 127.0.0.1 and any front proxy would still leave that listener reachable
@@ -113,3 +113,46 @@ binds its own TCP listener on 127.0.0.1 and any front proxy would still leave th
 * **Lantern (1822)** — Radiance listener (Go, separate process): same as Psiphon; not done.
 Per-session random SOCKS credentials remain non-viable while none of the four listeners enforces RFC 1929
 (phase-1 audit; no core was patched).
+
+### 8.1 Phase 2.1 — guards inside the real cores (implemented; emulator proof PENDING)
+
+Why per core and not a Unix-domain socket: zeptun's SOCKS5 dialer only dials an IP:port and Aether's
+chain uses UDP ASSOCIATE, so a UDS listener is not viable without rewriting both. Each core therefore
+enforces its own guard on the TCP listener it already binds:
+
+| Listener | Guard at runtime | Where | Evidence so far |
+|---|---|---|---|
+| Aether 1819 (socks5) | own-process accept gate **and** per-session secret | `scripts/aether-loopback-gate.patch` → `loopback_gate.rs`, `--loopback-gate <file>` | Aether crate tests green in CI run 46018931795; emulator: **pending** |
+| Aether/Tor 1820 | own-process accept gate | same patch | emulator: **pending** |
+| Psiphon 1821 + child random port | RFC 1929 secret, loopback exemption removed (`LocalProxyAuthLoopback`); SOCKS4 refused, HTTP needs Proxy-Authorization | `scripts/psiphon-local-proxy-auth.patch` | psiphon fork tests (incl. `localProxyAuth_test.go`) green in run 46018931795; emulator: **pending** |
+| Lantern 1822 | RFC 1929 secret on the Radiance mixed inbound, `--socks-auth-file`; zeptun runs TCP-only through it (no UDP) | `scripts/radiance-socks-auth.patch` | sidecar builds green in run 46018931795; emulator: **pending** |
+
+Session secret: `LoopbackSession` writes a fresh random 256-bit secret per tunnel session under the app's
+`noBackupFilesDir` (dir 0700, file 0600, excluded from backup), rotates it on every arm and deletes it
+on disarm.
+
+Status rule (unit-tested, `LoopbackSession.guarded` + `ShieldStatus`): a listening port counts as
+guarded only when a guard is in force for it at runtime **and** a probe from another process (toybox
+`nc`, a child of the app: same uid, different process, no secret) was refused (reset, `0xFF`, or
+another non-no-auth answer). A probe that could not run is never evidence. Any listening, unguarded
+port → `local-socks-exposed:<port>` → Degraded, never Protected. The static table in `SocksAuth.kt` is
+documentation only and is not consulted by the status.
+
+**Claim boundary.** No tunnel may be shown as Protected on the strength of this section alone. Until the
+`shield-e2e` job (scripts `shield_e2e.sh` + `shield_e2e_cores.sh`) has passed for a scenario on the CI
+emulator, that core is **pending**; a core that never comes up in CI (e.g. its network is unreachable)
+stays **UNPROVEN**, not passed. No real device has been tested.
+
+Residual risks (accepted, documented):
+* **root** (or anything able to read the app's private data dir) can read the session secret and use
+  the secret-guarded listeners (Psiphon, Lantern; Aether 1819's own-process gate still applies). Root
+  is outside the threat model (§1).
+* **Lantern control token on the command line**: the sidecar's bearer token for its control socket is
+  passed as an argument (`--control-token`) and is readable in `/proc/<pid>/cmdline` by the app's own
+  uid, root and the adb shell uid (not assumed hidden from other uids on every ROM). With it a reader can
+  list/select Lantern servers on the control port; it is not the SOCKS credential. The SOCKS secret is
+  passed as a file path (`--socks-auth-file`), never in argv. Moving the token to a file is open work.
+* Lantern through the guard is TCP-only: UDP (QUIC, DNS over UDP to non-fake IPs) is not carried.
+* The foreign probe is an in-app child process; it proves "another process without the secret is
+  refused", not every possible client behaviour on vendor kernels — real-device testing is still required.
+

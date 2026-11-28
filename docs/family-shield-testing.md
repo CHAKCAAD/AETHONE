@@ -142,3 +142,35 @@ snapshotRejected 0, ipv6Packets 815, generation 12.
   event delivery to a UI; Keystore pepper on real hardware; snapshot size/RAM with real lists.
 * arm64 / armeabi-v7a at runtime (the emulator is x86_64; arm64 has no legacy `poll` syscall, armeabi-v7a
   is admitted by the 32-bit allowlist, and the same ppoll/openat code is compiled for both).
+
+## 6. Phase 2.1 — real-core loopback guards (CI job `shield-e2e`, `scripts/shield_e2e_cores.sh`) — PENDING
+
+Branch `feature/family-shield-phase2.1-socks`.
+
+* Run **46018931795** @ `643d2d0` (https://github.com/CHAKCAAD/AETHONE/actions/runs/46018931795):
+  aether crate tests, psiphon fork tests, Lantern sidecar builds (arm64-v8a, armeabi-v7a, x86_64),
+  native builds, Flutter UI = success. The Android APK job **failed** at "Hybrid routing + Family
+  Shield — Kotlin unit tests": `ShieldPhase21Test.kt` did not compile (`val P = LoopbackSession.Probe`
+  — an enum class has no companion object and is not an expression). Release signing, APK smoke and
+  **Family Shield e2e were skipped → no real-core emulator evidence exists from this run.**
+* Fixed in `3758874` (import alias `LoopbackSession.Probe as P`). A new native-ci run was dispatched on
+  the branch; its results are **pending** and this section must be updated from its
+  `shield-e2e-evidence` artifact (`cores/results.txt`) only.
+
+Scenarios the job runs (verdicts PASS / FAIL / UNPROVEN — a core that never reaches the needed state
+is UNPROVEN, never a pass):
+
+| Scenario | Zeptun → port | Checks | Result |
+|---|---|---|---|
+| psiphon-only | 1819 (Aether front, Psiphon behind) | foreign uid 2000 / root refused on every listening port; own client admitted; TUN traffic; status | pending |
+| Aether masque | 1819 | same | pending |
+| Aether → Psiphon chain | 1821 | same + chain hop authenticates | pending |
+| Aether → Tor chain | 1820 | same | pending |
+| Lantern sidecar | 1822 (TCP-only) | `authArmed`; foreign refused; HTTP 407; no/wrong creds refused; secret accepted; `udp=disabled`; TUN traffic; status | pending |
+
+Unit tests added: `ShieldPhase21Test.kt` (guarded rule, Protected only when every listening port is
+guarded, zeptun credential lines), `test/shield_loopback_gate_test.dart`. Kotlin results: pending (first
+compile failed, see above). Dart: Flutter UI job green in run 46018931795.
+
+Not covered at all yet: any real device (see §4); arm64 / armeabi-v7a at runtime.
+
