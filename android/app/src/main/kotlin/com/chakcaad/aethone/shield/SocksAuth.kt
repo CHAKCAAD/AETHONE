@@ -9,23 +9,22 @@ import java.security.SecureRandom
 /// such a listener directly and reach the internet without passing the
 /// shield. The fix is per-session random SOCKS username/password: zeptun's
 /// client already speaks RFC 1929 (`[handler.socks5] username/password`),
-/// but the LISTENER must enforce it. Audit of the pinned cores
-/// (2026-11-26, source reading — not device tested):
+/// but the LISTENER must enforce it. Audit of the pinned cores, updated for
+/// phase 2.1 (2026-11-28, source reading + patches in scripts/ — NOT device
+/// tested; emulator e2e `scripts/shield_e2e_cores.sh` pending in CI):
 ///
-/// | port | served by | auth enforceable? | evidence |
-/// |------|-----------|-------------------|----------|
-/// | 1819 | Aether core socks server | no | native/aether/aether/src/socks.rs `handshake()`: reads the offered methods and always answers `[5, 0x00]` (no auth); `warn_if_world_reachable` says it "accepts every client without authentication" |
-/// | 1820 | Tor mode listener (aether `tor.rs` → `socks::bind_listener`) | no | same aether socks handshake |
-/// | 1821 | Psiphon mode listener (psiphon-tunnel-core LocalSocksProxyPort, goptlib SOCKS server; or aether relaying into it) | no (not verified on device) | goptlib reads username/password as pluggable-transport arguments, it does not check them as credentials |
-/// | 1822 | Lantern sidecar (Radiance SOCKS inbound via RADIANCE_SOCKS_ADDRESS) | unknown — not wired | native/lanternbridge only passes an address; whether Radiance accepts credentials there was not verified |
+/// | port | served by | guard in phase 2.1 | evidence |
+/// |------|-----------|--------------------|----------|
+/// | 1819 | Aether core socks server | own-process accept gate + per-session secret (`--loopback-gate <file>`, scripts/aether-loopback-gate.patch → `loopback_gate.rs`) | unpatched `socks.rs handshake()` always answers `[5, 0x00]`; the gate runs before any byte is served. Aether crate tests pass in CI; emulator proof pending |
+/// | 1820 | Tor mode listener (aether `tor.rs` → `socks::bind_listener`) | own-process accept gate (same `loopback_gate.rs`) | as 1819; emulator proof pending |
+/// | 1821 + Psiphon child port | psiphon-tunnel-core local SOCKS/HTTP proxy | RFC 1929 secret with `LocalProxyAuthLoopback` (scripts/psiphon-local-proxy-auth.patch removes the loopback exemption) | psiphon fork tests (incl. localProxyAuth_test.go) pass in CI; emulator proof pending |
+/// | 1822 | Lantern sidecar (Radiance mixed inbound) | RFC 1929 secret via `--socks-auth-file` (scripts/radiance-socks-auth.patch); TCP-only (no UDP ASSOCIATE through it) | sidecar builds pass in CI; the core never got a real tunnel in CI so far — UNPROVEN |
 ///
-/// Result: no tunnel can enforce auth today, so none is labelled
-/// "protected" against this bypass; Family Shield reports Degraded with
-/// `local-socks-unauthenticated:<ports>` and the tunnels keep working
-/// exactly as before (nothing is switched on that a listener would refuse).
-/// The credential plumbing below is ready for a listener that gains
-/// support: flip [Listener.authCapable] only after a device test of that
-/// tunnel.
+/// This table is documentation only. Family Shield never trusts it: a
+/// listener counts as guarded only from runtime evidence
+/// (LoopbackSession.guarded — a guard in force AND a refused probe from
+/// another process), so [Listener.authCapable] stays false for every port
+/// and [unprotected] is not consulted by the status.
 object SocksAuth {
     enum class Listener(val port: Int, val tunnel: String, val authCapable: Boolean) {
         AETHER(1819, "aether", false),
