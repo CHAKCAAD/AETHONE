@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.chakcaad.aethone.shield.LoopbackSession.Probe as P
 
 /// Family Shield phase 2.1: real-core loopback guards — the status rule that
 /// a listener is guarded only from runtime evidence (a guard in force AND a
@@ -14,7 +15,6 @@ class ShieldPhase21Test {
     )
 
     @Test fun guardedNeedsAGuardAndARefusedForeignProbe() {
-        val P = LoopbackSession.Probe
         assertTrue(LoopbackSession.guarded(true, "own-process", P.RESET))
         assertTrue(LoopbackSession.guarded(true, "secret", P.AUTH_REQUIRED))
         assertTrue(LoopbackSession.guarded(true, "own-process+secret", P.OTHER))
