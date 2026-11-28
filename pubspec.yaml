@@ -207,6 +207,18 @@ flutter:
     # glyph); Shield Star.svg stays declared above (the settings general
     # page's own row).
     - design/آیکون های اپ/Close Circle.svg
+    # --- Family Shield phase 3 (owner rule: only icons already in the
+    # project folder — the same linear set; no new packs, no emoji). ---
+    - design/آیکون های اپ/Shield 1.svg
+    - design/آیکون های اپ/Shield Plus.svg
+    - design/آیکون های اپ/Danger Triangle.svg
+    - design/آیکون های اپ/Profile 1.svg
+    - design/آیکون های اپ/Unlock 1.svg
+    - design/آیکون های اپ/Chart.svg
+    - design/آیکون های اپ/Delete 1.svg
+    - design/آیکون های اپ/Tick Circle.svg
+    - design/آیکون های اپ/Warning.svg
+    - design/آیکون های اپ/Time Circle 1.svg
     # --- v4.34 light mode (owner round 10): the theme-toggle pair
     # («آیکون با نام Sun 1 برای حالت لایت و آیکون با نام Moon برای حالت
     # نایت مود که هردو در پوشه آیکون های اپ موجود هستند»). ---
