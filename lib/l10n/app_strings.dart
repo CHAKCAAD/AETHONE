@@ -15,6 +15,9 @@ import 'package:flutter/widgets.dart';
 import '../connection/core_settings.dart';
 import '../core/app_assets.dart';
 
+part 'app_strings_shield.dart';
+part 'app_strings_shield_table.dart';
+
 class AppStrings {
   const AppStrings._(this._v);
 
@@ -615,6 +618,7 @@ class AppStrings {
 
   static const Map<String, Map<String, String>> _table = {
     'fa': {
+      ..._shieldFa,
       'offline': 'آفلاین',
       // v5 («نمای 2»): the owner's own pill labels — tatweel-stretched
       // exactly as the committed CSS spells them («قــطــع!»).
@@ -1020,6 +1024,7 @@ class AppStrings {
       'speedRestart': 'شروع دوباره',
     },
     'en': {
+      ..._shieldEn,
       'offline': 'Offline',
       'statusDisconnected': 'Offline!',
       'statusIdle': 'Inactive',
@@ -1412,6 +1417,7 @@ class AppStrings {
       'speedRestart': 'Start again',
     },
     'ru': {
+      ..._shieldRu,
       'offline': 'Офлайн',
       'statusDisconnected': 'Оффлайн!',
       'statusIdle': 'Неактивно',
@@ -1800,6 +1806,7 @@ class AppStrings {
       'speedRestart': 'Начать заново',
     },
     'zh': {
+      ..._shieldZh,
       'offline': '离线',
       'statusDisconnected': '未连接!',
       'statusIdle': '未连接',
@@ -2194,6 +2201,7 @@ class AppStrings {
     // stays 'en' (flutter_localizations ships no tk) while AppStrings
     // resolves tk natively now.
     'tk': {
+      ..._shieldTk,
       'offline': 'Oflaýn',
       'statusDisconnected': 'Offline!',
       'statusIdle': 'Işlemeýär',
