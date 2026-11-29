@@ -143,34 +143,103 @@ snapshotRejected 0, ipv6Packets 815, generation 12.
 * arm64 / armeabi-v7a at runtime (the emulator is x86_64; arm64 has no legacy `poll` syscall, armeabi-v7a
   is admitted by the 32-bit allowlist, and the same ppoll/openat code is compiled for both).
 
-## 6. Phase 2.1 — real-core loopback guards (CI job `shield-e2e`, `scripts/shield_e2e_cores.sh`) — PENDING
+## 6. Phase 2.1 — real-core loopback guards (CI job `shield-e2e`, `scripts/shield_e2e_cores.sh`) — NOT PROVEN (fix loop 2)
 
-Branch `feature/family-shield-phase2.1-socks`.
+Branch `feature/family-shield-phase2.1-socks`. Everything below is **emulator** evidence (Android 16
+`google_apis_ps16k` x86_64, 16 KB pages, CI) — no real device.
 
-* Run **46018931795** @ `643d2d0` (https://github.com/CHAKCAAD/AETHONE/actions/runs/46018931795):
-  aether crate tests, psiphon fork tests, Lantern sidecar builds (arm64-v8a, armeabi-v7a, x86_64),
-  native builds, Flutter UI = success. The Android APK job **failed** at "Hybrid routing + Family
-  Shield — Kotlin unit tests": `ShieldPhase21Test.kt` did not compile (`val P = LoopbackSession.Probe`
-  — an enum class has no companion object and is not an expression). Release signing, APK smoke and
-  **Family Shield e2e were skipped → no real-core emulator evidence exists from this run.**
-* Fixed in `3758874` (import alias `LoopbackSession.Probe as P`). A new native-ci run was dispatched on
-  the branch; its results are **pending** and this section must be updated from its
-  `shield-e2e-evidence` artifact (`cores/results.txt`) only.
+* Run **46018931795** @ `643d2d0`: Kotlin unit tests did not compile (`val P = LoopbackSession.Probe`);
+  e2e skipped. Fixed in `3758874`.
+* Run **46184976781** @ `015123c` (https://github.com/CHAKCAAD/AETHONE/actions/runs/46184976781):
+  every job green except **Family Shield e2e** (job 141108001962), step "real-core loopback gates":
+  stub-listener e2e 35/35 PASS; real cores **23 PASS / 4 UNPROVEN / 4 FAIL**.
 
-Scenarios the job runs (verdicts PASS / FAIL / UNPROVEN — a core that never reaches the needed state
-is UNPROVEN, never a pass):
+### 6.1 Run 46184976781 — per scenario (emulator)
 
-| Scenario | Zeptun → port | Checks | Result |
+| Scenario | Zeptun → port | Result | Evidence (`shield-e2e-evidence/cores/`) |
 |---|---|---|---|
-| psiphon-only | 1819 (Aether front, Psiphon behind) | foreign uid 2000 / root refused on every listening port; own client admitted; TUN traffic; status | pending |
-| Aether masque | 1819 | same | pending |
-| Aether → Psiphon chain | 1821 | same + chain hop authenticates | pending |
-| Aether → Tor chain | 1820 | same | pending |
-| Lantern sidecar | 1822 (TCP-only) | `authArmed`; foreign refused; HTTP 407; no/wrong creds refused; secret accepted; `udp=disabled`; TUN traffic; status | pending |
+| psiphon-only | 1819 | FAIL "1819 never listening" | `psiphon-only-poll.json`: core job done, `psiphon stopped before it was ready` |
+| Aether masque | 1819 | FAIL "1819 never listening" | `aether-poll.json`: same Psiphon error — the masque job ran **Psiphon** (`core-log.txt` 12:04 "starting psiphon with no tunnel underneath it") |
+| Aether → Psiphon chain | 1821 | 1819 bound (PASS); 1821 never served (UNPROVEN); status FAIL `listening=0`, `state=protected reasons=[]` | masque validated + `socks5 server listening on 127.0.0.1:1819`, gate admitted `(Secret)`/`(OwnProcess)`, then `psiphon stopped before it was ready` → core job done; `psiphon-chain-listeners.json` (status time): nothing listening |
+| Aether → Tor chain | 1820 | 1819 bound (PASS); 1820 never served (UNPROVEN); status FAIL `listening=0`, `state=protected reasons=[]` | the job also started Psiphon (env leak, below), Psiphon died, the core ended; arti then got `ConnectionRefused` from 1819 |
+| Lantern sidecar | 1822 | all gate checks PASS (foreign uid 2000 / root `05 ff`, HTTP 407, no/wrong creds refused, secret accepted, `udp=disabled`, status guarded `auth-required`); HTTP through the tunnel UNPROVEN (CI network) | `lantern-*.txt`, `lantern-status.json` |
 
-Unit tests added: `ShieldPhase21Test.kt` (guarded rule, Protected only when every listening port is
-guarded, zeptun credential lines), `test/shield_loopback_gate_test.dart`. Kotlin results: pending (first
-compile failed, see above). Dart: Flutter UI job green in run 46018931795.
+### 6.2 Root causes (fix loop 2)
 
-Not covered at all yet: any real device (see §4); arm64 / armeabi-v7a at runtime.
+1. **Psiphon never ran on the x86_64 16 KB emulator** — not a gate or script problem. The runtime-smoke
+   artifact of the same run (`runtime-smoke-x86_64/runtime-evidence/psiphon-tunnel-core-exec.txt`)
+   shows `unexpected fault address 0xdfcea0 / fatal error: fault / SIGSEGV ... pc=0xdfcea0` in
+   `crypto/internal/fips140/tls12.init.0` — before `main()`. The x86_64 `psiphon-tunnel-core`'s LOADs
+   are 4 KB-aligned (`align=0x1000`, rodata at `vaddr 0xdfe000`, `%16K = 0x2000`): on a 16 KB-page
+   kernel the R-only segment is mapped over the last 8 KB of `.text`, and the first instruction
+   there faults. Aether reads Psiphon's stderr, sees EOF without a notice and reports `psiphon
+   stopped before it was ready` (the Go crash text was only logged at debug). The arm64 build
+   (64 KB rounding) runs fine — checked in the sandbox with the run's own arm64 binary and an
+   Aether-equivalent gated config (`LocalProxyAuthLoopback` etc.): it listens, fetches the server
+   list and dials. `lyrebird` x86_64 has the same layout and the same crash (`lyrebird-exec.txt`).
+   The runtime-smoke step counted these crashes as "EXEC PASS".
+2. **Env leak between in-process core jobs in the self-test receiver.** The core turns every flag into
+   an `AETHER_*` env var and never clears one; the app's Dart path clears the inventory before each
+   start (`aether_env.dart`), `ShieldTestReceiver.core-start` did not. So `masque` inherited
+   `AETHER_PSIPHON=only` (ran Psiphon-only) and `tor-chain` inherited `AETHER_PSIPHON=chain` (started
+   Psiphon, whose crash ended the job). The Dart inventory itself lacked the patch's
+   `AETHER_LOOPBACK_GATE` (a shield-on session followed by a shield-off one in the same process kept
+   the gate armed against a deleted secret).
+3. **Status: listeners=[] was truthful, `protected` was not acceptable.** At status time the core was
+   already gone (job `done` with the Psiphon error; `*-listeners.json` all `listening:false`), so
+   the probe did not miss 1819 — but the status still said `protected` with the TUN pointed at a
+   port nobody served, because it never looked at the tunnel's own port. Review of the detection
+   also found fail-open edges: a connect error other than "refused" (timeout / unexpected) read as
+   "not listening"; only `127.0.0.1` was checked (`[::1]` binds invisible); a declarations file that
+   exists but is unreadable read as "nothing declared"; a foreign probe that got neither an answer
+   nor a reset (a held / stalled listener) was classified `reset` (= refused) — at 20:35:09 1819
+   showed `listening:true probe:reset` with nothing declared, most likely before the core's accept loop
+   (where the gate and the declaration live) ran; it was reported unguarded, correctly; the Psiphon child's random port was declared
+   only after Psiphon had a tunnel, so for the whole bootstrap it listened undeclared. No case was
+   found where an **unguarded** listening port was reported guarded.
+4. `can't open .../shield-e2e-core.log`: the script ran `wc -l < $CORELOG` before the first
+   `core-start` created the file (harmless; the shell redirect failed before `2>/dev/null` applied).
 
+### 6.3 Changes (fix loop 2)
+
+* `scripts/build_native.sh`: x86_64 (`GOARCH=amd64`) Psiphon built with `-ldflags "-s -w -R 0x4000"`
+  (16 KB segment rounding; verified with Go 1.26.3: every LOAD `align=0x4000`, `vaddr%16K=0`). arm64 /
+  armv7 unchanged. **lyrebird is not rebuilt** (built by Aether's sha-pinned `pt-build.sh`) — still
+  crashes on 16 KB x86_64.
+* `native-ci.yml` runtime smoke: a Go runtime crash is no longer an execution proof (`::error::` for
+  Psiphon, `::warning::` + KNOWN note for lyrebird).
+* `ShieldTestReceiver.core-start` clears the `AETHER_*` inventory first (`AetherEnv.kt`, the Kotlin
+  twin of `aetherEnvVars`; a JVM test keeps both lists identical). `aetherEnvVars` gains
+  `AETHER_LOOPBACK_GATE`.
+* Status (`ShieldStatus`, `FamilyShield.probeListenerSet`, `LoopbackSession`), all fail-closed:
+  `tunnel-core-down:<port>` when the port the TUN dials has no listener; `local-socks-unknown:<ports>`
+  when reachability is neither a completed connect nor an explicit refusal; every port probed on
+  `127.0.0.1` **and** `::1` (each listening address must refuse the foreign probe);
+  `listener-declarations-unreadable` when the core's declaration file exists but does not parse;
+  probe `no-answer` (nc had to be killed) is not a refusal and is not cached. Any of these → DEGRADED,
+  never PROTECTED.
+* `scripts/aether-loopback-gate.patch` (psiphon.rs): the Psiphon child's socks5 port is declared the
+  moment Psiphon reports `ListeningSocksProxyPort`; "psiphon stopped before it was ready" now carries
+  Psiphon's first non-notice output (e.g. a Go `fatal error`).
+* `scripts/shield_e2e_cores.sh`: a core that never comes up is **UNPROVEN** with the core job's own
+  error; the TUN is still brought up on the dead port and the status must not read `protected`
+  (new false-Protected gate in every scenario: `protected` with an unguarded/unknown listener or no
+  listener on the tunnel port = FAIL); `listening=0` is FAIL only when the core served; core-log
+  line count read through `cat`.
+
+Unit tests: `ShieldPhase21Test.kt` +6 (`tunUpWithNoCoreListenerIsNeverProtected`,
+`unknownListenerStateOrUnreadableDeclarationsAreNeverProtected`, `reachabilityIsFailClosed`,
+`aStalledProbeIsNoEvidence`, `declarationsParseFailClosed`, `aetherEnvInventoryMatchesTheDartList`) —
+9/9 pass locally (kotlinc 2.2.20 + JUnit 4.13.2 on the pure files with Android stubs; the Gradle run is
+CI's). `dart analyze` clean on `aether_env.dart` / its test (`flutter test` segfaults in the sandbox —
+CI runs it). Rust patch: applies cleanly to the pin, parses (`rustc -Z parse-crate-root-only`); not
+compiled locally (BoringSSL/quiche) — CI cargo-test. `shellcheck -S warning` clean.
+
+### 6.4 Still UNPROVEN after this loop (until the next run's `cores/results.txt` says otherwise)
+
+* Every real-core guard of 1819 / 1820 / 1821 / the Psiphon child against foreign uid 2000 / root on
+  the emulator (Aether masque bound 1819 and admitted `(Secret)`/`(OwnProcess)` in run 46184976781,
+  but the foreign probes ran in no scenario).
+* Psiphon on x86_64 16 KB after the `-R 0x4000` rebuild; Tor-chain bootstrap from CI; Lantern HTTP
+  through the tunnel (CI network).
+* lyrebird on 16 KB x86_64 (not rebuilt). Any real device (§4); arm64 / armeabi-v7a at runtime.

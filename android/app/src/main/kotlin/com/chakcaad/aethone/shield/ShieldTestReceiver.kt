@@ -155,6 +155,10 @@ class ShieldTestReceiver : BroadcastReceiver() {
                 val gate = i.getBooleanExtra("gate", true)
                 redirectCoreLog(app)
                 stopCore()
+                // the app's Dart path clears the core's env before every start
+                // (aether_env.dart); without it this job inherits the previous
+                // scenario's mode (run 46184976781: masque ran psiphon-only)
+                val cleared = AetherEnv.clear()
                 val session = if (gate) LoopbackSession.arm(app) else { LoopbackSession.disarm(app); null }
                 val files = app.filesDir.absolutePath
                 val lib = app.applicationInfo.nativeLibraryDir
@@ -176,7 +180,7 @@ class ShieldTestReceiver : BroadcastReceiver() {
                 session?.let { args += listOf("--loopback-gate", it.file.absolutePath) }
                 val reply = Zeptun.nativeAetherCall(0, org.json.JSONArray(args).toString(), 0)
                 coreJob = try { org.json.JSONObject(reply).optLong("job", -1) } catch (_: Exception) { -1 }
-                result("core-start", mapOf("mode" to mode, "gate" to gate, "job" to coreJob, "ok" to (coreJob >= 0), "reply" to reply.take(300)))
+                result("core-start", mapOf("mode" to mode, "gate" to gate, "job" to coreJob, "ok" to (coreJob >= 0), "envCleared" to cleared, "reply" to reply.take(300)))
             }
             "core-poll" -> result("core-poll", mapOf("job" to coreJob, "reply" to if (coreJob >= 0) Zeptun.nativeAetherCall(1, null, coreJob).take(600) else "none"))
             "core-stop" -> { stopCore(); result("core-stop", mapOf("ok" to true)) }

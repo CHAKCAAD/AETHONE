@@ -10,7 +10,10 @@ package com.chakcaad.aethone.shield
 ///  * PROTECTED          — snapshot live in the engine, engine hook installed,
 ///                         and no known hole (empty reasons list).
 ///  * DEGRADED           — running and filtering, but at least one bypass is
-///                         open; every reason is listed.
+///                         open, or a fact the verdict needs could not be
+///                         established (a listener of unknown state, the
+///                         core's declarations unreadable, no core serving
+///                         the tunnel's port); every reason is listed.
 ///  * INACTIVE           — shield disabled, or no tunnel to filter (proxy
 ///                         mode / disconnected).
 ///  * VALIDATION_FAILED  — the user enabled it but it is not enforced: the
@@ -21,6 +24,9 @@ package com.chakcaad.aethone.shield
 /// Rule (owner, phase 2): never PROTECTED while any local SOCKS listener is
 /// reachable by other uids, IPv6 is not captured, a per-app exclusion is
 /// active, the snapshot is invalid, or the engine hook is not installed.
+/// Phase 2.1 (fix loop 2): nor while a loopback listener's state is unknown,
+/// the gated core's declarations are unreadable, or the port the tunnel
+/// dials has no listener (TUN up, core down).
 object ShieldStatus {
     enum class State(val wire: String) {
         PROTECTED("protected"),
@@ -45,6 +51,10 @@ object ShieldStatus {
         val probe: String? = null,
         /// which core / listener this is (Aether's declaration, or the port's tunnel)
         val kind: String? = null,
+        /// phase 2.1 fix loop 2: whether anything listens could NOT be
+        /// established (a connect that neither completed nor was refused) —
+        /// fail-closed, never read as "not listening"
+        val unknown: Boolean = false,
     )
 
     data class Inputs(
@@ -68,6 +78,13 @@ object ShieldStatus {
         /// a tunnel is running but was started before the shield was
         /// enabled (no snapshot, no IPv6 capture): it must be reconnected
         val unshieldedTunnel: Boolean = false,
+        /// the loopback SOCKS port(s) the running tunnel (zeptun) dials: the
+        /// core behind the TUN. Not listening there = no core is serving the
+        /// tunnel, which is not a protected state either
+        val tunnelPorts: List<Int> = emptyList(),
+        /// the gated core's listener declarations exist but could not be read:
+        /// listeners it serves on random ports (the Psiphon child) are unknown
+        val declarationsUnreadable: Boolean = false,
     )
 
     data class Result(val state: State, val reasons: List<String>)
@@ -85,6 +102,16 @@ object ShieldStatus {
         if (i.perAppExclusions.isNotEmpty()) r += "per-app-exclusions:" + i.perAppExclusions.size
         val exposed = i.listeners.filter { it.listening && !it.guarded }.map { it.port }.distinct().sorted()
         if (exposed.isNotEmpty()) r += "local-socks-exposed:" + exposed.joinToString(",")
+        val unknown = i.listeners.filter { it.unknown && !it.listening }.map { it.port }.distinct().sorted()
+        if (unknown.isNotEmpty()) r += "local-socks-unknown:" + unknown.joinToString(",")
+        if (i.declarationsUnreadable) r += "listener-declarations-unreadable"
+        val byPort = i.listeners.groupBy { it.port }
+        val coreDown = i.tunnelPorts.distinct().sorted().filter { p ->
+            val l = byPort[p]
+            // a tunnel port absent from the probed set is unknown, not up
+            l == null || l.none { it.listening }
+        }.filter { p -> byPort[p]?.any { it.unknown } != true }
+        if (coreDown.isNotEmpty()) r += "tunnel-core-down:" + coreDown.joinToString(",")
         if (i.privateDnsStrict) r += "private-dns-strict"
         if (!i.appBlockingSupported && i.hasAppRestrictions) r += "app-blocking-unsupported"
         return Result(if (r.isEmpty()) State.PROTECTED else State.DEGRADED, r)

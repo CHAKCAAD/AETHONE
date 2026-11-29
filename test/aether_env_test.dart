@@ -41,6 +41,8 @@ void main() {
         'AETHER_GOOL_MODE',
         'AETHER_TOR_BIND',
         'AETHER_PSIPHON_BIND',
+        // phase 2.1: the loopback-gate patch's env (shield-on -> shield-off)
+        'AETHER_LOOPBACK_GATE',
       ];
       for (final name in critical) {
         expect(aetherEnvVars, contains(name), reason: 'missing: $name');
