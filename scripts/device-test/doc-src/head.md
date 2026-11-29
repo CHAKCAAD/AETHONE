@@ -1,6 +1,8 @@
 # Family Shield — real-device test protocol (owner's Android phone)
 
-Branch `feature/family-shield-device-test` (from `feature/family-shield-phase2` @ `f6e4dbf`).
+Branch `feature/family-shield-device-test-int`: integration of `feature/family-shield-phase2.1-socks` @ `51870b3`
+(real SOCKS protection), `feature/family-shield-phase3-ui` @ `5f5e78b` (Family Shield Flutter UI) and
+`feature/family-shield-device-test` @ `bc8dff4` (this protocol), all from `f6e4dbf`.
 Helper scripts: [`scripts/device-test/`](../scripts/device-test/README.md).
 
 **Read this first.**
@@ -12,9 +14,10 @@ Helper scripts: [`scripts/device-test/`](../scripts/device-test/README.md).
   emulator, with a SOCKS **test stub** in place of the real cores ([testing §5](family-shield-testing.md)).
   The results CSV keeps them in a separate `platform` column (`device` / `emulator`). An emulator row
   never closes a device row. `check-device.sh` warns when `ro.kernel.qemu=1` or the ABI is x86.
-* **Some rows are expected to FAIL today.** They are known gaps, listed so the device result confirms
-  them: the real cores' listeners on 1819–1822 are not guarded (security §5 A, §8). Do not mark an
-  expected failure as PASS.
+* **Some rows are expected to FAIL today.** They are known gaps (§14), listed so the device result
+  confirms them. Do not mark an expected failure as PASS. The real cores' listeners on 1819–1822 and the
+  Psiphon child port are **no longer** a known gap: Phase 2.1 guards them, so a foreign uid must be
+  **REFUSED** there and a leak is a plain **FAIL** (§3).
 * **This is not a release.** The APKs from this branch are labelled `DEVICE-TEST … NOT-A-RELEASE`. Do not
   publish them or give them to anyone else.
 

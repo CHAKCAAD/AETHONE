@@ -17,7 +17,7 @@ device attached, set `ANDROID_SERIAL`.
 | `shield.sh <cmd>` | Family Shield through the hook: `setup`, `status`, `block/allow <domain>`, `rules`, `unrule`, `restrict-app <pkg> on\|off`, `restrict-shell on\|off`, `category`, `unknown`, `strict`, `enable/disable`, `pin-state`, `pin-try`, `recover`, `export`, `import`, `import-nosession`, `admin <method> k=v…` |
 | `baseline.sh [label]` | Direct egress (VPN **off**): IPv4/IPv6 addresses used to flag leaks |
 | `collect.sh <ID> [note]` | Standard evidence snapshot (logcat filtered + crash, dumpsys connectivity/vpn_management, ip addr/route/rule v4+v6, listeners 1819–1822, processes, meminfo, settings, shield status) |
-| `socks-probe.sh <ID> [label]` | Lists 1819–1822 listeners and their bind address, and checks whether uid 2000 gets a SOCKS5 reply |
+| `socks-probe.sh <ID> [label]` | Lists 1819–1822 plus every other listener of the app uid (Psiphon child) with bind address, and checks that uid 2000 is REFUSED on each (a SOCKS5 no-auth reply = LEAK = FAIL) |
 | `dns-check.sh <ID> [--no-cache-test]` | Allowed → fake IP + HTTP; blocked → NXDOMAIN; cached fake IP refused after a live block |
 | `appblock-check.sh <ID>` | Restricts and releases the shell uid through the shield and checks its traffic |
 | `leakwatch.sh <ID> <seconds>` | Egress sampler (~every 2–25 s): TUNNEL / BLOCKED / LEAK per sample, CSV + summary |

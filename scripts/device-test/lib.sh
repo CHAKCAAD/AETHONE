@@ -132,11 +132,50 @@ resolve() {
   if grep -qi 'unknown host\|bad address' <<<"$o"; then echo "unknown-host"; return; fi
   sed -n 's/^PING [^ ]* (\([^)]*\)).*/\1/p' <<<"$o" | head -1
 }
-# SOCKS5 greeting from the shell uid; prints "socks-reply" when the listener
-# answered method 00 (= usable by a foreign uid), else "no-reply"
+# SOCKS5 greeting (no-auth only) from the shell uid (2000 = a FOREIGN uid for
+# AETHONE). Prints one word, mirroring LoopbackSession.Probe in the app:
+#   socks-reply    05 00 = the listener serves a foreign uid without auth -> LEAK
+#   auth-required  05 ff = no acceptable method (password required) -> REFUSED
+#   closed         closed / reset before any byte (accept gate)     -> REFUSED
+#   other-answer   some other bytes (no usable no-auth session)     -> REFUSED
+#   no-answer      held open, nothing within the window: NOT proven -> UNPROVEN
+#   not-listening  connection refused (nothing on the port)
+#   probe-unavailable  toybox nc missing / failed to run         -> UNPROVEN
 socks_probe() {
-  local o; o="$(ash "printf '\005\001\000' | timeout 6 toybox nc -w 4 127.0.0.1 $1 | od -An -tx1; echo rc=\$?")"
-  if grep -q '05 00' <<<"$o"; then echo "socks-reply"; elif grep -q '05 ff' <<<"$o"; then echo "socks-refused-method"; else echo "no-reply"; fi
+  local o
+  o="$(ash "printf '\005\001\000' | timeout 6 toybox nc -w 3 127.0.0.1 $1 >/data/local/tmp/aethone-probe.out 2>/data/local/tmp/aethone-probe.err; echo rc=\$?; echo bytes=\$(od -An -tx1 /data/local/tmp/aethone-probe.out | tr -s ' \n' ' '); cat /data/local/tmp/aethone-probe.err; rm -f /data/local/tmp/aethone-probe.out /data/local/tmp/aethone-probe.err")"
+  local b rc
+  b="$(sed -n 's/^bytes= *//p' <<<"$o" | head -1 | sed 's/ *$//')"
+  rc="$(sed -n 's/^rc=//p' <<<"$o" | head -1)"
+  case "$b" in
+    "05 00"*) echo "socks-reply";;
+    "05 ff"*) echo "auth-required";;
+    ?*) echo "other-answer";;
+    *) if [ "$rc" = "124" ]; then echo "no-answer"
+       elif grep -qi 'not found\|inaccessible\|permission denied\|unknown option' <<<"$o"; then echo "probe-unavailable"
+       elif grep -qi 'refused' <<<"$o"; then echo "not-listening"
+       else echo "closed"; fi;;
+  esac
+}
+# socks_probe word -> REFUSED | LEAK | UNPROVEN | NOT-LISTENING
+probe_result() {
+  case "$1" in
+    socks-reply) echo "LEAK";;
+    auth-required|closed|other-answer) echo "REFUSED";;
+    not-listening) echo "NOT-LISTENING";;
+    *) echo "UNPROVEN";;
+  esac
+}
+# app uid of PKG (empty when not installed)
+app_uid() { ash pm list packages -U "$1" | sed -n "s/^package:$1 uid:\([0-9]*\).*/\1/p" | head -1; }
+# every TCP LISTEN port owned by one of the given uids (any address), from
+# /proc/net/tcp + tcp6. Finds listeners on random ports (the Psiphon child
+# that the gated Aether core starts) besides the fixed 1819-1822.
+uid_listen_ports() {
+  [ "$#" -gt 0 ] || return 0
+  ash "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null" | awk -v uids=" $* " '
+    $4=="0A" && index(uids, " " $8 " ") { n=split($2,a,":"); print a[n] }' |
+    while read -r hex; do printf '%d\n' "0x$hex"; done | sort -un
 }
 listening_ports() {
   # toybox netstat first, then the raw /proc tables (hex ports)
