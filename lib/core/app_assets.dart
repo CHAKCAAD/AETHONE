@@ -118,6 +118,19 @@ abstract final class AppAssets {
   static const String iconActivity4 = '$_icons/Activity 4.svg';
   static const String iconRight2 = '$_icons/Right 2.svg';
 
+  // --- Family Shield phase 3 — glyphs from the same committed linear set
+  // (owner rule: only icons already in the project folder; no emoji).
+  static const String iconShield1 = '$_icons/Shield 1.svg';
+  static const String iconShieldPlus = '$_icons/Shield Plus.svg';
+  static const String iconDangerTriangle = '$_icons/Danger Triangle.svg';
+  static const String iconProfile1 = '$_icons/Profile 1.svg';
+  static const String iconUnlock1 = '$_icons/Unlock 1.svg';
+  static const String iconChart = '$_icons/Chart.svg';
+  static const String iconDelete1 = '$_icons/Delete 1.svg';
+  static const String iconTickCircle = '$_icons/Tick Circle.svg';
+  static const String iconWarning = '$_icons/Warning.svg';
+  static const String iconTimeCircle1 = '$_icons/Time Circle 1.svg';
+
   /// v5 («نمای 2») — the country-row expander chevron («Hicon / Linear /
   /// Down 2», rotated −180° so it points UP at the flags wheel above).
   static const String iconDown2 = '$_icons/Down 2.svg';
@@ -385,6 +398,17 @@ abstract final class AppAssets {
         iconOff,
         iconActivity4,
         iconRight2,
+        // Family Shield phase 3
+        iconShield1,
+        iconShieldPlus,
+        iconDangerTriangle,
+        iconProfile1,
+        iconUnlock1,
+        iconChart,
+        iconDelete1,
+        iconTickCircle,
+        iconWarning,
+        iconTimeCircle1,
         iconDown2,
         iconRedo,
         iconFilter5,
