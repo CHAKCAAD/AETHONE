@@ -143,7 +143,7 @@ snapshotRejected 0, ipv6Packets 815, generation 12.
 * arm64 / armeabi-v7a at runtime (the emulator is x86_64; arm64 has no legacy `poll` syscall, armeabi-v7a
   is admitted by the 32-bit allowlist, and the same ppoll/openat code is compiled for both).
 
-## 6. Phase 2.1 — real-core loopback guards (CI job `shield-e2e`, `scripts/shield_e2e_cores.sh`) — NOT PROVEN (fix loop 2)
+## 6. Phase 2.1 — real-core loopback guards (CI job `shield-e2e`, `scripts/shield_e2e_cores.sh`) — guards PASS on the emulator; log-evidence checks fixed (fix loop 3)
 
 Branch `feature/family-shield-phase2.1-socks`. Everything below is **emulator** evidence (Android 16
 `google_apis_ps16k` x86_64, 16 KB pages, CI) — no real device.
@@ -237,9 +237,60 @@ compiled locally (BoringSSL/quiche) — CI cargo-test. `shellcheck -S warning` c
 
 ### 6.4 Still UNPROVEN after this loop (until the next run's `cores/results.txt` says otherwise)
 
-* Every real-core guard of 1819 / 1820 / 1821 / the Psiphon child against foreign uid 2000 / root on
-  the emulator (Aether masque bound 1819 and admitted `(Secret)`/`(OwnProcess)` in run 46184976781,
+* ~~Every real-core guard of 1819 / 1820 / 1821 / the Psiphon child against foreign uid 2000 / root on
+  the emulator~~ — **proven on the emulator in run 46261375678 (§6.5)**; was: (Aether masque bound 1819 and admitted `(Secret)`/`(OwnProcess)` in run 46184976781,
   but the foreign probes ran in no scenario).
 * Psiphon on x86_64 16 KB after the `-R 0x4000` rebuild; Tor-chain bootstrap from CI; Lantern HTTP
   through the tunnel (CI network).
 * lyrebird on 16 KB x86_64 (not rebuilt). Any real device (§4); arm64 / armeabi-v7a at runtime.
+
+### 6.5 Run 46261375678 @ `497ad43` — emulator results (fix loop 3)
+
+https://github.com/CHAKCAAD/AETHONE/actions/runs/46261375678 — every job green except **Family Shield
+e2e** (job 141347396591), step "Family Shield real-core loopback gates". **Emulator** (Android 16,
+sdk 36, x86_64, 16 KB pages, CI; universal release APK r146). Stub-listener e2e 35/35 PASS; real
+cores **59 PASS / 4 FAIL / 3 UNPROVEN** (`shield-e2e-evidence/cores/results.txt`). All four FAILs are
+log-evidence assertions (root cause below); **no** guard, status or end-to-end check failed.
+
+| Scenario | Zeptun → port | Foreign uid 2000 / root | Status | End-to-end |
+|---|---|---|---|---|
+| psiphon-only | 1819 | not run (core never served) | `degraded` `tunnel-core-down:1819` — correctly not protected (PASS) | UNPROVEN: Psiphon upstream unreachable from CI ("psiphon did not come up in time") |
+| Aether masque | 1819 | refused on 1819 (`05 ff`) | `protected`, 1819 `own-process+secret` / `auth-required` | HTTP/1.1 200 through TUN → zeptun → core |
+| Aether → Psiphon chain | 1821 | refused on 1819 (`05 ff`), 1821 (RST, no reply), Psiphon child 41345 (`05 ff`) | `protected`, all 3 ports guarded | 1821 served by the in-process client; HTTP through the tunnel UNPROVEN (CI upstream) |
+| Aether → Tor chain | 1820 | refused on 1819 (`05 ff`), 1820 (RST) | `protected`, both ports guarded | HTTP/1.1 200 |
+| Lantern sidecar | 1822 | refused (`05 ff 05 02`), HTTP 407 | `protected`, 1822 `secret` | HTTP/1.1 200 |
+
+Secret listeners (41345, 1822): no credentials → method 255, wrong credentials refused, session secret
+accepted. Psiphon x86_64 now runs on 16 KB pages (fix loop 2's `-R 0x4000`): it started and only
+failed to reach its servers (`lookup s3.amazonaws.com … connection refused`).
+
+**FAILs** — `aether`, `psiphon-chain`, `tor-chain`: "no OwnProcess admission in the core log";
+`psiphon-chain`: "chain served but no Secret admission logged". **Root cause: a script bug, not a
+missing log.** The core logs every gate decision at info/warn into `shield-e2e-core.log`
+(`core-log.txt` holds 64 `[shield-gate]` lines, e.g. `[shield-gate] socks5 127.0.0.1:1819: admitted
+127.0.0.1:41204 (OwnProcess) [#2]`, `[shield-gate] psiphon socks5 127.0.0.1:1821: refused
+127.0.0.1:38498 (not-own-process) [#31]`, `[shield-gate] tor socks5 127.0.0.1:1820: admitted
+127.0.0.1:52648 (OwnProcess) [#61]`), but every `*-gate.log` was **empty**: `gatelog | tail -n
++$((L0+1))` filtered the log to gate lines *first* and then skipped `L0` lines, where `L0` was the
+line count of the *whole* core log before the scenario (17 / 59 / 127). At each check fewer gate
+lines existed than `L0`, so nothing was left (replayed on the run's own log: old slice 0 / 0 / 0
+lines; new slice 17 / 33 / 14 lines with 12 / 13 / 9 OwnProcess admissions). Two weaknesses found on
+the way: the gate's log budget (first 64 events loud) was process-global, and the in-process core
+runs many times in one app process, so it was spent by the end of tor-chain (`#63`); and `admitted …
+(Secret)` only means "another process, must authenticate" — the foreign probes on 1819 get it too
+and then fail RFC 1929 silently, so it never proved the Psiphon child held the secret.
+
+### 6.6 Changes (fix loop 3)
+
+* `scripts/shield_e2e_cores.sh`: `gatelog <from>` slices the raw core log by line number, then filters
+  `[shield-gate]` (a log shorter than `from` is read whole). OwnProcess check matches `admitted
+  .*(OwnProcess)` and stays a FAIL when the core served. The chain-hop check requires `session secret
+  accepted` (RFC 1929 success), still FAIL when the chain served. The refusal-line check stays a
+  corroborating NOTE (the foreign probes' reply bytes are the proof).
+* `scripts/aether-loopback-gate.patch` (`loopback_gate.rs`): the log budget restarts when a core run
+  declares its first listener; a secret-required client that offers no credentials is logged
+  `refused … (secret-required, no credentials offered)`, a wrong secret `refused … (wrong session
+  secret)`, a correct one `session secret accepted from … (Secret)` — all under the same bounded budget.
+  No admission decision changed. Unit test `rfc1929_is_enforced_for_secret_admissions` covers the
+  budget restart. Local: 6/6 `loopback_gate` tests pass (standalone crate, `cargo test`, aarch64);
+  the patch round-trips and applies cleanly to the pin. `shellcheck -S warning` clean.

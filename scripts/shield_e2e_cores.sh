@@ -57,7 +57,18 @@ as_shell() { adb shell "su 2000 sh -c '$1'" 2>&1 | tr -d '\r'; }
 # a no-auth SOCKS5 greeting from uid 2000 / root; prints the reply bytes (hex)
 greet_shell() { as_shell "printf \"\\005\\001\\000\" | timeout 6 toybox nc -w 4 127.0.0.1 $1 | od -An -tx1"; }
 greet_root() { adb shell "printf '\\005\\001\\000' | timeout 6 toybox nc -w 4 127.0.0.1 $1 | od -An -tx1" 2>&1 | tr -d '\r'; }
-gatelog() { adb shell "cat $CORELOG 2>/dev/null" | tr -d '\r' | grep -F '[shield-gate]' || true; }
+# The core's [shield-gate] lines written since line $1 of the core log. Slice the RAW log by line
+# number first and filter afterwards: $1 counts every core-log line (taken with wc -l before the
+# scenario), so `grep | tail -n +$1` (filter first) skipped that many GATE lines and, as the gate
+# lines are a fraction of the log, left nothing (run 46261375678: every *-gate.log was empty while
+# core-log.txt held 64 admission/refusal lines). A log shorter than $1 (rotated) is read whole.
+gatelog() {
+  local from="${1:-0}" raw n
+  raw="$(adb shell "cat $CORELOG 2>/dev/null" | tr -d '\r')"
+  n="$(printf '%s\n' "$raw" | wc -l | tr -d ' ')"
+  [ "${n:-0}" -lt "$from" ] && from=0
+  printf '%s\n' "$raw" | tail -n +"$((from + 1))" | grep -F '[shield-gate]' || true
+}
 listeners() { WAIT=30 cmd listeners; }
 port_field() { echo "$1" | jq -r --argjson p "$2" ".listeners[] | select(.port==\$p) | .$3" 2>/dev/null; }
 
@@ -187,9 +198,13 @@ core_scenario() { # scenario mode zeptun-port tcpOnly strict
       foreign_checks "$sc" "$p" "$(port_field "$L" "$p" guard)"
     done
     sleep 2
-    gatelog | tail -n +$((L0 + 1)) > "$EV/$sc-gate.log"
+    gatelog "$L0" > "$EV/$sc-gate.log"
+    # corroborating: the foreign probes above are the proof (their reply bytes); the gate's own
+    # refusal lines (not-own-process RST, or secret-required 05 ff) back it up
     grep -q 'refused' "$EV/$sc-gate.log" && pass "$sc: core gate logged refusals of the foreign clients" || note "$sc: no refusal line in the core log (see $sc-gate.log)"
-    grep -q 'OwnProcess' "$EV/$sc-gate.log" && pass "$sc: core gate admitted in-process clients (OwnProcess)" || fail "$sc: no OwnProcess admission in the core log"
+    # the in-process clients (wait_serving's client, zeptun) must be admitted as OwnProcess by the
+    # armed gate (it logs nothing when disarmed) — read from the core's own log
+    grep -q 'admitted .*(OwnProcess)' "$EV/$sc-gate.log" && pass "$sc: core gate admitted in-process clients (OwnProcess)" || fail "$sc: no OwnProcess admission in the core log"
   fi
   # secret listeners (the Psiphon child): wrong / no credentials refused, right ones accepted
   for p in $(echo "$L" | jq -r '.declared[] | select(.guard=="secret") | .port'); do
@@ -209,8 +224,10 @@ core_scenario() { # scenario mode zeptun-port tcpOnly strict
     adb logcat -d -s AethoneVpn > "$EV/$sc-vpn.txt" 2>/dev/null || true
   fi
   if [ "$mode" = "psiphon-chain" ]; then
-    gatelog | tail -n +$((L0 + 1)) > "$EV/$sc-gate.log"
-    grep -q '(Secret)' "$EV/$sc-gate.log" && pass "$sc: the Psiphon child was admitted to Aether's socks5 listener with the session secret (chain hop)" \
+    gatelog "$L0" > "$EV/$sc-gate.log"
+    # "admitted … (Secret)" only means "not own process, must authenticate" (the foreign probes get
+    # it too, then 05 ff); the chain hop is proven by RFC 1929 success with the session secret
+    grep -q 'session secret accepted' "$EV/$sc-gate.log" && pass "$sc: the Psiphon child was admitted to Aether's socks5 listener with the session secret (chain hop)" \
       || { [ "$served" -eq 1 ] && fail "$sc: chain served but no Secret admission logged" || unproven "$sc: chain hop psiphon → aether not reached"; }
   fi
   vpn_down
