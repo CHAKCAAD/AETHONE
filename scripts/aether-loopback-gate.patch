@@ -84,10 +84,10 @@ index 898e17c..17fc7d4 100644
              "{name} listens on {socks}, which the tunnel cannot be dialled through ({}); \
 diff --git a/aether/src/loopback_gate.rs b/aether/src/loopback_gate.rs
 new file mode 100644
-index 0000000..fe07594
+index 0000000..9b25ad3
 --- /dev/null
 +++ b/aether/src/loopback_gate.rs
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,509 @@
 +//! AETHONE Family Shield — loopback accept gate (phase 2.1).
 +//!
 +//! On Android loopback traffic never crosses the VpnService TUN, so any app on the device could
@@ -264,6 +264,20 @@ index 0000000..fe07594
 +
 +static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 +
++/// The evidence budget: `Some(n)` when this event is logged at info/warn — the first 64 of a core
++/// run, then every 256th (a client spraying a port can not flood the log). The budget restarts
++/// when a run declares its first listener (see [`declare`]): the core runs in-process, so one app
++/// process starts many cores, and each run must log its own admissions.
++fn loud() -> Option<u32> {
++    let n = LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    (n < 64 || n % 256 == 0).then_some(n)
++}
++
++/// A peer for the log (`?` when unknown).
++fn show(peer: Option<SocketAddr>) -> String {
++    peer.map_or_else(|| "?".to_string(), |p| p.to_string())
++}
++
 +/// Decides for a connection accepted on `listener` from `peer`. `Secret` connections are recorded
 +/// so that [`authenticate_if_required`] enforces RFC 1929 in the socks5 handshake.
 +pub fn admit(sock: &tokio::net::TcpStream, peer: SocketAddr, listener: SocketAddr, kind: &str) -> Admit {
@@ -284,17 +298,14 @@ index 0000000..fe07594
 +            set.insert(canonical(peer));
 +        }
 +    }
-+    // Runtime evidence, bounded: the first 64 admissions and refusals at info/warn, then every
-+    // 256th (a client spraying the port can not flood the log), the rest at debug.
-+    let n = LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-+    let loud = n < 64 || n % 256 == 0;
-+    match &verdict {
-+        Admit::Refuse(why) if loud => {
++    // Runtime evidence, bounded (see [`loud`]); the rest at debug.
++    match (&verdict, loud()) {
++        (Admit::Refuse(why), Some(n)) => {
 +            log::warn!("[shield-gate] {kind} {listener}: refused {peer} ({why}) [#{n}]");
 +        }
-+        Admit::Refuse(why) => log::debug!("[shield-gate] {kind} {listener}: refused {peer} ({why})"),
-+        other if loud => log::info!("[shield-gate] {kind} {listener}: admitted {peer} ({other:?}) [#{n}]"),
-+        other => log::debug!("[shield-gate] {kind} {listener}: admitted {peer} ({other:?})"),
++        (Admit::Refuse(why), None) => log::debug!("[shield-gate] {kind} {listener}: refused {peer} ({why})"),
++        (other, Some(n)) => log::info!("[shield-gate] {kind} {listener}: admitted {peer} ({other:?}) [#{n}]"),
++        (other, None) => log::debug!("[shield-gate] {kind} {listener}: admitted {peer} ({other:?})"),
 +    }
 +    verdict
 +}
@@ -323,6 +334,11 @@ index 0000000..fe07594
 +    }
 +    let denied = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "loopback gate: socks5 authentication refused");
 +    if !methods.contains(&0x02) {
++        // a client of another process that offers no credentials (e.g. a foreign no-auth probe)
++        match loud() {
++            Some(n) => log::warn!("[shield-gate] socks5: refused {} (secret-required, no credentials offered) [#{n}]", show(peer)),
++            None => log::debug!("[shield-gate] socks5: refused {} (secret-required, no credentials offered)", show(peer)),
++        }
 +        sock.write_all(&[0x05, 0xff]).await?;
 +        return Err(denied());
 +    }
@@ -344,10 +360,19 @@ index 0000000..fe07594
 +    };
 +    if !ok {
 +        sock.write_all(&[0x01, 0x01]).await?;
-+        log::warn!("[shield-gate] socks5 authentication failed for {peer:?}");
++        match loud() {
++            Some(n) => log::warn!("[shield-gate] socks5: refused {} (wrong session secret) [#{n}]", show(peer)),
++            None => log::debug!("[shield-gate] socks5: refused {} (wrong session secret)", show(peer)),
++        }
 +        return Err(denied());
 +    }
 +    sock.write_all(&[0x01, 0x00]).await?;
++    // the evidence that a client of another process (the Psiphon child in a chain) holds the
++    // session secret: shield_e2e_cores.sh checks for this line
++    match loud() {
++        Some(n) => log::info!("[shield-gate] socks5: session secret accepted from {} (Secret) [#{n}]", show(peer)),
++        None => log::debug!("[shield-gate] socks5: session secret accepted from {} (Secret)", show(peer)),
++    }
 +    Ok(true)
 +}
 +
@@ -367,8 +392,7 @@ index 0000000..fe07594
 +    }
 +    let own = own_socket(from, None, socket2::Type::DGRAM, -1) == Some(true);
 +    if !own {
-+        let n = LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-+        if n < 64 || n % 256 == 0 {
++        if let Some(n) = loud() {
 +            log::warn!("[shield-gate] udp relay: {from} is not a socket of this process; not latched [#{n}]");
 +        }
 +    }
@@ -405,6 +429,10 @@ index 0000000..fe07594
 +        return Declared(None);
 +    }
 +    if let Ok(mut map) = declared().lock() {
++        if map.is_empty() {
++            // the first listener of a core run: restart the log budget for this run
++            LOGGED.store(0, std::sync::atomic::Ordering::Relaxed);
++        }
 +        map.insert(address.port(), (kind.to_string(), guard));
 +    }
 +    write_declarations();
@@ -553,10 +581,14 @@ index 0000000..fe07594
 +        b.read_exact(&mut r).await.unwrap();
 +        assert_eq!(r, [0x05, 0x02, 0x01, 0x00]);
 +
++        // the log budget restarts with the first listener of a run
++        LOGGED.store(1000, std::sync::atomic::Ordering::Relaxed);
++        assert_eq!(loud(), None);
 +        // declarations land next to the secret file
 +        let held = declare("127.0.0.1:1819".parse().unwrap(), "socks5", "own-process+secret");
 +        let text = std::fs::read_to_string(dir.join("aether-listeners.json")).unwrap();
 +        assert!(text.contains("\"port\":1819") && text.contains("own-process+secret"), "{text}");
++        assert_eq!(loud(), Some(0));
 +        drop(held);
 +        let text = std::fs::read_to_string(dir.join("aether-listeners.json")).unwrap();
 +        assert!(!text.contains("1819"), "{text}");
