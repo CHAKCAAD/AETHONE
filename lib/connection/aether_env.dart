@@ -20,7 +20,7 @@
 /// THE FIX: before EVERY `aether_core_start`, the adapter clears every
 /// `AETHER_*` variable the pinned core can read (the full inventory below
 /// was extracted mechanically from `grep -rhoE 'AETHER_[A-Z0-9_]+'` over
-/// aether/src at the pin — 137 names). The fresh arg list then re-sets
+/// aether/src at the pin — 137 names; 138 with the phase 2.1 loopback-gate patch). The fresh arg list then re-sets
 /// exactly the variables the selected mode needs. `unsetenv` is called
 /// through bionic libc (`DynamicLibrary.process()`), because Dart's
 /// `Platform.environment` is read-only and cannot touch the native
@@ -71,6 +71,9 @@ const List<String> aetherEnvVars = <String>[
   'AETHER_IP',
   'AETHER_IRONCLAD_PORT',
   'AETHER_LOG_LEVEL',
+  // Family Shield 2.1 (scripts/aether-loopback-gate.patch, `--loopback-gate`):
+  // must not survive into a later shield-off session of the same process.
+  'AETHER_LOOPBACK_GATE',
   'AETHER_MARK',
   'AETHER_MASQUE_CONFIG',
   'AETHER_MASQUE_H2_FRAGMENT',

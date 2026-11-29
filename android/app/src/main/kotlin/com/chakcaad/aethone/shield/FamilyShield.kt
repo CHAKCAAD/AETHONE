@@ -348,11 +348,23 @@ object FamilyShield {
     /// listening port is guarded only when a guard is in force for it at
     /// runtime AND a probe from another process (toybox nc, no secret) was
     /// refused — never from configuration alone.
-    fun probeListeners(context: Context): List<ShieldStatus.Listener> {
-        val declared = LoopbackSession.declared(context).associateBy { it.port }
-        val ports = (SocksAuth.Listener.entries.map { it.port } + declared.keys).distinct().sorted()
-        return ports.map { port ->
-            val listening = LoopbackSession.listening(port)
+    fun probeListeners(context: Context): List<ShieldStatus.Listener> = probeListenerSet(context).listeners
+
+    /// Every loopback listener the status must account for: the four fixed
+    /// core ports, every port the gated Aether core declares (the Psiphon
+    /// child's random port included), and the port(s) the running tunnel
+    /// dials. Each is checked on 127.0.0.1 AND ::1; a port whose reachability
+    /// can not be established is `unknown` (never silently "not listening").
+    class ListenerSet(val listeners: List<ShieldStatus.Listener>, val declarationsUnreadable: Boolean)
+
+    fun probeListenerSet(context: Context): ListenerSet {
+        val declaredList = LoopbackSession.declaredOrNull(context)
+        val declared = (declaredList ?: emptyList()).associateBy { it.port }
+        val ports = (SocksAuth.Listener.entries.map { it.port } + declared.keys + tunnelPorts).distinct().sorted()
+        val listeners = ports.map { port ->
+            val perHost = LoopbackSession.LOOPBACKS.associateWith { LoopbackSession.reach(port, it) }
+            val reach = LoopbackSession.combine(perHost.values)
+            val listening = reach == LoopbackSession.Reach.LISTENING
             val d = declared[port]
             val guard = when {
                 d != null -> d.guard
@@ -360,15 +372,25 @@ object FamilyShield {
                 port == SocksAuth.Listener.LANTERN.port && com.chakcaad.aethone.LanternSidecar.authArmed -> "secret"
                 else -> null
             }
-            val probe = if (listening) LoopbackSession.probe(port) else null
+            // every address that listens must refuse the foreign probe
+            val probes = perHost.filterValues { it == LoopbackSession.Reach.LISTENING }.keys
+                .map { LoopbackSession.probe(port, it) }
+            val probe = when {
+                probes.isEmpty() -> null
+                probes.any { it == LoopbackSession.Probe.ANSWERED_NO_AUTH } -> LoopbackSession.Probe.ANSWERED_NO_AUTH
+                probes.any { !it.refused } -> probes.first { !it.refused }
+                else -> probes.first()
+            }
             ShieldStatus.Listener(
                 port, listening,
                 guarded = LoopbackSession.guarded(listening, guard, probe),
                 guard = guard,
                 probe = probe?.wire,
                 kind = d?.kind ?: SocksAuth.Listener.byPort(port)?.tunnel,
+                unknown = reach == LoopbackSession.Reach.UNKNOWN,
             )
         }
+        return ListenerSet(listeners, declaredList == null)
     }
 
     /// Status derived from real system state only (call off the main thread:
@@ -377,7 +399,8 @@ object FamilyShield {
         val cfg = try { repo(context).config() } catch (_: Throwable) { ShieldConfig() }
         val rt = runtime
         val hook = tunnelUp && engineHookInstalled()
-        val listeners = if (tunnelUp) probeListeners(context) else emptyList()
+        val set = if (tunnelUp) probeListenerSet(context) else null
+        val listeners = set?.listeners ?: emptyList()
         val audit = exclusionAudit(context)
         fun raw(i: Int): Long = try { Zeptun.nativeShieldCounter(i) } catch (_: Throwable) { -1L }
         val totals = (0..7).associateWith { i -> if (i == 5 || i == 6) raw(i) else counters.observe(i, raw(i)) }
@@ -396,6 +419,8 @@ object FamilyShield {
                 appBlockingSupported = appBlockingSupported,
                 hasAppRestrictions = (rt?.restrictedPackages?.isNotEmpty() == true),
                 unshieldedTunnel = anyTunnelUp && !tunnelUp,
+                tunnelPorts = tunnelPorts,
+                declarationsUnreadable = set?.declarationsUnreadable == true,
             ),
         )
         return mapOf(
@@ -416,8 +441,9 @@ object FamilyShield {
             "appBlockingSupported" to appBlockingSupported,
             "listeners" to listeners.map {
                 mapOf("port" to it.port, "listening" to it.listening, "guarded" to it.guarded,
-                    "guard" to it.guard, "probe" to it.probe, "kind" to it.kind)
+                    "guard" to it.guard, "probe" to it.probe, "kind" to it.kind, "unknown" to it.unknown)
             },
+            "tunnelPorts" to tunnelPorts,
             "loopbackGate" to (LoopbackSession.current(context) != null),
             "exclusions" to mapOf(
                 "mode" to audit.mode,

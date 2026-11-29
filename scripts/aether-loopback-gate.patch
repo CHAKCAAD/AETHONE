@@ -566,7 +566,7 @@ index 0000000..fe07594
 +    }
 +}
 diff --git a/aether/src/psiphon.rs b/aether/src/psiphon.rs
-index 313d4ce..fd027e1 100644
+index 313d4ce..0934c79 100644
 --- a/aether/src/psiphon.rs
 +++ b/aether/src/psiphon.rs
 @@ -647,6 +647,28 @@ fn build_config(
@@ -607,12 +607,69 @@ index 313d4ce..fd027e1 100644
  }
  
  impl Running {
-@@ -890,13 +914,20 @@ pub async fn start(
+@@ -814,6 +838,13 @@ pub async fn start(
+     let mut socks_port: Option<u16> = None;
+     let mut http_port: Option<u16> = None;
+     let mut tunnelled = false;
++    // AETHONE Family Shield: Psiphon's socks5 listener is declared to the app the moment Psiphon
++    // reports it listening, not once it has a tunnel: it is a loopback listener from that moment,
++    // and the app's status must see (and probe) every one of them while it exists.
++    let mut early_declared: Option<crate::loopback_gate::Declared> = None;
++    // AETHONE: the first line Psiphon wrote that is no notice (a Go runtime crash prints its
++    // "fatal error: ..." there), named when it stops before it is ready.
++    let mut first_raw: Option<String> = None;
+ 
+     let deadline = tokio::time::Instant::now() + ready_timeout();
+ 
+@@ -826,9 +857,10 @@ pub async fn start(
+             }
+             Ok(Err(e)) => return Err(AetherError::Other(format!("psiphon: {e}"))),
+             Ok(Ok(None)) => {
+-                return Err(AetherError::Other(
+-                    "psiphon stopped before it was ready".into(),
+-                ))
++                return Err(AetherError::Other(match first_raw {
++                    Some(raw) => format!("psiphon stopped before it was ready: {raw}"),
++                    None => "psiphon stopped before it was ready".into(),
++                }))
+             }
+             Ok(Ok(Some(line))) => line,
+         };
+@@ -837,6 +869,9 @@ pub async fn start(
+             Ok(notice) => notice,
+             Err(_) => {
+                 log::debug!("[psiphon] {line}");
++                if first_raw.is_none() && !line.trim().is_empty() {
++                    first_raw = Some(line.chars().take(200).collect());
++                }
+                 continue;
+             }
+         };
+@@ -848,6 +883,17 @@ pub async fn start(
+                     .get("port")
+                     .and_then(|p| p.as_u64())
+                     .map(|p| p as u16);
++                if let Some(port) = socks_port {
++                    // the previous declaration goes first: replacing it in place would drop it
++                    // after the new one is in, and remove a re-announced port again
++                    drop(early_declared.take());
++                    let at = SocketAddr::new(effective_ip(socks, placement), port);
++                    early_declared = Some(crate::loopback_gate::declare(
++                        at,
++                        "psiphon child socks5",
++                        "secret",
++                    ));
++                }
+             }
+             "ListeningHttpProxyPort" => {
+                 http_port = notice
+@@ -890,13 +936,21 @@ pub async fn start(
          }
      });
  
 -    Ok(Running { child, socks, http })
-+    let _declared = crate::loopback_gate::declare(socks, "psiphon child socks5", "secret");
++    let _declared = early_declared
++        .unwrap_or_else(|| crate::loopback_gate::declare(socks, "psiphon child socks5", "secret"));
 +    Ok(Running {
 +        child,
 +        socks,
@@ -630,7 +687,7 @@ index 313d4ce..fd027e1 100644
      });
  }
  
-@@ -957,7 +988,10 @@ pub async fn run_chain(through: SocketAddr, state: PathBuf) -> Result<()> {
+@@ -957,7 +1011,10 @@ pub async fn run_chain(through: SocketAddr, state: PathBuf) -> Result<()> {
          &state,
          BEHIND_HELD,
          http.as_ref().map(|_| BEHIND_HELD),

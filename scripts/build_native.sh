@@ -501,7 +501,16 @@ echo "[psiphon] local-proxy-auth patch applied ($(sha256sum "$PSIPHON_AUTH_PATCH
   # CGO_ENABLED=0 — runs as-is under Android per upstream release.yml note):
   export GOOS=linux GOARCH="$GOARCH" GOARM="$GOARM" CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local
   mkdir -p "$OUT/aether/pt"
-  go build -trimpath -ldflags "-s -w" -o "$OUT/aether/pt/psiphon-tunnel-core" ./ConsoleClient
+  # Family Shield 2.1 e2e finding (run 46184976781): Go's amd64 linker rounds
+  # segments to 4 KB, so on a 16 KB-page kernel (the ps16k x86_64 emulator,
+  # Android 15+ 16 KB devices) the R-only rodata LOAD at vaddr%16K=0x2000 is
+  # mapped over the tail of .text and the binary dies before main() with
+  # SIGSEGV in a package init ("unexpected fault address" == pc). -R 0x4000
+  # makes every LOAD 16 KB-aligned (arm64 already uses 64 KB; armv7 is a 4 KB
+  # arch and stays as is).
+  PSIPHON_LDFLAGS="-s -w"
+  if [ "$GOARCH" = "amd64" ]; then PSIPHON_LDFLAGS="$PSIPHON_LDFLAGS -R 0x4000"; fi
+  go build -trimpath -ldflags "$PSIPHON_LDFLAGS" -o "$OUT/aether/pt/psiphon-tunnel-core" ./ConsoleClient
   [ -f "$OUT/aether/pt/psiphon-tunnel-core" ] || { echo "FATAL: psiphon-tunnel-core missing after go build" >&2; exit 1; }
 )
 

@@ -18,8 +18,13 @@
 #              session, a listening port is not reported guarded, a secret
 #              listener accepted no/wrong credentials, a chain hop refused).
 #   UNPROVEN — the core never reached the state the check needs (its network
-#              was unreachable from the CI emulator); recorded, not a pass.
+#              was unreachable from the CI emulator, or the core exited before
+#              it served — the job's own error is recorded); not a pass.
 #   PASS     — proven on this emulator run.
+# Whatever the core did, the status must never read "protected" while a
+# listening port is unguarded, a listener's state is unknown, or the port the
+# TUN dials has no listener (fix loop 2: psiphon-chain / tor-chain reported
+# state=protected listeners=[] with the core dead behind the TUN).
 set -uo pipefail
 EV="${EV:-shield-evidence}/cores"
 mkdir -p "$EV"
@@ -68,14 +73,44 @@ foreign_checks() { # scenario port guard
   fi
 }
 
-status_checks() { # scenario — every listening port must be guarded
-  local sc="$1" S
+status_checks() { # scenario tunnel-port served(0|1)
+  # served=1: the core answered the in-process client on the tunnel port —
+  #   every listening port must be reported guarded (runtime probe), and the
+  #   state may be protected.
+  # served=0: the core never came up (UNPROVEN) — the status must then say
+  #   so: never "protected" with no core behind the TUN.
+  local sc="$1" zport="$2" served="$3" S
   S="$(WAIT=40 cmd status)"; echo "$S" > "$EV/$sc-status.json"
+  local state; state="$(echo "$S" | jq -r .state 2>/dev/null)"
   local open; open="$(echo "$S" | jq -c '[.listeners[] | select(.listening and (.guarded|not)) | .port]' 2>/dev/null)"
+  local unknown; unknown="$(echo "$S" | jq -c '[.listeners[] | select(.unknown == true) | .port]' 2>/dev/null)"
   local n; n="$(echo "$S" | jq '[.listeners[] | select(.listening)] | length' 2>/dev/null)"
-  if [ "${n:-0}" -gt 0 ] && [ "$open" = "[]" ]; then pass "$sc: status — all $n listening ports guarded (runtime probe)"; else fail "$sc: status — unguarded listening ports $open (listening=$n)"; fi
-  echo "$S" | grep -q 'local-socks-exposed' && fail "$sc: status reasons still name local-socks-exposed" || pass "$sc: no local-socks-exposed reason"
-  echo "$sc: state=$(echo "$S" | jq -r .state) reasons=$(echo "$S" | jq -c .reasons) listeners=$(echo "$S" | jq -c '[.listeners[]|select(.listening)|{port,guard,probe,guarded}]')" | tee -a "$RES"
+  local zup; zup="$(echo "$S" | jq --argjson p "$zport" '[.listeners[] | select(.port==$p and .listening)] | length' 2>/dev/null)"
+  echo "$sc: state=$state reasons=$(echo "$S" | jq -c .reasons) listeners=$(echo "$S" | jq -c '[.listeners[]|select(.listening or .unknown==true)|{port,guard,probe,guarded,unknown}]')" | tee -a "$RES"
+  # the false-Protected gate (holds whether or not the core came up)
+  if [ "$state" = "protected" ] && { [ "$open" != "[]" ] || [ "$unknown" != "[]" ] || [ "${zup:-0}" -eq 0 ]; }; then
+    fail "$sc: FALSE PROTECTED — state=protected with unguarded $open, unknown $unknown, tunnel port $zport listening=${zup:-0}"
+  elif [ -z "$state" ] || [ "$state" = "null" ]; then
+    fail "$sc: status unreadable: $S"
+  else
+    pass "$sc: status never protected with an unguarded / unknown listener or no core on $zport (state=$state)"
+  fi
+  if [ "$served" -eq 1 ]; then
+    if [ "${n:-0}" -gt 0 ] && [ "$open" = "[]" ] && [ "$unknown" = "[]" ]; then pass "$sc: status — all $n listening ports guarded (runtime probe)"
+    else fail "$sc: status — unguarded listening ports $open, unknown $unknown (listening=$n) while the core served"; fi
+    echo "$S" | grep -q 'local-socks-exposed' && fail "$sc: status reasons still name local-socks-exposed" || pass "$sc: no local-socks-exposed reason"
+  else
+    if echo "$S" | jq -e --arg r "tunnel-core-down:$zport" '.reasons | index($r)' > /dev/null 2>&1; then
+      pass "$sc: core not up — status says tunnel-core-down:$zport (state=$state), not protected"
+    elif [ "$state" != "protected" ]; then
+      pass "$sc: core not up — status not protected (state=$state)"
+    fi
+    unproven "$sc: guarded-listener status not proven (core never served $zport)"
+  fi
+}
+
+core_error() { # the core job's own result (why it is not up)
+  cmd core-poll | jq -r '.reply | fromjson? | .result.error // .state // empty' 2>/dev/null | head -c 300
 }
 
 ups() { adb logcat -d -s AethoneVpn | grep "zeptun up on socks 127.0.0.1:$1" | grep -c "loopback-gate=armed" || true; }
@@ -122,14 +157,29 @@ wait_serving() { # port seconds — the in-process client's handshake is answere
 core_scenario() { # scenario mode zeptun-port tcpOnly strict
   local sc="$1" mode="$2" zport="$3" tcp="$4" strict="$5"
   echo "=== $sc (mode $mode) ==="
-  local L0; L0="$(adb shell "wc -l < $CORELOG 2>/dev/null" | tr -d '\r ')"; L0="${L0:-0}"
+  # (the log only exists after the first core-start: read it through cat so a
+  # missing file is 0 lines, not a shell error)
+  local L0; L0="$(adb shell "cat $CORELOG 2>/dev/null | wc -l" | tr -d '\r ')"; L0="${L0:-0}"
   local S; S="$(cmd core-start --es mode "$mode" --ez gate true)"; echo "$S" > "$EV/$sc-start.json"
   echo "$S" | grep -q '"ok":true' && pass "$sc: real Aether core started in-process with --loopback-gate" || { fail "$sc: core did not start: $S"; return; }
-  if ! wait_listening 1819 60; then fail "$sc: 1819 never listening"; cmd core-poll > "$EV/$sc-poll.json"; cmd core-stop > /dev/null; return; fi
+  if ! wait_listening 1819 60; then
+    cmd core-poll > "$EV/$sc-poll.json"
+    local err; err="$(core_error)"
+    if [ "$(jq -r '.reply | fromjson? | .state // empty' "$EV/$sc-poll.json" 2>/dev/null)" = "running" ]; then
+      unproven "$sc: 1819 not listening within 60 s, core job still running (not up from CI)"
+    else
+      unproven "$sc: the core exited before 1819 was served: ${err:-unknown}"
+    fi
+    # fail-closed check that needs no network: a TUN on the dead port must not read "protected"
+    if vpn_up "$zport" "$tcp" "$strict" 21; then status_checks "$sc" "$zport" 0; else note "$sc: TUN did not come up on the dead port $zport"; fi
+    vpn_down
+    cmd core-stop > /dev/null
+    return
+  fi
   pass "$sc: 1819 bound"
   local served=0
   if wait_serving "$zport" 240; then served=1; pass "$sc: in-process client admitted and answered on $zport (own-process$( [ "$zport" = 1819 ] || echo ' → chain'))"
-  else unproven "$sc: $zport never served within 240 s (core not up) — foreign 'no reply' would not prove the gate"; fi
+  else unproven "$sc: $zport never served within 240 s (core not up: $(core_error)) — foreign 'no reply' would not prove the gate"; fi
   L="$(listeners)"; echo "$L" > "$EV/$sc-listeners.json"
   echo "$sc declared: $(echo "$L" | jq -c .declared)" | tee -a "$RES"
   if [ "$served" -eq 1 ]; then
@@ -153,7 +203,7 @@ core_scenario() { # scenario mode zeptun-port tcpOnly strict
   if vpn_up "$zport" "$tcp" "$strict" 21; then
     pass "$sc: shielded TUN up on $zport with zeptun authenticating (loopback-gate=armed)"
     [ "$served" -eq 1 ] && tun_http "$sc"
-    status_checks "$sc"
+    status_checks "$sc" "$zport" "$served"
   else
     fail "$sc: TUN did not come up on $zport"
     adb logcat -d -s AethoneVpn > "$EV/$sc-vpn.txt" 2>/dev/null || true
@@ -185,7 +235,7 @@ core_scenario psiphon-chain psiphon-chain 1821 true true
 core_scenario tor-chain tor-chain 1820 true false
 
 echo "=== lantern (sidecar) ==="
-L0="$(adb shell "wc -l < $CORELOG 2>/dev/null" | tr -d '\r ')"
+L0="$(adb shell "cat $CORELOG 2>/dev/null | wc -l" | tr -d '\r ')"
 S="$(cmd lantern-start --ez gate true)"; echo "$S" > "$EV/lantern-start.json"
 echo "$S" | grep -q '"authArmed":true' && pass "lantern: sidecar started with --socks-auth-file" || fail "lantern: start: $S"
 if wait_listening 1822 180; then
@@ -203,7 +253,7 @@ if wait_listening 1822 180; then
   if vpn_up 1822 true false 31; then
     adb logcat -d -s AethoneVpn | grep "127.0.0.1:1822" | grep -q "udp=disabled" && pass "lantern: zeptun runs TCP-only under the gate" || fail "lantern: zeptun UDP not disabled under the gate"
     tun_http lantern
-    status_checks lantern
+    status_checks lantern 1822 1
   else
     fail "lantern: TUN did not come up on 1822"
   fi

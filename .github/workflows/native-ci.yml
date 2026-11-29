@@ -945,14 +945,23 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$SDK_ROOT/platform-tools:$PATH"
-          check_exec() { # name outfile
-            local name="$1" out="$2" rc=0
+          check_exec() { # name outfile crash-verdict(error|warning)
+            local name="$1" out="$2" crash="${3:-error}" rc=0
             timeout 90 adb shell "/data/local/tmp/aethone/${name} </dev/null" > "$out" 2>&1 || rc=$?
             echo "$name exit code: $rc"
             sed -n '1,10p' "$out" || true
             if grep -qE 'CANNOT LINK|cannot locate symbol|not executable' "$out"; then
               echo "::error::${name} failed dynamic linking on-device"
               exit 1
+            fi
+            # Family Shield 2.1 (run 46184976781): a Go runtime crash before
+            # main() is NOT an execution proof (the 16 KB-page LOAD overlap
+            # killed psiphon-tunnel-core this way and was counted as a PASS).
+            if grep -qE '^fatal error:|signal SIGSEGV|signal SIGILL|signal SIGBUS|unexpected fault address' "$out"; then
+              echo "::${crash}::${name} CRASHED on-device (Go runtime fault — see $out)"
+              [ "$crash" = "error" ] && exit 1
+              echo "KNOWN: ${name} is not rebuilt 16 KB-aligned yet (x86_64 Go 4 KB segment rounding) — NOT an execution proof"
+              return 0
             fi
             if [ "$rc" = "124" ]; then
               echo "::error::${name} timed out — blocked instead of exiting (no usable execution proof)"
@@ -964,8 +973,8 @@ jobs:
             fi
             echo "EXEC PASS: ${name} ran on-device (rc=${rc} — a config/usage error exit IS an execution proof)"
           }
-          check_exec psiphon-tunnel-core runtime-evidence/psiphon-tunnel-core-exec.txt
-          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt
+          check_exec psiphon-tunnel-core runtime-evidence/psiphon-tunnel-core-exec.txt error
+          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt warning
           echo "NOTE: these runs prove ON-DEVICE EXECUTION only — no connection to the Psiphon/Tor networks is attempted (N2)."
 
       - name: Record runtime status (real result, uploaded even on failure)
