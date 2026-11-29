@@ -120,6 +120,8 @@ void main() {
         'local-socks-exposed', 'private-dns-strict', 'app-blocking-unsupported',
         'shield-no-active-profile', 'shield-snapshot-rejected', 'shield-compile-failed',
         'status-unavailable', 'unknown-state', 'unsupported-platform', 'inconsistent-state',
+        // phase 2.1 fail-closed reasons
+        'local-socks-unknown', 'listener-declarations-unreadable', 'tunnel-core-down',
       ];
       for (final l in _langs) {
         final t = AppStrings.forLocale(l);

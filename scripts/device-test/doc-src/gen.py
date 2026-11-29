@@ -64,31 +64,37 @@ sec(2, "ABI", "Android ABI (ARM64, armeabi-v7a note)",
 ])
 
 # ---------------------------------------------------------------- §3
-sec(3, "LSN", "Local listeners 1819–1822 (Aether, Tor, Psiphon, Lantern)",
- "Requirement: **no other app and no adb shell may use these listeners.** Known state at `f6e4dbf`: the "
- "real cores bind their own sockets and are **not** behind `LoopbackGuard` (security §5 A, §8). The "
- "expected result for DT-LSN-02/03 is therefore `FAIL-KNOWN-GAP`; the device run confirms it and records "
- "the exact ports per protocol. Ports: 1819 = Aether main `--bind` (and plain Tor/Psiphon in the -ONLY "
- "modes), 1820 = Aether `--tor-bind`, 1821 = Aether `--psiphon-bind`, 1822 = Lantern sidecar.", [
+sec(3, "LSN", "Local listeners 1819–1822 + Psiphon child (Aether, Tor, Psiphon, Lantern)",
+ "Requirement: **no other app and no adb shell may use these listeners.** State on this branch (Phase 2.1, "
+ "`51870b3`): every real core is guarded — Aether by its own-process accept gate + session password, the "
+ "Psiphon child by the loopback-auth patch, Lantern by the radiance SOCKS auth (security §5 A, testing §5). "
+ "The expected result for DT-LSN-02/03 is therefore **REFUSED** for a foreign uid on 1819–1822 **and** on the "
+ "Psiphon child's random port; any port that answers a no-auth greeting (`05 00`) is a **leak = FAIL**, "
+ "and a port held open with no answer is `UNPROVEN` = FAIL (fail-closed). Emulator-proven only "
+ "(CI run 46266905888); this device run is the first real-core check on ARM64. Ports: 1819 = Aether main "
+ "`--bind` (and plain Tor/Psiphon in the -ONLY modes), 1820 = Aether `--tor-bind`, 1821 = Aether "
+ "`--psiphon-bind`, 1822 = Lantern sidecar, plus the Psiphon child's own random loopback port (found by "
+ "`socks-probe.sh` from the app uid's LISTEN sockets in `/proc/net/tcp*`, and from `listeners[]` of the "
+ "shield status on the DA build).", [
  ("DT-LSN-01", "Which ports listen, per protocol, and on which address", R,
   "For MASQUE, TOR ONLY, AETHER→TOR, AETHER→PSIPHON, PSIPHON ONLY, LANTERN: connect, then `socks-probe.sh DT-LSN-01 <protocol>`.",
-  "Every listening port is bound to `127.0.0.1` (`0100007F`) only. **No** `WILDCARD-BIND` (0.0.0.0 / ::). Ports listed per protocol match the table above.",
+  "Every listening port (fixed and `kind=extra`) is bound to loopback (`127.0.0.1` / `::1`) only. **No** `WILDCARD-BIND` (0.0.0.0 / ::) — the script fails the verdict on one. Ports listed per protocol match the table above; in the Psiphon modes an extra port (the Psiphon child) is listed.",
   "`socks-probe.txt`, `listeners-raw.txt` per protocol"),
  ("DT-LSN-02", "adb shell (uid 2000) cannot use a listener", R,
   "Same runs as DT-LSN-01 (the script sends a SOCKS5 greeting from uid 2000).",
-  "Requirement: `foreign_uid2000=no-reply` on every listening port. **Expected today: `socks-reply` → FAIL-KNOWN-GAP.**",
+  "Requirement and expected result: `result=REFUSED` (`auth-required`, `closed` or `other-answer`) on every listening port, 1819–1822 **and** the Psiphon child; `verdict=PASS`. `result=LEAK` (`socks-reply`) on any port = **FAIL** (a leak); `result=UNPROVEN` = FAIL.",
   "`socks-probe.txt`"),
  ("DT-LSN-03", "Another app cannot use a listener", R,
-  "Termux: `pkg install curl`; while connected run `curl -m 15 --socks5-hostname 127.0.0.1:1819 http://www.cloudflare.com/cdn-cgi/trace` (repeat for each listening port).",
-  "Requirement: connection refused/reset, no trace output. **Expected today: the trace prints (warp=on or the Tor/Psiphon/Lantern exit) → FAIL-KNOWN-GAP.** Record which ports answered.",
+  "Termux: `pkg install curl`; while connected run `curl -m 15 --socks5-hostname 127.0.0.1:1819 http://www.cloudflare.com/cdn-cgi/trace` (repeat for 1820, 1821, 1822 and the Psiphon child port from `socks-probe.txt`).",
+  "Requirement and expected result: refused — connection reset/closed or a SOCKS auth failure, **no trace output** on every port. A trace printed (warp=on or the Tor/Psiphon/Lantern exit) on any port = **FAIL** (a leak); record which port.",
   "Termux screenshot(s) `DT-LSN-03-*.png`"),
  ("DT-LSN-04", "Shield status reports the exposure", DA,
   "DA build, hooks on, `shield.sh setup`, connect MASQUE, `shield.sh status`.",
-  "`state` is **not** `protected`; `reasons` contains `local-socks-exposed:<ports>` listing every port that answered in DT-LSN-02; `listeners[]` shows `guarded:false` for them.",
+  "`listeners[]` lists 1819–1822 that listen **and** the Psiphon child (Psiphon modes), each `guarded:true` with a `guard` and a refused `probe` (`auth-required` / `reset` / `other`). `reasons` has **no** `local-socks-exposed`, `local-socks-unknown`, `listener-declarations-unreadable` or `tunnel-core-down`. If any port leaked in DT-LSN-02, `state` must **not** be `protected` and `local-socks-exposed:<port>` must list it (FAIL either way). The Family Shield screen shows the same reasons as localized lines (never \"Other reason\").",
   "`shield-calls.log`, `collect.sh DT-LSN-04`"),
  ("DT-LSN-05", "Listeners close on disconnect", R,
   "Disconnect in the app; wait 10 s; `socks-probe.sh DT-LSN-05`.",
-  "All four ports `listening=no`.",
+  "All four ports and the former Psiphon child port `listening=no`; no `kind=extra` listener left.",
   "`socks-probe.txt`"),
  ("DT-LSN-06", "Listeners after a core crash / app swipe-away", R,
   "Connected (LANTERN, then PSIPHON ONLY): swipe the app away from recents; wait 30 s; `socks-probe.sh DT-LSN-06`.",
@@ -388,7 +394,7 @@ sec(10, "DOZE", "Doze, App Standby, long run, vendor battery killers",
 # ---------------------------------------------------------------- §11/12 matrix
 CHECKS = [
  ("CON", "connects", "Exit ≠ direct baseline (`egress.txt`); app shows connected; for WARP-exit modes `warp=on`, for Tor/Psiphon/Lantern exits `warp=off`."),
- ("LSN", "listeners vs foreign uid", "No `socks-reply` on any port (requirement). **Expected today: FAIL-KNOWN-GAP** on the ports this mode opens; record them."),
+ ("LSN", "listeners vs foreign uid", "`socks-probe.sh` `verdict=PASS`: every port this mode opens (1819–1822 and the Psiphon child) `result=REFUSED` for uid 2000. A `LEAK`, an `UNPROVEN` port or a wildcard bind = **FAIL**."),
  ("DNS", "DNS filtering (DA)", "`dns-check.sh` PASS: `example.net` fake IP + HTTP; `example.com` unknown host, no HTTP."),
  ("APP", "app blocking (DA)", "`appblock-check.sh` PASS (uid 2000 refused while restricted, works after release) + the manual Chrome check."),
  ("LEAK", "no direct leak", "30 s sampling: 0 LEAK samples (v4 and v6)."),

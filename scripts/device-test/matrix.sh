@@ -3,7 +3,7 @@
 # single-tunnel protocol and every hybrid protocol x WARP-leg combination the
 # app offers, the owner selects it in the app and connects; the script then runs
 #   CON  connects (exit differs from the direct baseline) + evidence snapshot
-#   LSN  local SOCKS listeners vs a foreign uid
+#   LSN  local SOCKS listeners (1819-1822 + Psiphon child) vs a foreign uid: REFUSED expected, leak = FAIL
 #   DNS  shield DNS filtering (DA build only)
 #   APP  shield app blocking (DA build only)
 #   LEAK 30 s egress sampling, no sample equal to the direct baseline
@@ -91,7 +91,7 @@ while IFS='|' read -r CODE SEL LEG <&3; do
   else rec "$ID-CON" PASS "$(last_ev "$ID-CON")"; fi
   echo "  egress: $E"
   "$H/socks-probe.sh" "$ID-LSN" "$SEL / $LEG" > /dev/null
-  grep -q 'verdict=PASS' "$(last_ev "$ID-LSN")/socks-probe.txt" && rec "$ID-LSN" PASS "$(last_ev "$ID-LSN")" || rec "$ID-LSN" FAIL-KNOWN-GAP "$(last_ev "$ID-LSN")"
+  grep -q 'verdict=PASS' "$(last_ev "$ID-LSN")/socks-probe.txt" && rec "$ID-LSN" PASS "$(last_ev "$ID-LSN")" || rec "$ID-LSN" FAIL "$(last_ev "$ID-LSN")"
   if [ "$HOOKS" -eq 1 ]; then
     "$H/dns-check.sh" "$ID-DNS" --no-cache-test > /dev/null && rec "$ID-DNS" PASS "$(last_ev "$ID-DNS")" || rec "$ID-DNS" FAIL "$(last_ev "$ID-DNS")"
     "$H/appblock-check.sh" "$ID-APP" > /dev/null && rec "$ID-APP" PASS "$(last_ev "$ID-APP")" || rec "$ID-APP" FAIL "$(last_ev "$ID-APP")"

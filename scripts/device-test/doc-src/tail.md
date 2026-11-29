@@ -14,10 +14,10 @@ Test counts per section (generated from the tables above; the CSV template has t
 @@COUNTS@@
 ## 14. Gaps: what this protocol can't prove, and expected failures
 
-| Area | Status at `f6e4dbf` | Effect on the device run |
+| Area | Status on this branch | Effect on the device run |
 |---|---|---|
-| Real-core listeners 1819–1822 | Not guarded; `LoopbackGuard` is proven only on the CI test stub (security §8) | DT-LSN-02/03 and every `*-LSN` matrix row: expected **FAIL-KNOWN-GAP**; shield state never `protected` with a core running |
-| Family Shield UI / export-import UI | Not implemented (phase 3 not approved); the Dart side of `aethone/family_shield` is never called | Shield checks need the DA build + adb hook; DT-MIG-09 N/A; the hook exercises the Kotlin dispatcher, **not** the Dart channel |
+| Real-core listeners 1819–1822 + Psiphon child | **Guarded** since Phase 2.1 (Aether own-process gate + session password, Psiphon loopback auth, Lantern radiance auth); emulator-proven only (CI run 46266905888) | **Not a known gap any more.** DT-LSN-02/03/04 and every `*-LSN` matrix row: expected **REFUSED**; a leak = **FAIL**. Lantern's auth covers TCP only (UDP associate path: record what you see) |
+| Family Shield UI / export-import UI | Phase 3 Flutter UI is in this build (Settings → Family Shield); it has only been widget-tested against a Dart fake, never on a device | The scripts still drive checks through the DA build + adb hook (Kotlin dispatcher, **not** the Dart channel); confirm on screen that the UI shows the same state and localized reasons as `shield.sh status`. Biometric unlock and profile history are not implemented |
 | BiometricPrompt | Not implemented (security §6) | DT-KEY-07 N/A |
 | Keystore backing (StrongBox vs TEE), copied-database check | Not logged by the app; needs root | DT-KEY-06 N/A for pass/fail |
 | v1.0.2 → new key migration | v1.0.2 has no export; no bridge build exists | DT-MIG-03 N/A; migration is manual (DT-MIG-04) |
@@ -36,7 +36,7 @@ Test counts per section (generated from the tables above; the CSV template has t
 | CPU / ABI | x86_64 | arm64-v8a (armeabi-v7a optional) |
 | Cores | none (SOCKS test stub) | real Aether / Tor / Psiphon / Lantern |
 | DNS NXDOMAIN, cached fake IP, revalidation, uid block, profiles, IPv6 capture | PASS (35/35, run 46006344077) | §6, §4, matrix: to be run |
-| Loopback guard | PASS on the stub only | real listeners: expected FAIL-KNOWN-GAP |
+| Loopback guard | PASS on the stub and on the real cores (Phase 2.1, run 46266905888: all foreign probes refused on 1819/1820/1821/child/1822) | real listeners on ARM64: expected REFUSED, leak = FAIL |
 | Private DNS, Always-on, Lockdown, Doze, vendor ROM, real networks (IPv6-only, handover) | not covered | §5, §7, §10, §4 |
 | Keystore pepper on real hardware | not covered | §8 |
 | Export/import across uninstall + different signer | export only | §9 |
