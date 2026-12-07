@@ -386,15 +386,6 @@ class _PillFace extends StatelessWidget {
           color: selected ? AethColors.accentBorder : AethColors.hairline,
           width: selected ? 1.4 : 1,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: selected
-                ? AethColors.accentGlow.withValues(alpha: 0.18)
-                : AethColors.accentGlow.withValues(alpha: 0),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -672,15 +663,6 @@ class _ChoiceCard<T> extends StatelessWidget {
               color: selected ? AethColors.accentBorder : AethColors.hairline,
               width: selected ? 1.6 : 1,
             ),
-            boxShadow: [
-              BoxShadow(
-                color: selected
-                    ? AethColors.accentGlow.withValues(alpha: 0.22)
-                    : AethColors.accentGlow.withValues(alpha: 0),
-                blurRadius: 14,
-                offset: const Offset(0, 3),
-              ),
-            ],
           ),
           child: Stack(
             clipBehavior: Clip.none,

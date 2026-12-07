@@ -175,9 +175,9 @@ void main() {
       expect(AethGeometry.statGlyphSize, 36);
       expect(AethGeometry.statGlyphTextGap, 17);
       expect(AethGeometry.statGroupNudge, 6);
-      // v5.3 — the owner's new CSS «Group 124»: the row spans x 32–348.
+      // Owner: the stats row is symmetric — UP mirrors DOWN's 32px inset.
       expect(AethGeometry.statRowPadLeft, 32);
-      expect(AethGeometry.statRowPadRight, 54);
+      expect(AethGeometry.statRowPadRight, 32);
       expect(AethGeometry.panelShadowSigma, 47.5);
       expect(AethGeometry.panelShadowDy, -16);
       expect(AethGeometry.panelShadowAlpha, 0.09);

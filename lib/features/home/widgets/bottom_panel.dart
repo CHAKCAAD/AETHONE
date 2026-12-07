@@ -195,17 +195,17 @@ class HomeStatsRow extends StatelessWidget {
     // The gate carries a key (the house pattern) so the tests can read
     // the hidden/shown state directly.
     Widget stateHidden(Key key, Widget child) => AnimatedScale(
-          key: key,
-          scale: connected ? 1.0 : 0.0,
-          duration: duration,
-          curve: style.curve,
-          child: AnimatedOpacity(
-            opacity: connected ? 1.0 : 0.0,
-            duration: duration,
-            curve: style.curve,
-            child: child,
-          ),
-        );
+      key: key,
+      scale: connected ? 1.0 : 0.0,
+      duration: duration,
+      curve: style.curve,
+      child: AnimatedOpacity(
+        opacity: connected ? 1.0 : 0.0,
+        duration: duration,
+        curve: style.curve,
+        child: child,
+      ),
+    );
 
     return Directionality(
       textDirection: TextDirection.ltr,
@@ -219,6 +219,11 @@ class HomeStatsRow extends StatelessWidget {
         // value texts read; only the block's own text can shrink
         // (FittedBox), never the button's position.
         child: Padding(
+          // Owner: the UP block mirrors DOWN — the SAME inset from its
+          // screen edge (statRowPadLeft == statRowPadRight), so the row is
+          // symmetric about the centred Speed Test entry. The row is
+          // LTR-locked, so RTL (Persian) renders the identical mirrored
+          // pair: DOWN hugs the left edge, UP hugs the right edge.
           padding: EdgeInsets.only(
             left: AethGeometry.statRowPadLeft * s,
             right: AethGeometry.statRowPadRight * s,
@@ -230,8 +235,9 @@ class HomeStatsRow extends StatelessWidget {
               // rides at y 575 while the band's sits at 569 (a pure
               // translate — the row's own layout height stays the 74px
               // band, so the button never moves).
-              SizedBox(
-                width: 132 * s,
+              // Equal flex slots (132 design px each on the 402 frame) keep
+              // the speed entry on the exact screen centre.
+              Expanded(
                 child: _nudged(
                   s,
                   stateHidden(
@@ -255,8 +261,7 @@ class HomeStatsRow extends StatelessWidget {
                 style: style,
                 onTap: onSpeedTap,
               ),
-              SizedBox(
-                width: 110 * s,
+              Expanded(
                 child: _nudged(
                   s,
                   stateHidden(
@@ -316,77 +321,80 @@ class _StatGroup extends StatelessWidget {
   /// clamp), exactly like the ping readout.
   final MotionStyle style;
 
-  /// v5.3 — false (DOWN): the group packs to its slot's LEFT edge (the
-  /// row's own left pad already sits at the CSS x 32); true (UP): the
-  /// block hugs its slot's RIGHT end (the CSS's x 348 edge).
+  /// false (DOWN): glyph then text, packed to the slot's LEFT edge;
+  /// true (UP): the mirror — text then glyph, packed to the slot's RIGHT
+  /// edge (the same 32 design-px inset from the screen edge as DOWN).
   final bool packEnd;
 
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    return Row(
-      mainAxisAlignment:
-          packEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SvgPicture.asset(
-          iconAsset,
-          width: AethGeometry.statGlyphSize * s,
-          height: AethGeometry.statGlyphSize * s,
-          fit: BoxFit.contain,
-          // The set's own stroke colors (#00D589 / the red family) — the
-          // owner's rule: the icon files' own colors, no tinting.
-        ),
-        SizedBox(width: AethGeometry.statGlyphTextGap * s),
-        // Flexible so the FittedBox RECEIVES bounded width (a bare
-        // non-flex child in a Row sizes to its intrinsic width and can
-        // overflow the shrunken slot) while letting the Row stay packed:
-        // a long value scales DOWN instead of pushing the icon off its
-        // slot edge.
-        Flexible(
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: packEnd ? Alignment.centerRight : Alignment.centerLeft,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: packEnd
-                    ? CrossAxisAlignment.end
-                    : CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w200,
-                      fontSize: 13 * s,
-                      height: 18 / 13,
-                      color: AethColors.statLabel,
-                    ),
-                  ),
-                  // v5.2 — the VALUE rides the HyperText decode (the
-                  // ping readout's own animation, owner round 21).
-                  HyperText(
-                    valueText,
-                    style: style,
-                    textDirection: TextDirection.ltr,
-                    textStyle: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 14 * s,
-                      height: 18 / 14,
-                      color: AethColors.textPrimary,
-                    ),
-                  ),
-                ],
+    final glyph = SvgPicture.asset(
+      iconAsset,
+      width: AethGeometry.statGlyphSize * s,
+      height: AethGeometry.statGlyphSize * s,
+      fit: BoxFit.contain,
+      // The set's own stroke colors (#00D589 / the red family) — the
+      // owner's rule: the icon files' own colors, no tinting.
+    );
+    final gap = SizedBox(width: AethGeometry.statGlyphTextGap * s);
+    // Flexible so the FittedBox RECEIVES bounded width (a bare
+    // non-flex child in a Row sizes to its intrinsic width and can
+    // overflow the shrunken slot) while letting the Row stay packed:
+    // a long value scales DOWN instead of pushing the icon off its
+    // slot edge.
+    final text = Flexible(
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: packEnd ? Alignment.centerRight : Alignment.centerLeft,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: packEnd
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w200,
+                  fontSize: 13 * s,
+                  height: 18 / 13,
+                  color: AethColors.statLabel,
+                ),
               ),
-            ),
+              // v5.2 — the VALUE rides the HyperText decode (the
+              // ping readout's own animation, owner round 21).
+              HyperText(
+                valueText,
+                style: style,
+                textDirection: TextDirection.ltr,
+                textStyle: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w400,
+                  fontSize: 14 * s,
+                  height: 18 / 14,
+                  color: AethColors.textPrimary,
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
+    );
+    // UP (packEnd) is the exact mirror of DOWN: the glyph at the OUTER
+    // (right) edge, the text block right-aligned against it.
+    return Row(
+      key: packEnd ? const ValueKey('look2-stat-up-row') : null,
+      mainAxisAlignment: packEnd
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: packEnd ? [text, gap, glyph] : [glyph, gap, text],
     );
   }
 }
