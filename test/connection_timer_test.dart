@@ -216,8 +216,13 @@ void main() {
       expect(timer, findsOneWidget);
       expect(find.byKey(const ValueKey('timer-minutes')), findsOneWidget);
       expect(find.byKey(const ValueKey('timer-seconds')), findsOneWidget);
-      expect(find.text('MINUTES'), findsOneWidget);
-      expect(find.text('SECONDS'), findsOneWidget);
+      // numbers only — the unit labels are gone in every language
+      expect(find.text('MINUTES'), findsNothing);
+      expect(find.text('SECONDS'), findsNothing);
+      expect(
+        find.descendant(of: timer, matching: find.byType(Text)),
+        findsNWidgets(2),
+      );
       // minutes stacked ABOVE seconds
       expect(
         tester.getCenter(find.byKey(const ValueKey('timer-minutes'))).dy,

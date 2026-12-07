@@ -633,14 +633,14 @@ abstract final class AethGeometry {
   /// icon→text gap (icon 32–62, label 79), the label 13px/w200 over the
   /// value 14px/w400, both 18px line-height. The groups sit 6px BELOW
   /// the speed band's centre (the icon's centre rides at y 575, the
-  /// band's at 569) — [statGroupNudge]. The ROW itself spans x 32–348
-  /// (the UP group ends 54px short of the right edge, clear of the right
-  /// pattern's ink) — [statRowPadLeft]/[statRowPadRight].
+  /// band's at 569) — [statGroupNudge]. Owner: the row is SYMMETRIC —
+  /// DOWN hugs x 32 on the left, UP mirrors it hugging x 370 on the right
+  /// (the same 32px inset) — [statRowPadLeft]/[statRowPadRight].
   static const double statGlyphSize = 36;
   static const double statGlyphTextGap = 17;
   static const double statGroupNudge = 6;
   static const double statRowPadLeft = 32;
-  static const double statRowPadRight = 54;
+  static const double statRowPadRight = 32;
 
   /// Speed Test button group — v5 owner CSS (Group 13): 74×74 at
   /// (164,532); layers 74 r32 / 62 r27 / 44 r17; icon 28×28 in WHITE.

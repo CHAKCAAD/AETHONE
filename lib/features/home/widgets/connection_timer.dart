@@ -1,7 +1,7 @@
 /// Home Look 2 — the live connection duration that replaces the power
 /// glyph inside the connect button while the session is GENUINELY
-/// connected: minutes on top, seconds below, each a large tabular figure
-/// with a small unit label.
+/// connected: minutes on top, seconds below — just the two large tabular
+/// figures, no unit labels.
 ///
 /// Performance: only this small widget rebuilds, once per second. The
 /// tick is a one-shot [Timer] re-armed for the NEXT whole-second boundary
@@ -114,34 +114,26 @@ class _ConnectionTimerFaceState extends State<ConnectionTimerFace>
     final (mm, ss) = ConnectionTimerFace.split(_elapsed);
     final ink = widget.color ?? AethColors.onAccent;
     final side = widget.size;
+    // Owner: numbers ONLY (no unit labels) — minutes on top, seconds
+    // below, one equal tabular size so the pair reads as a balanced stack.
     final digit = TextStyle(
       fontFamily: 'IRANYekanX',
       fontWeight: FontWeight.w700,
-      fontSize: side * 0.25,
+      fontSize: side * 0.30,
       height: 1.0,
+      leadingDistribution: TextLeadingDistribution.even,
       color: ink,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final unit = TextStyle(
-      fontFamily: 'IRANYekanX',
-      fontWeight: FontWeight.w600,
-      fontSize: side * 0.068,
-      height: 1.15,
-      letterSpacing: side * 0.008,
-      color: ink.withValues(alpha: 0.78),
-    );
-    Widget row(String value, String label, String key) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          value,
-          key: ValueKey('timer-$key'),
-          maxLines: 1,
-          textDirection: TextDirection.ltr,
-          style: digit,
-        ),
-        Text(label, maxLines: 1, style: unit),
-      ],
+    Widget number(String value, String key, {double alpha = 1}) => Text(
+      value,
+      key: ValueKey('timer-$key'),
+      maxLines: 1,
+      softWrap: false,
+      textDirection: TextDirection.ltr,
+      style: alpha == 1
+          ? digit
+          : digit.copyWith(color: ink.withValues(alpha: alpha)),
     );
     final semantics = t.timerSemantics
         .replaceAll('{m}', int.parse(mm).toString())
@@ -153,7 +145,7 @@ class _ConnectionTimerFaceState extends State<ConnectionTimerFace>
       child: SizedBox.square(
         dimension: side,
         child: Padding(
-          padding: EdgeInsets.all(side * 0.10),
+          padding: EdgeInsets.all(side * 0.14),
           // Large minute counts (hours-long sessions) scale down instead of
           // overflowing the squircle.
           child: FittedBox(
@@ -161,9 +153,9 @@ class _ConnectionTimerFaceState extends State<ConnectionTimerFace>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                row(mm, t.timerMinutes, 'minutes'),
-                SizedBox(height: side * 0.04),
-                row(ss, t.timerSeconds, 'seconds'),
+                number(mm, 'minutes'),
+                SizedBox(height: side * 0.03),
+                number(ss, 'seconds', alpha: 0.86),
               ],
             ),
           ),

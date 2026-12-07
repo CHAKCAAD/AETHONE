@@ -332,13 +332,7 @@ class _SettingsTopBar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(
                       AethGeometry.topTileRadius * s,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AethColors.tileShadow,
-                        offset: const Offset(0, 4),
-                        blurRadius: 4,
-                      ),
-                    ],
+                    // Owner: the round top buttons carry NO shadow, light or night.
                   ),
                   alignment: Alignment.center,
                   child: SvgPicture.asset(

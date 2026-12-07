@@ -436,8 +436,6 @@ class AppStrings {
   String get themePickNightDesc => _v['themePickNightDesc']!;
   String get themePickLightDesc => _v['themePickLightDesc']!;
   String get themePickAutoDesc => _v['themePickAutoDesc']!;
-  String get timerMinutes => _v['timerMinutes']!;
-  String get timerSeconds => _v['timerSeconds']!;
   String get timerSemantics => _v['timerSemantics']!;
   String get mapExitServer => _v['mapExitServer']!;
   String get mapExitApprox => _v['mapExitApprox']!;
@@ -984,8 +982,6 @@ class AppStrings {
       'themePickNightDesc': 'سرمه‌ای عمیق',
       'themePickLightDesc': 'روشن و تمیز',
       'themePickAutoDesc': 'بر اساس ساعت',
-      'timerMinutes': 'دقیقه',
-      'timerSeconds': 'ثانیه',
       'timerSemantics': 'مدت اتصال: {m} دقیقه و {s} ثانیه',
       'mapExitServer': 'سرور خروجی',
       'mapExitApprox': 'کشور خروجی · تقریبی',
@@ -1422,8 +1418,6 @@ class AppStrings {
       'themePickNightDesc': 'Deep navy',
       'themePickLightDesc': 'Clean & bright',
       'themePickAutoDesc': 'Follows the clock',
-      'timerMinutes': 'MINUTES',
-      'timerSeconds': 'SECONDS',
       'timerSemantics': 'Connected for {m} minutes {s} seconds',
       'mapExitServer': 'Exit server',
       'mapExitApprox': 'Exit country · approximate',
@@ -1856,8 +1850,6 @@ class AppStrings {
       'themePickNightDesc': 'Тёмно-синий',
       'themePickLightDesc': 'Светлая',
       'themePickAutoDesc': 'По времени',
-      'timerMinutes': 'МИНУТ',
-      'timerSeconds': 'СЕКУНД',
       'timerSemantics': 'Подключено {m} мин {s} сек',
       'mapExitServer': 'Сервер выхода',
       'mapExitApprox': 'Страна выхода · примерно',
@@ -2290,8 +2282,6 @@ class AppStrings {
       'themePickNightDesc': '深海军蓝',
       'themePickLightDesc': '明亮简洁',
       'themePickAutoDesc': '随时间切换',
-      'timerMinutes': '分钟',
-      'timerSeconds': '秒',
       'timerSemantics': '已连接 {m} 分 {s} 秒',
       'mapExitServer': '出口服务器',
       'mapExitApprox': '出口国家 · 大致位置',
@@ -2734,8 +2724,6 @@ class AppStrings {
       'themePickNightDesc': 'Goýy gök',
       'themePickLightDesc': 'Ýagty',
       'themePickAutoDesc': 'Sagada görä',
-      'timerMinutes': 'MINUT',
-      'timerSeconds': 'SEKUNT',
       'timerSemantics': '{m} minut {s} sekunt birikdi',
       'mapExitServer': 'Çykyş serweri',
       'mapExitApprox': 'Çykyş ýurdy · takmynan',

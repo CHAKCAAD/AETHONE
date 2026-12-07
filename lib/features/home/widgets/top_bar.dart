@@ -71,7 +71,7 @@ class HomeTopBar extends StatelessWidget {
   }
 }
 
-/// The owner «Rectangle 9» tile: dark rounded square + soft drop shadow +
+/// The owner «Rectangle 9» tile: rounded square (no shadow, light or night) +
 /// the white linear icon centered.
 class _IconTile extends StatelessWidget {
   const _IconTile({
@@ -103,16 +103,7 @@ class _IconTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // v4.35 (owner round 11, item 1): NO shadow in light mode —
-            // the color rides the palette (night rgba(0,0,0,0.25) 0 4 4 /
-            // light transparent) and fades with the 420 ms mode tween.
-            boxShadow: [
-              BoxShadow(
-                color: AethColors.tileShadow,
-                offset: const Offset(0, 4),
-                blurRadius: 4,
-              ),
-            ],
+            // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(
             child: SvgPicture.asset(

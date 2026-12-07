@@ -285,16 +285,7 @@ class _TopTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // v4.35 (owner round 11, item 1): NO shadow in light mode —
-            // the color rides the palette (night rgba(0,0,0,0.25) 0 4 4 /
-            // light transparent) and fades with the 420 ms mode tween.
-            boxShadow: [
-              BoxShadow(
-                color: AethColors.tileShadow,
-                offset: const Offset(0, 4),
-                blurRadius: 4,
-              ),
-            ],
+            // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(
             child: SvgPicture.asset(
@@ -513,22 +504,13 @@ class SubSectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     // Redesign: one card surface for every settings section — the
-    // elevated card tier, a hairline outline and the palette's delicate
-    // shadow (transparent-ish at night, a soft navy lift by day).
+    // elevated card tier and a hairline outline — flat, no shadow.
     return Container(
       decoration: BoxDecoration(
         color: AethColors.cardDark,
         borderRadius: BorderRadius.circular(20 * s),
         border: Border.all(color: AethColors.hairline, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: AethColors.tileShadow.withValues(
-              alpha: AethColors.tileShadow.a * 0.6,
-            ),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        // Owner: settings cards carry NO shadow, light or night.
       ),
       padding: padding ?? EdgeInsets.all(16 * s),
       child: child,
