@@ -335,7 +335,7 @@ abstract final class AethColors {
   /// Binary by design: the splash lives ~1 s at cold start, when the
   /// restored palette is already at rest — no cross-fade to ride.
   static Color get splashBg =>
-      AethThemeSync.light ? const Color(0xFFFFFFFF) : AethThemeSync.palette.bgScreen;
+      AethThemeSync.light ? const Color(0xFFFFFFFF) : const Color(0xFF0A101D);
 
   // ---- v4.24 speed test («صفحه تست سرعت») — measured programmatically on
   // the three committed frames (قبل از شروع / در حال تست سرعت / اتمام
@@ -1280,15 +1280,14 @@ abstract final class AethGeometry {
   static const double loginBtnChevron = 26;
 
   // -------------------------------------------------------------------
-  // v6.1 — THE SPLASH («اسپلش اسکرین»): the app logo centred on the
-  // splash background with «ابعاد مناسب». The reference value is the
-  // ~35 % of the 402 ref width that the owner's own login mockup gives
-  // its icon (the video band's 1080×1350 frame), landing close to the
-  // 140 dp the NATIVE launch screen draws (pre-12 layer-list and the
-  // API-31 splash icon) so the native→Flutter handoff reads as ONE
-  // continuous splash.
+  // Round 25 (item 10) — THE SPLASH: the app-icon GLYPH alone (no tile),
+  // centred on the plain theme field. The height is FIXED dp (not scaled
+  // by width) because the native launch layers draw it in dp too:
+  // scripts/brand/build_splash_glyph.py renders splash_logo (pre-12) and
+  // splash_icon_12 (API 31+) with the glyph exactly this tall, so the
+  // native→Flutter handoff has no size jump.
   // -------------------------------------------------------------------
 
-  /// The in-app splash logo's edge (ref px, scaled by screenWidth/402).
-  static const double splashLogoSize = 140;
+  /// The splash glyph's height in logical px (= dp), matching GLYPH_DP.
+  static const double splashGlyphHeight = 120;
 }

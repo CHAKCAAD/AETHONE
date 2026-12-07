@@ -1,42 +1,32 @@
-/// v6.1 — THE SPLASH GATE («اسپلش اسکرین», owner: «یک اسپلش اسکرین با
-/// بگراند سفید برای اپ ایجاد کنی و لوگو اپ رو هم در وسط صفحه با ابعاد
-/// مناسب بزاری»): ONE cold-start beat over the app's first screen — the
-/// owner's own green app icon ([AppAssets.appLogoConnected], the artwork
-/// the launcher icon ships) centred on [AethColors.splashBg] at
-/// [AethGeometry.splashLogoSize].
+/// Round 25 (item 10) — THE SPLASH GATE: the splash shows ONLY the
+/// app-icon glyph (the two facets of the AETHONE mark, no blue tile)
+/// centred on a plain field that matches the theme — white under the
+/// light face, the night screen #0A101D under a night/auto pick.
 ///
-/// Two layers make the decree whole:
+/// It continues the NATIVE launch screen exactly:
 ///
-///  * the NATIVE launch screen (the white `launch_background` layer-list
-///    and the API-31 `windowSplashScreen*` icon) covers the engine's cold
-///    start with the SAME logo at ~the same size — always white, so
-///    «برای اولین ورود باید بکگراند سفید داشته باشه» holds even before
-///    Dart runs (the factory pick is LIGHT, ConnectionStore v6.1);
+///  * pre-12 `launch_background` and the API-31 `windowSplashScreen*`
+///    icon draw the same glyph (scripts/brand/build_splash_glyph.py —
+///    same polygons, same gradient, [AethGeometry.splashGlyphHeight] dp
+///    tall, dead centre) on the same `splash_bg` colour;
 ///
-///  * THIS gate is what makes the splash follow the APP's own theme
-///    («اگر کاربر خودش تم برنامه رو به نایت مود تغیر داد و یا روی حالت
-///    خودکار قرارش داد اسپلش اسکرین هم باید از تم تبعیت کنه») — the
-///    restored palette is already in [AethThemeSync] when the first frame
-///    paints, so a night/auto pick renders the splash in the app's own
-///    dark face while the light face stays pure white, seamless against
-///    the native layer.
+///  * this gate paints the glyph with [SplashGlyphPainter] from those very
+///    polygons, so the first Flutter frame is pixel-for-pixel the native
+///    frame (fixed dp height, never width-scaled — no size jump).
 ///
-/// The beat rides ONE controller: a gentle ~5 % breath while the splash
-/// holds, then a fade that reveals the (already-built) app underneath.
+/// The beat: the glyph HOLDS still (the handoff frame), then the field
+/// fades while the glyph eases up ~6 %, revealing the already-built app.
 /// The master kill-switch ([MotionStyle.off]) mounts no overlay at all.
-///
-/// The overlay is [IgnorePointer]-wrapped and the child stays mounted
-/// beneath it, so taps pass straight through while the beat plays — the
-/// widget-test harnesses and impatient users alike never wait on art.
+/// The overlay is [IgnorePointer]-wrapped and the child stays mounted.
 library;
+
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../../connection/connection_store.dart';
-import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
-import '../../core/brand_svg.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 
@@ -67,10 +57,10 @@ class _SplashGateState extends State<SplashGate>
 
   /// The hold, in ms: the beat's still centre. NOT style-scaled — it is a
   /// pause, not motion; only the fade-out rides the style's own tempo.
-  static const int _holdMs = 900;
+  static const int _holdMs = 800;
 
-  /// The breath's peak — the logo's slow rise while the splash holds.
-  static const double _breathPeak = 0.05;
+  /// The glyph's gentle rise while the field fades out.
+  static const double _exitScale = 0.06;
 
   @override
   void didChangeDependencies() {
@@ -107,9 +97,9 @@ class _SplashGateState extends State<SplashGate>
   Widget build(BuildContext context) {
     final clock = _clock;
     if (_done || clock == null) return widget.child;
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final totalMs = clock.duration!.inMilliseconds;
     final holdEnd = _holdMs / totalMs;
+    final light = AethThemeSync.light;
     return Stack(
       children: [
         widget.child,
@@ -118,32 +108,25 @@ class _SplashGateState extends State<SplashGate>
             child: AnimatedBuilder(
               animation: clock,
               builder: (context, _) {
-                final t = clock.value;
-                // The breath [0, holdEnd): the logo's gentle rise; the
-                // fade [holdEnd, 1]: the reveal.
-                final breath =
-                    Interval(0, holdEnd, curve: Curves.easeInOut).transform(t);
-                final opacity =
-                    1 - Interval(holdEnd, 1, curve: Curves.easeIn).transform(t);
+                // [0, holdEnd): perfectly still — the native frame.
+                // [holdEnd, 1]: the field fades, the glyph eases up.
+                final exit = Interval(holdEnd, 1, curve: Curves.easeInOut)
+                    .transform(clock.value);
                 return AnnotatedRegion<SystemUiOverlayStyle>(
                   // White face: dark glyphs; dark face: light glyphs —
                   // never the login's own light style leaking through.
-                  value: AethThemeSync.light
+                  value: light
                       ? SystemUiOverlayStyle.dark
                       : SystemUiOverlayStyle.light,
                   child: Opacity(
-                    opacity: opacity,
+                    opacity: 1 - exit,
                     child: ColoredBox(
                       key: const ValueKey('splash-surface'),
                       color: AethColors.splashBg,
                       child: Center(
                         child: Transform.scale(
-                          scale: 1 + _breathPeak * breath,
-                          child: BrandSvg(
-                            AppAssets.appLogoConnected,
-                            width: AethGeometry.splashLogoSize * s,
-                            height: AethGeometry.splashLogoSize * s,
-                          ),
+                          scale: 1 + _exitScale * exit,
+                          child: SplashGlyph(night: !light),
                         ),
                       ),
                     ),
@@ -156,4 +139,84 @@ class _SplashGateState extends State<SplashGate>
       ],
     );
   }
+}
+
+/// The splash glyph: the AETHONE mark's two facets, no tile, at
+/// [AethGeometry.splashGlyphHeight] logical px tall — the same geometry
+/// and gradient the native splash PNGs are rendered with.
+class SplashGlyph extends StatelessWidget {
+  const SplashGlyph({super.key, required this.night});
+
+  /// Night face: the lighter gradient (contrast on #0A101D).
+  final bool night;
+
+  @override
+  Widget build(BuildContext context) {
+    const h = AethGeometry.splashGlyphHeight;
+    const w = h * SplashGlyphPainter.aspect;
+    return SizedBox(
+      key: const ValueKey('splash-glyph'),
+      width: w,
+      height: h,
+      child: CustomPaint(painter: SplashGlyphPainter(night: night)),
+    );
+  }
+}
+
+/// Paints the glyph polygons (brand vector viewBox 0 0 178 178, cropped to
+/// the glyph box) with the diagonal top-right → bottom-left gradient of
+/// scripts/brand/build_splash_glyph.py.
+class SplashGlyphPainter extends CustomPainter {
+  const SplashGlyphPainter({required this.night});
+
+  final bool night;
+
+  static const double _x0 = 32.5667, _x1 = 145.384;
+  static const double _y0 = 25.7725, _y1 = 152.187;
+
+  /// Glyph box width ÷ height.
+  static const double aspect = (_x1 - _x0) / (_y1 - _y0);
+
+  static const List<Offset> _big = [
+    Offset(145.384, 58.2384), Offset(145.384, 129.896),
+    Offset(107.889, 152.187), Offset(107.889, 81.2598),
+    Offset(70.0611, 62.0675), Offset(66.1993, 60.1085),
+    Offset(44.0259, 48.8598), Offset(81.3942, 25.7725),
+  ];
+  static const List<Offset> _small = [
+    Offset(96.7484, 118.975), Offset(60.9782, 142.672),
+    Offset(32.5667, 127.956), Offset(32.5667, 96.024),
+    Offset(70.0611, 72.6083), Offset(70.0611, 105.149),
+  ];
+
+  static const _light = [Color(0xFF60A5FA), Color(0xFF1D4ED8)];
+  static const _night = [Color(0xFFBFDBFE), Color(0xFF3B82F6)];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.height / (_y1 - _y0);
+    final path = Path();
+    for (final poly in [_big, _small]) {
+      path.addPolygon(
+        [for (final p in poly) Offset((p.dx - _x0) * k, (p.dy - _y0) * k)],
+        true,
+      );
+    }
+    // u = ((w - x)/w + y/h) / 2 — 0 at top-right, 1 at bottom-left; its
+    // isolines run along the other diagonal. The gradient vector is
+    // g = (-1/2w, 1/2h); u = 1 lands at p0 + g/|g|².
+    final w = size.width, h = size.height;
+    final gx = -1 / (2 * w), gy = 1 / (2 * h);
+    final g2 = gx * gx + gy * gy;
+    final p0 = Offset(w, 0);
+    final p1 = p0 + Offset(gx / g2, gy / g2);
+    final colors = night ? _night : _light;
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..shader = ui.Gradient.linear(p0, p1, colors);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(SplashGlyphPainter old) => old.night != night;
 }
