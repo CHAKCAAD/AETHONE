@@ -123,6 +123,39 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
         ),
 
+        // ---- Round 25 (item 7): the protocol picker's layout ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconCategory,
+          title: strings.secProtocolPicker,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingChoiceCards<ProtocolPickerStyle>(
+            keyId: 'protocol-picker-style',
+            options: [
+              ChoiceOption(
+                value: ProtocolPickerStyle.tiles,
+                label: strings.protoStyleTiles,
+                description: strings.protoStyleTilesDesc,
+                preview: const ProtocolPickerPreview(
+                  style: ProtocolPickerStyle.tiles,
+                ),
+              ),
+              ChoiceOption(
+                value: ProtocolPickerStyle.gallery,
+                label: strings.protoStyleGallery,
+                description: strings.protoStyleGalleryDesc,
+                preview: const ProtocolPickerPreview(
+                  style: ProtocolPickerStyle.gallery,
+                ),
+              ),
+            ],
+            selected: store.protocolPickerStyle,
+            onSelect: store.setProtocolPickerStyle,
+          ),
+        ),
+
         // ---- Section: animation ----
         SizedBox(height: 24 * s),
         SubSectionHeading(
@@ -383,6 +416,83 @@ class HomeLookPreview extends StatelessWidget {
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// Round 25 (item 7) — a compact sketch of each protocol-picker layout.
+class ProtocolPickerPreview extends StatelessWidget {
+  const ProtocolPickerPreview({super.key, required this.style});
+
+  final ProtocolPickerStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final ink = AethColors.textSecondary.withValues(alpha: 0.30);
+    final accent = AethColors.accentConnected;
+    final gallery = style == ProtocolPickerStyle.gallery;
+    final cols = gallery ? 3 : 2;
+    final rows = gallery ? 3 : 4;
+    Widget cell(bool sel) => Expanded(
+      child: Container(
+        margin: EdgeInsets.all(1.5 * s),
+        decoration: BoxDecoration(
+          color: sel ? accent.withValues(alpha: 0.18) : ink.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular((gallery ? 4 : 3) * s),
+          border: Border.all(color: sel ? accent : ink, width: sel ? 1.2 : 0.8),
+        ),
+        child: gallery
+            ? Center(
+                child: Container(
+                  width: 6 * s,
+                  height: 6 * s,
+                  decoration: BoxDecoration(
+                    color: sel ? accent : ink,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              )
+            : Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.only(left: 2.5 * s),
+                  child: Container(
+                    width: 4 * s,
+                    height: 4 * s,
+                    decoration: BoxDecoration(
+                      color: sel ? accent : ink,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+    return Container(
+      width: 54 * s,
+      height: 78 * s,
+      padding: EdgeInsets.fromLTRB(4 * s, 10 * s, 4 * s, 6 * s),
+      decoration: BoxDecoration(
+        color: AethColors.bgScreen,
+        borderRadius: BorderRadius.circular(10 * s),
+        border: Border.all(color: AethColors.hairline),
+      ),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(
+          children: [
+            for (var r = 0; r < rows; r++)
+              Expanded(
+                child: Row(
+                  children: [
+                    for (var c = 0; c < cols; c++) cell(r == 0 && c == 1),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

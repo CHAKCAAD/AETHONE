@@ -33,6 +33,20 @@ import 'transport_modes.dart';
 /// layout — report §11.2).
 enum HomeLook { one, two }
 
+/// Owner round 25 (item 7) — the protocol picker's layout: [tiles] is the
+/// standing 2-column compact tile grid (default); [gallery] the
+/// alternative 3-column gallery of large square tiles.
+enum ProtocolPickerStyle {
+  tiles,
+  gallery;
+
+  /// Strict decode — unknown / corrupt values give the safe default.
+  static ProtocolPickerStyle fromName(Object? name) => switch (name) {
+    'gallery' => gallery,
+    _ => tiles,
+  };
+}
+
 class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
@@ -549,6 +563,15 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   HomeLook homeLook = HomeLook.one;
   MotionStyle animationStyle = MotionStyle.standard;
 
+  /// Round 25 (item 7) — Appearance → protocol picker style.
+  ProtocolPickerStyle protocolPickerStyle = ProtocolPickerStyle.tiles;
+
+  void setProtocolPickerStyle(ProtocolPickerStyle style) {
+    if (protocolPickerStyle == style) return;
+    protocolPickerStyle = style;
+    notifyListeners();
+  }
+
   /// v4.25 — the master animation kill-switch (appearance page: «خاموش
   /// کردن همهٔ انیمیشن‌ها»). When false, EVERY animated surface renders
   /// without non-essential motion: [effectiveMotionStyle] clamps to
@@ -717,6 +740,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void resetToDefaults() {
     appLocale = null;
     homeLook = HomeLook.one;
+    protocolPickerStyle = ProtocolPickerStyle.tiles;
     animationStyle = MotionStyle.standard;
     animationsEnabled = true;
     showPatterns = true;

@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/app_assets.dart';
+import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../home/widgets/hero_logo.dart' show ScanRings;
@@ -73,6 +74,125 @@ class SettingLabel extends StatelessWidget {
   }
 }
 
+/// Owner round 25 (settings polish) — ONE metric set for every settings
+/// row, so icon chips, row heights, title/description rhythm and the
+/// trailing column line up across the main screen and every sub-page.
+abstract final class SettingsMetrics {
+  /// Spacing scale (dp, × the page scale `s`): 4 · 8 · 12 · 16 · 24.
+  static const double xs = 4, sm = 8, md = 12, lg = 16, xl = 24;
+
+  /// Minimum height of a row that carries an icon chip.
+  static const double rowMinHeight = 52;
+  static const double iconChip = 36;
+  static const double iconGlyph = 18;
+  static const double iconRadius = 11;
+  static const double titleSize = 13.5;
+  static const double descSize = 11;
+  static const double descHeight = 1.5;
+
+  /// Widest share of the row a trailing value may take.
+  static const double trailingMaxShare = 0.42;
+}
+
+TextStyle settingsTitleStyle(double s) => TextStyle(
+  fontFamily: 'IRANYekanX',
+  fontWeight: FontWeight.w600,
+  fontSize: SettingsMetrics.titleSize * s,
+  height: 1.35,
+  color: AethColors.textPrimary,
+);
+
+TextStyle settingsDescStyle(double s) => TextStyle(
+  fontFamily: 'IRANYekanX',
+  fontWeight: FontWeight.w400,
+  fontSize: SettingsMetrics.descSize * s,
+  height: SettingsMetrics.descHeight,
+  color: AethColors.textSecondary,
+);
+
+/// The end-pointing ("deeper") chevron of the reading direction: › in LTR,
+/// ‹ in RTL.
+String settingsChevronAsset(BuildContext context) =>
+    Directionality.of(context) == TextDirection.rtl
+    ? AppAssets.iconLeft2
+    : AppAssets.iconRight2;
+
+/// leading chip · title/description (start-aligned, description directly
+/// under the title) · trailing control in ONE end-aligned column. Every
+/// settings row (toggle, navigation, stepper, value) is built on it.
+class SettingRowLayout extends StatelessWidget {
+  const SettingRowLayout({
+    super.key,
+    this.icon,
+    this.iconColor,
+    this.iconTinted = true,
+    required this.title,
+    this.description,
+    this.trailing,
+    this.titleMaxLines = 2,
+  });
+
+  final String? icon;
+  final Color? iconColor;
+  final bool iconTinted;
+  final String title;
+  final String? description;
+  final Widget? trailing;
+  final int titleMaxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: (icon != null ? SettingsMetrics.rowMinHeight : 40) * s,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (icon != null) ...[
+            SettingsIconBox(
+              asset: icon!,
+              size: SettingsMetrics.iconChip * s,
+              glyph: SettingsMetrics.iconGlyph * s,
+              tinted: iconTinted,
+              glyphColor: iconColor,
+            ),
+            SizedBox(width: SettingsMetrics.md * s),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: titleMaxLines,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.start,
+                  style: settingsTitleStyle(s),
+                ),
+                if (description != null && description!.isNotEmpty) ...[
+                  SizedBox(height: 2 * s),
+                  Text(
+                    description!,
+                    textAlign: TextAlign.start,
+                    style: settingsDescStyle(s),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null) ...[
+            SizedBox(width: SettingsMetrics.md * s),
+            trailing!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// A toggle row: icon (accent) + title/description at the visual RIGHT,
 /// the hand-drawn switch at the visual LEFT. Nothing Material — the track
 /// is an AnimatedContainer pill, the knob a white circle.
@@ -99,187 +219,233 @@ class SettingToggleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Directionality(
       textDirection: appContentDirection(context),
-      child: Row(
-        children: [
-          // Optional leading glyph (icon-less for the dense expert rows).
-          if (icon != null) ...[
-            SettingsIconBox(
-              asset: icon!,
-              size: 36 * s,
-              glyph: 19 * s,
-              glyphColor: value
-                  ? AethColors.accentConnected
-                  : AethColors.textSecondary,
-            ),
-            SizedBox(width: 12 * s),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13 * s,
-                    color: AethColors.textPrimary,
-                  ),
-                ),
-                if (description != null) ...[
-                  SizedBox(height: 3 * s),
-                  Text(
-                    description!,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 10 * s,
-                      height: 1.6,
-                      color: AethColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          SizedBox(width: 10 * s),
-          _CustomSwitch(
-            key: keyId == null ? null : ValueKey('toggle-$keyId'),
-            value: value,
-            onChanged: onChanged,
-          ),
-        ],
+      child: SettingRowLayout(
+        icon: icon,
+        iconColor: value ? AethColors.accentConnected : AethColors.textSecondary,
+        title: title,
+        description: description,
+        trailing: AethSwitch(
+          key: keyId == null ? null : ValueKey('toggle-$keyId'),
+          value: value,
+          onChanged: onChanged,
+          semanticLabel: title,
+        ),
       ),
     );
   }
 }
 
-/// The hand-drawn switch — 46×26 track r13, 20 white knob; ON fills the
-/// track with the accent green (the connected colour). v4.25 — the snap
-/// follows the ambient motion style ([MotionScope]): SPRING flicks in
-/// 140 ms with an overshoot, TIDE flows in 320 ms, BLINK blinks at
-/// 90 ms, OFF lands instantly.
-class _CustomSwitch extends StatefulWidget {
-  const _CustomSwitch({
+/// Owner round 25 (item 6) — the AETHONE switch.
+///
+/// A distinctive, still-obvious toggle:
+///  * the TRACK: OFF is a quiet inset capsule with an «O» ring mark at its
+///    free end; ON fills with the accent gradient, a soft top sheen and an
+///    «I» bar mark (state is never colour-only);
+///  * the THUMB MORPHS: a round knob when OFF, the AETHONE squircle (the
+///    connect button's shape) when ON, carrying an accent tick; it
+///    stretches while pressed;
+///  * travel follows the READING direction (ON = the end side: right in
+///    LTR, left in RTL);
+///  * every timing rides the ambient motion recipe (OFF = instant), the
+///    touch target is ≥ 48 dp, semantics expose `toggled` + the row title.
+class AethSwitch extends StatefulWidget {
+  const AethSwitch({
     super.key,
     required this.value,
     required this.onChanged,
+    this.semanticLabel,
   });
 
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
+  final String? semanticLabel;
+
+  static const double width = 54;
+  static const double height = 32;
 
   @override
-  State<_CustomSwitch> createState() => _CustomSwitchState();
+  State<AethSwitch> createState() => _AethSwitchState();
 }
 
-/// v1.1.0 — the modern switch (owner: «ضاهر سوییچ خاموش روشن رو مدرن‌تر
-/// کن»): a 52×30 capsule — ON fills with the brand gradient and a soft
-/// green glow, OFF is a quiet outlined track; the white knob carries a
-/// drop shadow, a tick glyph when ON, and stretches while pressed (the
-/// iOS/Material-3 «squish»). Every timing rides the ambient recipe.
-class _CustomSwitchState extends State<_CustomSwitch> {
+class _AethSwitchState extends State<AethSwitch> {
   bool _pressed = false;
 
-  static const double _w = 52;
-  static const double _h = 30;
-  static const double _pad = 3;
-  static const double _knob = _h - _pad * 2;
+  static const double _pad = 4;
+  static const double _knob = AethSwitch.height - _pad * 2; // 24
 
   @override
   Widget build(BuildContext context) {
     final recipe = MotionScope.of(context).recipe;
     final duration = Duration(milliseconds: recipe.controlMs);
+    final curve = recipe.controlCurve;
     final on = widget.value;
-    final knobW = _pressed ? _knob + 6 : _knob;
+    final enabled = widget.onChanged != null;
+    final light = AethThemeSync.light;
+    final knobW = _pressed ? _knob + 7 : _knob;
+    final trackOff = light
+        ? Color.lerp(AethColors.sheetDescCard, AethColors.textSecondary, 0.10)!
+        : AethColors.sheetDescCard;
+    final markInk = on
+        ? AethColors.onAccent.withValues(alpha: 0.85)
+        : AethColors.textSecondary.withValues(alpha: 0.75);
     return Semantics(
       toggled: on,
-      button: true,
+      enabled: enabled,
+      label: widget.semanticLabel,
+      excludeSemantics: true,
+      onTap: enabled ? () => widget.onChanged!(!on) : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
+        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
-        // v1.0.2 — the light haptic word lands with the flip.
-        onTap: () {
-          AethHaptics.tap();
-          widget.onChanged(!on);
-        },
-        child: Padding(
-          // 48 dp touch target around the 30 dp capsule.
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          child: AnimatedContainer(
-            duration: duration,
-            curve: recipe.controlCurve,
-            width: _w,
-            height: _h,
-            padding: const EdgeInsets.all(_pad),
-            // Redesign: ON = the accent gradient + a controlled accent glow;
-            // OFF = the inset track with a hairline. Both are the lerped
-            // palette, so accent / mode changes recolor it in place.
-            decoration: BoxDecoration(
-              gradient: on ? AethColors.accentConnectedGradient : null,
-              color: on ? null : AethColors.sheetDescCard,
-              borderRadius: BorderRadius.circular(_h / 2),
-              border: Border.all(
-                color: on ? AethColors.accentBorder : AethColors.hairline,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: on
-                      ? AethColors.accentGlow
-                      : AethColors.accentGlow.withValues(alpha: 0),
-                  blurRadius: 12,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: AnimatedAlign(
-              duration: duration,
-              curve: recipe.controlCurve,
-              // RTL row: the knob travels toward the visual LEFT when on.
-              alignment: on ? Alignment.centerLeft : Alignment.centerRight,
+        onTap: enabled
+            ? () {
+                AethHaptics.tap();
+                widget.onChanged!(!on);
+              }
+            : null,
+        child: ConstrainedBox(
+          // ≥ 48 dp touch target around the 54×32 track.
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 56),
+          child: Center(
+            widthFactor: 1,
+            child: Opacity(
+              opacity: enabled ? 1 : 0.45,
               child: AnimatedContainer(
                 duration: duration,
-                curve: recipe.controlCurve,
-                width: knobW,
-                height: _knob,
+                curve: curve,
+                width: AethSwitch.width,
+                height: AethSwitch.height,
                 decoration: BoxDecoration(
-                  // The knob is white in both states (OFF used a gray knob
-                  // that vanished on the navy night); OFF is told apart by
-                  // the knob's side, the hairline track and no tick.
-                  color: on
-                      ? const Color(0xFFFFFFFF)
-                      : Color.lerp(
-                          const Color(0xFFFFFFFF),
-                          AethColors.textSecondary,
-                          0.35,
-                        )!,
-                  borderRadius: BorderRadius.circular(_knob / 2),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x33000000),
-                      blurRadius: 4,
-                      offset: Offset(0, 1.5),
+                  gradient: on
+                      ? LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color.lerp(AethColors.accentLight, AethColors.accent, 0.35)!,
+                            AethColors.accentDeep,
+                          ],
+                        )
+                      : null,
+                  color: on ? null : trackOff,
+                  borderRadius: BorderRadius.circular(AethSwitch.height / 2),
+                  border: Border.all(
+                    color: on
+                        ? AethColors.accentDeep.withValues(alpha: 0.6)
+                        : AethColors.hairline,
+                  ),
+                ),
+                child: Stack(
+                  children: [
+                    // The ON sheen: a soft highlight along the top edge.
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      top: 2,
+                      height: 9,
+                      child: AnimatedOpacity(
+                        duration: duration,
+                        opacity: on ? 1 : 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                const Color(0xFFFFFFFF).withValues(alpha: 0.28),
+                                const Color(0x00FFFFFF),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // The I / O marks at the free end of the track.
+                    Positioned.directional(
+                      textDirection: Directionality.of(context),
+                      start: on ? 11 : null,
+                      end: on ? null : 10,
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: on
+                            ? Container(
+                                key: const ValueKey('aeth-switch-mark-on'),
+                                width: 2.2,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: markInk,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              )
+                            : Container(
+                                key: const ValueKey('aeth-switch-mark-off'),
+                                width: 9,
+                                height: 9,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: markInk, width: 1.6),
+                                ),
+                              ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(_pad - 1),
+                      child: AnimatedAlign(
+                        duration: duration,
+                        curve: curve,
+                        alignment: on
+                            ? AlignmentDirectional.centerEnd
+                            : AlignmentDirectional.centerStart,
+                        child: AnimatedContainer(
+                          key: const ValueKey('aeth-switch-thumb'),
+                          duration: duration,
+                          curve: curve,
+                          width: knobW,
+                          height: _knob,
+                          decoration: BoxDecoration(
+                            color: on
+                                ? const Color(0xFFFFFFFF)
+                                : (light
+                                      ? const Color(0xFFFFFFFF)
+                                      : Color.lerp(
+                                          const Color(0xFFFFFFFF),
+                                          AethColors.textSecondary,
+                                          0.30,
+                                        )!),
+                            // The morph: circle (OFF) → AETHONE squircle (ON).
+                            borderRadius: BorderRadius.circular(
+                              on ? 8 : _knob / 2,
+                            ),
+                            border: Border.all(
+                              color: on
+                                  ? const Color(0x00000000)
+                                  : AethColors.hairline,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: AnimatedScale(
+                            duration: duration,
+                            curve: curve,
+                            scale: on ? 1 : 0.4,
+                            child: AnimatedOpacity(
+                              duration: duration,
+                              opacity: on ? 1 : 0,
+                              child: Icon(
+                                Icons.check_rounded,
+                                size: 15,
+                                color: AethColors.accentDeep,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
-                ),
-                alignment: Alignment.center,
-                child: AnimatedOpacity(
-                  duration: duration,
-                  opacity: on ? 1 : 0,
-                  child: SvgPicture.asset(
-                    AppAssets.iconTick,
-                    width: 14,
-                    height: 14,
-                    colorFilter: ColorFilter.mode(
-                      AethColors.accentConnected,
-                      BlendMode.srcIn,
-                    ),
-                  ),
                 ),
               ),
             ),
@@ -892,50 +1058,40 @@ class SettingStepperRow extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Directionality(
       textDirection: appContentDirection(context),
-      child: Row(
-        children: [
-          SettingsIconBox(asset: icon, size: 36 * s, glyph: 19 * s),
-          SizedBox(width: 12 * s),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w600,
-                fontSize: 13 * s,
-                color: AethColors.textPrimary,
+      child: SettingRowLayout(
+        icon: icon,
+        title: label,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _StepButton(
+              key: ValueKey('step-minus-${keyId ?? label}'),
+              asset: AppAssets.iconMinus,
+              enabled: value > min,
+              onTap: () => onChanged(value - 1),
+            ),
+            SizedBox(
+              width: 40 * s,
+              child: Text(
+                '$value',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14 * s,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: AethColors.textPrimary,
+                ),
               ),
             ),
-          ),
-          SizedBox(width: 10 * s),
-          _StepButton(
-            key: ValueKey('step-minus-${keyId ?? label}'),
-            asset: AppAssets.iconMinus,
-            enabled: value > min,
-            onTap: () => onChanged(value - 1),
-          ),
-          SizedBox(width: 12 * s),
-          SizedBox(
-            width: 40 * s,
-            child: Text(
-              '$value',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w700,
-                fontSize: 14 * s,
-                color: AethColors.textPrimary,
-              ),
+            _StepButton(
+              key: ValueKey('step-plus-${keyId ?? label}'),
+              asset: AppAssets.iconAdd,
+              enabled: value < max,
+              onTap: () => onChanged(value + 1),
             ),
-          ),
-          SizedBox(width: 12 * s),
-          _StepButton(
-            key: ValueKey('step-plus-${keyId ?? label}'),
-            asset: AppAssets.iconAdd,
-            enabled: value < max,
-            onTap: () => onChanged(value + 1),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -955,7 +1111,7 @@ class _StepButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const size = 34.0;
+    const size = 36.0;
     return Semantics(
       button: true,
       enabled: enabled,
@@ -967,7 +1123,8 @@ class _StepButton extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: AethColors.sheetDescCard,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(SettingsMetrics.iconRadius),
+            border: Border.all(color: AethColors.hairline),
           ),
           child: Center(
             child: _IconGlyph(
@@ -1013,65 +1170,46 @@ class SettingNavRow extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Directionality(
       textDirection: appContentDirection(context),
-      child: GestureDetector(
-        key: keyId == null ? null : ValueKey('nav-$keyId'),
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Row(
-          children: [
-            SettingsIconBox(asset: icon, size: 36 * s, glyph: 19 * s),
-            SizedBox(width: 12 * s),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13 * s,
-                      color: AethColors.textPrimary,
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          key: keyId == null ? null : ValueKey('nav-$keyId'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: LayoutBuilder(
+            builder: (context, c) {
+              Widget? trailing;
+              if (trailingValue != null) {
+                trailing = ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: c.maxWidth * SettingsMetrics.trailingMaxShare,
+                  ),
+                  child: Text(
+                    trailingValue!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: settingsDescStyle(s).copyWith(
+                      fontSize: 12 * s,
+                      height: 1.3,
                     ),
                   ),
-                  if (description != null) ...[
-                    SizedBox(height: 3 * s),
-                    Text(
-                      description!,
-                      style: TextStyle(
-                        fontFamily: 'IRANYekanX',
-                        fontWeight: FontWeight.w400,
-                        fontSize: 10 * s,
-                        height: 1.6,
-                        color: AethColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            SizedBox(width: 10 * s),
-            if (trailingValue != null)
-              Flexible(
-                child: Text(
-                  trailingValue!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontWeight: FontWeight.w400,
-                    fontSize: 12 * s,
-                    color: AethColors.textSecondary,
-                  ),
-                ),
-              )
-            else if (chevron)
-              _IconGlyph(
-                asset: AppAssets.iconLeft2,
-                size: 16 * s,
-                color: AethColors.textSecondary,
-              ),
-          ],
+                );
+              } else if (chevron) {
+                trailing = _IconGlyph(
+                  asset: settingsChevronAsset(context),
+                  size: 16 * s,
+                  color: AethColors.textSecondary,
+                );
+              }
+              return SettingRowLayout(
+                icon: icon,
+                title: title,
+                description: description,
+                trailing: trailing,
+              );
+            },
+          ),
         ),
       ),
     );
