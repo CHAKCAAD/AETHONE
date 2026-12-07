@@ -20,6 +20,7 @@ import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
 import 'core_settings.dart';
+import 'session_clock.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
 import 'app_tunnel.dart';
@@ -36,11 +37,18 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
   /// the async disk restore later merges into it in place.
-  ConnectionStore({EngineAdapter? engine, SmartScorecard? scorecard})
-    : this._with(engine, scorecard ?? SmartScorecard());
+  ConnectionStore({
+    EngineAdapter? engine,
+    SmartScorecard? scorecard,
+    DateTime Function()? clock,
+  }) : this._with(engine, scorecard ?? SmartScorecard(), clock);
 
-  ConnectionStore._with(EngineAdapter? engine, SmartScorecard scorecard)
-    : smartScorecard = scorecard,
+  ConnectionStore._with(
+    EngineAdapter? engine,
+    SmartScorecard scorecard,
+    DateTime Function()? clock,
+  ) : smartScorecard = scorecard,
+      sessionClock = ConnectionSessionClock(now: clock),
       _engine = engine ?? _defaultEngine(scorecard) {
     // The platform adapter reads the user's live configuration through this
     // read-only view (M2 seam — see [EngineConfigSource]).
@@ -53,6 +61,14 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// key before the first frame via [SmartScorecard.loadFrom] — the
   /// in-place merge keeps this instance the live one the adapter holds).
   final SmartScorecard smartScorecard;
+
+  /// The live connection SESSION clock (Home Look 2's in-button duration):
+  /// fed by every committed state-machine edge in [_apply] / [_fail].
+  final ConnectionSessionClock sessionClock;
+
+  /// When the current session reached `connected` (kept through a
+  /// temporary reconnect); null when there is no live session.
+  DateTime? get sessionStartedAt => sessionClock.start;
 
   /// Engine selection order (M2):
   ///  1. PREVIEW_MODE (debug CI builds only) → the honest simulator;
@@ -935,7 +951,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       smartResolvedProtocol = null;
       if (next == VpnState.disconnected) smartAttempt = null;
     }
+    final from = _machine.current;
     _machine.transition(next);
+    sessionClock.onTransition(from, next);
     if (next == VpnState.connected) {
       // Owner v4.12: a SMALL haptic pulse the moment the connection really
       // lands (state-machine-verified, never on a fake/optimistic path).
@@ -952,7 +970,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     // is a state edge, never an animation callback — the hard rule).
     AethHaptics.failure();
     // any → failed is always legal (prompt §8).
+    final from = _machine.current;
     _machine.transition(VpnState.failed);
+    sessionClock.onTransition(from, VpnState.failed);
   }
 
   @override

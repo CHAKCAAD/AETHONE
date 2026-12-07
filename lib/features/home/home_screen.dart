@@ -78,6 +78,7 @@ import '../speedtest/speed_test_page.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
 import 'widgets/connect_core.dart';
+import 'widgets/connection_timer.dart';
 import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
 import 'widgets/location_header.dart';
@@ -733,10 +734,22 @@ class _CenterConnectButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Look 2 — while the session is GENUINELY connected, the live duration
+    // replaces the power glyph (only this look mounts this button).
+    final start = store.sessionStartedAt;
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return ConnectButtonGlow(
       connected: store.isConnected,
       state: store.state,
       style: style,
+      center: store.state == VpnState.connected && start != null
+          ? ConnectionTimerFace(
+              key: const ValueKey('look2-connection-timer'),
+              start: start,
+              now: store.sessionClock.now,
+              size: AethGeometry.connectCoreSize * s,
+            )
+          : null,
       duration: motionDuration(style, MotionDurations.state),
       curve: style.curve,
       onTap: onTap, // tap-to-toggle (owner v4.12) + cancel (v4.19 #3)

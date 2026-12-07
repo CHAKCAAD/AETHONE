@@ -668,10 +668,17 @@ class ConnectButtonGlow extends StatefulWidget {
     this.curve = Curves.easeInOutCubic,
     this.style = MotionStyle.standard,
     this.state,
+    this.center,
   });
 
   final bool connected;
   final VoidCallback? onTap;
+
+  /// Home Look 2 — replaces the central power glyph (the live connection
+  /// duration while genuinely connected). Null = the glyph. The swap
+  /// cross-fades with the button's own state duration and sits INSIDE the
+  /// core, so it never overlaps the layer effects or the tap target.
+  final Widget? center;
 
   /// 1.0 = the full 160px composition (the home hero button); the wizard's
   /// look page passes [AethGeometry.obPreviewGroupSize] / 160.
@@ -897,16 +904,35 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
                 },
               ),
             // The Off glyph — 48×48, WHITE in both states (owner CSS
-            // «border: 3.5px solid #FFFFFF»).
-            SvgPicture.asset(
-              AppAssets.iconOff,
-              width: AethGeometry.connectIconSize * k,
-              height: AethGeometry.connectIconSize * k,
-              fit: BoxFit.contain,
-              colorFilter: const ColorFilter.mode(
-                Color(0xFFFFFFFF),
-                BlendMode.srcIn,
+            // «border: 3.5px solid #FFFFFF») — or, on Look 2 while
+            // connected, the live session duration ([center]).
+            AnimatedSwitcher(
+              duration: duration,
+              switchInCurve: curve,
+              switchOutCurve: curve,
+              transitionBuilder: (child, a) => FadeTransition(
+                opacity: a,
+                child: ScaleTransition(
+                  scale: Tween(begin: 0.85, end: 1.0).animate(a),
+                  child: child,
+                ),
               ),
+              child: widget.center != null
+                  ? KeyedSubtree(
+                      key: const ValueKey('connect-center-custom'),
+                      child: widget.center!,
+                    )
+                  : SvgPicture.asset(
+                      AppAssets.iconOff,
+                      key: const ValueKey('connect-center-glyph'),
+                      width: AethGeometry.connectIconSize * k,
+                      height: AethGeometry.connectIconSize * k,
+                      fit: BoxFit.contain,
+                      colorFilter: const ColorFilter.mode(
+                        Color(0xFFFFFFFF),
+                        BlendMode.srcIn,
+                      ),
+                    ),
             ),
           ],
           ),
