@@ -25,6 +25,7 @@
 /// alone can never reach.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import 'accent.dart';
@@ -546,4 +547,22 @@ abstract final class AethThemeSync {
   /// consumers that cannot lerp (SVG color mapping caches) key on this;
   /// painters read the lerped `palette.accent*` members instead.
   static AccentTones accent = AccentTones.blue;
+
+  /// Owner round 25 (item 8) — ticks whenever the shell writes a NEW
+  /// palette (every frame of a mode / accent cross-fade, the motion-off
+  /// jump, an AUTO boundary). The palette slot is a plain static, so a
+  /// widget that read it on an already-built route (a pushed settings
+  /// page) never learned it changed: the page rebuilt once on the store's
+  /// notify — BEFORE the lerp moved — and froze on the old colours.
+  /// `AethPaletteRebuildScope` (lib/core/palette_scope.dart) listens here
+  /// and re-builds every mounted route.
+  static final PaletteChanges changes = PaletteChanges._();
+}
+
+/// The [AethThemeSync.changes] notifier (public `notify` for the shell).
+class PaletteChanges extends ChangeNotifier {
+  PaletteChanges._();
+
+  /// Called by the shell after it stored a different palette.
+  void notify() => notifyListeners();
 }
