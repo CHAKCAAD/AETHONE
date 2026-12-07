@@ -16,7 +16,7 @@ import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/features/home/home_screen.dart';
-import 'package:aethone/features/home/map/location_provider.dart';
+import 'package:aethone/features/home/map/ip_location_provider.dart';
 import 'package:aethone/features/home/map/world_map_data.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/general_page.dart';
@@ -41,16 +41,11 @@ class _Engine extends EngineAdapter {
   void bind(EngineConfigSource config) {}
 }
 
-class _Loc implements LocationProvider {
-  _Loc(this.access, [this.fix]);
-  final LocationAccess access;
-  final DeviceFix? fix;
+class _Loc extends IpLocationProvider {
+  _Loc([this.fix]);
+  final IpGeoFix? fix;
   @override
-  Future<LocationAccess> check() async => access;
-  @override
-  Future<LocationAccess> request() async => access;
-  @override
-  Future<DeviceFix?> currentApproximate() async => fix;
+  Future<IpGeoFix?> lookup() async => fix;
 }
 
 const _key = Key('shot');
@@ -138,7 +133,7 @@ Future<ConnectionStore> _home(
   HomeLook look = HomeLook.one,
   AccentTones tones = AccentTones.blue,
   AccentPreset? preset,
-  LocationProvider? loc,
+  IpLocationProvider? loc,
   String locale = 'en',
 }) async {
   _palette(light: light, tones: tones);
@@ -154,7 +149,7 @@ Future<ConnectionStore> _home(
         store: store,
         mapData: _map,
         locationProvider:
-            loc ?? _Loc(LocationAccess.granted, DeviceFix(35.70, 51.40)),
+            loc ?? _Loc(IpGeoFix(35.70, 51.40)),
       ),
       locale,
     ),
@@ -268,7 +263,7 @@ void main() {
       light: true,
       connected: false,
       look: HomeLook.two,
-      loc: _Loc(LocationAccess.denied),
+      loc: _Loc(),
     );
     await _save(t, '10_look2_location_permission_needed_light');
     await _home(
@@ -276,7 +271,7 @@ void main() {
       light: false,
       connected: false,
       look: HomeLook.two,
-      loc: _Loc(LocationAccess.servicesDisabled),
+      loc: _Loc(),
     );
     await _save(t, '10_look2_location_services_off_night');
   });

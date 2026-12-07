@@ -77,7 +77,7 @@ import '../settings/settings_screen.dart';
 import '../speedtest/speed_test_page.dart';
 import 'map/home_map_controller.dart';
 import 'map/home_map_layer.dart';
-import 'map/location_provider.dart';
+import 'map/ip_location_provider.dart';
 import 'map/world_map_data.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
@@ -93,14 +93,15 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.store,
-    this.locationProvider = const PlatformLocationProvider(),
+    this.locationProvider = const GeoJsIpLocationProvider(),
     this.mapData,
   });
 
   final ConnectionStore store;
 
-  /// Look 2 map — the device-location seam (tests inject a fake).
-  final LocationProvider locationProvider;
+  /// Look 2 map — the disconnected-state, public-IP location seam (tests
+  /// inject a fake; no GPS, no location permission).
+  final IpLocationProvider locationProvider;
 
   /// Look 2 map — pre-parsed outlines (tests); null ⇒ the bundled asset.
   final WorldMapData? mapData;
@@ -290,7 +291,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 // appearance switch can turn them off. v5: the look-2 curved
                 // sheet COVERS them below its crown exactly like the
                 // mockups (the sheet is painted above in z-order).
-                if (store.showPatterns)
+                // Owner round 25: «نمای 2 — پترن‌های چپ و راست پس‌زمینه را
+                // کامل حذف کن». The side patterns now belong to LOOK 1 only;
+                // look 2 shows the map alone.
+                if (store.showPatterns && isLookOne)
                   Positioned.fill(
                     child: PatternSides(
                       connected: connected,
@@ -403,22 +407,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
-                        // Look 2 map — its one understated caption (+ the
-                        // explained «Allow» action when it applies).
-                        Padding(
-                          padding: EdgeInsets.only(
-                            top: 8 * s,
-                            left: AethGeometry.pageHPadding * s,
-                            right: AethGeometry.pageHPadding * s,
-                          ),
-                          child: HomeMapCaption(
-                            controller: _mapController,
-                            onAllow: () => askHomeMapPermission(
-                              context,
-                              _mapController,
-                            ),
-                          ),
-                        ),
+                        // Owner round 25: NOTHING sits under the status
+                        // pill on look 2 (the map caption chip and its
+                        // permission action are gone; the map pin stays).
                         // The hero is BOTTOM-anchored: the connect button's
                         // white base stays glued to the sheet's crown. The
                         // band ABSORBS the device-height variance (the air

@@ -56,4 +56,22 @@ dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
 
 ### Map rendering
 - Drawn on-device with Flutter `CustomPainter`; no tile server, no map SDK,
-  no API key and no runtime network access.
+  no API key. The map itself makes no network request; the only runtime
+  request is the disconnected-state IP lookup below.
+
+### GeoJS — disconnected-state approximate location (IP-based)
+- Service: GeoJS, `https://get.geojs.io/v1/ip/geo.json` (HTTPS only,
+  keyless). Called **once per entry into the disconnected state**, only
+  while no tunnel is up, with a 6 s timeout; a successful answer is reused
+  in memory for 30 min. Turned off by the Appearance toggle «Show
+  approximate location when disconnected» (then no request is made).
+- Terms of Service (https://www.geojs.io/tos/, checked 2026-12-07): use
+  must be lawful and non-abusive; no excessive request volume (GeoJS may
+  throttle or block); provided "as is" / "as available", may change.
+- Privacy (https://www.geojs.io/privacy/): GeoJS states it keeps no access
+  logs, only anonymised error logs; traffic passes through Cloudflare. The
+  request necessarily reveals the user's public IP address to GeoJS.
+- Data: GeoJS credits MaxMind GeoLite2 for its GeoIP data. The result is a
+  city-level estimate at best; AETHONE rounds it to 0.1° and always labels
+  it "approximate (IP-based)". It is never persisted, logged or sent on.
+- Details: `docs/HOME_MAP_IP_LOCATION.md`.
