@@ -21,6 +21,18 @@ import 'package:aethone/features/home/map/world_map_data.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/general_page.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
+import 'package:aethone/connection/app_catalog.dart';
+import 'package:aethone/connection/app_tunnel.dart';
+import 'package:aethone/features/settings/connection_page.dart';
+import 'package:aethone/features/settings/core_page.dart';
+import 'package:aethone/features/settings/language_page.dart';
+import 'package:aethone/features/settings/routing_page.dart';
+import 'package:aethone/features/settings/security_page.dart';
+import 'package:aethone/features/settings/tor_page.dart';
+import 'package:aethone/features/settings/psiphon_page.dart';
+import 'package:aethone/features/settings/lantern_page.dart';
+import 'package:aethone/features/shared/splash_gate.dart';
+import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -95,8 +107,11 @@ Widget _booth(Widget child, String locale) => MaterialApp(
     GlobalWidgetsLocalizations.delegate,
     GlobalCupertinoLocalizations.delegate,
   ],
-  builder: (context, c) => AethPaletteRebuildScope(child: c!),
-  home: RepaintBoundary(key: _key, child: child),
+  // The boundary wraps the WHOLE navigator so modal sheets (protocol
+  // picker) are captured too.
+  builder: (context, c) =>
+      RepaintBoundary(key: _key, child: AethPaletteRebuildScope(child: c!)),
+  home: child,
 );
 
 Future<void> _save(WidgetTester t, String name) async {
@@ -225,4 +240,145 @@ void main() {
   testWidgets('r25 appearance', (t) async {
     await page(t, 'r25_appearance', (s) => AppearanceSettingsPage(store: s), h: 2300);
   });
+
+  // ---- other settings subpages (sanity renders, light) ----
+  for (final e in <String, Widget Function(ConnectionStore)>{
+    'connection': (s) => ConnectionSettingsPage(store: s),
+    'core': (s) => CoreSettingsPage(store: s),
+    'language': (s) => LanguageSettingsPage(store: s),
+    'routing': (s) => RoutingSettingsPage(store: s),
+    'security': (s) => SecuritySettingsPage(store: s),
+    'tor': (s) => TorSettingsPage(store: s),
+    'psiphon': (s) => PsiphonSettingsPage(store: s),
+    'lantern': (s) => LanternSettingsPage(store: s),
+  }.entries) {
+    testWidgets('r25 subpage ${e.key}', (t) async {
+      await page(t, 'r25_sub_${e.key}', e.value, h: 1700, modes: const [true]);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  // ---- protocol picker: tiles + gallery (night) ----
+  for (final style in ProtocolPickerStyle.values) {
+    testWidgets('r25 protocol ${style.name} night', (t) async {
+      _size(t, 874);
+      final store = await _home(t, light: false, connected: false, locale: locale);
+      store.setProtocolPickerStyle(style);
+      await t.pump();
+      final label = AppStrings.forLocale(locale).protocolName(
+        store.smartDisplayProtocol,
+      );
+      await t.tap(find.text(label).first);
+      await t.pump();
+      for (var i = 0; i < 12; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      final shot = style == ProtocolPickerStyle.tiles
+          ? 'r25_protocol_tiles_night'
+          : 'r25_protocol_gallery_night';
+      await _save(t, shot);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  // ---- split tunnel app list with fake icons (light) ----
+  testWidgets('r25 split tunnel apps light', (t) async {
+    _size(t, 1500);
+    _palette(light: true);
+    final icons = await t.runAsync(_fakeIcons);
+    debugShowAppTunnel = true;
+    AppCatalog.instance = AppCatalog(
+      channel: _FakeApps(icons!),
+      batchDelay: Duration.zero,
+    );
+    addTearDown(() {
+      debugShowAppTunnel = false;
+      AppCatalog.instance = AppCatalog();
+    });
+    final store = ConnectionStore(engine: _Engine())
+      ..setThemePick(AethThemePick.light)
+      ..setAppTunnelMode(AppTunnelMode.allow);
+    store.toggleAppTunnelApp('org.telegram.messenger', selected: true);
+    store.toggleAppTunnelApp('com.instagram.android', selected: true);
+    await t.pumpWidget(_booth(RoutingSettingsPage(store: store), locale));
+    await t.runAsync(_fonts);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await _save(t, 'r25_split_tunnel_apps_light');
+    expect(t.takeException(), isNull);
+  });
+
+  // ---- splash: the first Flutter frame (the native handoff) ----
+  for (final light in [true, false]) {
+    testWidgets('r25 splash ${light ? 'light' : 'night'}', (t) async {
+      _size(t, 874);
+      _palette(light: light);
+      final store = ConnectionStore(engine: _Engine())
+        ..setThemePick(light ? AethThemePick.light : AethThemePick.night);
+      await t.pumpWidget(
+        _booth(SplashGate(store: store, child: const Scaffold()), locale),
+      );
+      await t.pump(const Duration(milliseconds: 200)); // still in the hold
+      expect(find.byKey(const ValueKey('splash-glyph')), findsOneWidget);
+      await t.runAsync(() async {
+        final b = t.renderObject(find.byKey(_key).first) as RenderRepaintBoundary;
+        final img = await b.toImage(pixelRatio: 1.5);
+        final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
+        await Directory(_dir).create(recursive: true);
+        await File('$_dir/r25_splash_${light ? 'light' : 'night'}.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
+      });
+      await t.pumpAndSettle();
+    });
+  }
+}
+
+const _fakeAppList = <(String, String, int)>[
+  ('org.telegram.messenger', 'Telegram', 0xFF2AABEE),
+  ('com.instagram.android', 'Instagram', 0xFFE1306C),
+  ('com.whatsapp', 'WhatsApp', 0xFF25D366),
+  ('com.android.chrome', 'Chrome', 0xFFFBBC04),
+  ('com.google.android.youtube', 'YouTube', 0xFFFF0000),
+  ('com.spotify.music', 'Spotify', 0xFF1DB954),
+  ('com.twitter.android', 'X', 0xFF111111),
+  ('com.discord', 'Discord', 0xFF5865F2),
+  ('com.example.noicon', 'Bank (no icon)', 0),
+  ('org.mozilla.firefox', 'Firefox', 0xFFFF7139),
+  ('com.netflix.mediaclient', 'Netflix', 0xFFE50914),
+  ('com.zhiliaoapp.musically', 'TikTok', 0xFF010101),
+];
+
+Future<Map<String, Uint8List>> _fakeIcons() async {
+  final out = <String, Uint8List>{};
+  for (final (pkg, _, color) in _fakeAppList) {
+    if (color == 0) continue;
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec);
+    const sz = 96.0;
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, sz, sz),
+        const Radius.circular(24),
+      ),
+      Paint()..color = Color(color),
+    );
+    c.drawCircle(const Offset(sz / 2, sz / 2), sz * 0.22,
+        Paint()..color = const Color(0xE6FFFFFF));
+    final img = await rec.endRecording().toImage(96, 96);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    out[pkg] = data!.buffer.asUint8List();
+  }
+  return out;
+}
+
+class _FakeApps implements AppCatalogChannel {
+  _FakeApps(this.icons);
+  final Map<String, Uint8List> icons;
+  @override
+  Future<List<InstalledApp>> installedApps() async => [
+    for (final (pkg, label, _) in _fakeAppList)
+      InstalledApp(packageName: pkg, label: label),
+  ];
+  @override
+  Future<Map<String, Uint8List>> appIcons(List<String> packages, int sizePx) async =>
+      {for (final p in packages) if (icons.containsKey(p)) p: icons[p]!};
 }

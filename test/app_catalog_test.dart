@@ -5,7 +5,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:aethone/app.dart';
 import 'package:aethone/connection/app_catalog.dart';
