@@ -278,6 +278,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var locationBridge: LocationBridge? = null
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (locationBridge?.onPermissionResult(requestCode) == true) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         installCrashBreadcrumb()
         super.configureFlutterEngine(flutterEngine)
@@ -286,6 +297,9 @@ class MainActivity : FlutterActivity() {
             "aethone/engine",
         )
         EngineBridge.channel = channel
+        // Home Look 2 map — the coarse, foreground-only device location
+        // seam (LocationBridge.kt).
+        locationBridge = LocationBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "paths" -> result.success(

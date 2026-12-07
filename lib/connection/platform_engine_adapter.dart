@@ -1700,6 +1700,7 @@ class PlatformEngineAdapter implements EngineAdapter {
       }
     }
     _emit(statsEvent(probe));
+    _emitExitLocation(probe);
 
     // v4.34 — the SMART tour's measurement attempt stops HERE: the walk
     // proved the candidate connects inside its window and measured its
@@ -1925,6 +1926,28 @@ class PlatformEngineAdapter implements EngineAdapter {
     upBytes: upBytes ?? 0,
     exitCountryCode: result.countryIsPseudo ? null : result.exitCountryCode,
   );
+
+  /// Home Look 2 map — the exit's data-centre coordinates from the same
+  /// trace: Cloudflare's `colo=` looked up in its public data-centre
+  /// list. Null (no event) when the colo is missing/unknown, or when it
+  /// sits in a DIFFERENT country than the trace's own real `loc=` (the
+  /// map then falls back to the honest country-level view). Never a
+  /// fabricated point.
+  static EngineExitLocationResolved? exitLocationEvent(
+    TunnelProbeResult result,
+  ) {
+    final loc = ExitLocation.fromCloudflareColo(result.colo);
+    if (loc == null) return null;
+    if (!result.countryIsPseudo && loc.countryCode != result.exitCountryCode) {
+      return null;
+    }
+    return EngineExitLocationResolved(loc);
+  }
+
+  void _emitExitLocation(TunnelProbeResult result) {
+    final e = exitLocationEvent(result);
+    if (e != null) _emit(e);
+  }
 
   /// v4.31 — resolves the REAL country behind a pseudo-country exit: the
   /// trace only says `T1` (the Tor network), but its `ip=` names the exit
@@ -2223,6 +2246,7 @@ class PlatformEngineAdapter implements EngineAdapter {
               (rxBytes ?? 0) < 0 ? 0 : rxBytes ?? 0, // TUN rx = upload
         ),
       );
+      _emitExitLocation(result);
       // v4.34 — the walk-time Tor exit-country fetch races the circuit
       // build and often loses («تور مکان اتصال رو … انتخاب خودکار نشون
       // میده در صورتی که لوکیشن هلند هست»): every pseudo-country report
@@ -2891,6 +2915,7 @@ class PlatformEngineAdapter implements EngineAdapter {
       _emitState(VpnState.starting);
       _emitState(VpnState.connecting);
       _emit(statsEvent(result));
+      _emitExitLocation(result);
       _emitState(VpnState.connected);
       // v4.31 — same pseudo-country resolution as the fresh walk (a Tor
       // exit answers loc=T1; the real country comes from Onionoo by IP).

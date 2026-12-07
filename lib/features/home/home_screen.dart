@@ -75,6 +75,10 @@ import '../../core/motion_widgets.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_screen.dart';
 import '../speedtest/speed_test_page.dart';
+import 'map/home_map_controller.dart';
+import 'map/home_map_layer.dart';
+import 'map/location_provider.dart';
+import 'map/world_map_data.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
 import 'widgets/connect_core.dart';
@@ -86,9 +90,20 @@ import 'widgets/pattern_sides.dart';
 import 'widgets/top_bar.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store});
+  const HomeScreen({
+    super.key,
+    required this.store,
+    this.locationProvider = const PlatformLocationProvider(),
+    this.mapData,
+  });
 
   final ConnectionStore store;
+
+  /// Look 2 map — the device-location seam (tests inject a fake).
+  final LocationProvider locationProvider;
+
+  /// Look 2 map — pre-parsed outlines (tests); null ⇒ the bundled asset.
+  final WorldMapData? mapData;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -104,9 +119,30 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the scaling home instead of pushing the retired protocol page.
   final ProtocolSheetController _protocolSheet = ProtocolSheetController();
 
+  /// Look 2 map — created the first time look 2 is shown (look 1 never
+  /// pays for it), released with the screen.
+  HomeMapController? _map;
+  HomeMapController get _mapController => _map ??= HomeMapController(
+    store: store,
+    provider: widget.locationProvider,
+    data: widget.mapData,
+  );
+
+  @override
+  void didUpdateWidget(HomeScreen old) {
+    super.didUpdateWidget(old);
+    if (old.store != widget.store ||
+        old.locationProvider != widget.locationProvider ||
+        old.mapData != widget.mapData) {
+      _map?.dispose();
+      _map = null;
+    }
+  }
+
   @override
   void dispose() {
     _protocolSheet.detach();
+    _map?.dispose();
     super.dispose();
   }
 
@@ -270,6 +306,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       lookOne: isLookOne,
                     ),
                   ),
+                // Look 2 — the minimalist live-location map in the upper
+                // half of the background (BELOW the home column in
+                // z-order: it can never cover the button or the sheet).
+                if (!isLookOne)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: HomeMapLayer(
+                      controller: _mapController,
+                      height: size.height * 0.56,
+                    ),
+                  ),
                 SafeArea(
                   // v5 — look 2's curved sheet bleeds to the PHYSICAL bottom
                   // edge (the mockups run it past the home indicator); only
@@ -354,6 +403,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
+                        // Look 2 map — its one understated caption (+ the
+                        // explained «Allow» action when it applies).
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: 8 * s,
+                            left: AethGeometry.pageHPadding * s,
+                            right: AethGeometry.pageHPadding * s,
+                          ),
+                          child: HomeMapCaption(
+                            controller: _mapController,
+                            onAllow: () => askHomeMapPermission(
+                              context,
+                              _mapController,
+                            ),
+                          ),
+                        ),
                         // The hero is BOTTOM-anchored: the connect button's
                         // white base stays glued to the sheet's crown. The
                         // band ABSORBS the device-height variance (the air
