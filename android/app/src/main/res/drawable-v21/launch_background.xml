@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v6.1 — THE SPLASH, the API-21+ face of drawable/launch_background:
-     the same white field + the centred 140 dp logo (the bitmap form the
-     template itself suggests for this bucket). -->
+<!-- Round 25 (item 10) — pre-12 splash: the plain theme field
+     (@color/splash_bg, night-qualified) + the transparent app-icon glyph
+     (splash_logo: 160 dp canvas, glyph 120 dp tall, no tile), centred.
+     The night face resolves through values-night + drawable-night-*. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/splash_bg" />
     <item>
