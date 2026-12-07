@@ -27,6 +27,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_assets.dart';
+import '../core/accent.dart';
 import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
@@ -90,6 +91,12 @@ abstract final class SettingsKeys {
   /// v4.40 — the appearance pick ('night' | 'light' | 'auto'; v6.1 default
   /// seeded from the legacy themeMode key, else light).
   static const themePick = 'aethone.settings.themePick';
+
+  /// The dynamic accent (blue-identity redesign): a preset name ('blue',
+  /// 'indigo', …) or 'custom:#RRGGBB'. Absent/corrupt ⇒ Blue (the new brand
+  /// default). A NEW key — no legacy value existed, so nothing migrates and
+  /// every other setting is left untouched.
+  static const accent = 'aethone.settings.accent';
 
   /// v4.40 — the desktop close behavior ('ask' | 'close' | 'tray'; default
   /// ask — the owner's round-15 ask-dialog).
@@ -257,6 +264,11 @@ class SettingsPersistence {
       // seed; the pick owns the preference. A missing pick inherits the
       // legacy themeMode value (an existing install keeps its face); AUTO
       // re-resolves by the clock at restore.
+      // The accent: strict decode, anything unreadable ⇒ the Blue default.
+      final accentRaw = prefs.get(SettingsKeys.accent);
+      store.accent =
+          AethAccent.parse(accentRaw is String ? accentRaw : null);
+
       final pickName = prefs.getString(SettingsKeys.themePick);
       if (pickName == AethThemePick.auto.name) {
         store.themePick = AethThemePick.auto;
@@ -450,6 +462,8 @@ class SettingsPersistence {
         SettingsKeys.themePick,
         store.themePick.name,
       );
+      // The dynamic accent rides every snapshot.
+      await prefs.setString(SettingsKeys.accent, store.accent.encode());
       // v4.40 — the desktop close behavior rides every snapshot.
       await prefs.setString(
         SettingsKeys.closeBehavior,

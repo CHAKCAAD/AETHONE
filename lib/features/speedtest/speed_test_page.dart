@@ -40,6 +40,7 @@ import '../../connection/connection_store.dart';
 import '../../connection/speed_test.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_assets.dart';
+import '../../core/brand_svg.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../core/motion_widgets.dart';
@@ -296,7 +297,7 @@ class _SpeedTopBar extends StatelessWidget {
           Stack(
             alignment: Alignment.center,
             children: [
-              SvgPicture.asset(
+              BrandSvg(
                 AppAssets.brandMark,
                 width: AethGeometry.brandMarkSize * s,
                 height: AethGeometry.brandMarkSize * s,
@@ -526,7 +527,7 @@ class _DialZone extends StatelessWidget {
                         curve: MotionScope.of(context).recipe.dialCurve,
                         alignment:
                             Alignment.bottomCenter, // pivot = dial centre
-                        child: SvgPicture.asset(
+                        child: BrandSvg(
                           AppAssets.speedNeedle,
                           width: AethGeometry.speedNeedleW * s,
                           height: AethGeometry.speedNeedleH * s,

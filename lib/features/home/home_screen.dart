@@ -636,14 +636,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
                 Navigator.of(sheetContext).pop();
               },
-              icon: const Icon(
+              icon: Icon(
                 Icons.copy_rounded,
                 size: 18,
                 color: AethColors.accentConnected,
               ),
               label: Text(
                 strings.failureDetailsCopy,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'IRANYekanX',
                   fontWeight: FontWeight.w500,
                   fontSize: 14,

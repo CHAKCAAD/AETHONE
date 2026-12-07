@@ -32,11 +32,11 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
+import '../../core/brand_svg.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 
@@ -139,7 +139,7 @@ class _SplashGateState extends State<SplashGate>
                       child: Center(
                         child: Transform.scale(
                           scale: 1 + _breathPeak * breath,
-                          child: SvgPicture.asset(
+                          child: BrandSvg(
                             AppAssets.appLogoConnected,
                             width: AethGeometry.splashLogoSize * s,
                             height: AethGeometry.splashLogoSize * s,

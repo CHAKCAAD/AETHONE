@@ -17,8 +17,8 @@ import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
 
 abstract final class TrafficPalette {
-  static const Color down = AethColors.accentConnected; // #1AD995
-  static const Color downLight = AethColors.pillGreenFrom; // #2FF8B1
+  static Color get down => AethColors.accentConnected;
+  static Color get downLight => AethColors.accentLight;
   static const Color up = AethColors.pillRedFrom; // #FF5B5E
   static const Color upDeep = AethColors.statusDisconnected; // #EA2323
   static Color get grid => AethColors.textSecondary.withValues(alpha: 0.12);
@@ -34,7 +34,7 @@ abstract final class TrafficPalette {
   static Color route(int i) => switch (i) {
         0 => down,
         1 => up,
-        2 => const Color(0xFF0C7650),
+        2 => AethColors.accentDeep,
         3 => const Color(0xFFB3262B),
         _ => AethColors.textSecondary.withValues(alpha: 0.5),
       };
@@ -611,7 +611,7 @@ class TrafficHBar extends StatelessWidget {
                   width: dw,
                   height: h,
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [TrafficPalette.downLight, TrafficPalette.down]),
+                    gradient: LinearGradient(colors: [TrafficPalette.downLight, TrafficPalette.down]),
                     borderRadius: BorderRadiusDirectional.horizontal(
                       start: Radius.circular(h),
                       end: Radius.circular(uw < 1 ? h : 0),

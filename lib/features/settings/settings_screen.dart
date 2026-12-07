@@ -1113,7 +1113,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                                           ),
                                         ),
                                       )
-                                    : const CircularProgressIndicator(
+                                    : CircularProgressIndicator(
                                         color: AethColors.accentConnected,
                                       ),
                               )

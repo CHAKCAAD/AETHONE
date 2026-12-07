@@ -725,7 +725,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12 * s),
-                  borderSide: const BorderSide(color: AethColors.accentConnected),
+                  borderSide: BorderSide(color: AethColors.accentConnected),
                 ),
               ),
             ),

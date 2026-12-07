@@ -75,12 +75,12 @@ class HeroLogo extends StatelessWidget {
             colors: [
               Color.lerp(
                 AethColors.redStops[0],
-                AethColors.greenStops[0],
+                AethColors.accentStops[0],
                 t,
               )!,
               Color.lerp(
                 AethColors.redStops[1],
-                AethColors.greenStops[1],
+                AethColors.accentStops[1],
                 t,
               )!,
             ],

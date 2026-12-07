@@ -20,70 +20,47 @@ void main() {
     AethThemeSync.palette = AethPal.night;
   });
 
-  group('the owner-CSS light palette (both home frames)', () {
-    test('the named surfaces map exactly (bg / cards / ink / secondary)', () {
-      const l = AethPal.light;
-      // v5 («نمای 2»): the committed mockups render the page PURE WHITE
-      // and the cards/tiles #F4F4F4 (owner CSS «Rectangle 13» + the
-      // measured top tiles).
-      expect(l.bgScreen, const Color(0xFFFFFFFF)); // «نمای 2» frames
-      expect(l.cardDark, const Color(0xFFF4F4F4)); // «Rectangle 13»
-      expect(l.topTile, const Color(0xFFF4F4F4)); // the measured tiles
-      expect(l.textPrimary, const Color(0xFF141C16)); // «color: #141C16»
-      expect(l.textSecondary, const Color(0xFFA3A3A3)); // «UP:»/«DOWN:»
-      expect(l.onPillConnected, const Color(0xFF141C16)); // «مــتـصـل»
-      expect(l.onPillDisconnected, const Color(0xFF141C16)); // «قــطــع!»
-      // v5.3 — the look-2 connect BASE is the state-tinted translucent
-      // layer now: rgba(54,54,54,.10) idle, the vertical green pair
-      // rgba(26,217,149,.10) → rgba(47,248,177,.10) connected.
-      expect(l.connectBaseIdle, const Color(0x1A363636));
-      expect(l.connectBaseLiveTop, const Color(0x1A1AD995));
-      expect(l.connectBaseLiveBottom, const Color(0x1A2FF8B1));
-      expect(l.flagRing, const Color(0xFFF4F4F4)); // «Ellipse 74»
-      // v5.3 — the home speed button's idle family + the sheet shadow ink.
-      expect(l.homeIdleLayer, const Color(0xFF110000));
-      expect(l.homeIdleCore, const Color(0xFF363636));
-      expect(l.panelShadowInk, const Color(0x17000000));
+  group('the redesigned blue-identity palettes', () {
+    test('light: soft neutral page, white elevated cards, slate ink', () {
+      final l = AethPal.light;
+      // Not pure white everywhere: the page is a cool neutral and the
+      // cards sit one tier above it.
+      expect(l.bgScreen, const Color(0xFFF3F5F9));
+      expect(l.cardDark, const Color(0xFFFFFFFF));
+      expect(l.bgScreen == l.cardDark, isFalse);
+      expect(l.textPrimary, const Color(0xFF0F172A));
+      expect(l.homeIdleCore, const Color(0xFF334155));
+      expect(l.panelShadowInk, const Color(0x140F172A));
     });
 
-    test('the stat icon boxes go translucent (Rectangle 11 / 12)', () {
-      const l = AethPal.light;
-      // rgba(0,213,137,0.30) — the DOWN box.
-      expect(l.statDownBg, const Color(0x4D00D589));
-      // rgba(230,57,70,0.20) — the UP box.
-      expect(l.statUpBg, const Color(0x33E63946));
+    test('the stat icon boxes: accent DOWN tint, semantic red UP', () {
+      final l = AethPal.light;
+      expect(l.statDownBg, const Color(0xFF2563EB).withValues(alpha: 0.14));
+      expect(l.statUpBg, const Color(0x24E63946));
     });
 
-    test('the night palette keeps every evidence-locked value', () {
-      const n = AethPal.night;
-      // v1.1.0 — the evergreen night (owner: the pure-black v5.3 cut read
-      // too dark; re-keyed to the brand green).
-      expect(n.bgScreen, const Color(0xFF111916));
-      expect(n.cardDark, const Color(0xFF1A2420));
-      expect(n.topTile, const Color(0xFF1E2925));
-      expect(n.textPrimary, const Color(0xFFF1F6F4));
-      expect(n.textSecondary, const Color(0xFF92A49C));
-      expect(n.onPillConnected, const Color(0xFF123E2B));
+    test('night: deep navy family, cards lighter than the page', () {
+      final n = AethPal.night;
+      expect(n.bgScreen, const Color(0xFF0A101D));
+      expect(n.cardDark, const Color(0xFF131C2E));
+      expect(n.topTile, const Color(0xFF172238));
+      expect(n.textPrimary, const Color(0xFFEEF2FA));
+      expect(n.textSecondary, const Color(0xFF8D99B0));
       expect(n.onPillDisconnected, const Color(0xFF75160F));
-      expect(n.statDownBg, const Color(0xFF0A4F33));
-      expect(n.statUpBg, const Color(0xFF3A1C1C));
-      expect(n.speedCoreRest, const Color(0xFF0E1512));
-      expect(n.obCtaBg, const Color(0xFF1A2420));
-      // v5.3 — the new dark CSS: the connect BASE tints, the flag ring,
-      // the home speed button's idle family, the WHITE sheet shadow.
-      expect(n.connectBaseIdle, const Color(0x305B6B64));
-      expect(n.connectBaseLiveTop, const Color(0x0D1AD995));
-      expect(n.connectBaseLiveBottom, const Color(0x0D1AD995));
-      expect(n.flagRing, const Color(0xFF1A2420));
-      expect(n.homeIdleLayer, const Color(0xFF3C4A44));
-      expect(n.homeIdleCore, const Color(0xFF3C4A44));
-      expect(n.panelShadowInk, const Color(0x17FFFFFF));
-      expect(n.statLabel, const Color(0xFFF1F6F4));
+      expect(n.statUpBg, const Color(0xFF3A1C24));
+      expect(n.flagRing, n.cardDark);
+      // cards are NOT identical to the background, and lighter.
+      expect(n.cardDark.computeLuminance(),
+          greaterThan(n.bgScreen.computeLuminance()));
+      // the brand accent is the blue default.
+      expect(n.accent, const Color(0xFF2563EB));
+      expect(n.accentLight, const Color(0xFF60A5FA));
+      expect(n.accentDeep, const Color(0xFF1D4ED8));
     });
 
     test('every field differs night → light (the tween has real work)', () {
-      const n = AethPal.night;
-      const l = AethPal.light;
+      final n = AethPal.night;
+      final l = AethPal.light;
       var same = <String>[];
       void cmp(String name, Color a, Color b) {
         if (a == b) same.add(name);
@@ -103,7 +80,6 @@ void main() {
       cmp('textPrimary', n.textPrimary, l.textPrimary);
       cmp('textSecondary', n.textSecondary, l.textSecondary);
       cmp('statLabel', n.statLabel, l.statLabel);
-      cmp('onPillConnected', n.onPillConnected, l.onPillConnected);
       cmp('onPillDisconnected', n.onPillDisconnected, l.onPillDisconnected);
       cmp('statDownBg', n.statDownBg, l.statDownBg);
       cmp('statUpBg', n.statUpBg, l.statUpBg);
@@ -186,11 +162,14 @@ void main() {
       expect(AethColors.statUpBg, AethPal.light.statUpBg);
     });
 
-    test('the accent family is mode-STABLE (const in both)', () {
-      // The green/red/gold accents never re-theme — the same const the
-      // night build shipped, whatever the slot says.
+    test('the accent is mode-STABLE; the semantic reds/gold stay const', () {
+      // Blue-identity redesign: the brand accent is the user's dynamic
+      // accent (default Blue) — the SAME primary in light and night; the
+      // semantic red / gold never re-theme.
       AethThemeSync.palette = AethPal.light;
-      expect(AethColors.accentConnected, const Color(0xFF1AD995));
+      expect(AethColors.accentConnected, const Color(0xFF2563EB));
+      AethThemeSync.palette = AethPal.night;
+      expect(AethColors.accentConnected, const Color(0xFF2563EB));
       expect(AethColors.statusDisconnected, const Color(0xFFEA2323));
       expect(AethColors.goldAccent, const Color(0xFF997A35));
       expect(AethColors.pillGlowOpacity, 0.53);

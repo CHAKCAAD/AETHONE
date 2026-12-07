@@ -15,6 +15,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../core/app_assets.dart';
+import '../core/accent.dart';
 import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
@@ -644,6 +645,20 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       ? AethThemePick.light
       : AethThemePick.night);
 
+  // ---- the dynamic accent (blue-identity redesign) ----
+
+  /// The brand accent pick (Settings → Appearance → Accent color). Blue on a
+  /// fresh install; persisted by [SettingsPersistence] and restored before
+  /// the first frame. Purely presentational: changing it never touches the
+  /// connection state machine or the engine.
+  AethAccent accent = AethAccent.brandDefault;
+
+  void setAccent(AethAccent next) {
+    if (accent == next) return;
+    accent = next;
+    notifyListeners();
+  }
+
   // ---- v4.40 — the desktop close behavior (owner round 15) ----
 
   /// What the window's close button does (desktop only): ASK every time
@@ -672,6 +687,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     showPatterns = true;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;
+    accent = AethAccent.brandDefault;
     closeBehavior = CloseBehavior.ask;
     scanSpeed = 5;
     selectedProtocol = ProtocolId.auto;
