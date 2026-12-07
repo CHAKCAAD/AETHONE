@@ -67,7 +67,7 @@ void main() {
     });
 
     test('custom HEX round-trips and is upper-cased', () {
-      final a = AethAccent.custom(const Color(0xFFAB12CD));
+      const a = AethAccent.custom(Color(0xFFAB12CD));
       expect(a.encode(), 'custom:#AB12CD');
       expect(AethAccent.parse('custom:#ab12cd'), a);
       expect(AethAccent.parse('custom:AB12CD'), a);
@@ -237,11 +237,11 @@ void main() {
       await SettingsPersistence().restore(b);
       expect(b.accent, const AethAccent.preset(AccentPreset.teal));
 
-      a.setAccent(AethAccent.custom(const Color(0xFF5B21B6)));
+      a.setAccent(const AethAccent.custom(Color(0xFF5B21B6)));
       await SettingsPersistence().save(a);
       final c = ConnectionStore(engine: ScriptedEngine());
       await SettingsPersistence().restore(c);
-      expect(c.accent, AethAccent.custom(const Color(0xFF5B21B6)));
+      expect(c.accent, const AethAccent.custom(Color(0xFF5B21B6)));
     });
 
     test('corrupt stored values (wrong type / junk) fall back to Blue and '
