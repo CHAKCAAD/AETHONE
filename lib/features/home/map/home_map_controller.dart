@@ -12,7 +12,7 @@ import 'package:flutter/foundation.dart';
 import '../../../connection/connection_state.dart';
 import '../../../connection/connection_store.dart';
 import 'home_map_state.dart';
-import 'location_provider.dart';
+import 'ip_location_provider.dart';
 import 'world_map_data.dart';
 
 class HomeMapController extends ChangeNotifier {
@@ -21,7 +21,8 @@ class HomeMapController extends ChangeNotifier {
     required this.provider,
     WorldMapData? data,
     Future<WorldMapData> Function()? loadData,
-  }) {
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now {
     _data = data;
     if (_data == null) {
       unawaited(
@@ -37,7 +38,15 @@ class HomeMapController extends ChangeNotifier {
   }
 
   final ConnectionStore store;
-  final LocationProvider provider;
+  final IpLocationProvider provider;
+  final DateTime Function() _clock;
+
+  /// How long a successful IP lookup is reused across disconnected
+  /// entries (the public IP rarely changes within it).
+  static const Duration cacheTtl = Duration(minutes: 30);
+
+  IpGeoFix? _cached;
+  DateTime? _cachedAt;
 
   WorldMapData? _data;
   WorldMapData? get data => _data;
@@ -53,11 +62,17 @@ class HomeMapController extends ChangeNotifier {
   bool _disposed = false;
   int _deviceGen = 0;
 
-  /// How many device reads were started (tests assert "once per edge").
+  /// How many network lookups were started (tests assert "at most once
+  /// per disconnected entry" and "never while the tunnel is up").
   int deviceReads = 0;
 
   bool _isRest(VpnState s) =>
       s == VpnState.disconnected || s == VpnState.failed;
+
+  /// Only a plain DISCONNECTED state guarantees no tunnel is up, so only
+  /// it may touch the network (the request then leaves OUTSIDE the
+  /// tunnel). `failed` reuses the cache and never looks up.
+  bool _mayLookUp(VpnState s) => s == VpnState.disconnected;
 
   void _onStore() {
     final s = store.state;
@@ -74,15 +89,23 @@ class HomeMapController extends ChangeNotifier {
     final restBefore = prev != null && _isRest(prev.$1);
     final settingChanged =
         prev != null && prev.$4 != store.homeMapDeviceLocation;
-    if (restNow && (!restBefore || settingChanged)) {
+    final lookupNow = _mayLookUp(s);
+    final lookupBefore = prev != null && _mayLookUp(prev.$1);
+    if (restNow && (!restBefore || settingChanged || lookupNow != lookupBefore)) {
       unawaited(_resolveDevice());
     } else if (!restNow) {
-      _deviceGen++; // drop any in-flight read
+      _deviceGen++; // drop any in-flight lookup …
+      provider.cancel(); // … and abort it: the tunnel is coming up
     }
     _recompute();
   }
 
-  Future<void> _resolveDevice({bool prompt = false}) async {
+  bool get _cacheFresh =>
+      _cached != null &&
+      _cachedAt != null &&
+      _clock().difference(_cachedAt!) < cacheTtl;
+
+  Future<void> _resolveDevice() async {
     final gen = ++_deviceGen;
     if (!store.homeMapDeviceLocation) {
       _setDevice(
@@ -90,37 +113,32 @@ class HomeMapController extends ChangeNotifier {
       );
       return;
     }
-    _setDevice(const DeviceLocationState(DeviceLocationStatus.locating));
-    final access = prompt ? await provider.request() : await provider.check();
-    if (gen != _deviceGen || _disposed) return;
-    if (access != LocationAccess.granted) {
-      _setDevice(DeviceLocationState(DeviceLocationState.fromAccess(access)));
+    if (_cacheFresh) {
+      _setDevice(DeviceLocationState(DeviceLocationStatus.located, _cached));
       return;
     }
+    if (!_mayLookUp(store.state)) {
+      _setDevice(const DeviceLocationState(DeviceLocationStatus.unavailable));
+      return;
+    }
+    _setDevice(const DeviceLocationState(DeviceLocationStatus.locating));
     deviceReads++;
-    final fix = await provider.currentApproximate();
+    IpGeoFix? fix;
+    try {
+      fix = await provider.lookup();
+    } catch (_) {
+      fix = null; // a provider must not throw — but never let it escape
+    }
     if (gen != _deviceGen || _disposed) return;
+    if (fix != null) {
+      _cached = fix;
+      _cachedAt = _clock();
+    }
     _setDevice(
       fix == null
           ? const DeviceLocationState(DeviceLocationStatus.unavailable)
           : DeviceLocationState(DeviceLocationStatus.located, fix),
     );
-  }
-
-  /// The map's explained «Allow» action (after the rationale dialog).
-  Future<void> requestPermission() => _resolveDevice(prompt: true);
-
-  /// Re-check after the app returns to the foreground (the user may have
-  /// changed the permission / services in system settings). Only acts
-  /// while the device view is blocked.
-  void onResumed() {
-    if (!_isRest(store.state)) return;
-    final st = _device.status;
-    if (st == DeviceLocationStatus.permissionNeeded ||
-        st == DeviceLocationStatus.permissionDenied ||
-        st == DeviceLocationStatus.servicesOff) {
-      unawaited(_resolveDevice());
-    }
   }
 
   void _setDevice(DeviceLocationState d) {
@@ -155,6 +173,7 @@ class HomeMapController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    provider.cancel();
     store.removeListener(_onStore);
     super.dispose();
   }

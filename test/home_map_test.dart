@@ -16,9 +16,10 @@ import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/map/home_map_controller.dart';
 import 'package:aethone/features/home/map/home_map_layer.dart';
 import 'package:aethone/features/home/map/home_map_state.dart';
-import 'package:aethone/features/home/map/location_provider.dart';
+import 'package:aethone/features/home/map/ip_location_provider.dart';
 import 'package:aethone/features/home/map/world_map_data.dart';
 import 'package:aethone/features/home/widgets/glow_pill.dart';
+import 'package:aethone/features/home/widgets/pattern_sides.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,30 +39,20 @@ class ScriptedEngine extends EngineAdapter {
   void bind(EngineConfigSource config) {}
 }
 
-class FakeLocation implements LocationProvider {
-  FakeLocation(this.access, {this.fix, this.afterRequest});
-  LocationAccess access;
-  DeviceFix? fix;
-  LocationAccess? afterRequest;
-  int checks = 0, requests = 0, reads = 0;
+class FakeLocation extends IpLocationProvider {
+  FakeLocation({this.fix, this.delay});
+  IpGeoFix? fix;
+  Duration? delay;
+  int reads = 0, cancels = 0;
   @override
-  Future<LocationAccess> check() async {
-    checks++;
-    return access;
-  }
-
-  @override
-  Future<LocationAccess> request() async {
-    requests++;
-    if (afterRequest != null) access = afterRequest!;
-    return access;
-  }
-
-  @override
-  Future<DeviceFix?> currentApproximate() async {
+  Future<IpGeoFix?> lookup() async {
     reads++;
+    if (delay != null) await Future<void>.delayed(delay!);
     return fix;
   }
+
+  @override
+  void cancel() => cancels++;
 }
 
 final WorldMapData world = WorldMapData.parse(
@@ -70,7 +61,7 @@ final WorldMapData world = WorldMapData.parse(
 
 final ExitLocation fra = ExitLocation.fromCloudflareColo('FRA')!;
 bool known(String iso) => world.country(iso) != null;
-final DeviceFix tehran = DeviceFix(35.6892, 51.389);
+final IpGeoFix tehran = IpGeoFix(35.6892, 51.389, countryCode: 'IR');
 
 HomeMapState resolve(
   VpnState s, {
@@ -159,17 +150,42 @@ void main() {
     });
   });
 
-  group('device fix privacy', () {
-    test('rounded to 0.01° on arrival', () {
-      expect(tehran.lat, 35.69);
-      expect(tehran.lng, 51.39);
+  group('IP-based fix (approximate, privacy)', () {
+    test('rounded to 0.1° on arrival; country lower-cased', () {
+      expect(tehran.lat, 35.7);
+      expect(tehran.lng, 51.4);
+      expect(tehran.countryCode, 'ir');
+    });
+    test('GeoJS body parses (string coordinates), junk ⇒ null', () {
+      final f = GeoJsIpLocationProvider.parse(
+        '{"ip":"1.2.3.4","latitude":"53.3354","longitude":"-6.252",'
+        '"country_code":"IE","city":"Dublin","accuracy":20}',
+      )!;
+      expect((f.lat, f.lng, f.countryCode, f.city), (53.3, -6.3, 'ie', 'Dublin'));
+      expect(
+        GeoJsIpLocationProvider.parse('{"latitude":12.5,"longitude":7}')!.lat,
+        12.5,
+      );
+      expect(GeoJsIpLocationProvider.parse('not json'), isNull);
+      expect(GeoJsIpLocationProvider.parse('[]'), isNull);
+      expect(GeoJsIpLocationProvider.parse('{"latitude":"nil"}'), isNull);
+      expect(
+        GeoJsIpLocationProvider.parse('{"latitude":"0","longitude":"0"}'),
+        isNull,
+        reason: 'null island is not a location',
+      );
+    });
+    test('the production provider is HTTPS-only and never throws', () async {
+      const http = GeoJsIpLocationProvider(endpoint: 'http://get.geojs.io/x');
+      expect(await http.lookup(), isNull);
+      expect(GeoJsIpLocationProvider.defaultEndpoint, startsWith('https://'));
     });
     test('invalid fixes are rejected (NaN, out of range, null island)', () {
-      expect(DeviceFix.isValid(double.nan, 1), isFalse);
-      expect(DeviceFix.isValid(91, 1), isFalse);
-      expect(DeviceFix.isValid(1, 181), isFalse);
-      expect(DeviceFix.isValid(0, 0), isFalse);
-      expect(DeviceFix.isValid(35.7, 51.4), isTrue);
+      expect(IpGeoFix.isValid(double.nan, 1), isFalse);
+      expect(IpGeoFix.isValid(91, 1), isFalse);
+      expect(IpGeoFix.isValid(1, 181), isFalse);
+      expect(IpGeoFix.isValid(0, 0), isFalse);
+      expect(IpGeoFix.isValid(35.7, 51.4), isTrue);
     });
   });
 
@@ -253,27 +269,8 @@ void main() {
         device: DeviceLocationState(DeviceLocationStatus.located, tehran),
       );
       expect(ok.kind, HomeMapKind.device);
-      expect((ok.lat, ok.lng), (35.69, 51.39));
-      expect(
-        resolve(
-          VpnState.disconnected,
-          device: const DeviceLocationState(DeviceLocationStatus.permissionNeeded),
-        ).canRequestPermission,
-        isTrue,
-      );
-      final denied = resolve(
-        VpnState.disconnected,
-        device: const DeviceLocationState(DeviceLocationStatus.permissionDenied),
-      );
-      expect(denied.message, HomeMapMessage.permissionDenied);
-      expect(denied.canRequestPermission, isFalse);
-      expect(
-        resolve(
-          VpnState.disconnected,
-          device: const DeviceLocationState(DeviceLocationStatus.servicesOff),
-        ).message,
-        HomeMapMessage.servicesOff,
-      );
+      expect((ok.lat, ok.lng), (35.7, 51.4));
+      expect(ok.message, HomeMapMessage.yourLocation);
       for (final st in [
         DeviceLocationStatus.unavailable,
         DeviceLocationStatus.disabledBySetting,
@@ -339,7 +336,7 @@ void main() {
         'notification', () async {
       final engine = ScriptedEngine();
       final store = ConnectionStore(engine: engine);
-      final loc = FakeLocation(LocationAccess.granted, fix: tehran);
+      final loc = FakeLocation(fix: tehran);
       final c = HomeMapController(store: store, provider: loc, data: world);
       await settle();
       expect(c.state.kind, HomeMapKind.device);
@@ -368,48 +365,78 @@ void main() {
       engine.emit(const EngineStateChanged(VpnState.disconnected));
       await settle();
       expect(c.state.kind, HomeMapKind.device);
+      expect(loc.reads, 1, reason: 'a fresh cached answer is reused');
+      expect(loc.cancels, greaterThan(0), reason: 'aborted when leaving rest');
+      c.dispose();
+    });
+
+    test('cache expires: a new disconnected entry after the TTL looks up '
+        'again', () async {
+      final engine = ScriptedEngine();
+      final store = ConnectionStore(engine: engine);
+      var now = DateTime(2026, 12, 7, 12);
+      final loc = FakeLocation(fix: tehran);
+      final c = HomeMapController(
+        store: store,
+        provider: loc,
+        data: world,
+        clock: () => now,
+      );
+      await settle();
+      expect(loc.reads, 1);
+      unawaited(store.connect());
+      engine.emit(const EngineStateChanged(VpnState.connecting));
+      await settle();
+      engine.emit(const EngineStateChanged(VpnState.connected));
+      await settle();
+      now = now.add(HomeMapController.cacheTtl + const Duration(minutes: 1));
+      unawaited(store.disconnect());
+      engine.emit(const EngineStateChanged(VpnState.disconnected));
+      await settle();
       expect(loc.reads, 2);
       c.dispose();
     });
 
-    test('never prompts on its own; prompts only via requestPermission',
-        () async {
-      final store = ConnectionStore(engine: ScriptedEngine());
-      final loc = FakeLocation(
-        LocationAccess.denied,
-        fix: tehran,
-        afterRequest: LocationAccess.granted,
-      );
+    test('a lookup still in flight when the tunnel starts is dropped and '
+        'aborted; failed never looks up', () async {
+      final engine = ScriptedEngine();
+      final store = ConnectionStore(engine: engine);
+      final loc = FakeLocation(fix: tehran, delay: const Duration(milliseconds: 30));
       final c = HomeMapController(store: store, provider: loc, data: world);
       await settle();
-      expect(loc.requests, 0);
-      expect(loc.reads, 0);
-      expect(c.state.canRequestPermission, isTrue);
-      await c.requestPermission();
+      expect(c.state.message, HomeMapMessage.locating);
+      unawaited(store.connect());
+      engine.emit(const EngineStateChanged(VpnState.connecting));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(c.state.kind, HomeMapKind.loading, reason: 'late answer dropped');
+      expect(loc.cancels, 1);
+      engine.emit(const EngineStateChanged(VpnState.failed));
       await settle();
-      expect(loc.requests, 1);
+      expect(loc.reads, 1, reason: 'failed ⇒ no network lookup');
+      expect(c.state.kind, HomeMapKind.unavailable);
+      c.dispose();
+    });
+
+    test('setting off ⇒ no lookup at all', () async {
+      final store = ConnectionStore(engine: ScriptedEngine())
+        ..setHomeMapDeviceLocation(false);
+      final loc = FakeLocation(fix: tehran);
+      final c = HomeMapController(store: store, provider: loc, data: world);
+      await settle();
+      expect(loc.reads, 0);
+      expect(c.state.kind, HomeMapKind.unavailable);
+      store.setHomeMapDeviceLocation(true);
+      await settle();
+      expect(loc.reads, 1);
       expect(c.state.kind, HomeMapKind.device);
       c.dispose();
     });
 
-    test('denial / services off / setting off are handled without '
-        'blocking', () async {
+    test('a provider that throws never escapes', () async {
       final store = ConnectionStore(engine: ScriptedEngine());
-      final loc = FakeLocation(LocationAccess.deniedForever);
-      final c = HomeMapController(store: store, provider: loc, data: world);
-      await settle();
-      expect(c.state.message, HomeMapMessage.permissionDenied);
-      loc.access = LocationAccess.servicesDisabled;
-      c.onResumed();
-      await settle();
-      expect(c.state.message, HomeMapMessage.servicesOff);
-      store.setHomeMapDeviceLocation(false);
+      final c = HomeMapController(store: store, provider: _Throwing(), data: world);
       await settle();
       expect(c.state.kind, HomeMapKind.unavailable);
-      final checks = loc.checks;
-      store.setShowPatterns(false);
-      await settle();
-      expect(loc.checks, checks, reason: 'setting off ⇒ provider untouched');
       c.dispose();
     });
 
@@ -418,7 +445,7 @@ void main() {
       final store = ConnectionStore(engine: ScriptedEngine());
       final c = HomeMapController(
         store: store,
-        provider: FakeLocation(LocationAccess.granted),
+        provider: FakeLocation(),
         data: world,
       );
       await settle();
@@ -429,7 +456,7 @@ void main() {
   });
 
   group('widget', () {
-    Widget booth(ConnectionStore store, LocationProvider loc,
+    Widget booth(ConnectionStore store, IpLocationProvider loc,
             {String locale = 'en'}) =>
         MaterialApp(
           locale: Locale(locale),
@@ -444,7 +471,7 @@ void main() {
 
     Future<(ConnectionStore, ScriptedEngine)> mount(
       WidgetTester t,
-      LocationProvider loc, {
+      IpLocationProvider loc, {
       bool light = false,
       HomeLook look = HomeLook.two,
       String locale = 'en',
@@ -469,67 +496,41 @@ void main() {
       return (store, engine);
     }
 
-    String caption(WidgetTester t) =>
-        t.widget<Text>(find.byKey(const ValueKey('home-map-caption'))).data!;
+    String caption(WidgetTester t) => t
+        .widget<Semantics>(find.byKey(const ValueKey('home-map-semantics')))
+        .properties
+        .label!;
 
     for (final light in [true, false]) {
       testWidgets('look 2 disconnected shows the device location '
           '(${light ? 'light' : 'night'})', (t) async {
         await mount(
           t,
-          FakeLocation(LocationAccess.granted, fix: tehran),
+          FakeLocation(fix: tehran),
           light: light,
         );
         expect(find.byType(HomeMapLayer), findsOneWidget);
         expect(find.byKey(const ValueKey('home-map-marker')), findsOneWidget);
-        expect(caption(t), 'Your approximate location');
+        expect(caption(t), 'Your approximate location (IP-based)');
+        // Owner round 25: nothing is drawn under the status pill.
+        expect(find.text('Your approximate location (IP-based)'), findsNothing);
         expect(t.takeException(), isNull);
       });
     }
 
-    testWidgets('denied ⇒ neutral map + explained Allow; confirm prompts',
-        (t) async {
-      final loc = FakeLocation(
-        LocationAccess.denied,
-        fix: tehran,
-        afterRequest: LocationAccess.granted,
-      );
-      await mount(t, loc);
+    testWidgets('lookup failure ⇒ neutral map, no marker, no on-screen '
+        'action', (t) async {
+      await mount(t, FakeLocation());
       expect(find.byKey(const ValueKey('home-map-marker')), findsNothing);
-      expect(caption(t), 'Allow location to show where you are');
-      expect(loc.requests, 0);
-      await t.tap(find.byKey(const ValueKey('home-map-allow')));
-      await t.pumpAndSettle();
-      expect(find.text('Show your location on the map'), findsOneWidget);
-      await t.tap(find.byKey(const ValueKey('map-allow-confirm')));
-      await t.pumpAndSettle();
-      expect(loc.requests, 1);
-      expect(caption(t), 'Your approximate location');
-    });
-
-    testWidgets('«Not now» keeps the neutral map and never prompts',
-        (t) async {
-      final loc = FakeLocation(LocationAccess.denied);
-      await mount(t, loc);
-      await t.tap(find.byKey(const ValueKey('home-map-allow')));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Not now'));
-      await t.pumpAndSettle();
-      expect(loc.requests, 0);
-      expect(find.byKey(const ValueKey('home-map-allow')), findsOneWidget);
-    });
-
-    testWidgets('services off ⇒ neutral message, no action', (t) async {
-      await mount(t, FakeLocation(LocationAccess.servicesDisabled));
-      expect(caption(t), 'Location services are off');
-      expect(find.byKey(const ValueKey('home-map-allow')), findsNothing);
+      expect(caption(t), 'Location unavailable');
+      expect(find.byType(TextButton), findsNothing);
     });
 
     testWidgets('connected ⇒ the exit point, labelled approximate; the '
         'device is not shown', (t) async {
       final (store, engine) = await mount(
         t,
-        FakeLocation(LocationAccess.granted, fix: tehran),
+        FakeLocation(fix: tehran),
       );
       unawaited(store.connect());
       engine.emit(const EngineStateChanged(VpnState.connecting));
@@ -550,7 +551,7 @@ void main() {
 
     testWidgets('the map never takes the connect button\'s touches',
         (t) async {
-      final (store, _) = await mount(t, FakeLocation(LocationAccess.denied));
+      final (store, _) = await mount(t, FakeLocation());
       final paint = find.byKey(const ValueKey('home-map-paint'));
       expect(
         find.ancestor(of: paint, matching: find.byType(IgnorePointer)),
@@ -565,23 +566,33 @@ void main() {
       expect(store.state, VpnState.starting);
     });
 
-    testWidgets('look 1 builds no map at all', (t) async {
-      final loc = FakeLocation(LocationAccess.granted, fix: tehran);
-      await mount(t, loc, look: HomeLook.one);
-      expect(find.byType(HomeMapLayer), findsNothing);
-      expect(loc.checks, 0);
+    testWidgets('owner round 25: look 2 has NO side patterns; look 1 keeps '
+        'them', (t) async {
+      final (store, _) = await mount(t, FakeLocation(fix: tehran));
+      expect(store.showPatterns, isTrue);
+      expect(find.byType(PatternSides), findsNothing);
+      store.setHomeLook(HomeLook.one);
+      await t.pump();
+      expect(find.byType(PatternSides), findsOneWidget);
     });
 
-    testWidgets('RTL (fa) renders the caption without overflow', (t) async {
-      await mount(t, FakeLocation(LocationAccess.denied), locale: 'fa');
-      expect(caption(t), 'برای نمایش موقعیت روی نقشه اجازه دهید');
+    testWidgets('look 1 builds no map at all', (t) async {
+      final loc = FakeLocation(fix: tehran);
+      await mount(t, loc, look: HomeLook.one);
+      expect(find.byType(HomeMapLayer), findsNothing);
+      expect(loc.reads, 0);
+    });
+
+    testWidgets('RTL (fa) renders without overflow', (t) async {
+      await mount(t, FakeLocation(fix: tehran), locale: 'fa');
+      expect(caption(t), 'موقعیت تقریبی شما (بر اساس IP)');
       expect(t.takeException(), isNull);
     });
 
     testWidgets('motion ON: the marker pulses; motion OFF: static', (t) async {
       final (store, _) = await mount(
         t,
-        FakeLocation(LocationAccess.granted, fix: tehran),
+        FakeLocation(fix: tehran),
       );
       expect(t.binding.hasScheduledFrame, isFalse);
       store.setAnimationsEnabled(true);
@@ -597,3 +608,8 @@ void main() {
   });
 }
 
+
+class _Throwing extends IpLocationProvider {
+  @override
+  Future<IpGeoFix?> lookup() async => throw StateError('boom');
+}

@@ -4,10 +4,11 @@
 /// Drawn on-device from the bundled Natural Earth outlines (no tiles, no
 /// key, no network): accent-tinted land at very low contrast, hairline
 /// borders, a faint graticule, ONE marker with a soft pulse, a fade into
-/// the screen background at the bottom edge and one understated caption.
-/// The layer never takes touches except its own small «Allow» action,
-/// and it sits BELOW the home column in z-order, so it can never cover
-/// the connect button.
+/// the screen background at the bottom edge. No caption is drawn on
+/// screen (owner round 25); the honest label (exit point · approximate /
+/// approximate location, IP-based) rides the layer's semantics. The
+/// layer never takes touches and sits BELOW the home column in z-order,
+/// so it can never cover the connect button.
 library;
 
 import 'dart:math' as math;
@@ -65,34 +66,6 @@ MapCamera cameraFor(HomeMapState s, WorldMapData? data) {
   return kNeutralCamera;
 }
 
-/// The map's explained permission flow: the rationale dialog first; the
-/// OS prompt only after the user taps «Allow» in it.
-Future<void> askHomeMapPermission(
-  BuildContext context,
-  HomeMapController controller,
-) async {
-  final strings = AppStrings.of(context);
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(strings.mapRationaleTitle),
-      content: Text(strings.mapRationaleBody),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: Text(strings.mapNotNow),
-        ),
-        FilledButton(
-          key: const ValueKey('map-allow-confirm'),
-          onPressed: () => Navigator.of(ctx).pop(true),
-          child: Text(strings.mapAllow),
-        ),
-      ],
-    ),
-  );
-  if (ok == true) await controller.requestPermission();
-}
-
 class HomeMapLayer extends StatefulWidget {
   const HomeMapLayer({
     super.key,
@@ -113,7 +86,7 @@ class HomeMapLayer extends StatefulWidget {
 }
 
 class _HomeMapLayerState extends State<HomeMapLayer>
-    with TickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin {
   late final AnimationController _cam = AnimationController(vsync: this);
   late final AnimationController _pulse = AnimationController(
     vsync: this,
@@ -129,7 +102,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onMap);
     _to = _from = cameraFor(widget.controller.state, widget.controller.data);
     _cam.value = 1;
@@ -150,11 +122,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
       widget.controller.addListener(_onMap);
       _onMap();
     }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) widget.controller.onResumed();
   }
 
   void _onMap() {
@@ -191,7 +158,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onMap);
     _cam.dispose();
     _pulse.dispose();
@@ -214,6 +180,7 @@ class _HomeMapLayerState extends State<HomeMapLayer>
         children: [
           IgnorePointer(
             child: Semantics(
+              key: const ValueKey('home-map-semantics'),
               label: st.label(strings),
               child: ShaderMask(
                 blendMode: BlendMode.dstIn,
@@ -268,114 +235,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
           ),
         ],
       ),
-    );
-  }
-}
-
-/// The map's caption: one understated line + the optional «Allow»
-/// action. Placed by the home screen where it can never meet the button.
-class HomeMapCaption extends StatelessWidget {
-  const HomeMapCaption({super.key, required this.controller, this.onAllow});
-
-  final HomeMapController controller;
-  final VoidCallback? onAllow;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final pal = AethThemeSync.palette;
-    final light = AethThemeSync.light;
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final st = controller.state;
-        final style = MotionScope.of(context);
-        final dot = switch (st.kind) {
-          HomeMapKind.exitPoint || HomeMapKind.exitCountry => pal.accent,
-          HomeMapKind.device => pal.accentLight,
-          _ => pal.textSecondary.withValues(alpha: 0.6),
-        };
-        final text = Row(
-          key: ValueKey(st.message),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: st.transitional ? dot.withValues(alpha: 0.5) : dot,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                st.label(strings),
-                key: const ValueKey('home-map-caption'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontSize: 11,
-                  height: 1.3,
-                  fontWeight: FontWeight.w500,
-                  color: pal.textSecondary.withValues(alpha: 0.9),
-                ),
-              ),
-            ),
-            if (st.canRequestPermission && onAllow != null) ...[
-              const SizedBox(width: 8),
-              Semantics(
-                button: true,
-                child: InkWell(
-                  key: const ValueKey('home-map-allow'),
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: onAllow,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 28),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: pal.accent.withValues(alpha: light ? 0.12 : 0.22),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: pal.accent.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Text(
-                      strings.mapAllow,
-                      style: TextStyle(
-                        fontFamily: 'IRANYekanX',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: light ? pal.accentDeep : pal.accentLight,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-        return AnimatedSwitcher(
-          duration: Duration(milliseconds: style == MotionStyle.off ? 0 : 260),
-          child: Container(
-            key: ValueKey((st.message, st.canRequestPermission)),
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 4, 4),
-            decoration: BoxDecoration(
-              color: pal.bgScreen.withValues(alpha: light ? 0.72 : 0.6),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: pal.accentBorder.withValues(alpha: 0.5)),
-            ),
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(
-                end: st.canRequestPermission ? 0 : 6,
-              ),
-              child: text,
-            ),
-          ),
-        );
-      },
     );
   }
 }
