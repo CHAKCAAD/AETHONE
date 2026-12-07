@@ -41,6 +41,10 @@ class ConnectionTimerFace extends StatefulWidget {
 
   /// Splits an elapsed duration into the (minutes, seconds) the face shows.
   /// Minutes are NOT wrapped at 60 — a 2-hour session reads «120».
+  /// IRANYekanX digit-ink correction (em): box centre 0.5 minus the ink
+  /// centre (0.750 − (0.721 − 0.010) / 2 = 0.3945). See build().
+  static const double digitInkShiftEm = 0.5 - (0.750 - (0.721 - 0.010) / 2);
+
   static (String, String) split(Duration d) {
     final total = d.isNegative ? 0 : d.inSeconds;
     final m = total ~/ 60;
@@ -125,16 +129,43 @@ class _ConnectionTimerFaceState extends State<ConnectionTimerFace>
       color: ink,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    Widget number(String value, String key, {double alpha = 1}) => Text(
-      value,
-      key: ValueKey('timer-$key'),
-      maxLines: 1,
-      softWrap: false,
-      textDirection: TextDirection.ltr,
-      style: alpha == 1
-          ? digit
-          : digit.copyWith(color: ink.withValues(alpha: alpha)),
+    // Owner round 25 — OPTICAL centring. With `height: 1.0` + even
+    // leading the line box is exactly one font-size tall, but IRANYekanX's
+    // digit INK does not sit in its middle (ascent 900 / descent 400 per
+    // 1000 em ⇒ baseline at 0.750 em; digits span 0.721 em above to
+    // 0.010 em below it ⇒ ink centre at 0.3945 em, 0.1055 em ABOVE the
+    // box centre). Each number is nudged down by exactly that, so the
+    // pair's ink is centred in the button both ways. The strut pins the
+    // line metrics so a fallback font can never change the box.
+    final fontSize = digit.fontSize!;
+    final strut = StrutStyle(
+      fontFamily: 'IRANYekanX',
+      fontSize: fontSize,
+      height: 1.0,
+      leadingDistribution: TextLeadingDistribution.even,
+      forceStrutHeight: true,
     );
+    Widget number(String value, String key, {double alpha = 1}) =>
+        Transform.translate(
+          offset: Offset(0, fontSize * ConnectionTimerFace.digitInkShiftEm),
+          child: Text(
+            value,
+            key: ValueKey('timer-$key'),
+            maxLines: 1,
+            softWrap: false,
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.ltr,
+            strutStyle: strut,
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: true,
+              applyHeightToLastDescent: true,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+            style: alpha == 1
+                ? digit
+                : digit.copyWith(color: ink.withValues(alpha: alpha)),
+          ),
+        );
     final semantics = t.timerSemantics
         .replaceAll('{m}', int.parse(mm).toString())
         .replaceAll('{s}', int.parse(ss).toString());
@@ -152,6 +183,7 @@ class _ConnectionTimerFaceState extends State<ConnectionTimerFace>
             fit: BoxFit.scaleDown,
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 number(mm, 'minutes'),
                 SizedBox(height: side * 0.03),
