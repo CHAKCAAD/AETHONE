@@ -9,6 +9,7 @@ import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'core/accent.dart';
 import 'core/app_theme.dart';
+import 'core/palette_scope.dart';
 import 'core/design_tokens.dart';
 import 'core/fx/theme_reveal.dart';
 import 'core/motion.dart';
@@ -240,11 +241,20 @@ class _AethoneAppState extends State<AethoneApp>
   }
 
   void _applyPalette(double t) {
+    final before = AethThemeSync.palette;
+    final wasLight = AethThemeSync.light;
     AethThemeSync.palette =
         AethPal.lerp(_nightPal, _lightPal, Curves.easeInOut.transform(t));
     // v4.40 — the binary light-ness the protocol-icon variants read: the
     // clock's midpoint is the same moment the colors cross.
     AethThemeSync.light = t > 0.5;
+    // Round 25 (item 8): tell every mounted route (AethPaletteRebuildScope).
+    if (before.bgScreen != AethThemeSync.palette.bgScreen ||
+        before.accent != AethThemeSync.palette.accent ||
+        before.cardDark != AethThemeSync.palette.cardDark ||
+        wasLight != AethThemeSync.light) {
+      AethThemeSync.changes.notify();
+    }
   }
 
   @override
@@ -270,9 +280,11 @@ class _AethoneAppState extends State<AethoneApp>
           // OLD frame away in a growing circle while the palette lerps
           // underneath. No host on cold start cost — the boundary itself is
           // free; the capture only runs on an actual tap.
-          builder: (context, child) => ThemeRevealHost(
-            styleOf: () => widget.store.effectiveMotionStyle(context),
-            child: child ?? const SizedBox.shrink(),
+          builder: (context, child) => AethPaletteRebuildScope(
+            child: ThemeRevealHost(
+              styleOf: () => widget.store.effectiveMotionStyle(context),
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
