@@ -111,6 +111,7 @@ Future<void> _save(WidgetTester t, String name) async {
   for (var i = 0; i < 20; i++) {
     await t.pump(const Duration(milliseconds: 100));
   }
+  if (name.startsWith('_')) return;
   await t.runAsync(() async {
     final b = t.renderObject(find.byKey(_key).first) as RenderRepaintBoundary;
     final img = await b.toImage(pixelRatio: 1.5);
@@ -194,6 +195,10 @@ void main() {
   });
   testWidgets('02 light blue connected', (t) async {
     _size(t, 874);
+    // Warm-up pass: decodes the flag wheel's images once so the kept
+    // render shows them (first-decode timing artefact of the harness).
+    await _home(t, light: true, connected: true);
+    await _save(t, '_warmup');
     await _home(t, light: true, connected: true);
     await _save(t, '02_light_blue_connected');
   });
