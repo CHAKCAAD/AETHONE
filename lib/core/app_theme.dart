@@ -106,6 +106,7 @@ class AethPal {
     required this.accentGradTo,
     required this.accentDisabled,
     required this.accentArt,
+    required this.accentInk,
     required this.surfaceFloating,
     required this.hairline,
   });
@@ -324,6 +325,11 @@ class AethPal {
   /// light the primary. Lerped, so artwork cross-fades with the mode.
   final Color accentArt;
 
+  /// Accent used as TEXT / GLYPH ink on neutral or accent-tinted surfaces
+  /// (selected labels, heading glyphs, links): night the bright tone
+  /// (≥ 4.5:1 on the navy cards), light the primary.
+  final Color accentInk;
+
   /// The neutral surface ladder's floating tier (sheets, popovers).
   final Color surfaceFloating;
 
@@ -388,6 +394,7 @@ class AethPal {
       accentGradTo: tones.gradientTo,
       accentDisabled: tones.disabled,
       accentArt: tones.light,
+      accentInk: tones.light,
       surfaceFloating: const Color(0xFF18233A),
       hairline: const Color(0xFF223050),
     );
@@ -448,6 +455,7 @@ class AethPal {
       accentGradTo: tones.gradientTo,
       accentDisabled: tones.disabled,
       accentArt: tones.primary,
+      accentInk: Color.lerp(tones.primary, tones.deep, 0.35)!,
       surfaceFloating: card,
       hairline: const Color(0xFFE2E7EF),
     );
@@ -516,6 +524,7 @@ class AethPal {
         accentGradTo: Color.lerp(a.accentGradTo, b.accentGradTo, t)!,
         accentDisabled: Color.lerp(a.accentDisabled, b.accentDisabled, t)!,
         accentArt: Color.lerp(a.accentArt, b.accentArt, t)!,
+        accentInk: Color.lerp(a.accentInk, b.accentInk, t)!,
         surfaceFloating: Color.lerp(a.surfaceFloating, b.surfaceFloating, t)!,
         hairline: Color.lerp(a.hairline, b.hairline, t)!,
       );
