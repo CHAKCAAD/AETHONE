@@ -67,6 +67,7 @@ abstract final class SettingsKeys {
   static const hybridRules = 'aethone.settings.hybridRules.v110';
   static const killSwitch = 'aethone.settings.killSwitch';
   static const homeLook = 'aethone.settings.homeLook';
+  static const protocolPickerStyle = 'aethone.settings.protocolPickerStyle';
   static const motionStyle = 'aethone.settings.motionStyle';
 
   /// v4.22 — the fine-grained Aether core layer: ONE JSON blob (unknown
@@ -213,6 +214,9 @@ class SettingsPersistence {
       } else if (look == HomeLook.two.name) {
         store.homeLook = HomeLook.two;
       }
+      store.protocolPickerStyle = ProtocolPickerStyle.fromName(
+        prefs.get(SettingsKeys.protocolPickerStyle),
+      );
       final motion = prefs.getString(SettingsKeys.motionStyle);
       if (motion == MotionStyle.standard.name) {
         store.animationStyle = MotionStyle.standard;
@@ -438,6 +442,10 @@ class SettingsPersistence {
       );
       await prefs.setBool(SettingsKeys.killSwitch, store.killSwitch);
       await prefs.setString(SettingsKeys.homeLook, store.homeLook.name);
+      await prefs.setString(
+        SettingsKeys.protocolPickerStyle,
+        store.protocolPickerStyle.name,
+      );
       await prefs.setString(SettingsKeys.motionStyle, store.animationStyle.name);
       // v4.22 — the core layer, the language override, the patterns switch.
       await prefs.setString(

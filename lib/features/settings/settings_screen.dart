@@ -256,7 +256,8 @@ class _SectionTitle extends StatelessWidget {
     return Directionality(
       textDirection: appContentDirection(context),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 6 * s),
+        // Round 25: the mark starts on the rows' chip line (16 dp).
+        padding: EdgeInsetsDirectional.only(start: 16 * s, end: 8 * s),
         child: Row(
           children: [
             // The login indicator's ACTIVE pill as the section mark.
@@ -299,54 +300,56 @@ class _SettingsTopBar extends StatelessWidget {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final tile = AethGeometry.topTileSize * s;
+    // Round 25: back at the reading START, pointing outward.
+    final rtl = appContentDirection(context) == TextDirection.rtl;
+    final theme = ThemeToggleTile(
+      store: store,
+      size: tile,
+      iconSize: AethGeometry.topTileIcon * s,
+      tileKey: const ValueKey('settings-theme-toggle'),
+    );
+    final back = Semantics(
+      label: 'Back',
+      button: true,
+      child: GestureDetector(
+        key: const ValueKey('settings-back'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onBack,
+        child: Container(
+          width: tile,
+          height: tile,
+          decoration: BoxDecoration(
+            color: AethColors.topTile,
+            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            // Owner: the round top buttons carry NO shadow, light or night.
+          ),
+          alignment: Alignment.center,
+          child: SvgPicture.asset(
+            rtl ? AppAssets.iconRight2 : AppAssets.iconLeft2,
+            width: AethGeometry.topTileIcon * s,
+            height: AethGeometry.topTileIcon * s,
+            colorFilter: ColorFilter.mode(
+              AethColors.textPrimary,
+              BlendMode.srcIn,
+            ),
+          ),
+        ),
+      ),
+    );
     return Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
         height: tile,
         child: Row(
           children: [
-            ThemeToggleTile(
-              store: store,
-              size: tile,
-              iconSize: AethGeometry.topTileIcon * s,
-              tileKey: const ValueKey('settings-theme-toggle'),
-            ),
+            rtl ? theme : back,
             const Spacer(),
             Text(
               strings.settingsTitle,
               style: _yekan(17 * s, FontWeight.w700, AethColors.textPrimary),
             ),
             const Spacer(),
-            Semantics(
-              label: 'Back',
-              button: true,
-              child: GestureDetector(
-                key: const ValueKey('settings-back'),
-                behavior: HitTestBehavior.opaque,
-                onTap: onBack,
-                child: Container(
-                  width: tile,
-                  height: tile,
-                  decoration: BoxDecoration(
-                    color: AethColors.topTile,
-                    borderRadius: BorderRadius.circular(
-                      AethGeometry.topTileRadius * s,
-                    ),
-                    // Owner: the round top buttons carry NO shadow, light or night.
-                  ),
-                  alignment: Alignment.center,
-                  child: SvgPicture.asset(
-                    AppAssets.iconRight2,
-                    width: AethGeometry.topTileIcon * s,
-                    height: AethGeometry.topTileIcon * s,
-                    colorFilter: ColorFilter.mode(
-                      AethColors.textPrimary,
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            rtl ? back : theme,
           ],
         ),
       ),
@@ -531,10 +534,11 @@ class _GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Container(
-      padding: EdgeInsets.symmetric(vertical: 6 * s),
+      padding: EdgeInsets.symmetric(vertical: 4 * s),
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(22 * s),
+        borderRadius: BorderRadius.circular(20 * s),
+        border: Border.all(color: AethColors.hairline),
       ),
       child: Column(
         children: [
@@ -543,11 +547,17 @@ class _GroupCard extends StatelessWidget {
               Directionality(
                 textDirection: appContentDirection(context),
                 child: Padding(
+                  // Inset to the TEXT column (16 pad + 40 chip + 14 gap).
                   padding: EdgeInsetsDirectional.only(
                     start: 70 * s,
                     end: 16 * s,
                   ),
-                  child: Container(height: 1, color: AethColors.sheetSubtile),
+                  child: Container(
+                    height: 0.8,
+                    color: AethColors.hairline.withValues(
+                      alpha: AethThemeSync.light ? 0.9 : 0.75,
+                    ),
+                  ),
                 ),
               ),
             children[i],
@@ -592,13 +602,13 @@ class _ListRow extends StatelessWidget {
         child: Directionality(
           textDirection: appContentDirection(context),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 10 * s),
+            padding: EdgeInsets.symmetric(horizontal: 16 * s, vertical: 10 * s),
             child: Row(
               children: [
                 SettingsIconBox(
                   asset: icon,
-                  size: 44 * s,
-                  glyph: tinted ? 22 * s : 28 * s,
+                  size: 40 * s,
+                  glyph: tinted ? 20 * s : 26 * s,
                   tinted: tinted,
                 ),
                 SizedBox(width: 14 * s),
@@ -611,7 +621,7 @@ class _ListRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: _yekan(
-                          15 * s,
+                          14.5 * s,
                           FontWeight.w600,
                           AethColors.textPrimary,
                         ),
@@ -863,21 +873,22 @@ class _ProtocolTile extends StatelessWidget {
           onTap();
         },
         child: Container(
-          height: 74 * s,
-          padding: EdgeInsets.symmetric(horizontal: 12 * s),
+          height: 72 * s,
+          padding: EdgeInsets.symmetric(horizontal: 14 * s),
           decoration: BoxDecoration(
             color: AethColors.cardDark,
-            borderRadius: BorderRadius.circular(22 * s),
+            borderRadius: BorderRadius.circular(20 * s),
+            border: Border.all(color: AethColors.hairline),
           ),
           child: Row(
             children: [
               SettingsIconBox(
                 asset: logo,
-                size: 44 * s,
-                glyph: tinted ? 22 * s : 28 * s,
+                size: 40 * s,
+                glyph: tinted ? 20 * s : 26 * s,
                 tinted: tinted,
               ),
-              SizedBox(width: 10 * s),
+              SizedBox(width: 12 * s),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,

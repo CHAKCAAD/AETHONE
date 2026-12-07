@@ -14,11 +14,13 @@ import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/app_theme.dart';
+import 'package:aethone/core/palette_scope.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/map/ip_location_provider.dart';
 import 'package:aethone/features/home/map/world_map_data.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/general_page.dart';
+import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -74,6 +76,7 @@ void _palette({required bool light, AccentTones tones = AccentTones.blue}) {
   AethThemeSync.accent = tones;
   AethThemeSync.palette = AethPal.build(light: light, tones: tones);
   AethThemeSync.light = light;
+  AethThemeSync.changes.notify();
 }
 
 Widget _booth(Widget child, String locale) => MaterialApp(
@@ -92,6 +95,7 @@ Widget _booth(Widget child, String locale) => MaterialApp(
     GlobalWidgetsLocalizations.delegate,
     GlobalCupertinoLocalizations.delegate,
   ],
+  builder: (context, c) => AethPaletteRebuildScope(child: c!),
   home: RepaintBoundary(key: _key, child: child),
 );
 
@@ -197,5 +201,28 @@ void main() {
       await _home(t, light: light, connected: false, look: HomeLook.two);
       await _save(t, 'r25_look2_disconnected_ip_${light ? 'light' : 'night'}');
     }
+  });
+
+  Future<void> page(WidgetTester t, String name, Widget Function(ConnectionStore) b,
+      {double h = 1500, List<bool> modes = const [true, false]}) async {
+    _size(t, h);
+    for (final light in modes) {
+      _palette(light: light);
+      final store = ConnectionStore(engine: _Engine())
+        ..setThemePick(light ? AethThemePick.light : AethThemePick.night);
+      await t.pumpWidget(_booth(b(store), locale));
+      await t.runAsync(_fonts);
+      await _save(t, '${name}_${light ? 'light' : 'night'}');
+    }
+  }
+
+  testWidgets('r25 settings main', (t) async {
+    await page(t, 'r25_settings_main', (s) => SettingsScreen(store: s), h: 1300);
+  });
+  testWidgets('r25 settings subpage with switches (general)', (t) async {
+    await page(t, 'r25_settings_general', (s) => GeneralSettingsPage(store: s), h: 1700);
+  });
+  testWidgets('r25 appearance', (t) async {
+    await page(t, 'r25_appearance', (s) => AppearanceSettingsPage(store: s), h: 2300);
   });
 }

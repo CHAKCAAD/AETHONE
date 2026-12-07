@@ -47,6 +47,7 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../core/app_assets.dart';
+import '../../../core/app_theme.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../shared/protocol_glyph.dart';
@@ -387,16 +388,23 @@ class _SheetPanel extends StatelessWidget {
                 child: Padding(
                   padding: EdgeInsets.only(
                       bottom: (AethGeometry.protoSheetInset - 8) * s),
-                  child: _grid(context, s),
+                  child: _layout(context, s),
                 ),
               ),
             )
           else
-            _grid(context, s),
+            _layout(context, s),
         ],
       ),
     );
   }
+
+  /// Round 25 (item 7) — the user's pick (Appearance → protocol picker):
+  /// the standing compact tile grid or the large-tile gallery.
+  Widget _layout(BuildContext context, double s) =>
+      store.protocolPickerStyle == ProtocolPickerStyle.gallery
+      ? _ProtocolGallery(store: store, pulseId: pulseId, onSelect: onSelect)
+      : _grid(context, s);
 
   /// The 2×6 grid — LTR-locked (the frame's own reading order).
   Widget _grid(BuildContext context, double s) {
@@ -695,6 +703,217 @@ class _ProtoTileState extends State<_ProtoTile>
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Round 25 (item 7) — the GALLERY style: a 3-column grid of large square
+// tiles grouped by family (direct · Gool · Tor · Psiphon), each a centred
+// logo over its label, selection shown by an accent-tinted surface, an
+// accent ring AND a corner check badge (never colour-only); Lantern keeps
+// its full-width card at the end. Same keys as the tile grid, so every
+// selection path behaves identically.
+// ---------------------------------------------------------------------------
+
+const List<List<_TileSpec>> _galleryRows = [
+  [
+    _TileSpec(ProtocolId.auto, 'Auto', 23),
+    _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
+    _TileSpec(ProtocolId.masque, 'Masque', 19),
+  ],
+  [
+    _TileSpec(ProtocolId.mim, 'M I M', 28),
+    _TileSpec(ProtocolId.goolClassic, 'G Classic', 26),
+    _TileSpec(ProtocolId.gool, 'Gool', 26),
+  ],
+  [
+    _TileSpec(ProtocolId.torOnly, 'Tor', 28),
+    _TileSpec(ProtocolId.torChain, 'T O W', 28),
+    _TileSpec(ProtocolId.torReverse, 'W O T', 31),
+  ],
+  [
+    _TileSpec(ProtocolId.psiphonOnly, 'Psiphon', 34),
+    _TileSpec(ProtocolId.psiphonChain, 'P O W', 30),
+    _TileSpec(ProtocolId.psiphonReverse, 'W O P', 31),
+  ],
+  [
+    _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
+  ],
+];
+
+class _ProtocolGallery extends StatelessWidget {
+  const _ProtocolGallery({
+    required this.store,
+    required this.pulseId,
+    required this.onSelect,
+  });
+
+  final ConnectionStore store;
+  final ProtocolId? pulseId;
+  final void Function(ProtocolId) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    const gap = 10.0;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Padding(
+        key: const ValueKey('proto-gallery'),
+        padding: EdgeInsets.symmetric(
+          horizontal: AethGeometry.protoSheetInset * s,
+        ),
+        child: Column(
+          children: [
+            for (var r = 0; r < _galleryRows.length; r++) ...[
+              if (r > 0) SizedBox(height: gap * s),
+              Row(
+                children: [
+                  for (var c = 0; c < _galleryRows[r].length; c++) ...[
+                    if (c > 0) SizedBox(width: gap * s),
+                    Expanded(
+                      child: _GalleryTile(
+                        spec: _galleryRows[r][c],
+                        selected:
+                            store.selectedProtocol == _galleryRows[r][c].id,
+                        pulsing: pulseId == _galleryRows[r][c].id,
+                        onSelect: onSelect,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GalleryTile extends StatelessWidget {
+  const _GalleryTile({
+    required this.spec,
+    required this.selected,
+    required this.pulsing,
+    required this.onSelect,
+  });
+
+  final _TileSpec spec;
+  final bool selected;
+  final bool pulsing;
+  final void Function(ProtocolId) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final recipe = MotionScope.of(context).recipe;
+    final duration = Duration(milliseconds: recipe.controlMs);
+    final light = AethThemeSync.light;
+    // Logos sit in one optical box: the calibrated frame heights, scaled
+    // up for the larger tile but capped so wide marks never crowd it.
+    final logo = (spec.iconH * 1.2).clamp(24.0, 38.0) * s;
+    final label = Text(
+      spec.label,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontFamily: 'IRANYekanX',
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        fontSize: 12.5 * s,
+        height: 1.2,
+        color: selected
+            ? (light ? AethColors.accentDeep : AethColors.accentLight)
+            : AethColors.textPrimary,
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: spec.label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: ValueKey('proto-tile-${spec.id.name}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onSelect(spec.id),
+        child: AnimatedContainer(
+            duration: duration,
+            curve: recipe.controlCurve,
+            height: (spec.wide ? 60 : 96) * s,
+            decoration: BoxDecoration(
+              color: selected
+                  ? AethColors.accentContainer
+                  : AethColors.protoSheetChip,
+              borderRadius: BorderRadius.circular(18 * s),
+              border: Border.all(
+                width: selected ? 2 : 1,
+                color: selected
+                    ? AethColors.accentConnected
+                    : AethColors.hairline.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: spec.wide
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ProtocolGlyph(id: spec.id, size: 30 * s),
+                            SizedBox(width: 12 * s),
+                            Flexible(child: label),
+                          ],
+                        )
+                      : Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 6 * s),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                height: 38 * s,
+                                child: Center(
+                                  child: ProtocolGlyph(id: spec.id, size: logo),
+                                ),
+                              ),
+                              SizedBox(height: 10 * s),
+                              label,
+                            ],
+                          ),
+                        ),
+                ),
+                // The corner check badge (top-right of the LTR-locked grid).
+                Positioned(
+                  top: 7 * s,
+                  right: 7 * s,
+                  child: AnimatedScale(
+                    duration: duration,
+                    curve: recipe.controlCurve,
+                    scale: selected ? 1 : 0,
+                    child: Container(
+                      key: selected
+                          ? ValueKey('proto-gallery-check-${spec.id.name}')
+                          : null,
+                      width: 18 * s,
+                      height: 18 * s,
+                      decoration: BoxDecoration(
+                        color: AethColors.accentConnected,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 13 * s,
+                        color: AethColors.onAccent,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
       ),
     );
   }

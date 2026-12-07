@@ -449,6 +449,11 @@ class AppStrings {
   String get secHomeMap => _v['secHomeMap']!;
   String get homeMapDeviceTitle => _v['homeMapDeviceTitle']!;
   String get homeMapDeviceDesc => _v['homeMapDeviceDesc']!;
+  String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
+  String get protoStyleTilesDesc => _v['protoStyleTilesDesc']!;
+  String get protoStyleGallery => _v['protoStyleGallery']!;
+  String get protoStyleTiles => _v['protoStyleTiles']!;
+  String get secProtocolPicker => _v['secProtocolPicker']!;
   String get secMotion => _v['secMotion']!;
   String get motionStandard => _v['motionStandard']!;
   String get motionSmooth => _v['motionSmooth']!;
@@ -1095,6 +1100,11 @@ class AppStrings {
       'speedStart': 'شروع',
       'speedStarted': 'شروع شده...',
       'speedRestart': 'شروع دوباره',
+      'secProtocolPicker': 'سبک انتخاب پروتکل',
+      'protoStyleTiles': 'کاشی‌های فشرده',
+      'protoStyleGallery': 'گالری',
+      'protoStyleTilesDesc': 'دو ستون، لوگو کنار نام',
+      'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
     },
     'en': {
       'offline': 'Offline',
@@ -1524,6 +1534,11 @@ class AppStrings {
       'speedStart': 'Start',
       'speedStarted': 'Started...',
       'speedRestart': 'Start again',
+      'secProtocolPicker': 'Protocol picker style',
+      'protoStyleTiles': 'Compact tiles',
+      'protoStyleGallery': 'Gallery',
+      'protoStyleTilesDesc': 'Two columns, logo beside name',
+      'protoStyleGalleryDesc': 'Three columns, large tiles',
     },
     'ru': {
       'offline': 'Офлайн',
@@ -1949,6 +1964,11 @@ class AppStrings {
       'speedStart': 'Старт',
       'speedStarted': 'Начато...',
       'speedRestart': 'Начать заново',
+      'secProtocolPicker': 'Стиль выбора протокола',
+      'protoStyleTiles': 'Компактные плитки',
+      'protoStyleGallery': 'Галерея',
+      'protoStyleTilesDesc': 'Два столбца, логотип рядом с названием',
+      'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
     },
     'zh': {
       'offline': '离线',
@@ -2374,6 +2394,11 @@ class AppStrings {
       'speedStart': '开始',
       'speedStarted': '已开始...',
       'speedRestart': '重新开始',
+      'secProtocolPicker': '协议选择样式',
+      'protoStyleTiles': '紧凑卡片',
+      'protoStyleGallery': '图库',
+      'protoStyleTilesDesc': '两列，标志在名称旁',
+      'protoStyleGalleryDesc': '三列，大卡片',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2809,6 +2834,11 @@ class AppStrings {
       'speedStart': 'Başla',
       'speedStarted': 'Başlandy...',
       'speedRestart': 'Täzeden başla',
+      'secProtocolPicker': 'Protokol saýlaýjy görnüşi',
+      'protoStyleTiles': 'Ykjam kaşylar',
+      'protoStyleGallery': 'Galereýa',
+      'protoStyleTilesDesc': 'Iki sütün, nyşan adyň gapdalynda',
+      'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language
