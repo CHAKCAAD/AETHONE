@@ -570,13 +570,18 @@ class _PillFace extends StatelessWidget {
                   )
                 : const SizedBox.shrink(),
           ),
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: 'IRANYekanX',
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              fontSize: 13 * s,
-              color: selected ? AethColors.accentInk : AethColors.textPrimary,
+          // Round 25: a long label (fa / ru) wraps inside its pill
+          // instead of overflowing the card.
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'IRANYekanX',
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                fontSize: 13 * s,
+                height: 1.3,
+                color: selected ? AethColors.accentInk : AethColors.textPrimary,
+              ),
             ),
           ),
         ],

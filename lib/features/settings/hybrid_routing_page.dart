@@ -8,19 +8,19 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../connection/app_catalog.dart';
 import '../../connection/app_tunnel.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/hybrid_routing.dart';
-import '../../connection/platform_engine_adapter.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
+import 'app_icon_image.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -407,7 +407,7 @@ class _RuleRow extends StatelessWidget {
               Row(
                 children: [
                   if (app) ...[
-                    _AppIcon(packageName: rule.value, size: 30 * s),
+                    AppIconImage(packageName: rule.value, label: rule.label ?? rule.value, size: 30 * s),
                     SizedBox(width: 10 * s),
                   ],
                   Expanded(
@@ -559,58 +559,6 @@ class _MiniSwitch extends StatelessWidget {
           height: 16 * s,
           decoration: BoxDecoration(shape: BoxShape.circle, color: AethColors.textPrimary),
         ),
-      ),
-    );
-  }
-}
-
-/// The app's real launcher icon (PackageManager), cached per package.
-class _AppIcon extends StatefulWidget {
-  const _AppIcon({required this.packageName, required this.size});
-
-  final String packageName;
-  final double size;
-
-  static final Map<String, Future<Uint8List?>> _cache = {};
-
-  @override
-  State<_AppIcon> createState() => _AppIconState();
-}
-
-class _AppIconState extends State<_AppIcon> {
-  late Future<Uint8List?> _icon = _AppIcon._cache.putIfAbsent(
-    widget.packageName,
-    () => PlatformEngineAdapter.appIcon(widget.packageName),
-  );
-
-  @override
-  void didUpdateWidget(_AppIcon old) {
-    super.didUpdateWidget(old);
-    if (old.packageName != widget.packageName) {
-      _icon = _AppIcon._cache.putIfAbsent(
-        widget.packageName,
-        () => PlatformEngineAdapter.appIcon(widget.packageName),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: FutureBuilder<Uint8List?>(
-        future: _icon,
-        builder: (context, snap) {
-          final bytes = snap.data;
-          if (bytes == null) {
-            return SvgGlyph(asset: AppAssets.iconCategory, size: widget.size * 0.7, color: AethColors.textSecondary);
-          }
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(widget.size * 0.22),
-            child: Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
-          );
-        },
       ),
     );
   }
@@ -785,7 +733,7 @@ class _AppPickerPageState extends State<_AppPickerPage> {
   @override
   void initState() {
     super.initState();
-    PlatformEngineAdapter.installedApps().then((a) {
+    AppCatalog.instance.apps().then((a) {
       if (mounted) setState(() => _apps = a);
     }, onError: (_) {
       if (mounted) setState(() => _failed = true);
@@ -912,7 +860,7 @@ class _PickRow extends StatelessWidget {
           textDirection: appContentDirection(context),
           child: Row(
             children: [
-              _AppIcon(packageName: app.packageName, size: 28 * s),
+              AppIconImage(packageName: app.packageName, label: app.label, size: 28 * s),
               SizedBox(width: 10 * s),
               Expanded(
                 child: Column(

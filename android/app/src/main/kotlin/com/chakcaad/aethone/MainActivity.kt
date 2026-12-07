@@ -278,6 +278,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// Round 25 (item 9) — the per-app picker's apps + icons (background).
+    private val appCatalog by lazy { AppCatalog(applicationContext) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         installCrashBreadcrumb()
         super.configureFlutterEngine(flutterEngine)
@@ -400,9 +403,17 @@ class MainActivity : FlutterActivity() {
                 // itself excluded). Apps with a launcher activity are
                 // visible to every app by the package-visibility rules —
                 // no QUERY_ALL_PACKAGES needed.
-                "installedApps" -> result.success(installedApps())
-                "appIcon" -> result.success(
-                    appIcon(call.argument<String>("package") ?: ""),
+                // Round 25 (item 9): async + batched + cached (AppCatalog.kt),
+                // off the main thread.
+                "installedApps" -> appCatalog.installedApps(result)
+                "appIcons" -> appCatalog.appIcons(
+                    call.argument<List<String>>("packages") ?: emptyList(),
+                    call.argument<Int>("size"),
+                    result,
+                )
+                "appIcon" -> appCatalog.appIcon(
+                    call.argument<String>("package") ?: "",
+                    result,
                 )
                 // v1.1.0 — hybrid routing: live rule update + honest status.
                 "hybridRoutingUpdate" -> {
@@ -538,26 +549,6 @@ class MainActivity : FlutterActivity() {
     }
 
 
-    /// v4.41 — the per-app tunneling picker's list: every LAUNCHABLE
-    /// app (label + packageName), AETHONE itself excluded (tunneling the
-    /// tunnel makes a loop), sorted by label.
-    /// v1.1.0 — the app's real launcher icon as PNG bytes (48 dp), for the
-    /// hybrid-routing app list; null when the package is gone.
-    private fun appIcon(pkg: String): ByteArray? = try {
-        val d = packageManager.getApplicationIcon(pkg)
-        val px = (48 * resources.displayMetrics.density).toInt().coerceIn(48, 192)
-        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bmp)
-        d.setBounds(0, 0, px, px)
-        d.draw(canvas)
-        val out = java.io.ByteArrayOutputStream()
-        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-        bmp.recycle()
-        out.toByteArray()
-    } catch (_: Exception) {
-        null
-    }
-
     private var pendingExport: Pair<String, MethodChannel.Result>? = null
 
     private fun <T> analyticsIo(result: MethodChannel.Result, block: () -> T) {
@@ -584,27 +575,6 @@ class MainActivity : FlutterActivity() {
             contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
             mapOf("ok" to true, "bytes" to text.length)
         }
-    }
-
-    private fun installedApps(): List<Map<String, String>> {
-        val pm = packageManager
-        val launcher = android.content.Intent(
-            android.content.Intent.ACTION_MAIN,
-        ).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(launcher, 0)
-            .asSequence()
-            .map { it.activityInfo.applicationInfo }
-            .filter { it.packageName != packageName }
-            .distinctBy { it.packageName }
-            .map { info ->
-                mapOf(
-                    "package" to info.packageName,
-                    "label" to (pm.getApplicationLabel(info)?.toString()
-                        ?: info.packageName),
-                )
-            }
-            .sortedBy { it["label"]?.lowercase() }
-            .toList()
     }
 
     /// v4.19 (#1): the tunnel-mode crash on the owner's device could not be

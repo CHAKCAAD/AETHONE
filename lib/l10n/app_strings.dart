@@ -449,6 +449,8 @@ class AppStrings {
   String get secHomeMap => _v['secHomeMap']!;
   String get homeMapDeviceTitle => _v['homeMapDeviceTitle']!;
   String get homeMapDeviceDesc => _v['homeMapDeviceDesc']!;
+  String get tunnelAppsNoMatch => _v['tunnelAppsNoMatch']!;
+  String get tunnelAppsSelected => _v['tunnelAppsSelected']!;
   String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
   String get protoStyleTilesDesc => _v['protoStyleTilesDesc']!;
   String get protoStyleGallery => _v['protoStyleGallery']!;
@@ -1105,6 +1107,8 @@ class AppStrings {
       'protoStyleGallery': 'گالری',
       'protoStyleTilesDesc': 'دو ستون، لوگو کنار نام',
       'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
+      'tunnelAppsSelected': '{n} برنامه انتخاب شده',
+      'tunnelAppsNoMatch': 'برنامه‌ای پیدا نشد',
     },
     'en': {
       'offline': 'Offline',
@@ -1539,6 +1543,8 @@ class AppStrings {
       'protoStyleGallery': 'Gallery',
       'protoStyleTilesDesc': 'Two columns, logo beside name',
       'protoStyleGalleryDesc': 'Three columns, large tiles',
+      'tunnelAppsSelected': '{n} selected',
+      'tunnelAppsNoMatch': 'No app matches',
     },
     'ru': {
       'offline': 'Офлайн',
@@ -1969,6 +1975,8 @@ class AppStrings {
       'protoStyleGallery': 'Галерея',
       'protoStyleTilesDesc': 'Два столбца, логотип рядом с названием',
       'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
+      'tunnelAppsSelected': 'Выбрано: {n}',
+      'tunnelAppsNoMatch': 'Приложения не найдены',
     },
     'zh': {
       'offline': '离线',
@@ -2399,6 +2407,8 @@ class AppStrings {
       'protoStyleGallery': '图库',
       'protoStyleTilesDesc': '两列，标志在名称旁',
       'protoStyleGalleryDesc': '三列，大卡片',
+      'tunnelAppsSelected': '已选择 {n} 个',
+      'tunnelAppsNoMatch': '没有匹配的应用',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2839,6 +2849,8 @@ class AppStrings {
       'protoStyleGallery': 'Galereýa',
       'protoStyleTilesDesc': 'Iki sütün, nyşan adyň gapdalynda',
       'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
+      'tunnelAppsSelected': '{n} saýlandy',
+      'tunnelAppsNoMatch': 'Gabat gelýän programma ýok',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language
