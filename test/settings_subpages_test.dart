@@ -292,10 +292,16 @@ void main() {
       await tester.pumpWidget(_booth(AppearanceSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
+      // Redesign: the accent picker sits above the look cards now, so
+      // the look section may start below the fold.
+      await tester.ensureVisible(find.text('نمای ۲'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('نمای ۲'));
       await tester.pumpAndSettle();
       expect(store.homeLook, HomeLook.two);
 
+      await tester.ensureVisible(find.text('نرم'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('نرم'));
       await tester.pumpAndSettle();
       expect(store.animationStyle, MotionStyle.smooth);

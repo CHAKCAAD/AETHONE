@@ -430,10 +430,18 @@ class SettingsIconBox extends StatelessWidget {
 /// the reading START of the app's language (was pinned to the visual
 /// right in every locale).
 class SubSectionHeading extends StatelessWidget {
-  const SubSectionHeading({super.key, required this.icon, required this.title});
+  const SubSectionHeading({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+  });
 
   final String icon;
   final String title;
+
+  /// Optional one-line description under the heading (redesign).
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -444,27 +452,48 @@ class SubSectionHeading extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: 4 * s),
         child: Row(
           children: [
+            // Redesign: the heading glyph sits in an accent-tinted chip so
+            // every section reads as part of the same brand system.
             SettingsIconBox(
               asset: icon,
-              size: 28 * s,
+              size: 30 * s,
               glyph: 16 * s,
-              color: AethColors.cardDark,
-              glyphColor: AethColors.textPrimary,
+              color: AethColors.accentContainer,
+              glyphColor: AethColors.accentInk,
             ),
             SizedBox(width: 10 * s),
             Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14 * s,
-                    color: AethColors.textPrimary,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14 * s,
+                        color: AethColors.textPrimary,
+                      ),
+                    ),
                   ),
-                ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontWeight: FontWeight.w400,
+                        fontSize: 10.5 * s,
+                        height: 1.5,
+                        color: AethColors.textSecondary,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -483,10 +512,23 @@ class SubSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    // Redesign: one card surface for every settings section — the
+    // elevated card tier, a hairline outline and the palette's delicate
+    // shadow (transparent-ish at night, a soft navy lift by day).
     return Container(
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(22 * s),
+        borderRadius: BorderRadius.circular(20 * s),
+        border: Border.all(color: AethColors.hairline, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: AethColors.tileShadow.withValues(
+              alpha: AethColors.tileShadow.a * 0.6,
+            ),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       padding: padding ?? EdgeInsets.all(16 * s),
       child: child,
@@ -502,7 +544,7 @@ class SubSectionDivider extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 10 * s),
-      child: Container(height: 1, color: AethColors.sheetSubtile),
+      child: Container(height: 1, color: AethColors.hairline),
     );
   }
 }

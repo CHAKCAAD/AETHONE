@@ -50,6 +50,9 @@ abstract final class AethColors {
   /// Accent ink for brand artwork (patterns, brand-mark facets, decor).
   static Color get accentArt => AethThemeSync.palette.accentArt;
 
+  /// Accent as text/glyph ink on neutral or tinted surfaces.
+  static Color get accentInk => AethThemeSync.palette.accentInk;
+
   /// Disabled accent.
   static Color get accentDisabled => AethThemeSync.palette.accentDisabled;
 

@@ -217,20 +217,21 @@ class _CustomSwitchState extends State<_CustomSwitch> {
             width: _w,
             height: _h,
             padding: const EdgeInsets.all(_pad),
+            // Redesign: ON = the accent gradient + a controlled accent glow;
+            // OFF = the inset track with a hairline. Both are the lerped
+            // palette, so accent / mode changes recolor it in place.
             decoration: BoxDecoration(
               gradient: on ? AethColors.accentConnectedGradient : null,
               color: on ? null : AethColors.sheetDescCard,
               borderRadius: BorderRadius.circular(_h / 2),
               border: Border.all(
-                color: on
-                    ? Colors.transparent
-                    : AethColors.textSecondary.withValues(alpha: 0.28),
+                color: on ? AethColors.accentBorder : AethColors.hairline,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: AethColors.accentConnected.withValues(
-                    alpha: on ? 0.30 : 0,
-                  ),
+                  color: on
+                      ? AethColors.accentGlow
+                      : AethColors.accentGlow.withValues(alpha: 0),
                   blurRadius: 12,
                   offset: const Offset(0, 3),
                 ),
@@ -247,9 +248,16 @@ class _CustomSwitchState extends State<_CustomSwitch> {
                 width: knobW,
                 height: _knob,
                 decoration: BoxDecoration(
+                  // The knob is white in both states (OFF used a gray knob
+                  // that vanished on the navy night); OFF is told apart by
+                  // the knob's side, the hairline track and no tick.
                   color: on
                       ? const Color(0xFFFFFFFF)
-                      : AethColors.textSecondary.withValues(alpha: 0.9),
+                      : Color.lerp(
+                          const Color(0xFFFFFFFF),
+                          AethColors.textSecondary,
+                          0.35,
+                        )!,
                   borderRadius: BorderRadius.circular(_knob / 2),
                   boxShadow: const [
                     BoxShadow(
@@ -282,6 +290,11 @@ class _CustomSwitchState extends State<_CustomSwitch> {
   }
 }
 
+/// Redesign — the option PILLS: a wrap of compact chips. Selected = the
+/// accent-tinted container, an accent border, a small check glyph, bold
+/// accent ink and a soft glow (never color-only: the tick + weight carry
+/// the state for color-blind users and the semantics flag carries it for
+/// screen readers). The transition rides the ambient motion recipe.
 class SettingPills<T> extends StatelessWidget {
   const SettingPills({
     super.key,
@@ -303,8 +316,8 @@ class SettingPills<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    // v4.25 — the highlight snap follows the ambient motion style.
     final recipe = MotionScope.of(context).recipe;
+    final duration = Duration(milliseconds: recipe.controlMs);
     return Directionality(
       textDirection: appContentDirection(context),
       child: Wrap(
@@ -312,43 +325,458 @@ class SettingPills<T> extends StatelessWidget {
         runSpacing: 8 * s,
         children: [
           for (final (v, label) in options)
-            GestureDetector(
-              key: keyId == null ? null : ValueKey('pill-$keyId-$label'),
-              onTap: () {
-                AethHaptics.tap(); // v1.0.2 — the light word on pick
-                onSelect(v);
-              },
-              child: AnimatedContainer(
-                duration: Duration(milliseconds: recipe.controlMs),
-                curve: recipe.controlCurve,
-                padding: EdgeInsets.symmetric(
-                  horizontal: 14 * s,
-                  vertical: 9 * s,
-                ),
-                decoration: BoxDecoration(
-                  color: v == selected
-                      ? AethColors.accentConnected
-                      : AethColors.sheetDescCard,
-                  borderRadius: BorderRadius.circular(16 * s),
-                ),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontWeight: v == selected
-                        ? FontWeight.w700
-                        : FontWeight.w600,
-                    fontSize: 13 * s,
-                    // v1.1.0 — readable ink on the green pick (white on
-                    // #1AD995 was ~1.9:1; the deep green is ~5:1).
-                    color: v == selected
-                        ? AethColors.onCoreDark
-                        : AethColors.textPrimary,
-                  ),
+            Semantics(
+              selected: v == selected,
+              button: true,
+              label: label,
+              excludeSemantics: true,
+              child: GestureDetector(
+                key: keyId == null ? null : ValueKey('pill-$keyId-$label'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  AethHaptics.tap(); // v1.0.2 — the light word on pick
+                  onSelect(v);
+                },
+                child: _PillFace(
+                  label: label,
+                  selected: v == selected,
+                  duration: duration,
+                  curve: recipe.controlCurve,
+                  s: s,
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _PillFace extends StatelessWidget {
+  const _PillFace({
+    required this.label,
+    required this.selected,
+    required this.duration,
+    required this.curve,
+    required this.s,
+  });
+
+  final String label;
+  final bool selected;
+  final Duration duration;
+  final Curve curve;
+  final double s;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: duration,
+      curve: curve,
+      constraints: BoxConstraints(minHeight: 36 * s),
+      padding: EdgeInsetsDirectional.only(
+        start: selected ? 10 * s : 14 * s,
+        end: 14 * s,
+        top: 8 * s,
+        bottom: 8 * s,
+      ),
+      decoration: BoxDecoration(
+        color: selected ? AethColors.accentContainer : AethColors.sheetDescCard,
+        borderRadius: BorderRadius.circular(14 * s),
+        border: Border.all(
+          color: selected ? AethColors.accentBorder : AethColors.hairline,
+          width: selected ? 1.4 : 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: selected
+                ? AethColors.accentGlow.withValues(alpha: 0.18)
+                : AethColors.accentGlow.withValues(alpha: 0),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSize(
+            duration: duration,
+            curve: curve,
+            child: selected
+                ? Padding(
+                    padding: EdgeInsetsDirectional.only(end: 6 * s),
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 15 * s,
+                      color: AethColors.accentInk,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'IRANYekanX',
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              fontSize: 13 * s,
+              color: selected ? AethColors.accentInk : AethColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Redesign — the ANIMATED SEGMENTED control: one inset track, an accent
+/// gradient thumb that SLIDES to the pick (motion-recipe timed; jumps when
+/// animations are off), labels scale down instead of overflowing in long
+/// languages. For short, mutually exclusive option sets (2–4).
+class SettingSegmented<T> extends StatelessWidget {
+  const SettingSegmented({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+    this.keyId,
+  });
+
+  final List<(T, String)> options;
+  final T selected;
+  final ValueChanged<T> onSelect;
+  final String? keyId;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final recipe = MotionScope.of(context).recipe;
+    final duration = Duration(milliseconds: recipe.controlMs);
+    final rtl = appContentDirection(context) == TextDirection.rtl;
+    final n = options.length;
+    var index = options.indexWhere((o) => o.$1 == selected);
+    if (index < 0) index = 0;
+    final h = 42 * s;
+    return Directionality(
+      textDirection: appContentDirection(context),
+      child: Container(
+        height: h,
+        padding: EdgeInsets.all(3 * s),
+        decoration: BoxDecoration(
+          color: AethColors.sheetDescCard,
+          borderRadius: BorderRadius.circular(14 * s),
+          border: Border.all(color: AethColors.hairline),
+        ),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final w = c.maxWidth / n;
+            final visual = rtl ? n - 1 - index : index;
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: duration,
+                  curve: recipe.controlCurve,
+                  left: visual * w,
+                  top: 0,
+                  bottom: 0,
+                  width: w,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: AethColors.accentConnectedGradient,
+                      borderRadius: BorderRadius.circular(11 * s),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AethColors.accentGlow,
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final (v, label) in options)
+                      Expanded(
+                        child: Semantics(
+                          selected: v == selected,
+                          button: true,
+                          label: label,
+                          excludeSemantics: true,
+                          child: GestureDetector(
+                            key: keyId == null
+                                ? null
+                                : ValueKey('pill-$keyId-$label'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              AethHaptics.tap();
+                              onSelect(v);
+                            },
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 4 * s,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: duration,
+                                    style: TextStyle(
+                                      fontFamily: 'IRANYekanX',
+                                      fontWeight: v == selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      fontSize: 13 * s,
+                                      color: v == selected
+                                          ? AethColors.onAccent
+                                          : AethColors.textPrimary,
+                                    ),
+                                    child: Text(label, maxLines: 1),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// One option of a [SettingChoiceCards] group.
+class ChoiceOption<T> {
+  const ChoiceOption({
+    required this.value,
+    required this.label,
+    this.description,
+    this.icon,
+    this.preview,
+  });
+
+  final T value;
+  final String label;
+  final String? description;
+
+  /// SVG glyph asset (drawn in an icon chip).
+  final String? icon;
+
+  /// Optional compact visual preview (replaces the icon chip).
+  final Widget? preview;
+}
+
+/// Redesign — RADIO-STYLE SELECTION CARDS: equal-width cards in one row,
+/// each with an icon chip or a compact preview, a title, an optional
+/// one-line description and a check badge. Selected = accent border,
+/// accent-tinted surface, check badge (scale-in) and a small glow.
+class SettingChoiceCards<T> extends StatelessWidget {
+  const SettingChoiceCards({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+    this.keyId,
+  });
+
+  final List<ChoiceOption<T>> options;
+  final T selected;
+  final ValueChanged<T> onSelect;
+  final String? keyId;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final recipe = MotionScope.of(context).recipe;
+    final duration = Duration(milliseconds: recipe.controlMs);
+    return Directionality(
+      textDirection: appContentDirection(context),
+      // Equal-height cards (IntrinsicHeight is cheap for 2–3 small cards).
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < options.length; i++) ...[
+              if (i > 0) SizedBox(width: 8 * s),
+              Expanded(
+                child: _ChoiceCard<T>(
+                  option: options[i],
+                  selected: options[i].value == selected,
+                  onTap: () {
+                    AethHaptics.tap();
+                    onSelect(options[i].value);
+                  },
+                  keyId: keyId == null
+                      ? null
+                      : 'pill-$keyId-${options[i].label}',
+                  duration: duration,
+                  curve: recipe.controlCurve,
+                  s: s,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChoiceCard<T> extends StatelessWidget {
+  const _ChoiceCard({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+    required this.keyId,
+    required this.duration,
+    required this.curve,
+    required this.s,
+  });
+
+  final ChoiceOption<T> option;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? keyId;
+  final Duration duration;
+  final Curve curve;
+  final double s;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      selected: selected,
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      label: option.description == null
+          ? option.label
+          : '${option.label}, ${option.description}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: keyId == null ? null : ValueKey<String>(keyId!),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: curve,
+          padding: EdgeInsets.fromLTRB(8 * s, 12 * s, 8 * s, 10 * s),
+          decoration: BoxDecoration(
+            color: selected
+                ? AethColors.accentContainer
+                : AethColors.sheetDescCard,
+            borderRadius: BorderRadius.circular(16 * s),
+            border: Border.all(
+              color: selected ? AethColors.accentBorder : AethColors.hairline,
+              width: selected ? 1.6 : 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: selected
+                    ? AethColors.accentGlow.withValues(alpha: 0.22)
+                    : AethColors.accentGlow.withValues(alpha: 0),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (option.preview != null)
+                    option.preview!
+                  else if (option.icon != null)
+                    AnimatedContainer(
+                      duration: duration,
+                      width: 34 * s,
+                      height: 34 * s,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? AethColors.accentConnected
+                            : AethColors.cardIconBg,
+                        borderRadius: BorderRadius.circular(11 * s),
+                      ),
+                      alignment: Alignment.center,
+                      child: SvgPicture.asset(
+                        option.icon!,
+                        width: 18 * s,
+                        height: 18 * s,
+                        colorFilter: ColorFilter.mode(
+                          selected
+                              ? AethColors.onAccent
+                              : AethColors.textPrimary,
+                          BlendMode.srcIn,
+                        ),
+                      ),
+                    ),
+                  SizedBox(height: 8 * s),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      option.label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        fontSize: 12.5 * s,
+                        color: selected
+                            ? AethColors.accentInk
+                            : AethColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (option.description != null) ...[
+                    SizedBox(height: 2 * s),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        option.description!,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'IRANYekanX',
+                          fontWeight: FontWeight.w400,
+                          fontSize: 10 * s,
+                          color: AethColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              PositionedDirectional(
+                top: -6 * s,
+                end: -2 * s,
+                child: AnimatedScale(
+                  duration: duration,
+                  curve: curve,
+                  scale: selected ? 1 : 0,
+                  child: Container(
+                    width: 18 * s,
+                    height: 18 * s,
+                    decoration: BoxDecoration(
+                      color: AethColors.accentConnected,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AethColors.cardDark, width: 2),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 11 * s,
+                      color: AethColors.onAccent,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

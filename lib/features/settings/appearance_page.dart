@@ -20,6 +20,7 @@ import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import '../onboarding/login_steps.dart' show LoginFlagButton;
+import 'accent_picker.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -50,12 +51,29 @@ class AppearanceSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SettingPills<AethThemePick>(
+              // Redesign: radio-style selection cards with the set's own
+              // moon / sun / watch glyphs (was a row of plain pills).
+              SettingChoiceCards<AethThemePick>(
                 keyId: 'theme-pick',
                 options: [
-                  (AethThemePick.night, strings.themePickNight),
-                  (AethThemePick.light, strings.themePickLight),
-                  (AethThemePick.auto, strings.themePickAuto),
+                  ChoiceOption(
+                    value: AethThemePick.night,
+                    label: strings.themePickNight,
+                    description: strings.themePickNightDesc,
+                    icon: AppAssets.iconMoon,
+                  ),
+                  ChoiceOption(
+                    value: AethThemePick.light,
+                    label: strings.themePickLight,
+                    description: strings.themePickLightDesc,
+                    icon: AppAssets.iconSun1,
+                  ),
+                  ChoiceOption(
+                    value: AethThemePick.auto,
+                    label: strings.themePickAuto,
+                    description: strings.themePickAutoDesc,
+                    icon: AppAssets.iconWatch1,
+                  ),
                 ],
                 selected: store.themePick,
                 onSelect: store.setThemePick,
@@ -66,6 +84,16 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
         ),
 
+        // ---- Section: the dynamic accent (blue-identity redesign) ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconPalette,
+          title: strings.secAccent,
+          subtitle: strings.accentDesc,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(child: AccentPicker(store: store)),
+
         // ---- Section: the home screen look ----
         SizedBox(height: 24 * s),
         SubSectionHeading(
@@ -74,11 +102,21 @@ class AppearanceSettingsPage extends StatelessWidget {
         ),
         const SubSectionGap.headingToCard(),
         SubSectionCard(
-          child: SettingPills<HomeLook>(
+          // Redesign: selection cards with a compact visual preview of
+          // each home layout.
+          child: SettingChoiceCards<HomeLook>(
             keyId: 'home-look',
             options: [
-              (HomeLook.one, strings.lookOne),
-              (HomeLook.two, strings.lookTwo),
+              ChoiceOption(
+                value: HomeLook.one,
+                label: strings.lookOne,
+                preview: const HomeLookPreview(look: HomeLook.one),
+              ),
+              ChoiceOption(
+                value: HomeLook.two,
+                label: strings.lookTwo,
+                preview: const HomeLookPreview(look: HomeLook.two),
+              ),
             ],
             selected: store.homeLook,
             onSelect: store.setHomeLook,
@@ -98,7 +136,7 @@ class AppearanceSettingsPage extends StatelessWidget {
             children: [
               // v4.25 — the four styles; each one is a distinct personality
               // (rise/zoom/curve/stagger/sway all differ — motion.dart).
-              SettingPills<MotionStyle>(
+              SettingSegmented<MotionStyle>(
                 keyId: 'motion',
                 options: [
                   (MotionStyle.standard, strings.motionStandard),
@@ -229,6 +267,104 @@ class _LanguagePicker extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A compact, schematic preview of a home layout (redesign): look 1 = the
+/// centered hero + pill + card stack; look 2 = the map-topped canvas with
+/// the big connect button and the bottom sheet. Drawn from the live
+/// palette, so it follows mode and accent.
+class HomeLookPreview extends StatelessWidget {
+  const HomeLookPreview({super.key, required this.look});
+
+  final HomeLook look;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final w = 54 * s;
+    final h = 78 * s;
+    final ink = AethColors.textSecondary.withValues(alpha: 0.35);
+    Widget bar(double width, double height, Color c) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: c,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
+    );
+    return Container(
+      width: w,
+      height: h,
+      decoration: BoxDecoration(
+        color: AethColors.bgScreen,
+        borderRadius: BorderRadius.circular(10 * s),
+        border: Border.all(color: AethColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: look == HomeLook.one
+          ? Column(
+              children: [
+                SizedBox(height: 10 * s),
+                Container(
+                  width: 22 * s,
+                  height: 22 * s,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: AethColors.accentConnectedGradient,
+                  ),
+                ),
+                SizedBox(height: 6 * s),
+                bar(26 * s, 5 * s, AethColors.accentConnected),
+                const Spacer(),
+                bar(40 * s, 9 * s, ink),
+                SizedBox(height: 4 * s),
+                bar(40 * s, 9 * s, ink),
+                SizedBox(height: 7 * s),
+              ],
+            )
+          : Column(
+              children: [
+                // the map band
+                Container(
+                  height: 30 * s,
+                  width: double.infinity,
+                  color: AethColors.accentConnected.withValues(alpha: 0.10),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 6 * s,
+                    height: 6 * s,
+                    decoration: BoxDecoration(
+                      color: AethColors.accentConnected,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                Transform.translate(
+                  offset: Offset(0, -6 * s),
+                  child: Container(
+                    width: 24 * s,
+                    height: 24 * s,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8 * s),
+                      gradient: AethColors.accentConnectedGradient,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  height: 18 * s,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AethColors.cardDark,
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(8 * s),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

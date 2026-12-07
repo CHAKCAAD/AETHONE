@@ -47,8 +47,10 @@ void main() {
   group('AethAccent model', () {
     test('fresh default is the Blue brand identity', () {
       expect(AethAccent.brandDefault.preset, AccentPreset.blue);
-      expect(ConnectionStore(engine: ScriptedEngine()).accent,
-          AethAccent.brandDefault);
+      expect(
+        ConnectionStore(engine: ScriptedEngine()).accent,
+        AethAccent.brandDefault,
+      );
       expect(AethAccent.brandDefault.tones.primary, const Color(0xFF2563EB));
       expect(AethAccent.brandDefault.tones.light, const Color(0xFF60A5FA));
       expect(AethAccent.brandDefault.tones.deep, const Color(0xFF1D4ED8));
@@ -100,25 +102,36 @@ void main() {
   });
 
   group('tonal derivation', () {
-    test('every preset has a distinct, ordered family + readable on-accent',
-        () {
-      final primaries = <int>{};
-      for (final p in AccentPreset.values) {
-        final t = AccentTones.forPreset(p);
-        primaries.add(t.primary.toARGB32());
-        // light is lighter, deep is darker than primary.
-        expect(t.light.computeLuminance(),
-            greaterThan(t.primary.computeLuminance()), reason: p.name);
-        expect(t.deep.computeLuminance(),
-            lessThan(t.primary.computeLuminance()), reason: p.name);
-        expect(t.pale.computeLuminance(), greaterThan(0.7), reason: p.name);
-        // on-accent text over the gradient middle: at least AA-large.
-        final mid = Color.lerp(t.gradientFrom, t.gradientTo, 0.5)!;
-        expect(AccentTones.contrastRatio(t.onAccent, mid),
-            greaterThanOrEqualTo(3.0), reason: p.name);
-      }
-      expect(primaries.length, AccentPreset.values.length);
-    });
+    test(
+      'every preset has a distinct, ordered family + readable on-accent',
+      () {
+        final primaries = <int>{};
+        for (final p in AccentPreset.values) {
+          final t = AccentTones.forPreset(p);
+          primaries.add(t.primary.toARGB32());
+          // light is lighter, deep is darker than primary.
+          expect(
+            t.light.computeLuminance(),
+            greaterThan(t.primary.computeLuminance()),
+            reason: p.name,
+          );
+          expect(
+            t.deep.computeLuminance(),
+            lessThan(t.primary.computeLuminance()),
+            reason: p.name,
+          );
+          expect(t.pale.computeLuminance(), greaterThan(0.7), reason: p.name);
+          // on-accent text over the gradient middle: at least AA-large.
+          final mid = Color.lerp(t.gradientFrom, t.gradientTo, 0.5)!;
+          expect(
+            AccentTones.contrastRatio(t.onAccent, mid),
+            greaterThanOrEqualTo(3.0),
+            reason: p.name,
+          );
+        }
+        expect(primaries.length, AccentPreset.values.length);
+      },
+    );
 
     test('custom seeds are clamped into a legible band', () {
       for (final seed in const [
@@ -133,13 +146,18 @@ void main() {
         final l = HSLColor.fromColor(t.primary).lightness;
         expect(l, inInclusiveRange(0.35, 0.57), reason: '$seed');
         final mid = Color.lerp(t.gradientFrom, t.gradientTo, 0.5)!;
-        expect(AccentTones.contrastRatio(t.onAccent, mid),
-            greaterThanOrEqualTo(3.0), reason: '$seed');
+        expect(
+          AccentTones.contrastRatio(t.onAccent, mid),
+          greaterThanOrEqualTo(3.0),
+          reason: '$seed',
+        );
       }
       // A mid seed keeps its hue.
       final t = AccentTones.fromSeed(const Color(0xFFE91E63));
-      expect(HSLColor.fromColor(t.primary).hue,
-          closeTo(HSLColor.fromColor(const Color(0xFFE91E63)).hue, 1));
+      expect(
+        HSLColor.fromColor(t.primary).hue,
+        closeTo(HSLColor.fromColor(const Color(0xFFE91E63)).hue, 1),
+      );
     });
   });
 
@@ -159,13 +177,19 @@ void main() {
     });
 
     test('AethColors reads the live palette (no const brand green left)', () {
-      AethThemeSync.palette =
-          AethPal.build(light: false, tones: AccentTones.forPreset(AccentPreset.violet));
+      AethThemeSync.palette = AethPal.build(
+        light: false,
+        tones: AccentTones.forPreset(AccentPreset.violet),
+      );
       expect(AethColors.accentConnected, const Color(0xFF7C3AED));
-      expect(AethColors.accentStops.first,
-          AccentTones.forPreset(AccentPreset.violet).gradientFrom);
-      expect(AethColors.onCoreDark,
-          AccentTones.forPreset(AccentPreset.violet).onAccent);
+      expect(
+        AethColors.accentStops.first,
+        AccentTones.forPreset(AccentPreset.violet).gradientFrom,
+      );
+      expect(
+        AethColors.onCoreDark,
+        AccentTones.forPreset(AccentPreset.violet).onAccent,
+      );
       AethThemeSync.palette = AethPal.night;
       expect(AethColors.accentConnected, const Color(0xFF2563EB));
       // semantic colors never follow the accent.
@@ -181,10 +205,14 @@ void main() {
       // body text contrast on the page ≥ 7 (AAA) in both modes; secondary
       // ≥ 4.5 (AA).
       for (final p in [n, l]) {
-        expect(AccentTones.contrastRatio(p.textPrimary, p.bgScreen),
-            greaterThan(7));
-        expect(AccentTones.contrastRatio(p.textSecondary, p.bgScreen),
-            greaterThan(4.5));
+        expect(
+          AccentTones.contrastRatio(p.textPrimary, p.bgScreen),
+          greaterThan(7),
+        );
+        expect(
+          AccentTones.contrastRatio(p.textSecondary, p.bgScreen),
+          greaterThan(4.5),
+        );
       }
     });
 
@@ -215,8 +243,10 @@ void main() {
       ]) {
         expect(sub(c), c);
       }
-      expect(const AccentColorMapper(AccentTones.blue),
-          const AccentColorMapper(AccentTones.blue));
+      expect(
+        const AccentColorMapper(AccentTones.blue),
+        const AccentColorMapper(AccentTones.blue),
+      );
     });
   });
 
@@ -287,8 +317,9 @@ void main() {
   });
 
   group('live application in the shell', () {
-    testWidgets('restored accent paints the FIRST frame (no Blue flash)',
-        (tester) async {
+    testWidgets('restored accent paints the FIRST frame (no Blue flash)', (
+      tester,
+    ) async {
       _phone(tester);
       final store = ConnectionStore(engine: ScriptedEngine())
         ..completeOnboarding()
@@ -332,8 +363,9 @@ void main() {
       expect(Theme.of(ctx).colorScheme.primary, const Color(0xFF059669));
     });
 
-    testWidgets('with animations OFF the accent jumps instantly',
-        (tester) async {
+    testWidgets('with animations OFF the accent jumps instantly', (
+      tester,
+    ) async {
       _phone(tester);
       final store = ConnectionStore(engine: ScriptedEngine())
         ..completeOnboarding()
