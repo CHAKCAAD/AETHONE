@@ -181,6 +181,24 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
         ),
 
+        // ---- Section: home map (Look 2) ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconLocation,
+          title: strings.secHomeMap,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingToggleRow(
+            keyId: 'home-map-device',
+            icon: AppAssets.iconLocation,
+            title: strings.homeMapDeviceTitle,
+            description: strings.homeMapDeviceDesc,
+            value: store.homeMapDeviceLocation,
+            onChanged: store.setHomeMapDeviceLocation,
+          ),
+        ),
+
         // v1.1.0 (settings redesign) — the language page folds in here,
         // with the login's own flag buttons (color = picked, gray = not).
         SizedBox(height: 24 * s),

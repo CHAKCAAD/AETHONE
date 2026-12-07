@@ -78,6 +78,8 @@ abstract final class SettingsKeys {
 
   /// v4.22 — the background-patterns switch (default ON).
   static const showPatterns = 'aethone.settings.showPatterns';
+  static const homeMapDeviceLocation =
+      'aethone.settings.homeMapDeviceLocation';
 
   /// v4.25 — the master animation kill-switch (default ON).
   static const animationsEnabled = 'aethone.settings.animationsEnabled';
@@ -248,6 +250,8 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.showPatterns)) {
         store.showPatterns = prefs.getBool(SettingsKeys.showPatterns)!;
       }
+      final mapDevice = prefs.get(SettingsKeys.homeMapDeviceLocation);
+      if (mapDevice is bool) store.homeMapDeviceLocation = mapDevice;
       // v4.25 — the master animation kill-switch.
       if (prefs.containsKey(SettingsKeys.animationsEnabled)) {
         store.animationsEnabled = prefs.getBool(SettingsKeys.animationsEnabled)!;
@@ -447,6 +451,10 @@ class SettingsPersistence {
         await prefs.setString(SettingsKeys.appLocale, locale);
       }
       await prefs.setBool(SettingsKeys.showPatterns, store.showPatterns);
+      await prefs.setBool(
+        SettingsKeys.homeMapDeviceLocation,
+        store.homeMapDeviceLocation,
+      );
       // v4.25 — the animation kill-switch rides every snapshot.
       await prefs.setBool(
         SettingsKeys.animationsEnabled,

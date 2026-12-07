@@ -28,3 +28,32 @@ Radiance brings its own transitive Go dependencies (pinned by
 `native/lanternbridge/go.sum`). Each keeps its own license and notices;
 before distributing a release APK, generate and review a complete
 dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
+
+## Home Look 2 map data
+
+### Natural Earth — 1:50m Admin 0 countries
+- Files: `design/map/world_50m.bin` (derived: Douglas-Peucker simplified,
+  quantized to 0.01°, by `scripts/map/build_map_assets.py`).
+- Source: https://www.naturalearthdata.com/ (GeoJSON mirror:
+  https://github.com/nvkelso/natural-earth-vector).
+- License: **public domain** («All versions of Natural Earth raster + vector
+  map data found on this website are in the public domain» —
+  https://www.naturalearthdata.com/about/terms-of-use/). Attribution is not
+  required; credited here: "Made with Natural Earth."
+- Boundaries are Natural Earth's de-facto depiction and carry no political
+  statement by AETHONE.
+
+### Cloudflare data-centre locations
+- Files: `lib/connection/cf_colos.dart` (generated) and the snapshot
+  `scripts/map/cloudflare_locations.json`.
+- Source: Cloudflare's public endpoint https://speed.cloudflare.com/locations
+  (IATA code, coordinates, country and city of each Cloudflare data centre).
+- Use: factual lookup of the `colo=` field returned by Cloudflare's own
+  `/cdn-cgi/trace` so the Home map can mark the exit point as an
+  APPROXIMATE data-centre location. No license is stated by Cloudflare for
+  this list; it is factual public data, bundled as a snapshot and never
+  fetched at runtime.
+
+### Map rendering
+- Drawn on-device with Flutter `CustomPainter`; no tile server, no map SDK,
+  no API key and no runtime network access.

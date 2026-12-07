@@ -147,6 +147,13 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   int upBytes = 0;
   String? exitCountryCode; // null ⇒ unknown; no flag shown
 
+  /// Home Look 2 map — the live session's exit coordinates from a REAL
+  /// source (Cloudflare data centre, see [ExitLocation]); null ⇒ none
+  /// reported. Kept through `reconnecting` (the map shows it as the LAST
+  /// exit), cleared with every other session field on disconnected /
+  /// connecting. Never persisted.
+  ExitLocation? exitLocation;
+
   /// v1.0.2 — set once the Lantern sidecar reported the country of the
   /// server it holds; later GeoIP stats then no longer override it.
   bool _lanternExitPinned = false;
@@ -600,6 +607,18 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     notifyListeners();
   }
 
+  /// Home Look 2 map — may the DISCONNECTED map show the device's
+  /// approximate location (foreground, coarse, never stored/sent)? Default
+  /// ON, but the OS permission is still only requested after the user
+  /// taps the map's own explained «Allow» action. OFF ⇒ the neutral map.
+  bool homeMapDeviceLocation = true;
+
+  void setHomeMapDeviceLocation(bool on) {
+    if (homeMapDeviceLocation == on) return;
+    homeMapDeviceLocation = on;
+    notifyListeners();
+  }
+
   // ---- v4.34 LIGHT MODE (owner round 10) · v4.40 the AUTO pick (round 15) ----
 
   /// The app theme — LIGHT by default (v6.1, owner: «اپ باید به صورت
@@ -701,6 +720,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     animationStyle = MotionStyle.standard;
     animationsEnabled = true;
     showPatterns = true;
+    homeMapDeviceLocation = true;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;
     accent = AethAccent.brandDefault;
@@ -890,6 +910,15 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         applyPsiphonEgressRegions(regions);
       case EngineLanternServers(:final countries):
         applyLanternCountries(countries);
+      case EngineExitLocationResolved(:final location):
+        // Same lifetime as the stats' exit country: applied while a walk
+        // or session is live; a late event after the session ended is
+        // dropped (never parks a stale point on the disconnected map).
+        if (_machine.current != VpnState.disconnected &&
+            _machine.current != VpnState.failed &&
+            _machine.current != VpnState.disconnecting) {
+          exitLocation = location;
+        }
       case EngineExitCountryResolved(:final code):
         // v4.31 — the REAL country behind a Tor exit (the trace only says
         // T1): apply it while — and only while — a session is actually
@@ -944,6 +973,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       // Leaving/never-reaching connected ⇒ no stale ping/exit data.
       pingMs = null;
       exitCountryCode = null;
+      exitLocation = null;
       _lanternExitPinned = false;
       downBytes = 0;
       upBytes = 0;
@@ -966,6 +996,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void _fail({String? errorCode, String? message}) {
     lastErrorCode = errorCode;
     lastErrorMessage = message;
+    // A failed session has no exit anymore (the map never shows a stale
+    // point once the tunnel is gone).
+    exitLocation = null;
     // v1.0.2 — the failure's own heavy word, fired ON THE EDGE (the store
     // is a state edge, never an animation callback — the hard rule).
     AethHaptics.failure();
