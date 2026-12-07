@@ -267,7 +267,7 @@ class _CustomSwitchState extends State<_CustomSwitch> {
                     AppAssets.iconTick,
                     width: 14,
                     height: 14,
-                    colorFilter: const ColorFilter.mode(
+                    colorFilter: ColorFilter.mode(
                       AethColors.accentConnected,
                       BlendMode.srcIn,
                     ),
@@ -445,7 +445,7 @@ class _SettingFieldState extends State<SettingField> {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12 * s),
-                borderSide: const BorderSide(color: AethColors.accentConnected),
+                borderSide: BorderSide(color: AethColors.accentConnected),
               ),
             ),
           ),

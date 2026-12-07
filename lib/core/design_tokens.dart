@@ -20,17 +20,54 @@ abstract final class AethColors {
   /// (the owner's light-mode CSS). Theme-dependent (v4.34).
   static Color get bgScreen => AethThemeSync.palette.bgScreen;
 
-  /// Connected / active accent — owner + pattern XML `#1AD995`.
-  static const Color accentConnected = Color(0xFF1AD995);
+  /// The BRAND ACCENT (connected / active / selected). Was the const green
+  /// `#1AD995`; since the blue-identity redesign it is the user's dynamic
+  /// accent (default Blue `#2563EB`) — read from the lerped palette so
+  /// widgets and CustomPainters follow accent and mode changes alike.
+  static Color get accentConnected => AethThemeSync.palette.accent;
+
+  /// Alias with the redesign's vocabulary.
+  static Color get accent => AethThemeSync.palette.accent;
+
+  /// Bright accent tone (highlights, glows, night readouts).
+  static Color get accentLight => AethThemeSync.palette.accentLight;
+
+  /// Deep accent tone (pressed states, gradient tails, chart fills).
+  static Color get accentDeep => AethThemeSync.palette.accentDeep;
+
+  /// Accent-tinted container (selected cards, chips, icon boxes).
+  static Color get accentContainer => AethThemeSync.palette.accentContainer;
+
+  /// Accent border for selected controls.
+  static Color get accentBorder => AethThemeSync.palette.accentBorder;
+
+  /// Soft accent glow (alpha baked in).
+  static Color get accentGlow => AethThemeSync.palette.accentGlow;
+
+  /// Foreground on accent fills (contrast-picked).
+  static Color get onAccent => AethThemeSync.palette.onAccent;
+
+  /// Accent ink for brand artwork (patterns, brand-mark facets, decor).
+  static Color get accentArt => AethThemeSync.palette.accentArt;
+
+  /// Disabled accent.
+  static Color get accentDisabled => AethThemeSync.palette.accentDisabled;
+
+  /// Floating surface tier (sheets / popovers / pickers).
+  static Color get surfaceFloating => AethThemeSync.palette.surfaceFloating;
+
+  /// Hairline separators / card outlines.
+  static Color get hairline => AethThemeSync.palette.hairline;
 
   /// v4.45 — the owner's standing GREEN gradient (the new protocol-sheet
   /// selected card): 180° `#2FF8B1 0% → #1AD995 100%` (the owner's own
   /// Figma CSS).
-  static const LinearGradient accentConnectedGradient = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [Color(0xFF2FF8B1), Color(0xFF1AD995)],
-  );
+  /// Since the redesign: the ACCENT gradient (lerped palette pair).
+  static LinearGradient get accentConnectedGradient => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: accentStops,
+      );
 
   /// Disconnected / error accent — owner + pattern XML `#EA2323`.
   static const Color statusDisconnected = Color(0xFFEA2323);
@@ -54,7 +91,8 @@ abstract final class AethColors {
   /// The pill gradient's LIGHT end — owner CSS «لایه 1»:
   /// `linear-gradient(266.14deg, #2FF8B1 -4.82%, #1AD995 100%)` (the
   /// connected pill). The dark end is [accentConnected] itself.
-  static const Color pillGreenFrom = Color(0xFF2FF8B1);
+  /// Since the redesign: the accent gradient's light end.
+  static Color get accentGradientFrom => AethThemeSync.palette.accentGradFrom;
 
   /// The DISCONNECTED pill gradient — owner CSS «گرادینت قرمز»:
   /// `linear-gradient(180deg, #FF5B5E 0%, #FF383C 100%)`. The deep end
@@ -69,7 +107,11 @@ abstract final class AethColors {
   /// the look-1 hero logo tint, the ping readout and the failure caption.
   /// Vertical 180° stops (equal stops = the flat solid at either end of a
   /// crossfade — see [lerpGradientStops]).
-  static const List<Color> greenStops = [pillGreenFrom, accentConnected];
+  /// Since the redesign: the ACCENT stops (light end → accent end).
+  static List<Color> get accentStops => [
+        AethThemeSync.palette.accentGradFrom,
+        AethThemeSync.palette.accentGradTo,
+      ];
   static const List<Color> redStops = [pillRedFrom, pillRedTo];
 
   /// Crossfades a gradient's stops toward a flat [solid] (t = 0 → the
@@ -167,7 +209,8 @@ abstract final class AethColors {
 
   /// Dark stroke of the on-core icons per the owner Figma CSS
   /// (Activity 4 vector: border 1.5px #0D4D36).
-  static const Color onCoreDark = Color(0xFF0D4D36);
+  /// Since the redesign: the ink on accent fills (contrast-picked).
+  static Color get onCoreDark => AethThemeSync.palette.onAccent;
 
   /// v4.35 (owner round 11, item 9): the speed-test start button's REST
   /// glyph — WHITE in BOTH modes (the owner's light-mode CSS «border: 1.5px
@@ -306,11 +349,11 @@ abstract final class AethColors {
   static Color get speedTrackLive => AethThemeSync.palette.speedTrackLive;
 
   /// The progress fill's tail at the 180° end (#0C7650, running frame).
-  static const Color speedFillTail = Color(0xFF0C7650);
+  static Color get speedFillTail => AethThemeSync.palette.accentDeep;
 
   /// The progress fill's head at the leading edge (#1ACE8D, running frame;
   /// within JPEG drift of [accentConnected] — kept distinct, evidence rule).
-  static const Color speedFillHead = Color(0xFF1ACE8D);
+  static Color get speedFillHead => AethThemeSync.palette.accentLight;
 
   /// The rest-state core of the page's start button — v4.33: the owner's
   /// own CSS (Rectangle 13) says `#080C09`; it flips to [accentConnected]
@@ -327,7 +370,7 @@ abstract final class AethColors {
 
   /// v4.33 (owner CSS, the look-2 connect button «Hicon / Linear / Off»):
   /// the power glyph's stroke on the GREEN core = `#0D5138`.
-  static const Color onConnectCore = Color(0xFF0D5138);
+  static Color get onConnectCore => AethThemeSync.palette.onAccent;
 
   /// v4.33 (owner CSS, Rectangle 13 — the wizard CTA): the continue /
   /// «برو بریم» button's fill `#0F1510` (the dark-card family). v4.34

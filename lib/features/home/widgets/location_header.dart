@@ -591,10 +591,10 @@ class _LocationHeaderState extends State<LocationHeader> {
       if (gradientInk) {
         content = ShaderMask(
           blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) => const LinearGradient(
+          shaderCallback: (bounds) => LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: AethColors.greenStops,
+            colors: AethColors.accentStops,
           ).createShader(bounds),
           child: content,
         );

@@ -177,11 +177,13 @@ class _PatternSidesState extends State<PatternSides>
                   child: AnimatedSwitcher(
                     duration: duration,
                     child: widget.connected
-                        ? Image.asset(
-                            key: const ValueKey('pattern-left-on'),
-                            AppAssets.patternConnectedLeft,
-                            fit: BoxFit.fill,
-                            filterQuality: FilterQuality.medium,
+                        ? _AccentInk(
+                            child: Image.asset(
+                              key: const ValueKey('pattern-left-on'),
+                              AppAssets.patternConnectedLeft,
+                              fit: BoxFit.fill,
+                              filterQuality: FilterQuality.medium,
+                            ),
                           )
                         : _NightInk(
                             child: Image.asset(
@@ -207,11 +209,13 @@ class _PatternSidesState extends State<PatternSides>
                   child: AnimatedSwitcher(
                     duration: duration,
                     child: widget.connected
-                        ? Image.asset(
-                            key: const ValueKey('pattern-right-on'),
-                            AppAssets.patternConnectedRight,
-                            fit: BoxFit.fill,
-                            filterQuality: FilterQuality.medium,
+                        ? _AccentInk(
+                            child: Image.asset(
+                              key: const ValueKey('pattern-right-on'),
+                              AppAssets.patternConnectedRight,
+                              fit: BoxFit.fill,
+                              filterQuality: FilterQuality.medium,
+                            ),
                           )
                         : _NightInk(
                             child: Image.asset(
@@ -260,6 +264,25 @@ class _NightInk extends StatelessWidget {
         AethColors.patternInk,
         BlendMode.srcIn,
       ),
+      child: child,
+    );
+  }
+}
+
+/// The blue-identity redesign: the CONNECTED artwork is a flat brand-green
+/// line drawing (pixel audit: every opaque pixel sits at hue 150–160°,
+/// one lightness) — `srcIn` with the accent's artwork ink re-inks it with
+/// no loss of its alpha-only glow, for every accent, lerped with the
+/// palette (mode + accent cross-fades).
+class _AccentInk extends StatelessWidget {
+  const _AccentInk({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColorFiltered(
+      colorFilter: ColorFilter.mode(AethColors.accentArt, BlendMode.srcIn),
       child: child,
     );
   }

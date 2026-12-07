@@ -696,7 +696,7 @@ class FabColumn extends StatelessWidget {
     final gradient = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: connected ? AethColors.greenStops : AethColors.redStops,
+      colors: connected ? AethColors.accentStops : AethColors.redStops,
     );
     final effective =
         state ?? (connected ? VpnState.connected : VpnState.disconnected);

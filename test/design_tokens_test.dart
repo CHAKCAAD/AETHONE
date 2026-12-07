@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aethone/core/app_theme.dart';
+import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/design_tokens.dart';
 import 'package:aethone/core/motion.dart';
 import 'package:aethone/connection/transport_modes.dart';
@@ -14,17 +15,17 @@ void main() {
       // v5.3 — the night slot is the owner's dark-mode round
       // («بکگراند کل صفحه 000000»); the slot starts at night in every
       // test (no shell tween ran).
-      expect(AethColors.bgScreen, const Color(0xFF111916));
-      expect(AethColors.accentConnected, const Color(0xFF1AD995));
+      // Blue-identity redesign: the deep-navy night + the Blue accent.
+      expect(AethColors.bgScreen, const Color(0xFF0A101D));
+      expect(AethColors.accentConnected, const Color(0xFF2563EB));
       expect(AethColors.statusDisconnected, const Color(0xFFEA2323));
       expect(AethColors.onPillDisconnected, const Color(0xFF75160F));
-      expect(AethColors.onPillConnected, const Color(0xFF123E2B));
+      expect(AethColors.onPillConnected, const Color(0xFFFFFFFF));
       expect(AethColors.goldAccent, const Color(0xFF997A35));
-      expect(AethColors.statDownBg, const Color(0xFF0A4F33));
-      expect(AethColors.statUpBg, const Color(0xFF3A1C1C));
-      expect(AethColors.statUpBorder, const Color(0xFF652325));
-      expect(AethColors.textPrimary, const Color(0xFFF1F6F4));
-      expect(AethColors.textSecondary, const Color(0xFF92A49C));
+      expect(AethColors.statUpBg, const Color(0xFF3A1C24));
+      expect(AethColors.statUpBorder, const Color(0xFF652330));
+      expect(AethColors.textPrimary, const Color(0xFFEEF2FA));
+      expect(AethColors.textSecondary, const Color(0xFF8D99B0));
     });
 
     test('pill opacities are the Figma CSS values', () {
@@ -100,9 +101,10 @@ void main() {
       // Owner round 21: «گردینت سبز و قرمزی که توی تغیرات جدید داریم رو
       // برای المان های سبز و قرمز رنگ دیگه هم اعمال کن» — the shared
       // stops ARE the redesign's own CSS values.
-      expect(AethColors.greenStops, const [
-        Color(0xFF2FF8B1),
-        Color(0xFF1AD995),
+      // Blue-identity redesign: the ACCENT stops (light end → accent).
+      expect(AethColors.accentStops, [
+        AccentTones.blue.gradientFrom,
+        AccentTones.blue.gradientTo,
       ]);
       expect(AethColors.redStops, const [
         Color(0xFFFF5B5E),
@@ -113,18 +115,18 @@ void main() {
       // the palette getter now (light #363636 / night #424242).
       final rest = AethColors.homeIdleCore;
       expect(
-        AethColors.lerpGradientStops(AethColors.greenStops, rest, 0),
+        AethColors.lerpGradientStops(AethColors.accentStops, rest, 0),
         [rest, rest],
       );
       expect(
-        AethColors.lerpGradientStops(AethColors.greenStops, rest, 1),
-        AethColors.greenStops,
+        AethColors.lerpGradientStops(AethColors.accentStops, rest, 1),
+        AethColors.accentStops,
       );
       // The pattern ink is the palette's own lerped member (the round-21
       // theme-transition fix): the committed art's #110000 by day, WHITE
       // at night.
-      expect(AethPal.light.patternInk, const Color(0xFF110000));
-      expect(AethPal.night.patternInk, const Color(0xFFFFFFFF));
+      expect(AethPal.light.patternInk, const Color(0xFF0F172A)); // slate ink
+      expect(AethPal.night.patternInk, const Color(0xFFE6ECF7)); // cool white
       expect(
         AethPal.lerp(AethPal.light, AethPal.night, 0.5).patternInk,
         Color.lerp(
@@ -140,9 +142,9 @@ void main() {
       // family) — the improper-merge lesson, locked: the unselected
       // cards must always read AGAINST the panel in both modes.
       expect(AethPal.light.protoSheetBg, const Color(0xFFFFFFFF));
-      expect(AethPal.night.protoSheetBg, const Color(0xFF111916));
-      expect(AethPal.light.protoSheetChip, const Color(0xFFF4F4F4));
-      expect(AethPal.night.protoSheetChip, const Color(0xFF1A2420));
+      expect(AethPal.night.protoSheetBg, const Color(0xFF0A101D));
+      expect(AethPal.light.protoSheetChip, const Color(0xFFF1F4F9));
+      expect(AethPal.night.protoSheetChip, const Color(0xFF131C2E));
       expect(
         AethPal.light.protoSheetBg,
         isNot(AethPal.light.protoSheetChip),

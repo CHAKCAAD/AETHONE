@@ -270,7 +270,7 @@ class StatusPill extends StatelessWidget {
                 colors: [
                   Color.lerp(
                     AethColors.pillRedFrom,
-                    AethColors.pillGreenFrom,
+                    AethColors.accentGradientFrom,
                     t,
                   )!,
                   Color.lerp(
@@ -351,8 +351,8 @@ class _LayeredStatusPill extends StatelessWidget {
 
   /// The CSS's own pair: rgba(26,217,149,α) on green, rgba(234,35,35,α)
   /// on red — α .19 ≈ 0x30, α .45 ≈ 0x73.
-  static const Color _greenHalo = Color(0x301AD995);
-  static const Color _greenMid = Color(0x731AD995);
+  static Color get _greenHalo => AethColors.accentConnected.withValues(alpha: 0.19);
+  static Color get _greenMid => AethColors.accentConnected.withValues(alpha: 0.45);
   static const Color _redHalo = Color(0x30EA2323);
   static const Color _redMid = Color(0x73EA2323);
 
@@ -441,7 +441,7 @@ class _PillLayersPainter extends CustomPainter {
       double r,
       Color green,
       Color red, {
-      List<Color>? greenStops,
+      List<Color>? accentStops,
       List<Color>? redStops,
     }) {
       final rect = Rect.fromCenter(
@@ -450,13 +450,13 @@ class _PillLayersPainter extends CustomPainter {
         height: h * s,
       );
       final paint = Paint();
-      if (greenStops != null && redStops != null) {
+      if (accentStops != null && redStops != null) {
         paint.shader = ui.Gradient.linear(
           rect.topCenter,
           rect.bottomCenter,
           [
-            Color.lerp(redStops[0], greenStops[0], t)!,
-            Color.lerp(redStops[1], greenStops[1], t)!,
+            Color.lerp(redStops[0], accentStops[0], t)!,
+            Color.lerp(redStops[1], accentStops[1], t)!,
           ],
         );
       } else {
@@ -491,7 +491,7 @@ class _PillLayersPainter extends CustomPainter {
       AethColors.statusDisconnected,
       // The core: FLAT #1AD995 on green (the CSS's own solid), the 180°
       // red gradient on red — equal stops paint the flat solid.
-      greenStops: [AethColors.accentConnected, AethColors.accentConnected],
+      accentStops: [AethColors.accentConnected, AethColors.accentConnected],
       redStops: AethColors.redStops,
     );
   }
@@ -700,7 +700,7 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
   /// The round-23 CSS's own state tints for the outer/mid layers:
   /// rgba(47,248,177,α) connected / rgba(234,35,35,α) disconnected (the
   /// α rides in [LayerSpec.opacity]).
-  static const Color _greenOuter = Color(0xFF2FF8B1);
+  static Color get _greenOuter => AethColors.accentGradientFrom;
   static const Color _redOuter = Color(0xFFEA2323);
 
   final TapRippleController _ripple = TapRippleController();
@@ -881,12 +881,12 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
                           gradient: [
                             Color.lerp(
                               AethColors.redStops[0],
-                              AethColors.greenStops[0],
+                              AethColors.accentStops[0],
                               t,
                             )!,
                             Color.lerp(
                               AethColors.redStops[1],
-                              AethColors.greenStops[1],
+                              AethColors.accentStops[1],
                               t,
                             )!,
                           ],

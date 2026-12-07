@@ -511,7 +511,7 @@ class _LoginGlowPreview extends StatelessWidget {
             width: outer,
             height: outer,
             decoration: BoxDecoration(
-              color: const Color(0x292FF8B1), // rgba(47,248,177,0.16)
+              color: AethColors.accentLight.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(43 * s),
             ),
           ),
@@ -519,7 +519,7 @@ class _LoginGlowPreview extends StatelessWidget {
             width: 99 * s,
             height: 99 * s,
             decoration: BoxDecoration(
-              color: const Color(0x732FF8B1), // rgba(47,248,177,0.45)
+              color: AethColors.accentLight.withValues(alpha: 0.45),
               borderRadius: BorderRadius.circular(32 * s),
             ),
           ),
@@ -569,10 +569,10 @@ class _LoginLogoMark extends StatelessWidget {
     }
     return ShaderMask(
       blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => const LinearGradient(
+      shaderCallback: (bounds) => LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: AethColors.greenStops,
+        colors: AethColors.accentStops,
       ).createShader(bounds),
       child: SvgPicture.asset(
         AppAssets.appLogoNeutralWhite,

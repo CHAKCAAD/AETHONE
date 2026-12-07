@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
+import '../../core/brand_svg.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../shared/theme_toggle_tile.dart';
@@ -410,11 +411,10 @@ class SettingsIconBox extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * 16 / 44),
       ),
       alignment: Alignment.center,
-      child: SvgPicture.asset(
+      child: BrandSvg(
         asset,
         width: glyph,
         height: glyph,
-        fit: BoxFit.contain,
         colorFilter: tinted
             ? ColorFilter.mode(
                 glyphColor ?? AethColors.accentConnected,

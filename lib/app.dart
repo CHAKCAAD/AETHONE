@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
+import 'core/accent.dart';
 import 'core/app_theme.dart';
 import 'core/design_tokens.dart';
 import 'core/fx/theme_reveal.dart';
@@ -53,7 +54,7 @@ class AethoneApp extends StatefulWidget {
 }
 
 class _AethoneAppState extends State<AethoneApp>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   /// The mode tween: 0.0 = night, 1.0 = light. Driven linearly; the easing
   /// curve is applied when the palette is read (the curve shapes the COLORS,
   /// the controller stays a plain clock — a mid-flight reversal simply
@@ -85,6 +86,17 @@ class _AethoneAppState extends State<AethoneApp>
     // The cold start renders the persisted mode with NO animation (the
     // restore ran before the first frame — the palette is right from the
     // very first paint, never a flash of the default).
+    // The persisted accent is already restored (SettingsPersistence runs
+    // before runApp), so the very first frame paints the user's accent —
+    // no default-blue flash.
+    _accentTarget = widget.store.accent;
+    _accentFrom = _accentTo = AethThemeSync.accent = _accentTarget!.tones;
+    _accentClock = AnimationController(vsync: this, value: 1, duration: _themeFade);
+    _rebuildAccentPalettes(1);
+    _accentClock.addListener(() {
+      _rebuildAccentPalettes(_accentClock.value);
+      _applyPalette(_themeClock.value);
+    });
     _applyPalette(_themeClock.value);
     _themeClock.addListener(() => _applyPalette(_themeClock.value));
     widget.store.addListener(_onStoreChanged);
@@ -104,6 +116,7 @@ class _AethoneAppState extends State<AethoneApp>
     _autoThemeTick?.cancel();
     widget.store.removeListener(_onStoreChanged);
     _themeClock.dispose();
+    _accentClock.dispose();
     super.dispose();
   }
 
@@ -148,6 +161,7 @@ class _AethoneAppState extends State<AethoneApp>
     final target = widget.store.themeMode;
     // v4.40 — a pick change re-arms the AUTO schedule timer.
     _armAutoThemeTick();
+    _onAccentChanged();
     if (target == _clockTarget) return;
     _clockTarget = target;
     // The master animation kill-switch collapses the cross-fade to a jump
@@ -174,9 +188,60 @@ class _AethoneAppState extends State<AethoneApp>
     );
   }
 
+  // ---- the dynamic accent (blue-identity redesign) ----
+  //
+  // A second clock cross-fades the ACCENT family exactly like [_themeClock]
+  // cross-fades the mode: the tones lerp from the previous accent to the
+  // new one, the night/light palettes are rebuilt for the in-between
+  // tones, and the mode lerp runs on top. Idle (no fade running) the two
+  // built palettes are cached, so a steady frame costs one AethPal.lerp —
+  // the same work the shell always did.
+  late final AnimationController _accentClock;
+  AccentTones _accentFrom = AethThemeSync.accent;
+  AccentTones _accentTo = AethThemeSync.accent;
+  AethPal _nightPal = AethPal.night;
+  AethPal _lightPal = AethPal.light;
+  AethAccent? _accentTarget;
+
+  void _rebuildAccentPalettes(double t) {
+    final tones = t >= 1
+        ? _accentTo
+        : AccentTones.lerp(_accentFrom, _accentTo,
+            Curves.easeInOut.transform(t));
+    _nightPal = AethPal.nightFor(tones);
+    _lightPal = AethPal.lightFor(tones);
+  }
+
+  void _onAccentChanged() {
+    final target = widget.store.accent;
+    if (target == _accentTarget) return;
+    _accentTarget = target;
+    final tones = target.tones;
+    AethThemeSync.accent = tones;
+    // Start the fade from what is ON SCREEN right now (a mid-fade re-pick
+    // continues smoothly instead of jumping).
+    _accentFrom = AccentTones(
+      primary: AethThemeSync.palette.accent,
+      light: AethThemeSync.palette.accentLight,
+      deep: AethThemeSync.palette.accentDeep,
+      pale: AccentTones.lerp(_accentFrom, _accentTo, _accentClock.value).pale,
+    );
+    _accentTo = tones;
+    if (!widget.store.animationsEnabled) {
+      _accentClock.value = 1;
+      _rebuildAccentPalettes(1);
+      _applyPalette(_themeClock.value);
+      setState(() {});
+      return;
+    }
+    final style = widget.store.effectiveMotionStyle(context);
+    _accentClock.duration = motionDuration(style, 420);
+    _accentClock.forward(from: 0);
+  }
+
   void _applyPalette(double t) {
     AethThemeSync.palette =
-        AethPal.lerp(AethPal.night, AethPal.light, Curves.easeInOut.transform(t));
+        AethPal.lerp(_nightPal, _lightPal, Curves.easeInOut.transform(t));
     // v4.40 — the binary light-ness the protocol-icon variants read: the
     // clock's midpoint is the same moment the colors cross.
     AethThemeSync.light = t > 0.5;
@@ -189,7 +254,7 @@ class _AethoneAppState extends State<AethoneApp>
     // follow the system, the default). v4.34 — the theme clock is merged in
     // so every cross-fade frame rebuilds the tree with the fresh palette.
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.store, _themeClock]),
+      animation: Listenable.merge([widget.store, _themeClock, _accentClock]),
       builder: (context, _) {
         return MaterialApp(
           title: 'AETHONE',
@@ -256,26 +321,47 @@ class _AethoneAppState extends State<AethoneApp>
       };
 
   ThemeData _theme() {
-    // v4.34 — the Material scaffolding follows the same lerped palette the
-    // widgets read (scaffold bg, brightness); the accents never change.
+    // The Material scheme mirrors the AETHONE tokens (the lerped palette),
+    // so stock Material widgets (progress indicators, text selection,
+    // dialogs, focus rings) wear the same accent and surfaces as the
+    // custom design system.
     final light = _themeClock.value > 0.5;
-    final scheme = light
-        ? const ColorScheme.light(
-            primary: AethColors.accentConnected,
-            error: AethColors.statusDisconnected,
-            surface: Color(0xFFEDEDED), // AethPal.light.bgScreen
-          )
-        : const ColorScheme.dark(
-            primary: AethColors.accentConnected,
-            error: AethColors.statusDisconnected,
-            surface: Color(0xFF141C16), // AethPal.night.bgScreen
-          );
+    final p = AethThemeSync.palette;
+    final scheme = ColorScheme(
+      brightness: light ? Brightness.light : Brightness.dark,
+      primary: p.accent,
+      onPrimary: p.onAccent,
+      primaryContainer: p.accentContainer,
+      onPrimaryContainer: p.textPrimary,
+      secondary: p.accentLight,
+      onSecondary: p.onAccent,
+      tertiary: p.accentDeep,
+      onTertiary: p.onAccent,
+      error: AethColors.statusDisconnected,
+      onError: const Color(0xFFFFFFFF),
+      surface: p.bgScreen,
+      onSurface: p.textPrimary,
+      onSurfaceVariant: p.textSecondary,
+      surfaceContainerLowest: p.sheetDescCard,
+      surfaceContainerLow: p.bgScreen,
+      surfaceContainer: p.cardDark,
+      surfaceContainerHigh: p.topTile,
+      surfaceContainerHighest: p.cardIconBg,
+      outline: p.accentBorder,
+      outlineVariant: p.hairline,
+    );
     return ThemeData(
       useMaterial3: true,
       brightness: light ? Brightness.light : Brightness.dark,
       colorScheme: scheme,
       scaffoldBackgroundColor: AethColors.bgScreen,
       fontFamily: 'IRANYekanX',
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: p.accent,
+        selectionColor: p.accent.withValues(alpha: 0.3),
+        selectionHandleColor: p.accent,
+      ),
     );
   }
 }
