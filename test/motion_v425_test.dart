@@ -230,13 +230,19 @@ void main() {
       await tester.pumpWidget(_booth(AppearanceSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      // The fourth style pill (حداقلی) commits.
+      // The fourth style pill (حداقلی) commits. (Redesign: the accent
+      // picker above pushes the motion section below the fold.)
+      await tester.ensureVisible(find.text('حداقلی'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('حداقلی'));
       await tester.pumpAndSettle();
       expect(store.animationStyle, MotionStyle.minimal);
       expect(store.animationsEnabled, isTrue);
 
       // The kill-switch row: ON = animations disabled.
+      await tester.ensureVisible(
+          find.byKey(const ValueKey('toggle-animations-off')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-animations-off')));
       await tester.pumpAndSettle();
       expect(store.animationsEnabled, isFalse);
