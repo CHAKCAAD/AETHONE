@@ -3,7 +3,7 @@
      textSecondary, accentConnected) mirrored for RemoteViews, which
      cannot read the Flutter theme. -->
 <resources>
-    <color name="widgetInk">#F4FBF7</color>
-    <color name="widgetMuted">#8CA095</color>
-    <color name="widgetAccent">#1AD995</color>
+    <color name="widgetInk">#F4F7FD</color>
+    <color name="widgetMuted">#8C97AD</color>
+    <color name="widgetAccent">#2563EB</color>
 </resources>

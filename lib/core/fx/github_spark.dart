@@ -44,6 +44,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../connection/connection_state.dart';
+import '../design_tokens.dart';
 import '../motion.dart';
 
 /// The one-shot spark field, mounted BEHIND the connect button. [size] is
@@ -158,11 +159,11 @@ class _GitHubSparkBurstState extends State<GitHubSparkBurst>
 
   /// The connected family — the green gradient pair + white (the decree's
   /// celebration of a real tunnel; the demo's violet set stays in the demo).
-  static const List<Color> _palette = [
-    Color(0xFF2FF8B1),
-    Color(0xFF1AD995),
-    Color(0xFFFFFFFF),
-  ];
+  static List<Color> get _palette => [
+        AethColors.accentLight,
+        AethColors.accentConnected,
+        const Color(0xFFFFFFFF),
+      ];
 
   @override
   Widget build(BuildContext context) {

@@ -204,6 +204,32 @@ echo "[zeptun $ABI] exported: libzeptun.so libzeptun-jni.so libzeptun.a (interme
 echo "== [2/4] aether @ $AETHER_SHA (cargo-ndk --platform $API_LEVEL, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
+# Round 27 — the routing audit: AETHONE's recorded patch on the pinned
+# socks.rs (scripts/aether-routes-reload.patch). The core runs in-process and
+# outlives one session; upstream cached the route rules in a OnceLock, so the
+# FIRST session's routing area / route lists stayed in force until the app
+# process died. The patch rebuilds the rule set whenever AETHER_ROUTE_BLOCK,
+# AETHER_ROUTE_DIRECT or AETHER_ROUTES_FILE change. Only that one file is
+# reset first (the pt-build.sh pin patch below keeps its own cached-tree
+# handling), so a restored cache never double-applies.
+AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
+[ -f "$AETHER_ROUTES_PATCH" ] || die "aether routes patch not found: $AETHER_ROUTES_PATCH"
+# Round 28 — the routing area reaches the Psiphon modes too
+# (scripts/aether-psiphon-routing.patch, applied ON TOP of the routes-reload
+# patch): the listener the user dials in Psiphon only / AETHER -> PSIPHON was
+# a raw relay into psiphon-tunnel-core; it now reads the socks5 request,
+# sends direct-rule targets out directly, refuses block-rule ones and hands
+# the rest to Psiphon with a strictly sequential handshake. It touches
+# socks.rs and psiphon.rs, so both are reset first.
+AETHER_PSIPHON_ROUTING_PATCH="$SCRIPT_DIR/aether-psiphon-routing.patch"
+[ -f "$AETHER_PSIPHON_ROUTING_PATCH" ] || die "aether psiphon routing patch not found: $AETHER_PSIPHON_ROUTING_PATCH"
+git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
+  || die "aether routes patch does not apply to $AETHER_SHA"
+echo "[aether] routes-reload patch applied ($(sha256sum "$AETHER_ROUTES_PATCH" | cut -c1-16))"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PSIPHON_ROUTING_PATCH" \
+  || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
+echo "[aether] psiphon-routing patch applied ($(sha256sum "$AETHER_PSIPHON_ROUTING_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')

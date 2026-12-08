@@ -98,7 +98,7 @@ void main() {
       final panelColor =
           (panelWidget.decoration! as BoxDecoration).color as Color;
       expect(panelColor, AethColors.protoSheetBg);
-      expect(panelColor, const Color(0xFF111916));
+      expect(panelColor, const Color(0xFF0A101D));
       expect(panelColor, isNot(AethColors.protoSheetChip));
 
       // Geometry (the view is 402×874 logical — 1:1 with the frame):
@@ -170,7 +170,7 @@ void main() {
           );
       for (final label in [
         'Wireguard', 'Auto', 'M I M', 'Masque', 'G Classic', 'Gool',
-        'Tor', 'Psiphon', 'T O W', 'P O W', 'W O T', 'W O P',
+        'Tor', 'Psiphon', 'tow', 'pow', 'wot', 'wop',
       ]) {
         expect(sheetText(label), findsOneWidget, reason: label);
       }
@@ -207,8 +207,8 @@ void main() {
   );
 
   testWidgets(
-    'the SELECTED tile carries the standing green gradient + the 4px '
-    'rgba(26,217,149,0.4) ring; the others stay chip-grey', (tester) async {
+    'the SELECTED tile carries the standing accent gradient + the shared '
+    'selection glow (round 27: no ring); the others stay chip-grey', (tester) async {
       tester.view.physicalSize = const Size(402 * 3, 874 * 3);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
@@ -239,21 +239,24 @@ void main() {
         (selectedDec.gradient as LinearGradient).colors.last,
         AethColors.accentConnectedGradient.colors.last,
       );
+      // Round 27 (item 14) — the 4 px ring is retired: the slot keeps
+      // its width (geometry-stable) but is transparent, and the shared
+      // selection glow (segment pill treatment) carries the lift.
       final selectedRing = selectedDec.border as Border;
       expect(
         selectedRing.top.width,
         closeTo(AethGeometry.protoSheetCardBorder, 0.1),
       );
-      expect(
-        selectedRing.top.color.a * 255,
-        closeTo(AethGeometry.protoSheetCardRingAlpha * 255, 6),
-      );
+      expect(selectedRing.top.color.a, 0);
+      expect(selectedDec.boxShadow, isNotNull);
+      expect(selectedDec.boxShadow!.single.color.a, greaterThan(0));
 
       // UNSELECTED (auto — never the cold default on this line): the flat
       // chip fill, no visible ring.
       final autoDec = tileDecoration(ProtocolId.auto);
       expect(autoDec.gradient!.colors.first, AethColors.protoSheetChip);
       expect((autoDec.border as Border).top.color.a, 0);
+      expect(autoDec.boxShadow, isNull);
     },
   );
 
@@ -431,7 +434,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('proto-sheet-panel')),
-          matching: find.text('W O P'),
+          matching: find.text('wop'),
         ),
         findsOneWidget,
       ); // the last row is laid out

@@ -22,6 +22,9 @@ import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'connection_state.dart';
 import 'core_settings.dart';
+import 'exit_location.dart';
+
+export 'exit_location.dart' show ExitLocation, ExitLocationSource, ExitLocationPrecision;
 
 /// Minimal `ProxyEndpoint` model (prompt §7): filled only from the real
 /// listener configuration — never guessed.
@@ -106,6 +109,14 @@ class EngineEgressRegions extends EngineEvent {
 class EngineLanternServers extends EngineEvent {
   const EngineLanternServers(this.countries);
   final List<String> countries;
+}
+
+/// Home Look 2 map — the exit's coordinates from a REAL source (the
+/// Cloudflare data centre that answered the in-tunnel trace, see
+/// [ExitLocation]). Never synthesised from a country code.
+class EngineExitLocationResolved extends EngineEvent {
+  const EngineExitLocationResolved(this.location);
+  final ExitLocation location;
 }
 
 class EngineExitCountryResolved extends EngineEvent {

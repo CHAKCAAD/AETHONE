@@ -38,6 +38,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../connection/connection_state.dart';
+import '../design_tokens.dart';
 import '../motion.dart';
 
 /// The breathing concentric family behind look 2's connect button while
@@ -136,8 +137,8 @@ class _ConnectRippleState extends State<ConnectRipple>
 /// The walk's accent — the red family (the engine is NOT connected yet;
 /// the honest ink, the same mapping the halo/pill/button share).
 Color connectRippleInk(VpnState state) => state == VpnState.connected
-    ? const Color(0xFF1AD995)
-    : const Color(0xFFEA2323);
+    ? AethColors.accentConnected
+    : AethColors.statusDisconnected;
 
 /// One ring's inward breath (the flutterfx `repeat(reverse: true)` easeInOut
 /// pair, staggered): the SHARED clock's phase [t] is offset by the ring's

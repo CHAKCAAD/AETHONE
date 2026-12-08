@@ -174,7 +174,7 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
     });
     _wipe = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 420),
+      duration: const Duration(milliseconds: MotionDurations.themeFade),
     )
       ..addListener(() {
         if (mounted) setState(() {});
