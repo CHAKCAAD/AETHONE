@@ -68,6 +68,12 @@ class SettingPreviewPicker<T> extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final u = c.maxWidth / _artW;
+        // Round 27 (item 2) — a TWO-option picker (Home screen look) no
+        // longer stretches its tiles to the card's edges: the tiles sit
+        // side by side as compact tiles (the three-tile pitch: 199 wide,
+        // 75 apart) and the segmented track narrows to them, centred.
+        final n = options.length;
+        final contentW = n >= 3 ? _contentW : n * 199 + (n - 1) * 75.0;
         return Container(
           key: ValueKey('preview-picker-$keyId'),
           decoration: BoxDecoration(
@@ -77,50 +83,54 @@ class SettingPreviewPicker<T> extends StatelessWidget {
             // Owner: settings cards carry NO shadow.
           ),
           padding: EdgeInsets.fromLTRB(77 * u, 55 * u, 77 * u, 59 * u),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Directionality(
-                textDirection: appContentDirection(context),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    for (final o in options)
-                      ExcludeSemantics(
-                        child: GestureDetector(
-                          key: ValueKey('preview-$keyId-${o.label}'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            AethHaptics.tap();
-                            onSelect(o.value);
-                          },
-                          child: SizedBox(
-                            width: 199 * u,
-                            height: 252 * u,
-                            child: o.preview(u),
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: contentW * u,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Directionality(
+                  textDirection: appContentDirection(context),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (final o in options)
+                        ExcludeSemantics(
+                          child: GestureDetector(
+                            key: ValueKey('preview-$keyId-${o.label}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              AethHaptics.tap();
+                              onSelect(o.value);
+                            },
+                            child: SizedBox(
+                              width: 199 * u,
+                              height: 252 * u,
+                              child: o.preview(u),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              SizedBox(height: 63 * u),
-              SettingSegmented<T>(
-                keyId: keyId,
-                options: [for (final o in options) (o.value, o.label)],
-                selected: selected,
-                onSelect: onSelect,
-                height: 113 * u,
-                trackRadius: 39 * u,
-                pillRadius: 34 * u,
-                inset: EdgeInsets.symmetric(
-                  horizontal: 13 * u,
-                  vertical: 11 * u,
+                SizedBox(height: 63 * u),
+                SettingSegmented<T>(
+                  keyId: keyId,
+                  options: [for (final o in options) (o.value, o.label)],
+                  selected: selected,
+                  onSelect: onSelect,
+                  height: 113 * u,
+                  trackRadius: 39 * u,
+                  pillRadius: 34 * u,
+                  inset: EdgeInsets.symmetric(
+                    horizontal: 13 * u,
+                    vertical: 11 * u,
+                  ),
+                  pillWidthFraction: 178 / (contentW - 26),
+                  fontSize: 14 * s,
                 ),
-                pillWidthFraction: 178 / (_contentW - 26),
-                fontSize: 14 * s,
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

@@ -74,7 +74,8 @@ class _AethoneAppState extends State<AethoneApp>
   Timer? _autoThemeTick;
   AethThemePick? _armedForPick;
 
-  static const Duration _themeFade = Duration(milliseconds: 420);
+  static const Duration _themeFade =
+      Duration(milliseconds: MotionDurations.themeFade);
 
   @override
   void initState() {
@@ -182,7 +183,7 @@ class _AethoneAppState extends State<AethoneApp>
     // animated surface scaled). The master kill-switch gate above already
     // collapsed the OFF case to the instant jump.
     final style = widget.store.effectiveMotionStyle(context);
-    _themeClock.duration = motionDuration(style, 420);
+    _themeClock.duration = motionDuration(style, MotionDurations.themeFade);
     _themeClock.animateTo(
       target == AethThemeMode.light ? 1 : 0,
       curve: Curves.linear,
@@ -236,7 +237,8 @@ class _AethoneAppState extends State<AethoneApp>
       return;
     }
     final style = widget.store.effectiveMotionStyle(context);
-    _accentClock.duration = motionDuration(style, 420);
+    _accentClock.duration =
+        motionDuration(style, MotionDurations.themeFade);
     _accentClock.forward(from: 0);
   }
 

@@ -64,8 +64,8 @@ class _HeroBobState extends State<HeroBob>
 
   /// The cycle's own proportions (base ms, before style scaling): the
   /// spark-loader swing (420) + its rest (240), mirrored for the return.
-  static const int _swingMs = 420;
-  static const int _restMs = 240;
+  static const int _swingMs = MotionDurations.bobSwing;
+  static const int _restMs = MotionDurations.loopRest;
   static const int _cycleMs = 2 * (_swingMs + _restMs);
 
   @override
@@ -106,7 +106,7 @@ class _HeroBobState extends State<HeroBob>
       // round-24 CI lesson).
       _cycle.animateTo(
         0,
-        duration: motionDuration(widget.style, 260),
+        duration: motionDuration(widget.style, MotionDurations.loopSettle),
         curve: Curves.easeInOut,
       );
     }

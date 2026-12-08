@@ -80,7 +80,20 @@ class LocationHeader extends StatefulWidget {
     required this.exitCountryCode,
     required this.onCountrySelected,
     required this.style,
+    this.compact = false,
+    this.viewportWidth,
   });
+
+  /// Round 27 (item 5) — the settings embed (Psiphon / Tor / Lantern exit
+  /// location): the SAME wheel the home screen spins, laid out on the
+  /// card's own width ([viewportWidth]) with the 72 ref-px pitch kept, and
+  /// a name-only row under it (no map glyph, no ping/offline slot — the
+  /// settings card is a picker, not a session readout).
+  final bool compact;
+
+  /// The width the wheel lays out on in [compact] mode (the card's inner
+  /// width); null = the home's inset viewport.
+  final double? viewportWidth;
 
   final bool connected;
 
@@ -400,13 +413,20 @@ class _LocationHeaderState extends State<LocationHeader> {
     if (notify) widget.onCountrySelected(code);
   }
 
-  void _ensureController() {
+  void _ensureController(double s) {
+    final embedded = widget.compact && widget.viewportWidth != null;
     _pageController ??= PageController(
       // 72px pitch on the INSET viewport (v5: the strip spans
       // pagePadding..refWidth-pagePadding like the mockup's clean side
-      // margins — scale-free ratio).
-      viewportFraction: AethGeometry.flagPitch /
-          (AethGeometry.refWidth - 2 * AethGeometry.pageHPadding),
+      // margins — scale-free ratio). Round 27: the settings embed keeps
+      // the same 72 ref-px pitch on the card's own width.
+      viewportFraction: embedded
+          ? (AethGeometry.flagPitch * s / widget.viewportWidth!).clamp(
+              0.05,
+              1.0,
+            )
+          : AethGeometry.flagPitch /
+                (AethGeometry.refWidth - 2 * AethGeometry.pageHPadding),
       initialPage: _lapBase + _indexOf(_selected),
     );
   }
@@ -447,11 +467,17 @@ class _LocationHeaderState extends State<LocationHeader> {
     final myEpoch = ++_epoch;
     _programmatic = true;
     _rouletteRunning = roulette;
-    await c.animateToPage(
-      page,
-      duration: duration,
-      curve: Curves.easeInOutCubic,
-    );
+    if (widget.style == MotionStyle.off) {
+      // r27 — animations-off: the wheel lands on its page with no spin.
+      c.jumpToPage(page);
+      await Future<void>.value();
+    } else {
+      await c.animateToPage(
+        page,
+        duration: duration,
+        curve: Curves.easeInOutCubic,
+      );
+    }
     if (!mounted || myEpoch != _epoch) return false; // superseded
     _programmatic = false;
     _rouletteRunning = false;
@@ -471,7 +497,7 @@ class _LocationHeaderState extends State<LocationHeader> {
     }
     await _spinToPage(
       from + delta,
-      duration: const Duration(milliseconds: 480),
+      duration: const Duration(milliseconds: MotionDurations.wheelSnap),
       roulette: false,
     );
   }
@@ -495,7 +521,7 @@ class _LocationHeaderState extends State<LocationHeader> {
       if (target != from) {
         final landed = await _spinToPage(
           target,
-          duration: const Duration(milliseconds: 900),
+          duration: const Duration(milliseconds: MotionDurations.wheelGlide),
           roulette: true,
         );
         if (landed && mounted) _syncSelectedToPage();
@@ -508,7 +534,7 @@ class _LocationHeaderState extends State<LocationHeader> {
     if (forward < n ~/ 3) forward += n; // always a visible spin
     final landed = await _spinToPage(
       from + 2 * n + forward,
-      duration: const Duration(milliseconds: 2600),
+      duration: const Duration(milliseconds: MotionDurations.wheelRoulette),
       roulette: true,
     );
     if (landed && mounted) _syncSelectedToPage();
@@ -605,6 +631,27 @@ class _LocationHeaderState extends State<LocationHeader> {
           child: Padding(
             padding: pad,
             child: content,
+          ),
+        ),
+      );
+    }
+
+    // Round 27 — the settings embed: the name alone, centred under the
+    // wheel (same ink, size and HyperText decode as the home row).
+    if (widget.compact) {
+      return SizedBox(
+        height: 24 * s,
+        child: Center(
+          child: HyperText(
+            nameText,
+            key: const ValueKey('location-wheel-name'),
+            style: widget.style,
+            textStyle: TextStyle(
+              fontFamily: 'IRANYekanX',
+              fontWeight: FontWeight.w500,
+              fontSize: 15 * s,
+              color: AethColors.textPrimary,
+            ),
           ),
         ),
       );
@@ -736,7 +783,7 @@ class _LocationHeaderState extends State<LocationHeader> {
     final selectable = widget.selectable;
     final locked = widget.connected || !selectable;
 
-    _ensureController();
+    _ensureController(s);
 
     final wheel = _FlagsWheel(
       codes: _codes,
@@ -763,7 +810,7 @@ class _LocationHeaderState extends State<LocationHeader> {
               unawaited(
                 _spinToPage(
                   page,
-                  duration: const Duration(milliseconds: 320),
+                  duration: const Duration(milliseconds: MotionDurations.wheelTap),
                   roulette: false,
                 ),
               );
@@ -809,7 +856,10 @@ class _LocationHeaderState extends State<LocationHeader> {
       width: AethGeometry.flagRingSize * s,
       height: AethGeometry.flagRingSize * s,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
+        // Round 27 — a rounded rect concentric with the selected flag.
+        borderRadius: BorderRadius.circular(
+          AethGeometry.flagRingRadius * s,
+        ),
         border: Border.all(
           color: AethColors.flagRing,
           width: AethGeometry.flagRingBorder * s,
@@ -826,7 +876,7 @@ class _LocationHeaderState extends State<LocationHeader> {
           // v5 — the mockup's clean side margins: the strip spans
           // x 33–369 on the 402 frame (the ±2 flags end inside them).
           padding: EdgeInsets.symmetric(
-            horizontal: AethGeometry.pageHPadding * s,
+            horizontal: widget.compact ? 0 : AethGeometry.pageHPadding * s,
           ),
           child: SizedBox(
             height: AethGeometry.flagRingSize * s,
@@ -889,7 +939,9 @@ class FlagSaturation extends StatelessWidget {
   Widget build(BuildContext context) {
     return TweenAnimationBuilder<double>(
       tween: Tween(end: grayscale ? 0.0 : 1.0),
-      duration: const Duration(milliseconds: 420),
+      duration: MotionScope.of(context) == MotionStyle.off
+          ? Duration.zero
+          : const Duration(milliseconds: MotionDurations.saturation),
       curve: Curves.easeInOutCubic,
       builder: (context, sat, child) => ColorFiltered(
         colorFilter: ColorFilter.matrix(matrix(sat)),
@@ -1307,7 +1359,7 @@ class _FlagItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // v5 — circular clips (owner CSS image radii ≈ 0.47·size at 3×).
+    // Round 27 — rounded-rect clips on the app's element rounding.
     final flag = ClipRRect(
       borderRadius: BorderRadius.circular(size * AethGeometry.flagRadiusFactor),
       child: Image.asset(asset, fit: BoxFit.cover, width: size, height: size),

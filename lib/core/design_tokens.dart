@@ -584,7 +584,17 @@ abstract final class AethGeometry {
   static const double flagSize = 42;
   static const double flagSizeSelected = 52;
   static const double flagPitch = 72;
-  static const double flagRadiusFactor = 0.47;
+  /// Round 27 (item 5) — the flags are no longer near-circles: their
+  /// corner follows the app's general element rounding (the settings icon
+  /// chip 11/36, the top tiles 16/50 ≈ 0.30 of the side), on the home
+  /// wheel and in the settings location pickers alike.
+  static const double flagRadiusFactor = 0.30;
+
+  /// The selection ring's corner, concentric with the selected flag's
+  /// (the ring's inner edge sits (ring − flag) / 2 outside the flag).
+  static const double flagRingRadius =
+      flagSizeSelected * flagRadiusFactor +
+      (flagRingSize - flagSizeSelected) / 2;
   static const double flagRingSize = 58;
   static const double flagRingBorder = 4;
 

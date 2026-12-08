@@ -392,7 +392,7 @@ class _RuleRow extends StatelessWidget {
       opacity: off ? 0.55 : 1,
       child: AnimatedContainer(
         duration: Duration(milliseconds: recipe.controlMs),
-        curve: recipe.controlCurve,
+        curve: ClampedCurve(recipe.controlCurve),
         padding: EdgeInsets.all(10 * s),
         decoration: BoxDecoration(
           color: AethColors.sheetDescCard,
@@ -502,7 +502,7 @@ class _TunnelChooser extends StatelessWidget {
               onTap: () => onSelect(t.id),
               child: AnimatedContainer(
                 duration: Duration(milliseconds: recipe.controlMs),
-                curve: recipe.controlCurve,
+                curve: ClampedCurve(recipe.controlCurve),
                 padding: EdgeInsets.symmetric(vertical: 7 * s),
                 decoration: BoxDecoration(
                   color: t.id == selected ? AethColors.accentConnected : AethColors.bgScreen,
@@ -545,7 +545,7 @@ class _MiniSwitch extends StatelessWidget {
       onTap: () => onChanged(!value),
       child: AnimatedContainer(
         duration: Duration(milliseconds: recipe.controlMs),
-        curve: recipe.controlCurve,
+        curve: ClampedCurve(recipe.controlCurve),
         width: 34 * s,
         height: 20 * s,
         padding: EdgeInsets.all(2 * s),
@@ -850,7 +850,7 @@ class _PickRow extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: Duration(milliseconds: recipe.controlMs),
-        curve: recipe.controlCurve,
+        curve: ClampedCurve(recipe.controlCurve),
         padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 9 * s),
         decoration: BoxDecoration(
           color: selected ? AethColors.accentConnected : AethColors.sheetDescCard,

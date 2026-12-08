@@ -822,6 +822,9 @@ class _CenterConnectButton extends StatelessWidget {
               start: start,
               now: store.sessionClock.now,
               size: AethGeometry.connectCoreSize * s,
+              // Round 27 (item 13) — the duration is ALWAYS white, on every
+              // accent (a light custom accent's on-accent ink is dark).
+              color: const Color(0xFFFFFFFF),
             )
           : null,
       duration: motionDuration(style, MotionDurations.state),

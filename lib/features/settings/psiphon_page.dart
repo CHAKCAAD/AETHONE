@@ -55,7 +55,7 @@ class PsiphonSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FlagPickStrip(
+              SettingsLocationWheel(
                 // v4.30 — the SAME list the home wheel offers (owner round
                 // 6: the two pickers are ONE): the LIVE psiphon egress set
                 // once the core itself reported one, else the standing

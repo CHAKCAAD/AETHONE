@@ -595,7 +595,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   }
 
   HomeLook homeLook = HomeLook.one;
-  MotionStyle animationStyle = MotionStyle.standard;
+  /// Round 27 — the fresh-install (and corrupt-value) default is Dynamic
+  /// (پویا); a saved pick is restored untouched.
+  MotionStyle animationStyle = MotionStyle.dynamic;
 
   /// Round 25 (item 7) — Appearance → protocol picker style.
   ProtocolPickerStyle protocolPickerStyle = ProtocolPickerStyle.tiles;
@@ -768,7 +770,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     appLocale = null;
     homeLook = HomeLook.one;
     protocolPickerStyle = ProtocolPickerStyle.tiles;
-    animationStyle = MotionStyle.standard;
+    animationStyle = MotionStyle.dynamic;
     animationsEnabled = true;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;

@@ -268,6 +268,19 @@ abstract final class AethCurves {
 /// under-damped spring released from 0 towards 1, time-normalized so it
 /// has settled (within 0.5 %) by t = 1. [dampingRatio] < 1 overshoots;
 /// lower = bouncier. Pure math, so it is deterministic in tests.
+/// Round 27 — clamps [parent]'s output to 0…1. A spring overshoots, and
+/// an overshoot is right for position/scale but wrong for a DECORATION
+/// tween (a glow lerped past its end scales its blur negative — a
+/// framework assert). Decoration/colour tweens ride this wrapper.
+class ClampedCurve extends Curve {
+  const ClampedCurve(this.parent);
+
+  final Curve parent;
+
+  @override
+  double transformInternal(double t) => parent.transform(t).clamp(0.0, 1.0);
+}
+
 class SpringCurve extends Curve {
   const SpringCurve({this.dampingRatio = 0.6});
 
@@ -538,6 +551,98 @@ abstract final class MotionDurations {
 
   /// Sheet / page transitions.
   static const int page = 320;
+
+  // ── r27: the central sweep. Every one-off animation duration in lib
+  // reads a named token here instead of a literal. Values are the exact
+  // ones the call sites shipped with (no visual change); the comment says
+  // whether the caller scales it by the style (`motionDuration`) or keeps
+  // it fixed on purpose, and how OFF is honoured there.
+
+  /// Press-down half of [PressScale] (the release is the style spring).
+  static const int pressDown = 100;
+
+  /// App theme / accent palette cross-fade and the theme-reveal wipe.
+  /// Fixed across styles on purpose (the two must stay in sync); OFF is
+  /// an instant swap at the call sites.
+  static const int themeFade = 420;
+
+  /// Tap-ripple ring life and the stagger between a burst's rings.
+  static const int tapRipple = 600;
+  static const int tapRippleStagger = 80;
+
+  /// Period of a value-less frame driver (the ripple clock repeats it and
+  /// reads elapsed ticks; the number itself is never seen).
+  static const int frameDriver = 1000;
+
+  /// Spark loader rest when a step would be zero-length (anti-spin clamp).
+  static const int loaderRest = loopRest;
+
+  /// Traffic charts: area morph, donut sweep, bar growth.
+  static const int chartMorph = 420;
+  static const int donutSweep = 520;
+  static const int barGrow = 480;
+
+  /// Look 2 map camera flight (style-scaled).
+  static const int mapCamera = 1100;
+
+  /// Hero bob swing, and the rest beat shared by the bob and the spark
+  /// loader between steps.
+  static const int bobSwing = 420;
+  static const int loopRest = 240;
+
+  /// A looping ambient controller settling back to its rest value.
+  static const int loopSettle = 260;
+
+  /// Spark loader: one step, and the landing on its rest pose.
+  static const int loaderStep = 420;
+  static const int loaderLand = 600;
+
+  /// Connect core rings: ignition (starting) and release (disconnecting).
+  static const int ignitionRing = 400;
+  static const int releaseRing = 320;
+
+  /// Look 2 map dimming while a session is transitional.
+  static const int mapDim = 450;
+
+  /// Look 2 map pin pulse period (paused under OFF).
+  static const int mapPulse = 2600;
+
+  /// Protocol sheet: the selected tile's settle pulse, and the beat the
+  /// selection is shown before the sheet auto-closes.
+  static const int tilePulse = 300;
+  static const int sheetAutoCloseBeat = 300;
+
+  /// Failure shake of the connect core (skipped under OFF).
+  static const int failureShake = 330;
+
+  /// Connect-button glow cross-fade default.
+  static const int connectGlow = 400;
+
+  /// Scan rings period (status badge).
+  static const int scanRings = 1800;
+
+  /// Location wheel: nearest-instance snap, short-set glide, the connect
+  /// roulette (two laps), and a tap-to-page spin. OFF jumps.
+  static const int wheelSnap = 480;
+  static const int wheelGlide = 900;
+  static const int wheelRoulette = 2600;
+  static const int wheelTap = 320;
+
+  /// Flag saturation (grey while disconnected) tween.
+  static const int saturation = 420;
+
+  /// Side-pattern sway settling back to rest when the sway stops.
+  static const int swaySettle = 480;
+
+  /// Onboarding: step block entrance, option / flag selection pulse.
+  static const int onboardingStep = 560;
+  static const int onboardingPulse = 340;
+
+  /// One ~60 fps frame — the cadence of timer-driven text decodes.
+  static const int frameTick = 16;
+
+  /// Splash hold before its fade (no splash at all under OFF).
+  static const int splashHold = 800;
 }
 
 /// Scales [baseMs] by the style multiplier; OFF yields [Duration.zero].

@@ -115,13 +115,20 @@ class _ScanRingsState extends State<ScanRings>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    duration: const Duration(milliseconds: MotionDurations.scanRings),
   );
 
   @override
-  void initState() {
-    super.initState();
-    _controller.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // r27 — animations-off: a still mid-expansion frame, no repeat.
+    if (MotionScope.of(context) == MotionStyle.off) {
+      _controller
+        ..stop()
+        ..value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override

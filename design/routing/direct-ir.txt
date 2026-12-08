@@ -25,6 +25,18 @@ divar.com
 filimo.com
 namava.com
 torob.com
+# round 27 audit: more domestic services on non-.ir TLDs
+bale.ai
+eitaa.com
+mehrnews.com
+namasha.com
+ninisite.com
+sheypoor.com
+tasnimnews.com
+tebyan.net
+telewebion.com
+varzesh3.com
+virgool.io
 # the country IPv4 space (1972 prefixes)
 2.57.3.0/24
 2.144.0.0/14

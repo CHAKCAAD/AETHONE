@@ -57,7 +57,7 @@ class _SplashGateState extends State<SplashGate>
 
   /// The hold, in ms: the beat's still centre. NOT style-scaled — it is a
   /// pause, not motion; only the fade-out rides the style's own tempo.
-  static const int _holdMs = 800;
+  static const int _holdMs = MotionDurations.splashHold;
 
   /// The glyph's gentle rise while the field fades out.
   static const double _exitScale = 0.06;

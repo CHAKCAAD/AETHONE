@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/app_catalog.dart';
 import '../../../connection/app_tunnel.dart';
+import '../../../connection/country_routes.dart' show routingAreaAppliesTo;
 import '../../../connection/hybrid_routing.dart';
 import 'hybrid_routing_page.dart';
 import '../../../connection/connection_store.dart';
@@ -59,21 +60,24 @@ class RoutingSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SettingPills<String>(
-                keyId: 'routing-area',
+              // Round 27 (item 4) — the App language section's flag row
+              // (greyscale → colour when picked); «None» is a glyph disc.
+              SettingFlagChoices<String>(
                 options: [
-                  // v6 — the routing area's names read the ACTIVE LOCALE's
-                  // own table (owner round 23: the location names must
-                  // follow the app's language everywhere).
-                  ('ir',
-                      countryName('ir', locale: _lang(context))!),
-                  ('tm',
-                      countryName('tm', locale: _lang(context))!),
-                  ('ru',
-                      countryName('ru', locale: _lang(context))!),
-                  ('cn',
-                      countryName('cn', locale: _lang(context))!),
-                  ('none', strings.routingNone),
+                  for (final code in const ['ir', 'tm', 'ru', 'cn'])
+                    FlagChoice<String>(
+                      value: code,
+                      // v6 — the names read the ACTIVE LOCALE's own table.
+                      label: countryName(code, locale: _lang(context))!,
+                      keyId: 'routing-area-$code',
+                      flag: code,
+                    ),
+                  FlagChoice<String>(
+                    value: 'none',
+                    label: strings.routingNone,
+                    keyId: 'routing-area-none',
+                    icon: AppAssets.iconCloseCircle,
+                  ),
                 ],
                 selected: current,
                 onSelect: (code) => store.setRoutingRegion(
@@ -85,6 +89,18 @@ class RoutingSettingsPage extends StatelessWidget {
               // the picked country's own domains + IP space go DIRECT, the
               // rest tunnels. Stated plainly so the pick is an informed one.
               SettingInfoText(strings.routingAreaDesc),
+              // Round 27 routing audit — say it plainly where the area
+              // cannot reach the traffic (Lantern / Psiphon modes).
+              if (store.routingRegion != null &&
+                  !routingAreaAppliesTo(store.selectedProtocol)) ...[
+                const SubSectionGap.betweenRows(),
+                SettingInfoText(
+                  strings.routingAreaNotApplied.replaceAll(
+                    '{p}',
+                    strings.protocolName(store.selectedProtocol),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -393,7 +409,7 @@ class _AppRow extends StatelessWidget {
           padding: EdgeInsets.symmetric(vertical: 3 * s),
           child: AnimatedContainer(
             duration: duration,
-            curve: recipe.controlCurve,
+            curve: ClampedCurve(recipe.controlCurve),
             padding: EdgeInsets.symmetric(horizontal: 10 * s),
             decoration: BoxDecoration(
               color: selected
@@ -447,7 +463,7 @@ class _AppRow extends StatelessWidget {
                 // with a tick (shape + colour, never colour-only).
                 AnimatedContainer(
                   duration: duration,
-                  curve: recipe.controlCurve,
+                  curve: ClampedCurve(recipe.controlCurve),
                   width: 22 * s,
                   height: 22 * s,
                   decoration: BoxDecoration(

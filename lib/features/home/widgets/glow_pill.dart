@@ -664,7 +664,7 @@ class ConnectButtonGlow extends StatefulWidget {
     required this.connected,
     this.onTap,
     this.scale = 1.0,
-    this.duration = const Duration(milliseconds: 400),
+    this.duration = const Duration(milliseconds: MotionDurations.connectGlow),
     this.curve = Curves.easeInOutCubic,
     this.style = MotionStyle.standard,
     this.state,
@@ -770,7 +770,7 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
       // wave rises from 0), so the settle never pops.
       _walk.animateTo(
         0,
-        duration: motionDuration(widget.style, 260),
+        duration: motionDuration(widget.style, MotionDurations.loopSettle),
         curve: Curves.easeInOut,
       );
     }

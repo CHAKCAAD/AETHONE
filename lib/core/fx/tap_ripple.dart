@@ -42,6 +42,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../motion.dart';
+
 /// The handle a gesture surface uses to spawn bursts — the flutterfx
 /// `SplashRevealController` pattern (the controller outlives the state and
 /// silently no-ops when no field is mounted).
@@ -67,10 +69,11 @@ class TapRipple extends StatefulWidget {
     super.key,
     required this.controller,
     required this.color,
-    this.duration = const Duration(milliseconds: 600),
+    this.duration = const Duration(milliseconds: MotionDurations.tapRipple),
     this.curve = Curves.easeOutCubic,
     this.ringsPerTap = 3,
-    this.stagger = const Duration(milliseconds: 80),
+    this.stagger =
+        const Duration(milliseconds: MotionDurations.tapRippleStagger),
     this.maxScale = 1.55,
     this.baseRadius = 54,
     this.child,
@@ -117,7 +120,7 @@ class _TapRippleState extends State<TapRipple>
   /// burst timeline is the accumulated [_elapsed] below.
   late final AnimationController _clock = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 1),
+    duration: const Duration(milliseconds: MotionDurations.frameDriver),
   )..addListener(_tick);
 
   /// The burst's monotonic timeline: the SUM of every tick delta the

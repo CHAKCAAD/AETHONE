@@ -64,7 +64,7 @@ class TorSettingsPage extends StatelessWidget {
               // refresh/cache-load has arrived, else the bundled snapshot —
               // never the full flag manifest again (the old strip offered
               // countries Tor cannot exit from).
-              FlagPickStrip(
+              SettingsLocationWheel(
                 codes: [
                   LocationWheelPolicy.autoCode,
                   ...(store.liveTorExitCountries ?? torExitCountrySnapshot),
