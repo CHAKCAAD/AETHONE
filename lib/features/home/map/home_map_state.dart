@@ -47,7 +47,6 @@ enum DeviceLocationStatus {
   locating,
   located,
   unavailable,
-  disabledBySetting,
 }
 
 @immutable

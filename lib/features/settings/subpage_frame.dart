@@ -26,6 +26,7 @@ import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
 import '../../core/brand_svg.dart';
+import '../../core/container_transform.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../shared/theme_toggle_tile.dart';
@@ -339,12 +340,17 @@ class SubPageHeader extends StatelessWidget {
     final dir = appContentDirection(context);
     return Column(
       children: [
-        SettingsIconBox(
-          asset: icon,
-          size: 56 * s,
-          glyph: 28 * s,
-          tinted: iconTinted,
-          color: AethColors.cardDark,
+        // Round 26 — the shared element: a settings category's badge
+        // flies here from its row (see container_transform.dart).
+        Hero(
+          tag: settingsArtHeroTag(icon),
+          child: SettingsIconBox(
+            asset: icon,
+            size: 56 * s,
+            glyph: 28 * s,
+            tinted: iconTinted,
+            color: AethColors.cardDark,
+          ),
         ),
         SizedBox(height: 14 * s),
         Text(

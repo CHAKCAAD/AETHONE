@@ -32,6 +32,8 @@ import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../core/motion_widgets.dart';
+import '../../../l10n/app_strings.dart';
+import '../../shared/circle_selector.dart';
 import '../../shared/hyper_text.dart';
 import '../../shared/protocol_glyph.dart';
 import 'glow_pill.dart';
@@ -50,10 +52,15 @@ class BottomPanel extends StatelessWidget {
     required this.onConnect,
     required this.onDisconnect,
     this.state,
+    this.protocolCycleMode = false,
   });
 
   final bool connected;
   final MotionStyle style;
+
+  /// Round 26 — the «Button» protocol picker style: the card advances to
+  /// the next protocol on tap (see [ProtocolCard.cycleMode]).
+  final bool protocolCycleMode;
 
   /// v1.0.2 — the REAL VPN state, threaded to [FabColumn]'s three-slot
   /// ride (top = connected, middle = walking, bottom = rest). Optional:
@@ -91,6 +98,8 @@ class BottomPanel extends StatelessWidget {
           protocol: selectedProtocol,
           label: protocolLabel,
           onTap: onProtocolCardTap,
+          cycleMode: protocolCycleMode,
+          style: style,
         ),
       );
     }
@@ -108,6 +117,7 @@ class BottomPanel extends StatelessWidget {
               downBytes: downBytes,
               upBytes: upBytes,
               onProtocolCardTap: onProtocolCardTap,
+              protocolCycleMode: protocolCycleMode,
             ),
           ),
           SizedBox(width: 7 * s),
@@ -408,6 +418,7 @@ class _CardsColumn extends StatelessWidget {
     required this.downBytes,
     required this.upBytes,
     required this.onProtocolCardTap,
+    this.protocolCycleMode = false,
   });
 
   final bool connected;
@@ -420,6 +431,7 @@ class _CardsColumn extends StatelessWidget {
   final int downBytes;
   final int upBytes;
   final VoidCallback onProtocolCardTap;
+  final bool protocolCycleMode;
 
   @override
   Widget build(BuildContext context) {
@@ -431,6 +443,8 @@ class _CardsColumn extends StatelessWidget {
           protocol: selectedProtocol,
           label: protocolLabel,
           onTap: onProtocolCardTap,
+          cycleMode: protocolCycleMode,
+          style: style,
         ),
         SizedBox(height: 8 * s),
         Row(
@@ -481,19 +495,41 @@ class ProtocolCard extends StatelessWidget {
     required this.protocol,
     required this.label,
     required this.onTap,
+    this.cycleMode = false,
+    this.style = MotionStyle.standard,
   });
 
   final ProtocolId protocol;
   final String label;
   final VoidCallback onTap;
 
+  /// Round 26 — the «Button» picker style: a tap advances to the next
+  /// protocol instead of opening the sheet. The swap animates with the
+  /// LOCATION FLAG's own vocabulary: the glyph gets the flag wheel's
+  /// circle-selector arrival pop ([CircleImpulseCurve] ×
+  /// [MotionRecipe.circleSelectGrow] over [MotionRecipe.circleSelectMs])
+  /// while it cross-fades, and the label decodes through the same
+  /// [HyperText] the country name rides. OFF lands instantly.
+  final bool cycleMode;
+
+  /// The ambient motion style (the swap's tempo and its OFF clamp).
+  final MotionStyle style;
+
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final labelStyle = TextStyle(
+      fontFamily: 'IRANYekanX',
+      fontWeight: FontWeight.w400,
+      fontSize: 16 * s,
+      color: AethColors.textPrimary,
+    );
+    final glyph = ProtocolGlyph(id: protocol, size: 34 * s);
 
-    return Material(
+    Widget card = Material(
       color: Colors.transparent,
       child: InkWell(
+        key: const ValueKey('home-protocol-card'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(AethRadius.protocolCard * s),
         child: Container(
@@ -511,28 +547,35 @@ class ProtocolCard extends StatelessWidget {
                 child: Center(
                   // v5 — the shared theme-aware glyph; 34 renders the CSS's
                   // ~37px-wide W at the card's left end.
-                  child: ProtocolGlyph(id: protocol, size: 34 * s),
+                  child: cycleMode
+                      ? ProtocolSwapGlyph(
+                          protocol: protocol,
+                          style: style,
+                          child: glyph,
+                        )
+                      : glyph,
                 ),
               ),
               Expanded(
                 child: Center(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 16 * s,
-                      color: AethColors.textPrimary,
-                    ),
-                  ),
+                  child: cycleMode
+                      ? HyperText(
+                          label,
+                          key: const ValueKey('home-protocol-label'),
+                          style: style,
+                          textStyle: labelStyle,
+                        )
+                      : Text(label, style: labelStyle),
                 ),
               ),
               // Owner defect #12: the forward chevron is the set's own
               // «Right 2.svg» artwork, tinted like the reference card.
+              // Round 26 — in the «Button» style it becomes the set's own
+              // cycle glyph (redo): the tap advances, it opens nothing.
               SvgPicture.asset(
-                AppAssets.iconRight2,
-                width: 26 * s,
-                height: 26 * s,
+                cycleMode ? AppAssets.iconRedo : AppAssets.iconRight2,
+                width: (cycleMode ? 20 : 26) * s,
+                height: (cycleMode ? 20 : 26) * s,
                 fit: BoxFit.contain,
                 colorFilter: ColorFilter.mode(
                   AethColors.textPrimary,
@@ -541,6 +584,99 @@ class ProtocolCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+    if (cycleMode) {
+      // Accessibility: the current protocol + what a tap does; a live
+      // region so a screen reader announces each new protocol.
+      final strings = AppStrings.of(context);
+      card = Semantics(
+        key: const ValueKey('home-protocol-cycle-semantics'),
+        button: true,
+        liveRegion: true,
+        label: strings.protocolCurrent(label),
+        hint: strings.protocolCycleHint,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: card,
+      );
+    }
+    return card;
+  }
+}
+
+/// Round 26 — the protocol glyph swap of the «Button» style: the old glyph
+/// cross-fades into the new one while the newcomer gets the location flag
+/// wheel's circle-selector ARRIVAL pop (same curve, same recipe tokens).
+class ProtocolSwapGlyph extends StatefulWidget {
+  const ProtocolSwapGlyph({
+    super.key,
+    required this.protocol,
+    required this.style,
+    required this.child,
+  });
+
+  final ProtocolId protocol;
+  final MotionStyle style;
+  final Widget child;
+
+  @override
+  State<ProtocolSwapGlyph> createState() => _ProtocolSwapGlyphState();
+}
+
+class _ProtocolSwapGlyphState extends State<ProtocolSwapGlyph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pop = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: widget.style.recipe.circleSelectMs),
+  );
+
+  @override
+  void didUpdateWidget(covariant ProtocolSwapGlyph old) {
+    super.didUpdateWidget(old);
+    _pop.duration = Duration(milliseconds: widget.style.recipe.circleSelectMs);
+    if (old.protocol != widget.protocol &&
+        widget.style != MotionStyle.off &&
+        widget.style.recipe.circleSelectMs > 0) {
+      _pop.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pop.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.style.recipe;
+    final off = widget.style == MotionStyle.off;
+    // The flag wheel's arrival grows the selected flag by ~25 % at peak;
+    // the glyph rides the style's own circle-select grow, doubled so the
+    // 34 px logo reads the pop as clearly as the 52 px flag does.
+    final grow = off ? 0.0 : r.circleSelectGrow * 2;
+    return AnimatedBuilder(
+      animation: _pop,
+      builder: (context, child) {
+        final p = const CircleImpulseCurve().transform(_pop.value);
+        return Transform.scale(scale: 1 + grow * p, child: child);
+      },
+      child: AnimatedSwitcher(
+        duration: Duration(milliseconds: off ? 0 : r.circleSelectMs),
+        switchInCurve: r.stateCurve,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.6, end: 1).animate(anim),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(widget.protocol),
+          child: widget.child,
         ),
       ),
     );

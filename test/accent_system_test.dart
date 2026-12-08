@@ -297,14 +297,16 @@ void main() {
     test('an existing install (no accent key) keeps its settings', () async {
       SharedPreferences.setMockInitialValues({
         SettingsKeys.themePick: 'auto',
-        SettingsKeys.showPatterns: false,
+        'aethone.settings.showPatterns': false,
         SettingsKeys.animationsEnabled: false,
       });
       final s = ConnectionStore(engine: ScriptedEngine());
       await SettingsPersistence().restore(s);
       expect(s.accent, AethAccent.brandDefault);
       expect(s.themePick, AethThemePick.auto);
-      expect(s.showPatterns, isFalse);
+      // Round 26 — the retired patterns key is dropped on restore.
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('aethone.settings.showPatterns'), isFalse);
       expect(s.animationsEnabled, isFalse);
     });
 

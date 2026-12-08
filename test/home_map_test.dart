@@ -273,7 +273,6 @@ void main() {
       expect(ok.message, HomeMapMessage.yourLocation);
       for (final st in [
         DeviceLocationStatus.unavailable,
-        DeviceLocationStatus.disabledBySetting,
       ]) {
         final s = resolve(
           VpnState.failed,
@@ -313,21 +312,24 @@ void main() {
       expect(store.exitLocation, isNull, reason: 'late event after session');
     });
 
-    test('the device-location setting persists (default ON)', () async {
-      SharedPreferences.setMockInitialValues({});
-      final a = ConnectionStore(engine: ScriptedEngine());
-      expect(a.homeMapDeviceLocation, isTrue);
-      a.setHomeMapDeviceLocation(false);
-      await SettingsPersistence().save(a);
-      final b = ConnectionStore(engine: ScriptedEngine());
-      await SettingsPersistence().restore(b);
-      expect(b.homeMapDeviceLocation, isFalse);
+    test('round 26: the retired map-location key is dropped on restore',
+        () async {
       SharedPreferences.setMockInitialValues({
-        'aethone.settings.homeMapDeviceLocation': 'garbage',
+        'aethone.settings.homeMapDeviceLocation': false,
       });
       final c = ConnectionStore(engine: ScriptedEngine());
       await SettingsPersistence().restore(c);
-      expect(c.homeMapDeviceLocation, isTrue, reason: 'corrupt ⇒ default');
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.containsKey('aethone.settings.homeMapDeviceLocation'),
+        isFalse,
+      );
+      await SettingsPersistence().save(c);
+      expect(
+        prefs.containsKey('aethone.settings.homeMapDeviceLocation'),
+        isFalse,
+        reason: 'nothing writes it any more',
+      );
     });
   });
 
@@ -342,7 +344,7 @@ void main() {
       expect(c.state.kind, HomeMapKind.device);
       expect(loc.reads, 1);
       for (var i = 0; i < 5; i++) {
-        store.setShowPatterns(i.isEven); // unrelated changes
+        store.setScanSpeed(i + 1); // unrelated changes
       }
       await settle();
       expect(loc.reads, 1);
@@ -417,15 +419,11 @@ void main() {
       c.dispose();
     });
 
-    test('setting off ⇒ no lookup at all', () async {
-      final store = ConnectionStore(engine: ScriptedEngine())
-        ..setHomeMapDeviceLocation(false);
+    test('round 26: the map always resolves the IP pin (no setting)',
+        () async {
+      final store = ConnectionStore(engine: ScriptedEngine());
       final loc = FakeLocation(fix: tehran);
       final c = HomeMapController(store: store, provider: loc, data: world);
-      await settle();
-      expect(loc.reads, 0);
-      expect(c.state.kind, HomeMapKind.unavailable);
-      store.setHomeMapDeviceLocation(true);
       await settle();
       expect(loc.reads, 1);
       expect(c.state.kind, HomeMapKind.device);
@@ -569,7 +567,6 @@ void main() {
     testWidgets('owner round 25: look 2 has NO side patterns; look 1 keeps '
         'them', (t) async {
       final (store, _) = await mount(t, FakeLocation(fix: tehran));
-      expect(store.showPatterns, isTrue);
       expect(find.byType(PatternSides), findsNothing);
       store.setHomeLook(HomeLook.one);
       await t.pump();

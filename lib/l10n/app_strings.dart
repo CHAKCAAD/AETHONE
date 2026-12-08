@@ -446,9 +446,6 @@ class AppStrings {
   String get mapReconnecting => _v['mapReconnecting']!;
   String get mapUnavailable => _v['mapUnavailable']!;
   String get mapExitUnknown => _v['mapExitUnknown']!;
-  String get secHomeMap => _v['secHomeMap']!;
-  String get homeMapDeviceTitle => _v['homeMapDeviceTitle']!;
-  String get homeMapDeviceDesc => _v['homeMapDeviceDesc']!;
   String get tunnelAppsNoMatch => _v['tunnelAppsNoMatch']!;
   String get tunnelAppsSelected => _v['tunnelAppsSelected']!;
   String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
@@ -456,6 +453,10 @@ class AppStrings {
   String get protoStyleGallery => _v['protoStyleGallery']!;
   String get protoStyleTiles => _v['protoStyleTiles']!;
   String get secProtocolPicker => _v['secProtocolPicker']!;
+  String protocolCurrent(String name) =>
+      _v['protocolCurrent']!.replaceAll('{name}', name);
+  String get protocolCycleHint => _v['protocolCycleHint']!;
+  String get protoStyleButton => _v['protoStyleButton']!;
   String get secMotion => _v['secMotion']!;
   String get motionStandard => _v['motionStandard']!;
   String get motionSmooth => _v['motionSmooth']!;
@@ -465,9 +466,6 @@ class AppStrings {
   String get motionMinimal => _v['motionMinimal']!;
   String get animationsOffTitle => _v['animationsOffTitle']!;
   String get animationsOffDesc => _v['animationsOffDesc']!;
-  String get secPatterns => _v['secPatterns']!;
-  String get showPatterns => _v['showPatterns']!;
-  String get showPatternsDesc => _v['showPatternsDesc']!;
 
   // security page
   String get secKillSwitch => _v['secKillSwitch']!;
@@ -992,9 +990,6 @@ class AppStrings {
       'mapReconnecting': 'اتصال مجدد · آخرین خروجی',
       'mapUnavailable': 'موقعیت در دسترس نیست',
       'mapExitUnknown': 'موقعیت سرور خروجی مشخص نیست',
-      'secHomeMap': 'نقشهٔ صفحهٔ اصلی (نمای ۲)',
-      'homeMapDeviceTitle': 'نمایش موقعیت تقریبی هنگام قطع',
-      'homeMapDeviceDesc': 'فقط وقتی قطع هستید، از روی IP عمومی شما (سرویس GeoJS) تخمین زده می‌شود؛ دقیق نیست و ذخیره نمی‌شود. بدون مجوز موقعیت.',
       'themeAutoNote': 'در حالت خودکار از ساعت ۶ صبح تا ۶ عصر حالت لایت و از ساعت ۶ عصر تا ۶ صبح حالت نایت فعال است.',
       'secAppLanguage': 'زبان برنامه',
       'langSystem': 'همراه سیستم',
@@ -1009,9 +1004,6 @@ class AppStrings {
       'motionMinimal': 'حداقلی',
       'animationsOffTitle': 'خاموش کردن همهٔ انیمیشن‌ها',
       'animationsOffDesc': 'همهٔ انیمیشن‌های برنامه فوراً متوقف می‌شوند',
-      'secPatterns': 'الگوهای پس‌زمینه',
-      'showPatterns': 'نمایش الگوهای پس‌زمینه',
-      'showPatternsDesc': 'الگوهای رنگ تأکیدی/قرمز دو طرف همهٔ صفحات',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'جلوگیری از نشت ترافیک هنگام قطع اتصال — یکپارچه‌سازی کامل با سیستم‌عامل در گام بعدی',
       'secDiagnostics': 'تشخیص خطا',
@@ -1103,12 +1095,15 @@ class AppStrings {
       'speedStarted': 'شروع شده...',
       'speedRestart': 'شروع دوباره',
       'secProtocolPicker': 'سبک انتخاب پروتکل',
-      'protoStyleTiles': 'کاشی‌های فشرده',
+      'protoStyleTiles': 'فشرده',
       'protoStyleGallery': 'گالری',
       'protoStyleTilesDesc': 'دو ستون، لوگو کنار نام',
       'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
       'tunnelAppsSelected': '{n} برنامه انتخاب شده',
       'tunnelAppsNoMatch': 'برنامه‌ای پیدا نشد',
+      'protoStyleButton': 'دکمه',
+      'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
+      'protocolCurrent': 'پروتکل فعلی: {name}',
     },
     'en': {
       'offline': 'Offline',
@@ -1428,9 +1423,6 @@ class AppStrings {
       'mapReconnecting': 'Reconnecting · last exit',
       'mapUnavailable': 'Location unavailable',
       'mapExitUnknown': 'Exit location not reported',
-      'secHomeMap': 'Home map (Look 2)',
-      'homeMapDeviceTitle': 'Show approximate location when disconnected',
-      'homeMapDeviceDesc': 'Estimated from your public IP (GeoJS) only while disconnected; never precise, never stored. No location permission.',
       'themeAutoNote': 'Auto: light from 6 AM to 6 PM, night from 6 PM to 6 AM.',
       'secAppLanguage': 'App language',
       'langSystem': 'Follow system',
@@ -1445,9 +1437,6 @@ class AppStrings {
       'motionMinimal': 'Minimal',
       'animationsOffTitle': 'Turn off all animations',
       'animationsOffDesc': 'Stops every animation in the app instantly',
-      'secPatterns': 'Background patterns',
-      'showPatterns': 'Show background patterns',
-      'showPatternsDesc': 'The accent/red patterns on every page',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Stops traffic leaking when the connection drops — full OS integration lands in the next step',
       'secDiagnostics': 'Diagnostics',
@@ -1539,12 +1528,15 @@ class AppStrings {
       'speedStarted': 'Started...',
       'speedRestart': 'Start again',
       'secProtocolPicker': 'Protocol picker style',
-      'protoStyleTiles': 'Compact tiles',
+      'protoStyleTiles': 'Compact',
       'protoStyleGallery': 'Gallery',
       'protoStyleTilesDesc': 'Two columns, logo beside name',
       'protoStyleGalleryDesc': 'Three columns, large tiles',
       'tunnelAppsSelected': '{n} selected',
       'tunnelAppsNoMatch': 'No app matches',
+      'protoStyleButton': 'Button',
+      'protocolCycleHint': 'Tap to switch to the next protocol',
+      'protocolCurrent': 'Current protocol: {name}',
     },
     'ru': {
       'offline': 'Офлайн',
@@ -1860,9 +1852,6 @@ class AppStrings {
       'mapReconnecting': 'Переподключение · последний выход',
       'mapUnavailable': 'Местоположение недоступно',
       'mapExitUnknown': 'Расположение выхода неизвестно',
-      'secHomeMap': 'Карта на главной (вид 2)',
-      'homeMapDeviceTitle': 'Примерное местоположение без подключения',
-      'homeMapDeviceDesc': 'Оценивается по вашему публичному IP (GeoJS) только без подключения; неточно и не сохраняется. Без доступа к геолокации.',
       'themeAutoNote': 'Авто: светлый с 6:00 до 18:00, ночной с 18:00 до 6:00.',
       'secAppLanguage': 'Язык приложения',
       'langSystem': 'Как в системе',
@@ -1877,9 +1866,6 @@ class AppStrings {
       'motionMinimal': 'Минимальная',
       'animationsOffTitle': 'Отключить все анимации',
       'animationsOffDesc': 'Мгновенно останавливает все анимации приложения',
-      'secPatterns': 'Фоновые узоры',
-      'showPatterns': 'Показывать фоновые узоры',
-      'showPatternsDesc': 'Узоры цвета акцента/красные по краям всех страниц',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Не пропускает трафик при разрыве — полная интеграция с ОС в следующем шаге',
       'secDiagnostics': 'Диагностика',
@@ -1971,12 +1957,15 @@ class AppStrings {
       'speedStarted': 'Начато...',
       'speedRestart': 'Начать заново',
       'secProtocolPicker': 'Стиль выбора протокола',
-      'protoStyleTiles': 'Компактные плитки',
+      'protoStyleTiles': 'Компактно',
       'protoStyleGallery': 'Галерея',
       'protoStyleTilesDesc': 'Два столбца, логотип рядом с названием',
       'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
       'tunnelAppsSelected': 'Выбрано: {n}',
       'tunnelAppsNoMatch': 'Приложения не найдены',
+      'protoStyleButton': 'Кнопка',
+      'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
+      'protocolCurrent': 'Текущий протокол: {name}',
     },
     'zh': {
       'offline': '离线',
@@ -2292,9 +2281,6 @@ class AppStrings {
       'mapReconnecting': '重新连接中 · 上一个出口',
       'mapUnavailable': '位置不可用',
       'mapExitUnknown': '出口位置未知',
-      'secHomeMap': '主页地图（外观 2）',
-      'homeMapDeviceTitle': '未连接时显示大致位置',
-      'homeMapDeviceDesc': '仅在未连接时根据您的公网 IP（GeoJS）估算；并不精确，也不会保存。无需定位权限。',
       'themeAutoNote': '自动：早 6 点至晚 6 点使用浅色模式，晚 6 点至次日早 6 点使用夜间模式。',
       'secAppLanguage': '应用语言',
       'langSystem': '跟随系统',
@@ -2309,9 +2295,6 @@ class AppStrings {
       'motionMinimal': '极简',
       'animationsOffTitle': '关闭所有动画',
       'animationsOffDesc': '立即停止应用中的所有动画',
-      'secPatterns': '背景花纹',
-      'showPatterns': '显示背景花纹',
-      'showPatternsDesc': '所有页面两侧的主题色/红色花纹',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': '断线时防止流量泄漏 — 与操作系统的完整集成在下一步实现',
       'secDiagnostics': '诊断',
@@ -2403,12 +2386,15 @@ class AppStrings {
       'speedStarted': '已开始...',
       'speedRestart': '重新开始',
       'secProtocolPicker': '协议选择样式',
-      'protoStyleTiles': '紧凑卡片',
+      'protoStyleTiles': '紧凑',
       'protoStyleGallery': '图库',
       'protoStyleTilesDesc': '两列，标志在名称旁',
       'protoStyleGalleryDesc': '三列，大卡片',
       'tunnelAppsSelected': '已选择 {n} 个',
       'tunnelAppsNoMatch': '没有匹配的应用',
+      'protoStyleButton': '按钮',
+      'protocolCycleHint': '轻点切换到下一个协议',
+      'protocolCurrent': '当前协议：{name}',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2734,9 +2720,6 @@ class AppStrings {
       'mapReconnecting': 'Täzeden birikýär · soňky çykyş',
       'mapUnavailable': 'Ýer elýeterli däl',
       'mapExitUnknown': 'Çykyş ýeri belli däl',
-      'secHomeMap': 'Baş sahypa kartasy (2-nji görnüş)',
-      'homeMapDeviceTitle': 'Birikmedik wagty takmynan ýeri görkez',
-      'homeMapDeviceDesc': 'Diňe birikmedik wagty umumy IP salgyňyz (GeoJS) boýunça çaklanýar; takyk däl, saklanmaýar. Ýer rugsady gerek däl.',
       'themeAutoNote': 'Awtomatiki: ir 06:00-dan agşam 18:00-a çenli ýagty, agşam 18:00-dan ir 06:00-a çenli gije režimi.',
       'secAppLanguage': 'Programma dili',
       'langSystem': 'Sistemany yzla',
@@ -2751,9 +2734,6 @@ class AppStrings {
       'motionMinimal': 'Minimal',
       'animationsOffTitle': 'Ähli animasiýalary öçür',
       'animationsOffDesc': 'Programmadaky ähli animasiýalary derrew bes edýär',
-      'secPatterns': 'Fon naýşlary',
-      'showPatterns': 'Fon naýşlaryny görkez',
-      'showPatternsDesc': 'Her sahypadaky esasy reňkli/gyzyl naýşlar',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Birikme ýykylanda trafigiň sizmegini bes edýär — ulgam bilen doly birleşdiriş indiki ädimde',
       'secDiagnostics': 'Diagnostika',
@@ -2845,12 +2825,15 @@ class AppStrings {
       'speedStarted': 'Başlandy...',
       'speedRestart': 'Täzeden başla',
       'secProtocolPicker': 'Protokol saýlaýjy görnüşi',
-      'protoStyleTiles': 'Ykjam kaşylar',
+      'protoStyleTiles': 'Ykjam',
       'protoStyleGallery': 'Galereýa',
       'protoStyleTilesDesc': 'Iki sütün, nyşan adyň gapdalynda',
       'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
       'tunnelAppsSelected': '{n} saýlandy',
       'tunnelAppsNoMatch': 'Gabat gelýän programma ýok',
+      'protoStyleButton': 'Düwme',
+      'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
+      'protocolCurrent': 'Häzirki protokol: {name}',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language

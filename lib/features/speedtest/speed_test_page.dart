@@ -170,15 +170,14 @@ class _SpeedTestPageState extends State<SpeedTestPage> {
             // RETIRED here too, and the drift runs only while a TEST runs
             // (the page's own feedback) or the engine walks — never merely
             // because the tunnel is up.
-            if (widget.store.showPatterns)
-              Positioned.fill(
-                child: PatternSides(
-                  connected: widget.store.isConnected,
-                  style: widget.style,
-                  active:
-                      widget.store.patternsAlive || _state == _RunState.running,
-                ),
+            Positioned.fill(
+              child: PatternSides(
+                connected: widget.store.isConnected,
+                style: widget.style,
+                active:
+                    widget.store.patternsAlive || _state == _RunState.running,
               ),
+            ),
             SafeArea(
               child: Directionality(
                 textDirection: TextDirection.ltr,

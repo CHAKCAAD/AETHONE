@@ -247,11 +247,11 @@ void main() {
   });
 
   group('motion styles (report table 15)', () {
-    test('duration multipliers', () {
+    test('duration multipliers (round 26 personalities)', () {
       expect(MotionStyle.standard.durationMultiplier, 1.0);
-      expect(MotionStyle.smooth.durationMultiplier, 1.5);
-      expect(MotionStyle.dynamic.durationMultiplier, 0.8);
-      expect(MotionStyle.minimal.durationMultiplier, 0.4);
+      expect(MotionStyle.smooth.durationMultiplier, 1.6);
+      expect(MotionStyle.dynamic.durationMultiplier, 1.15);
+      expect(MotionStyle.minimal.durationMultiplier, 0.45);
       expect(MotionStyle.off.durationMultiplier, 0.0);
     });
 

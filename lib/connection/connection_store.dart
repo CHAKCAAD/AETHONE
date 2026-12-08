@@ -36,15 +36,49 @@ enum HomeLook { one, two }
 /// Owner round 25 (item 7) — the protocol picker's layout: [tiles] is the
 /// standing 2-column compact tile grid (default); [gallery] the
 /// alternative 3-column gallery of large square tiles.
+///
+/// Round 26 — [button]: no sheet at all; every tap on the home protocol
+/// card advances to the NEXT protocol of [protocolCycleOrder] (wrapping
+/// back to the first after the last) through the same
+/// [ConnectionStore.selectProtocol] path the sheet commits through.
 enum ProtocolPickerStyle {
   tiles,
-  gallery;
+  gallery,
+  button;
 
   /// Strict decode — unknown / corrupt values give the safe default.
   static ProtocolPickerStyle fromName(Object? name) => switch (name) {
     'gallery' => gallery,
+    'button' => button,
     _ => tiles,
   };
+}
+
+/// Round 26 — the order the «Button» picker style cycles through: the
+/// sheet's own reading order (the gallery rows: Auto · WireGuard · Masque
+/// · MIM · G Classic · Gool · Tor · TOW · WOT · Psiphon · POW · WOP ·
+/// Lantern).
+const List<ProtocolId> protocolCycleOrder = [
+  ProtocolId.auto,
+  ProtocolId.wireguard,
+  ProtocolId.masque,
+  ProtocolId.mim,
+  ProtocolId.goolClassic,
+  ProtocolId.gool,
+  ProtocolId.torOnly,
+  ProtocolId.torChain,
+  ProtocolId.torReverse,
+  ProtocolId.psiphonOnly,
+  ProtocolId.psiphonChain,
+  ProtocolId.psiphonReverse,
+  ProtocolId.lantern,
+];
+
+/// The protocol after [current] in [protocolCycleOrder] (wraps; a
+/// protocol outside the order restarts at the first).
+ProtocolId nextProtocolInCycle(ProtocolId current) {
+  final i = protocolCycleOrder.indexOf(current);
+  return protocolCycleOrder[(i + 1) % protocolCycleOrder.length];
 }
 
 class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
@@ -620,26 +654,19 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     notifyListeners();
   }
 
-  /// v4.22 — the background patterns on/off switch (appearance page).
-  /// Default ON (the owner's own design); OFF renders the bare bg colour.
-  bool showPatterns = true;
+  // Round 26 — the «background patterns» and «home map approximate
+  // location» settings are GONE (owner: not useful). Their behaviour is
+  // fixed at the former defaults: the side patterns always render on Look
+  // 1 (and the speed test), and the Look 2 map always shows the
+  // approximate IP-location pin while disconnected.
 
-  void setShowPatterns(bool on) {
-    if (showPatterns == on) return;
-    showPatterns = on;
-    notifyListeners();
-  }
-
-  /// Home Look 2 map — may the DISCONNECTED map show the device's
-  /// approximate location (foreground, coarse, never stored/sent)? Default
-  /// ON, but the OS permission is still only requested after the user
-  /// taps the map's own explained «Allow» action. OFF ⇒ the neutral map.
-  bool homeMapDeviceLocation = true;
-
-  void setHomeMapDeviceLocation(bool on) {
-    if (homeMapDeviceLocation == on) return;
-    homeMapDeviceLocation = on;
-    notifyListeners();
+  /// Round 26 — the «Button» picker style: advance to the next protocol
+  /// of [protocolCycleOrder]. Rides [selectProtocol] — the SAME commit
+  /// path the sheet uses, so a switch while connected behaves identically.
+  ProtocolId cycleProtocol() {
+    final next = nextProtocolInCycle(selectedProtocol);
+    selectProtocol(next);
+    return next;
   }
 
   // ---- v4.34 LIGHT MODE (owner round 10) · v4.40 the AUTO pick (round 15) ----
@@ -743,8 +770,6 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     protocolPickerStyle = ProtocolPickerStyle.tiles;
     animationStyle = MotionStyle.standard;
     animationsEnabled = true;
-    showPatterns = true;
-    homeMapDeviceLocation = true;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;
     accent = AethAccent.brandDefault;
