@@ -75,9 +75,14 @@ import '../../core/motion_widgets.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_screen.dart';
 import '../speedtest/speed_test_page.dart';
+import 'map/home_map_controller.dart';
+import 'map/home_map_layer.dart';
+import 'map/ip_location_provider.dart';
+import 'map/world_map_data.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
 import 'widgets/connect_core.dart';
+import 'widgets/connection_timer.dart';
 import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
 import 'widgets/location_header.dart';
@@ -85,9 +90,21 @@ import 'widgets/pattern_sides.dart';
 import 'widgets/top_bar.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store});
+  const HomeScreen({
+    super.key,
+    required this.store,
+    this.locationProvider = const GeoJsIpLocationProvider(),
+    this.mapData,
+  });
 
   final ConnectionStore store;
+
+  /// Look 2 map — the disconnected-state, public-IP location seam (tests
+  /// inject a fake; no GPS, no location permission).
+  final IpLocationProvider locationProvider;
+
+  /// Look 2 map — pre-parsed outlines (tests); null ⇒ the bundled asset.
+  final WorldMapData? mapData;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -103,9 +120,30 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the scaling home instead of pushing the retired protocol page.
   final ProtocolSheetController _protocolSheet = ProtocolSheetController();
 
+  /// Look 2 map — created the first time look 2 is shown (look 1 never
+  /// pays for it), released with the screen.
+  HomeMapController? _map;
+  HomeMapController get _mapController => _map ??= HomeMapController(
+    store: store,
+    provider: widget.locationProvider,
+    data: widget.mapData,
+  );
+
+  @override
+  void didUpdateWidget(HomeScreen old) {
+    super.didUpdateWidget(old);
+    if (old.store != widget.store ||
+        old.locationProvider != widget.locationProvider ||
+        old.mapData != widget.mapData) {
+      _map?.dispose();
+      _map = null;
+    }
+  }
+
   @override
   void dispose() {
     _protocolSheet.detach();
+    _map?.dispose();
     super.dispose();
   }
 
@@ -145,6 +183,24 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openProtocolSheet() {
     _protocolSheet.open();
   }
+
+  /// Round 26 — the protocol card's tap: the «Button» picker style
+  /// advances to the next protocol in place (the store's
+  /// [ConnectionStore.cycleProtocol] commits through the SAME
+  /// [ConnectionStore.selectProtocol] path the sheet uses, so a switch
+  /// while connected behaves exactly like a sheet pick); the other styles
+  /// open the sheet.
+  void _onProtocolCardTap() {
+    if (store.protocolPickerStyle == ProtocolPickerStyle.button) {
+      AethHaptics.tap();
+      store.cycleProtocol();
+    } else {
+      _openProtocolSheet();
+    }
+  }
+
+  bool get _protocolCycleMode =>
+      store.protocolPickerStyle == ProtocolPickerStyle.button;
 
   /// v4.19 (#3) — tap-to-cancel, owner device test: «حین اتصال کاربر باید
   /// بتونه اتصال رو کنسل کنه». Every connect surface (hero logo, look-2
@@ -253,7 +309,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 // appearance switch can turn them off. v5: the look-2 curved
                 // sheet COVERS them below its crown exactly like the
                 // mockups (the sheet is painted above in z-order).
-                if (store.showPatterns)
+                // Owner round 25: «نمای 2 — پترن‌های چپ و راست پس‌زمینه را
+                // کامل حذف کن». The side patterns now belong to LOOK 1 only;
+                // look 2 shows the map alone.
+                if (isLookOne)
                   Positioned.fill(
                     child: PatternSides(
                       connected: connected,
@@ -267,6 +326,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       // art's ink centre a third of the screen away from
                       // the middle (left BELOW, right ABOVE), both states.
                       lookOne: isLookOne,
+                    ),
+                  ),
+                // Look 2 — the minimalist live-location map in the upper
+                // half of the background (BELOW the home column in
+                // z-order: it can never cover the button or the sheet).
+                if (!isLookOne)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: HomeMapLayer(
+                      controller: _mapController,
+                      height: size.height * 0.56,
                     ),
                   ),
                 SafeArea(
@@ -341,8 +413,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             downBytes: store.downBytes,
                             upBytes: store.upBytes,
                             showConnectButton: true,
-                            onProtocolCardTap: () =>
-                                _openProtocolSheet(),
+                            onProtocolCardTap: _onProtocolCardTap,
+                            protocolCycleMode: _protocolCycleMode,
                             onConnect: _toggleConnection,
                             onDisconnect: _toggleConnection,
                           ),
@@ -353,6 +425,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
+                        // Owner round 25: NOTHING sits under the status
+                        // pill on look 2 (the map caption chip and its
+                        // permission action are gone; the map pin stays).
                         // The hero is BOTTOM-anchored: the connect button's
                         // white base stays glued to the sheet's crown. The
                         // band ABSORBS the device-height variance (the air
@@ -375,8 +450,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           connected: connected,
                           locationHeader: locationHeader,
                           protocolLabel: protocolLabel(strings, showScan),
-                          onProtocolCardTap: () =>
-                              _openProtocolSheet(),
+                          onProtocolCardTap: _onProtocolCardTap,
+                          protocolCycleMode: _protocolCycleMode,
                           onSpeedTap: () => _openSpeedTest(context),
                         ),
                       ],
@@ -636,14 +711,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
                 Navigator.of(sheetContext).pop();
               },
-              icon: const Icon(
+              icon: Icon(
                 Icons.copy_rounded,
                 size: 18,
                 color: AethColors.accentConnected,
               ),
               label: Text(
                 strings.failureDetailsCopy,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'IRANYekanX',
                   fontWeight: FontWeight.w500,
                   fontSize: 14,
@@ -733,10 +808,25 @@ class _CenterConnectButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Look 2 — while the session is GENUINELY connected, the live duration
+    // replaces the power glyph (only this look mounts this button).
+    final start = store.sessionStartedAt;
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return ConnectButtonGlow(
       connected: store.isConnected,
       state: store.state,
       style: style,
+      center: store.state == VpnState.connected && start != null
+          ? ConnectionTimerFace(
+              key: const ValueKey('look2-connection-timer'),
+              start: start,
+              now: store.sessionClock.now,
+              size: AethGeometry.connectCoreSize * s,
+              // Round 27 (item 13) — the duration is ALWAYS white, on every
+              // accent (a light custom accent's on-accent ink is dark).
+              color: const Color(0xFFFFFFFF),
+            )
+          : null,
       duration: motionDuration(style, MotionDurations.state),
       curve: style.curve,
       onTap: onTap, // tap-to-toggle (owner v4.12) + cancel (v4.19 #3)
@@ -771,6 +861,7 @@ class _LookTwoSheet extends StatelessWidget {
     required this.locationHeader,
     required this.protocolLabel,
     required this.onProtocolCardTap,
+    this.protocolCycleMode = false,
     required this.onSpeedTap,
   });
 
@@ -782,6 +873,7 @@ class _LookTwoSheet extends StatelessWidget {
   final Widget locationHeader;
   final String protocolLabel;
   final VoidCallback onProtocolCardTap;
+  final bool protocolCycleMode;
   final VoidCallback onSpeedTap;
 
   @override
@@ -838,6 +930,7 @@ class _LookTwoSheet extends StatelessWidget {
                 upBytes: store.upBytes,
                 showConnectButton: false,
                 onProtocolCardTap: onProtocolCardTap,
+                protocolCycleMode: protocolCycleMode,
                 onConnect: () {},
                 onDisconnect: () {},
               ),

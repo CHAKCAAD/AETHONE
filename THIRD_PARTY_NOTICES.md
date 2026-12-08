@@ -28,3 +28,50 @@ Radiance brings its own transitive Go dependencies (pinned by
 `native/lanternbridge/go.sum`). Each keeps its own license and notices;
 before distributing a release APK, generate and review a complete
 dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
+
+## Home Look 2 map data
+
+### Natural Earth — 1:50m Admin 0 countries
+- Files: `design/map/world_50m.bin` (derived: Douglas-Peucker simplified,
+  quantized to 0.01°, by `scripts/map/build_map_assets.py`).
+- Source: https://www.naturalearthdata.com/ (GeoJSON mirror:
+  https://github.com/nvkelso/natural-earth-vector).
+- License: **public domain** («All versions of Natural Earth raster + vector
+  map data found on this website are in the public domain» —
+  https://www.naturalearthdata.com/about/terms-of-use/). Attribution is not
+  required; credited here: "Made with Natural Earth."
+- Boundaries are Natural Earth's de-facto depiction and carry no political
+  statement by AETHONE.
+
+### Cloudflare data-centre locations
+- Files: `lib/connection/cf_colos.dart` (generated) and the snapshot
+  `scripts/map/cloudflare_locations.json`.
+- Source: Cloudflare's public endpoint https://speed.cloudflare.com/locations
+  (IATA code, coordinates, country and city of each Cloudflare data centre).
+- Use: factual lookup of the `colo=` field returned by Cloudflare's own
+  `/cdn-cgi/trace` so the Home map can mark the exit point as an
+  APPROXIMATE data-centre location. No license is stated by Cloudflare for
+  this list; it is factual public data, bundled as a snapshot and never
+  fetched at runtime.
+
+### Map rendering
+- Drawn on-device with Flutter `CustomPainter`; no tile server, no map SDK,
+  no API key. The map itself makes no network request; the only runtime
+  request is the disconnected-state IP lookup below.
+
+### GeoJS — disconnected-state approximate location (IP-based)
+- Service: GeoJS, `https://get.geojs.io/v1/ip/geo.json` (HTTPS only,
+  keyless). Called **once per entry into the disconnected state**, only
+  while no tunnel is up, with a 6 s timeout; a successful answer is reused
+  in memory for 30 min. Turned off by the Appearance toggle «Show
+  approximate location when disconnected» (then no request is made).
+- Terms of Service (https://www.geojs.io/tos/, checked 2026-12-07): use
+  must be lawful and non-abusive; no excessive request volume (GeoJS may
+  throttle or block); provided "as is" / "as available", may change.
+- Privacy (https://www.geojs.io/privacy/): GeoJS states it keeps no access
+  logs, only anonymised error logs; traffic passes through Cloudflare. The
+  request necessarily reveals the user's public IP address to GeoJS.
+- Data: GeoJS credits MaxMind GeoLite2 for its GeoIP data. The result is a
+  city-level estimate at best; AETHONE rounds it to 0.1° and always labels
+  it "approximate (IP-based)". It is never persisted, logged or sent on.
+- Details: `docs/HOME_MAP_IP_LOCATION.md`.

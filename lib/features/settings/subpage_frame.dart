@@ -24,6 +24,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
+import '../../core/app_theme.dart';
+import '../../core/brand_svg.dart';
+import '../../core/container_transform.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../shared/theme_toggle_tile.dart';
@@ -205,16 +208,29 @@ class _SubPageTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final tile = AethGeometry.topTileSize * s;
+    // Round 25: the chrome follows the READING direction — back sits at
+    // the START edge pointing outward (fa: right ›, LTR: left ‹), the
+    // theme tile at the END edge.
+    final rtl = appContentDirection(context) == TextDirection.rtl;
+    final theme = ThemeToggleTile(
+      store: store,
+      size: tile,
+      iconSize: AethGeometry.topTileIcon * s,
+      tileKey: const ValueKey('subpage-info'),
+    );
+    final back = _TopTile(
+      key: const ValueKey('subpage-back'),
+      asset: rtl ? AppAssets.iconRight2 : AppAssets.iconLeft2,
+      size: tile,
+      iconSize: AethGeometry.topTileIcon * s,
+      semanticLabel: 'Back',
+      onTap: onBack,
+    );
     return SizedBox(
       height: tile,
       child: Row(
         children: [
-          ThemeToggleTile(
-            store: store,
-            size: tile,
-            iconSize: AethGeometry.topTileIcon * s,
-            tileKey: const ValueKey('subpage-info'),
-          ),
+          rtl ? theme : back,
           // v4.22 device lesson: long page titles («تنظیمات هستهٔ Aether»)
           // overflowed the 336 px row at 17 px — the title now rides an
           // Expanded + FittedBox scale-down (the server-pills recipe), so
@@ -238,14 +254,7 @@ class _SubPageTopBar extends StatelessWidget {
               ),
             ),
           ),
-          _TopTile(
-            key: const ValueKey('subpage-back'),
-            asset: AppAssets.iconRight2,
-            size: tile,
-            iconSize: AethGeometry.topTileIcon * s,
-            semanticLabel: 'Back',
-            onTap: onBack,
-          ),
+          rtl ? back : theme,
         ],
       ),
     );
@@ -284,16 +293,7 @@ class _TopTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // v4.35 (owner round 11, item 1): NO shadow in light mode —
-            // the color rides the palette (night rgba(0,0,0,0.25) 0 4 4 /
-            // light transparent) and fades with the 420 ms mode tween.
-            boxShadow: [
-              BoxShadow(
-                color: AethColors.tileShadow,
-                offset: const Offset(0, 4),
-                blurRadius: 4,
-              ),
-            ],
+            // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(
             child: SvgPicture.asset(
@@ -340,12 +340,17 @@ class SubPageHeader extends StatelessWidget {
     final dir = appContentDirection(context);
     return Column(
       children: [
-        SettingsIconBox(
-          asset: icon,
-          size: 56 * s,
-          glyph: 28 * s,
-          tinted: iconTinted,
-          color: AethColors.cardDark,
+        // Round 26 — the shared element: a settings category's badge
+        // flies here from its row (see container_transform.dart).
+        Hero(
+          tag: settingsArtHeroTag(icon),
+          child: SettingsIconBox(
+            asset: icon,
+            size: 56 * s,
+            glyph: 28 * s,
+            tinted: iconTinted,
+            color: AethColors.cardDark,
+          ),
         ),
         SizedBox(height: 14 * s),
         Text(
@@ -407,14 +412,13 @@ class SettingsIconBox extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         color: color ?? AethColors.bgScreen,
-        borderRadius: BorderRadius.circular(size * 16 / 44),
+        borderRadius: BorderRadius.circular(size * 0.30),
       ),
       alignment: Alignment.center,
-      child: SvgPicture.asset(
+      child: BrandSvg(
         asset,
         width: glyph,
         height: glyph,
-        fit: BoxFit.contain,
         colorFilter: tinted
             ? ColorFilter.mode(
                 glyphColor ?? AethColors.accentConnected,
@@ -430,10 +434,18 @@ class SettingsIconBox extends StatelessWidget {
 /// the reading START of the app's language (was pinned to the visual
 /// right in every locale).
 class SubSectionHeading extends StatelessWidget {
-  const SubSectionHeading({super.key, required this.icon, required this.title});
+  const SubSectionHeading({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+  });
 
   final String icon;
   final String title;
+
+  /// Optional one-line description under the heading (redesign).
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -441,30 +453,54 @@ class SubSectionHeading extends StatelessWidget {
     return Directionality(
       textDirection: appContentDirection(context),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 4 * s),
+        // Round 25: the heading starts on the card CONTENT line (the
+        // card's 16 dp inner padding), so header and rows share one edge.
+        padding: EdgeInsetsDirectional.only(start: 16 * s, end: 8 * s),
         child: Row(
           children: [
+            // Redesign: the heading glyph sits in an accent-tinted chip so
+            // every section reads as part of the same brand system.
             SettingsIconBox(
               asset: icon,
-              size: 28 * s,
-              glyph: 16 * s,
-              color: AethColors.cardDark,
-              glyphColor: AethColors.textPrimary,
+              size: 26 * s,
+              glyph: 14 * s,
+              color: AethColors.accentContainer,
+              glyphColor: AethColors.accentInk,
             ),
-            SizedBox(width: 10 * s),
+            SizedBox(width: 8 * s),
             Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14 * s,
-                    color: AethColors.textPrimary,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13 * s,
+                        letterSpacing: 0.1,
+                        color: AethColors.textSecondary,
+                      ),
+                    ),
                   ),
-                ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontWeight: FontWeight.w400,
+                        fontSize: 10.5 * s,
+                        height: 1.5,
+                        color: AethColors.textSecondary,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -483,12 +519,16 @@ class SubSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    // Redesign: one card surface for every settings section — the
+    // elevated card tier and a hairline outline — flat, no shadow.
     return Container(
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(22 * s),
+        borderRadius: BorderRadius.circular(20 * s),
+        border: Border.all(color: AethColors.hairline, width: 1),
+        // Owner: settings cards carry NO shadow, light or night.
       ),
-      padding: padding ?? EdgeInsets.all(16 * s),
+      padding: padding ?? EdgeInsets.symmetric(horizontal: 16 * s, vertical: 12 * s),
       child: child,
     );
   }
@@ -500,9 +540,15 @@ class SubSectionDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    // Round 25: a true hairline (0.8 dp) on the card, 8 dp each side.
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: 10 * s),
-      child: Container(height: 1, color: AethColors.sheetSubtile),
+      padding: EdgeInsets.symmetric(vertical: 8 * s),
+      child: Container(
+        height: 0.8,
+        color: AethColors.hairline.withValues(
+          alpha: AethThemeSync.light ? 0.9 : 0.75,
+        ),
+      ),
     );
   }
 }
@@ -510,8 +556,9 @@ class SubSectionDivider extends StatelessWidget {
 /// The vertical rhythm between a heading and its card, and between
 /// sections — the settings page's own gaps.
 class SubSectionGap extends StatelessWidget {
-  const SubSectionGap.headingToCard({super.key})
-    : size = AethGeometry.settingsHeadingGapToCards;
+  /// Round 25: 10 dp — a heading belongs to ITS card (proximity), the
+  /// 24 dp between sections separates groups.
+  const SubSectionGap.headingToCard({super.key}) : size = 10;
   const SubSectionGap.cardToHeading({super.key})
     : size = AethGeometry.settingsHeading2GapToServer;
   const SubSectionGap.betweenRows({super.key}) : size = 12;

@@ -150,7 +150,7 @@ class _SparkLoaderSpinState extends State<SparkLoaderSpin>
         // Unreachable for the styles that run the loop, but a zero-length
         // step + zero pause would spin the chain hot — clamp instead.
         _turns += widget.stepTurns;
-        await _rest(const Duration(milliseconds: 240));
+        await _rest(const Duration(milliseconds: MotionDurations.loaderRest));
         if (!mounted || gen != _generation) return;
         continue;
       }
@@ -184,8 +184,8 @@ class _SparkLoaderSpinState extends State<SparkLoaderSpin>
 
   /// Base tempos (ms, before style scaling): a 420 ms swing + a 240 ms
   /// rest ≈ the flutterfx demo's cadence scaled for the 164 dp hero logo.
-  static const int _stepMs = 420;
-  static const int _pauseMs = 240;
+  static const int _stepMs = MotionDurations.loaderStep;
+  static const int _pauseMs = MotionDurations.loopRest;
 
   Duration _pause() => motionDuration(widget.style, _pauseMs);
 
@@ -217,7 +217,7 @@ class _SparkLoaderSpinState extends State<SparkLoaderSpin>
       return TweenAnimationBuilder<double>(
         key: ValueKey('spark-land-$_landFrom'),
         tween: Tween(begin: _landFrom, end: widget.restTurns),
-        duration: motionDuration(widget.style, 600),
+        duration: motionDuration(widget.style, MotionDurations.loaderLand),
         curve: widget.style.curve,
         builder: (context, t, child) =>
             Transform.rotate(angle: t * 2 * math.pi, child: child),

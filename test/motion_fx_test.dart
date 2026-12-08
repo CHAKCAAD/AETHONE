@@ -132,13 +132,13 @@ void main() {
       expect(r.circleSelectPush, 8);
     });
 
-    test('the personalities retune the trio (TIDE slower, SPRING snappier)',
-        () {
+    test('the personalities retune the trio (round 26: SMOOTH slower, '
+        'DYNAMIC bouncier, MINIMAL briefest)', () {
       expect(MotionStyle.smooth.recipe.shimmerMs, 4800);
       expect(MotionStyle.smooth.recipe.hyperTextMs, 720);
-      expect(MotionStyle.dynamic.recipe.circleSelectMs, 320);
-      expect(MotionStyle.dynamic.recipe.circleSelectGrow, 0.12);
-      expect(MotionStyle.minimal.recipe.hyperTextMs, 192);
+      expect(MotionStyle.dynamic.recipe.circleSelectMs, 360);
+      expect(MotionStyle.dynamic.recipe.circleSelectGrow, 0.14);
+      expect(MotionStyle.minimal.recipe.hyperTextMs, 160);
     });
   });
 

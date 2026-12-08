@@ -87,7 +87,7 @@ class LanternSettingsPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // The SAME list the home wheel's Lantern band offers.
-              FlagPickStrip(
+              SettingsLocationWheel(
                 codes: [LocationWheelPolicy.autoCode, ...countries()],
                 selected: store.lanternLocation,
                 onSelect: store.setLanternLocation,

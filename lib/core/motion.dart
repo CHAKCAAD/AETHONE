@@ -1,35 +1,35 @@
-/// Motion tokens — report §10 / table 15 → v4.25 «انیمیشن‌های اختصاصی».
+/// Motion tokens — the ONE source every animation in the app reads.
 ///
-/// HISTORY: the five ANIMATION SETTINGS styles began life as duration
-/// multipliers + curve swaps — the FEEL was identical, only the speed
-/// changed. The owner's v4.25 round («برای هر حالت انیمیشن خودش رو ایجاد
-/// کن و به همه بخش ها بده. انیمیشن های خلاقانه و جدید استفاده کن»)
-/// promotes every style to a full RECIPE — its own choreography for the
-/// page routes, the block cascades, the pattern drift, the breathing halo
-/// and the small controls — so each mode is a distinct personality:
+/// ROUND 26 — the four personalities were rewritten as clearly different
+/// motion characters (curves, tempos and transition TYPES, not speeds):
 ///
-///  استاندارد SILK   — the owner-approved baseline: a clean fade with a
-///                     22 px rise, blocks cascade on their own timeline
-///                     slice; the page fades in while sliding up 3%.
-///  نرم       TIDE   — long, flowing, "underwater": blocks drift up 34 px
-///                     while they materialize out of a 96.5% zoom, the
-///                     route cross-dissolves through a soft zoom (no
-///                     slide), the side patterns drift slower and wider,
-///                     everything breathes deeper.
-///  پویا      SPRING — snappy and alive: blocks POP from 90% scale with an
-///                     easeOutBack overshoot, the route springs up from
-///                     5.5% below, the patterns bob quickly, the controls
-///                     snap in 140 ms.
-///  حداقلی    BLINK  — discreet: pure quick fades, no travel at all.
-///  خاموش     —      — the master kill-switch state: nothing non-essential
-///                     moves, changes land instantly (colour/text status
-///                     feedback is KEPT — the accessibility requirement).
+///  استاندارد STANDARD — Material 3 «emphasized»: shared-axis Y routes
+///                     (4 % rise, emphasized-decelerate arrival, 400/300
+///                     ms), emphasized state changes, a measured cascade.
+///  نرم       SMOOTH   — long decelerating fades and slides: 640 ms
+///                     routes, an 8 % glide, 36 px block rises on a very
+///                     long tail; no zoom, no overshoot.
+///  پویا      DYNAMIC  — springs: real damped-spring curves ([SpringCurve],
+///                     ~12 % overshoot) with scale — blocks pop out of
+///                     86 %, routes spring out of 88 %, deep bouncy
+///                     presses.
+///  حداقلی    MINIMAL  — short fades only: no rise, no zoom, no slide; the
+///                     settings container transform becomes a cross-fade.
+///  خاموش     OFF      — the master kill-switch: everything lands
+///                     instantly (colour/text status feedback is KEPT).
+///
+/// The page routes ([aethPageRoute]), the settings container transform
+/// (container_transform.dart), the block cascades ([motionCascade]), the
+/// small controls ([MotionScope]) and the home fx all read their tempo and
+/// curve from [MotionRecipe].
 ///
 /// Hard rules (prompt §11.7 + report §10) stay:
 ///  * animation REFLECTS state, never fakes it;
 ///  * real operations are never delayed by animations;
 ///  * no external animation packages — Flutter built-ins only.
 library;
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -98,6 +98,13 @@ final class MotionRecipe {
     this.circleSelectMs = 380,
     this.circleSelectGrow = 0.10,
     this.circleSelectPush = 8,
+    // ---- Round 26 — the route + container-transform tokens. ----
+    this.pageMs = 400,
+    this.pageReverseMs = 300,
+    this.containerMs = 450,
+    this.containerReverseMs = 350,
+    this.containerCurve = Curves.easeInOutCubicEmphasized,
+    this.containerMorph = true,
   });
 
   /// State transitions (logo rotation, colour changes, button rise).
@@ -219,242 +226,317 @@ final class MotionRecipe {
   final int circleSelectMs;
   final double circleSelectGrow;
   final double circleSelectPush;
+
+  // ---- Round 26 — routes + the settings container transform. ----
+
+  /// The pushed page's enter / exit tempo (ms; 0 = an instant cut).
+  final int pageMs;
+  final int pageReverseMs;
+
+  /// The settings container transform (a tapped category card grows into
+  /// its sub-page): tempo and curve. [containerMorph] = false keeps the
+  /// geometry still and only cross-fades (BLINK's "short fades only").
+  final int containerMs;
+  final int containerReverseMs;
+  final Curve containerCurve;
+  final bool containerMorph;
+}
+
+/// Round 26 — the curve vocabulary the four personalities are built from.
+abstract final class AethCurves {
+  /// Material 3 «emphasized decelerate» — things ARRIVING (standard).
+  static const Curve emphasizedDecelerate = Cubic(0.05, 0.7, 0.1, 1.0);
+
+  /// Material 3 «emphasized accelerate» — things LEAVING (standard).
+  static const Curve emphasizedAccelerate = Cubic(0.3, 0.0, 0.8, 0.15);
+
+  /// Material 3 «emphasized» — on-screen state changes (standard).
+  static const Curve emphasized = Curves.easeInOutCubicEmphasized;
+
+  /// A long, gliding deceleration (smooth): fast out of the gate, then a
+  /// very long tail — fades and slides that settle like silk on water.
+  static const Curve longDecelerate = Cubic(0.16, 1.0, 0.3, 1.0);
+
+  /// A lively spring with a clear ~12 % overshoot (dynamic: entrances).
+  static const Curve spring = SpringCurve(dampingRatio: 0.55);
+
+  /// A tighter spring with a ~5 % overshoot (dynamic: controls/state).
+  static const Curve springSoft = SpringCurve(dampingRatio: 0.72);
+}
+
+/// Round 27 — clamps [parent]'s output to 0…1. A spring overshoots, and
+/// an overshoot is right for position/scale but wrong for a DECORATION
+/// tween (a glow lerped past its end scales its blur negative — a
+/// framework assert). Decoration/colour tweens ride this wrapper.
+class ClampedCurve extends Curve {
+  const ClampedCurve(this.parent);
+
+  final Curve parent;
+
+  @override
+  double transformInternal(double t) => parent.transform(t).clamp(0.0, 1.0);
+}
+
+/// Round 26 — a damped-spring easing curve: the closed-form response of an
+/// under-damped spring released from 0 towards 1, time-normalized so it
+/// has settled (within 0.5 %) by t = 1. [dampingRatio] < 1 overshoots;
+/// lower = bouncier. Pure math, so it is deterministic in tests.
+class SpringCurve extends Curve {
+  const SpringCurve({this.dampingRatio = 0.6});
+
+  final double dampingRatio;
+
+  @override
+  double transformInternal(double t) {
+    final z = dampingRatio.clamp(0.05, 0.999);
+    // Natural frequency chosen so the envelope e^(−z·ω·t) is ≈ 0.005 at
+    // t = 1 (ln 200 ≈ 5.3).
+    final w = 5.3 / z;
+    final wd = w * math.sqrt(1 - z * z);
+    final env = math.exp(-z * w * t);
+    return 1 - env * (math.cos(wd * t) + (z * w / wd) * math.sin(wd * t));
+  }
 }
 
 extension MotionStyleX on MotionStyle {
+  /// Round 26 — the global tempo of each personality (every
+  /// [motionDuration] call scales by it): SMOOTH is long and gliding,
+  /// DYNAMIC a touch longer than standard so its springs can land, MINIMAL
+  /// less than half.
   double get durationMultiplier => switch (this) {
-        MotionStyle.standard => 1.0,
-        MotionStyle.smooth => 1.5,
-        MotionStyle.dynamic => 0.8,
-        MotionStyle.minimal => 0.4,
-        MotionStyle.off => 0.0,
-      };
+    MotionStyle.standard => 1.0,
+    MotionStyle.smooth => 1.6,
+    MotionStyle.dynamic => 1.15,
+    MotionStyle.minimal => 0.45,
+    MotionStyle.off => 0.0,
+  };
 
-  /// The state-change curve (kept from the pre-recipe era — the hero
-  /// rotation, the pill crossfades and the colour tweens read this).
-  Curve get curve => switch (this) {
-        MotionStyle.standard => Curves.easeInOutCubic,
-        MotionStyle.smooth => Curves.easeOutQuint,
-        MotionStyle.dynamic => Curves.easeOutBack,
-        MotionStyle.minimal => Curves.easeOut,
-        MotionStyle.off => Curves.linear,
-      };
+  /// The state-change curve (the hero rotation, the pill crossfades and
+  /// the colour tweens read this) — always the recipe's own.
+  Curve get curve => recipe.stateCurve;
 
-  /// The style's full choreography (v4.25).
+  /// The style's full choreography (round 26 — rewritten so the four
+  /// personalities are unmistakably different characters).
   MotionRecipe get recipe => switch (this) {
-        // SILK — the owner-approved baseline, verbatim from the v4.17
-        // cascade + the v4.17 route (fade easeOut · slide 3% easeOutCubic)
-        // + the v4.17 pattern sway (6.5 s ±7 px) + the v4.12 breathing
-        // hero (2.6 s ±2%) + the v4.15 aurora (3.9 s ripples).
-        MotionStyle.standard => const MotionRecipe(
-          stateCurve: Curves.easeInOutCubic,
-          blockRise: 22,
-          blockScaleFrom: 1.0,
-          blockCurve: Curves.easeOutCubic,
-          staggerStep: 0.075,
-          staggerSpan: 0.55,
-          pageSlide: Offset(0, 0.03),
-          pageScaleFrom: 1.0,
-          pageFadeCurve: Curves.easeOut,
-          pageMoveCurve: Curves.easeOutCubic,
-          swayPeriodMs: 6500,
-          swayAmpRef: 7,
-          swayBreathFloor: 0.88,
-          controlMs: 200,
-          controlCurve: Curves.easeOut,
-          heroBreathMs: 2600,
-          heroBreathAmp: 0.02,
-          rippleMs: 3900,
-          // v1.0.2 connect-control choreography: SILK = the defaults (a
-          // 1.2 s march, a 2.2 s seek, a measured celebration).
-        ),
+    // STANDARD — Material 3 «emphasized»: shared-axis Y routes (a 4 %
+    // rise with an emphasized-decelerate arrival), emphasized state
+    // changes, a measured block cascade with a modest rise and no
+    // zoom. Confident, precise, never showy.
+    MotionStyle.standard => const MotionRecipe(
+      stateCurve: AethCurves.emphasized,
+      blockRise: 16,
+      blockScaleFrom: 1.0,
+      blockCurve: AethCurves.emphasizedDecelerate,
+      staggerStep: 0.06,
+      staggerSpan: 0.5,
+      pageSlide: Offset(0, 0.04),
+      pageScaleFrom: 1.0,
+      pageFadeCurve: Interval(0.0, 0.55, curve: Curves.easeOut),
+      pageMoveCurve: AethCurves.emphasizedDecelerate,
+      swayPeriodMs: 6500,
+      swayAmpRef: 7,
+      swayBreathFloor: 0.88,
+      controlMs: 250,
+      controlCurve: AethCurves.emphasized,
+      heroBreathMs: 2600,
+      heroBreathAmp: 0.02,
+      rippleMs: 3900,
+      pageMs: 400,
+      pageReverseMs: 300,
+      containerMs: 450,
+      containerReverseMs: 350,
+      containerCurve: AethCurves.emphasized,
+    ),
 
-        // TIDE — long, flowing, underwater: the blocks drift up 34 px out
-        // of a soft zoom, neighbours overlap more (0.09/0.62), the route
-        // cross-dissolves through a 96.5% zoom with NO slide, the
-        // patterns drift 9.5 s ±11 px with a deeper breath, the halo
-        // ripples slower and the hero breathes deeper.
-        MotionStyle.smooth => const MotionRecipe(
-          stateCurve: Curves.easeOutQuint,
-          blockRise: 34,
-          blockScaleFrom: 0.965,
-          blockCurve: Curves.easeOutQuint,
-          staggerStep: 0.09,
-          staggerSpan: 0.62,
-          pageSlide: Offset.zero,
-          pageScaleFrom: 0.965,
-          pageFadeCurve: Curves.easeOut,
-          pageMoveCurve: Curves.easeOutQuint,
-          swayPeriodMs: 9500,
-          swayAmpRef: 11,
-          swayBreathFloor: 0.80,
-          controlMs: 320,
-          controlCurve: Curves.easeOutQuint,
-          heroBreathMs: 3400,
-          heroBreathAmp: 0.03,
-          rippleMs: 5200,
-          // v1.0.2 — TIDE's connect choreography: everything slower, wider
-          // and softer; the press is a deep cushioned squash.
-          connectMarchMs: 1800,
-          connectSeekMs: 2800,
-          connectHoldMs: 2600,
-          celebrationMs: 1200,
-          shakeAmpRef: 10,
-          pressScale: 0.965,
-          pressStiffness: 180,
-          pressDamping: 30,
-          sectionResizeMs: 340,
-          dialMs: 380,
-          dialCurve: Curves.easeOutQuint,
-          // v8a — TIDE's decree tempos: a slow shimmer lap, a long decode,
-          // a wide soft push.
-          shimmerMs: 4800,
-          hyperTextMs: 720,
-          circleSelectMs: 560,
-          circleSelectGrow: 0.08,
-          circleSelectPush: 10,
-        ),
+    // SMOOTH — long decelerating fades and slides: everything glides
+    // in from further away (36 px blocks, an 8 % page slide) on a
+    // very long tail, the cascade overlaps heavily so the page pours
+    // in like a wave; no zoom, no overshoot, nothing abrupt.
+    MotionStyle.smooth => const MotionRecipe(
+      stateCurve: AethCurves.longDecelerate,
+      blockRise: 36,
+      blockScaleFrom: 1.0,
+      blockCurve: AethCurves.longDecelerate,
+      staggerStep: 0.1,
+      staggerSpan: 0.7,
+      pageSlide: Offset(0, 0.08),
+      pageScaleFrom: 1.0,
+      pageFadeCurve: Interval(0.0, 0.8, curve: Curves.easeOutCubic),
+      pageMoveCurve: AethCurves.longDecelerate,
+      swayPeriodMs: 9500,
+      swayAmpRef: 11,
+      swayBreathFloor: 0.80,
+      controlMs: 420,
+      controlCurve: AethCurves.longDecelerate,
+      heroBreathMs: 3600,
+      heroBreathAmp: 0.03,
+      rippleMs: 5400,
+      connectMarchMs: 1800,
+      connectSeekMs: 2800,
+      connectHoldMs: 2600,
+      celebrationMs: 1300,
+      shakeAmpRef: 8,
+      pressScale: 0.97,
+      pressStiffness: 160,
+      pressDamping: 30,
+      sectionResizeMs: 420,
+      dialMs: 460,
+      dialCurve: AethCurves.longDecelerate,
+      shimmerMs: 4800,
+      hyperTextMs: 720,
+      circleSelectMs: 600,
+      circleSelectGrow: 0.07,
+      circleSelectPush: 10,
+      pageMs: 640,
+      pageReverseMs: 480,
+      containerMs: 680,
+      containerReverseMs: 520,
+      containerCurve: AethCurves.longDecelerate,
+    ),
 
-        // SPRING — snappy and alive: the blocks pop from 90% with an
-        // easeOutBack overshoot and a short 12 px rise, the cascade
-        // staggers quicker (0.05/0.45), the route springs up from 5.5%
-        // below through a 97.5% zoom, the patterns bob at 4.2 s ±9 px,
-        // the controls snap in 140 ms.
-        MotionStyle.dynamic => const MotionRecipe(
-          stateCurve: Curves.easeOutBack,
-          blockRise: 12,
-          blockScaleFrom: 0.90,
-          blockCurve: Curves.easeOutBack,
-          staggerStep: 0.05,
-          staggerSpan: 0.45,
-          pageSlide: Offset(0, 0.055),
-          pageScaleFrom: 0.975,
-          pageFadeCurve: Curves.easeOut,
-          pageMoveCurve: Curves.easeOutBack,
-          swayPeriodMs: 4200,
-          swayAmpRef: 9,
-          swayBreathFloor: 0.86,
-          controlMs: 140,
-          controlCurve: Curves.easeOutBack,
-          heroBreathMs: 2000,
-          heroBreathAmp: 0.025,
-          rippleMs: 2800,
-          // v1.0.2 — SPRING's connect choreography: a fast march, a tight
-          // seek, a punchy celebration and a visibly bouncy press.
-          connectMarchMs: 800,
-          connectSeekMs: 1600,
-          connectHoldMs: 1800,
-          celebrationMs: 800,
-          shakeAmpRef: 12,
-          pressScale: 0.94,
-          pressStiffness: 420,
-          pressDamping: 17,
-          sectionResizeMs: 200,
-          dialMs: 180,
-          dialCurve: Curves.easeOutBack,
-          // v8a — SPRING's decree tempos: a quick lap, a fast decode, a
-          // punchy grow with a tight push.
-          shimmerMs: 2400,
-          hyperTextMs: 384,
-          circleSelectMs: 320,
-          circleSelectGrow: 0.12,
-          circleSelectPush: 7,
-        ),
+    // DYNAMIC — springy overshoot with scale: blocks POP out of 86 %
+    // on a real damped spring (~12 % overshoot), routes spring up out
+    // of an 88 % zoom, controls snap on a tighter spring, presses
+    // squash deep and bounce back.
+    MotionStyle.dynamic => const MotionRecipe(
+      stateCurve: AethCurves.springSoft,
+      blockRise: 10,
+      blockScaleFrom: 0.86,
+      blockCurve: AethCurves.spring,
+      staggerStep: 0.05,
+      staggerSpan: 0.55,
+      pageSlide: Offset(0, 0.03),
+      pageScaleFrom: 0.88,
+      pageFadeCurve: Interval(0.0, 0.4, curve: Curves.easeOut),
+      pageMoveCurve: AethCurves.spring,
+      swayPeriodMs: 4200,
+      swayAmpRef: 9,
+      swayBreathFloor: 0.86,
+      controlMs: 320,
+      controlCurve: AethCurves.springSoft,
+      heroBreathMs: 2000,
+      heroBreathAmp: 0.025,
+      rippleMs: 2800,
+      connectMarchMs: 800,
+      connectSeekMs: 1600,
+      connectHoldMs: 1800,
+      celebrationMs: 800,
+      shakeAmpRef: 12,
+      pressScale: 0.92,
+      pressStiffness: 420,
+      pressDamping: 15,
+      sectionResizeMs: 280,
+      dialMs: 300,
+      dialCurve: AethCurves.springSoft,
+      shimmerMs: 2400,
+      hyperTextMs: 384,
+      circleSelectMs: 360,
+      circleSelectGrow: 0.14,
+      circleSelectPush: 7,
+      pageMs: 560,
+      pageReverseMs: 300,
+      containerMs: 600,
+      containerReverseMs: 340,
+      containerCurve: AethCurves.springSoft,
+    ),
 
-        // BLINK — discreet: pure quick fades, no rise, no zoom, a tight
-        // stagger, a pure-fade route, a barely-there pattern sway.
-        MotionStyle.minimal => const MotionRecipe(
-          stateCurve: Curves.easeOut,
-          blockRise: 0,
-          blockScaleFrom: 1.0,
-          blockCurve: Curves.easeOut,
-          staggerStep: 0.03,
-          staggerSpan: 0.30,
-          pageSlide: Offset.zero,
-          pageScaleFrom: 1.0,
-          pageFadeCurve: Curves.easeOut,
-          pageMoveCurve: Curves.linear,
-          swayPeriodMs: 6500,
-          swayAmpRef: 3,
-          swayBreathFloor: 0.94,
-          controlMs: 90,
-          controlCurve: Curves.easeOut,
-          heroBreathMs: 2600,
-          heroBreathAmp: 0.008,
-          rippleMs: 3900,
-          // v1.0.2 — BLINK's connect choreography: quick and discreet — a
-          // brisk march, the smallest shake, a feather press.
-          connectMarchMs: 900,
-          connectSeekMs: 1400,
-          connectHoldMs: 2000,
-          celebrationMs: 600,
-          shakeAmpRef: 4,
-          pressScale: 0.97,
-          pressStiffness: 500,
-          pressDamping: 34,
-          sectionResizeMs: 120,
-          dialMs: 120,
-          dialCurve: Curves.easeOut,
-          // v8a — BLINK's decree tempos: a discreet lap, a brisk decode,
-          // a hair of grow and a whisper of push.
-          shimmerMs: 3200,
-          hyperTextMs: 192,
-          circleSelectMs: 180,
-          circleSelectGrow: 0.04,
-          circleSelectPush: 3,
-        ),
+    // MINIMAL — short fades only: no rise, no zoom, no slide, no
+    // overshoot; the container transform becomes a plain cross-fade.
+    MotionStyle.minimal => const MotionRecipe(
+      stateCurve: Curves.easeOut,
+      blockRise: 0,
+      blockScaleFrom: 1.0,
+      blockCurve: Curves.easeOut,
+      staggerStep: 0.02,
+      staggerSpan: 0.25,
+      pageSlide: Offset.zero,
+      pageScaleFrom: 1.0,
+      pageFadeCurve: Curves.easeOut,
+      pageMoveCurve: Curves.linear,
+      swayPeriodMs: 6500,
+      swayAmpRef: 3,
+      swayBreathFloor: 0.94,
+      controlMs: 100,
+      controlCurve: Curves.easeOut,
+      heroBreathMs: 2600,
+      heroBreathAmp: 0.008,
+      rippleMs: 3900,
+      connectMarchMs: 900,
+      connectSeekMs: 1400,
+      connectHoldMs: 2000,
+      celebrationMs: 500,
+      shakeAmpRef: 4,
+      pressScale: 0.97,
+      pressStiffness: 500,
+      pressDamping: 34,
+      sectionResizeMs: 120,
+      dialMs: 120,
+      dialCurve: Curves.easeOut,
+      shimmerMs: 3200,
+      hyperTextMs: 160,
+      circleSelectMs: 160,
+      circleSelectGrow: 0.03,
+      circleSelectPush: 2,
+      pageMs: 160,
+      pageReverseMs: 120,
+      containerMs: 180,
+      containerReverseMs: 140,
+      containerCurve: Curves.easeOut,
+      containerMorph: false,
+    ),
 
-        // The kill-switch state: identity everywhere, zero durations.
-        MotionStyle.off => const MotionRecipe(
-          stateCurve: Curves.linear,
-          blockRise: 0,
-          blockScaleFrom: 1.0,
-          blockCurve: Curves.linear,
-          staggerStep: 0,
-          staggerSpan: 0,
-          pageSlide: Offset.zero,
-          pageScaleFrom: 1.0,
-          pageFadeCurve: Curves.linear,
-          pageMoveCurve: Curves.linear,
-          swayPeriodMs: 6500,
-          swayAmpRef: 0,
-          swayBreathFloor: 1.0,
-          controlMs: 0,
-          controlCurve: Curves.linear,
-          heroBreathMs: 2600,
-          heroBreathAmp: 0,
-          rippleMs: 3900,
-          // v1.0.2 — the kill-switch identity: no march, no seek, no
-          // celebration, no shake, no press squash, instant resizes.
-          connectMarchMs: 0,
-          connectSeekMs: 0,
-          connectHoldMs: 0,
-          celebrationMs: 0,
-          shakeAmpRef: 0,
-          pressScale: 1.0,
-          pressStiffness: 0,
-          pressDamping: 0,
-          sectionResizeMs: 0,
-          dialMs: 0,
-          dialCurve: Curves.linear,
-          // v8a — the kill-switch identity: the edge stays still (the
-          // static border is status feedback, not motion), text lands
-          // instantly, nothing ever travels.
-          shimmerMs: 0,
-          hyperTextMs: 0,
-          circleSelectMs: 0,
-          circleSelectGrow: 0,
-          circleSelectPush: 0,
-        ),
-      };
+    // The kill-switch state: identity everywhere, zero durations.
+    MotionStyle.off => const MotionRecipe(
+      stateCurve: Curves.linear,
+      blockRise: 0,
+      blockScaleFrom: 1.0,
+      blockCurve: Curves.linear,
+      staggerStep: 0,
+      staggerSpan: 0,
+      pageSlide: Offset.zero,
+      pageScaleFrom: 1.0,
+      pageFadeCurve: Curves.linear,
+      pageMoveCurve: Curves.linear,
+      swayPeriodMs: 6500,
+      swayAmpRef: 0,
+      swayBreathFloor: 1.0,
+      controlMs: 0,
+      controlCurve: Curves.linear,
+      heroBreathMs: 2600,
+      heroBreathAmp: 0,
+      rippleMs: 3900,
+      connectMarchMs: 0,
+      connectSeekMs: 0,
+      connectHoldMs: 0,
+      celebrationMs: 0,
+      shakeAmpRef: 0,
+      pressScale: 1.0,
+      pressStiffness: 0,
+      pressDamping: 0,
+      sectionResizeMs: 0,
+      dialMs: 0,
+      dialCurve: Curves.linear,
+      shimmerMs: 0,
+      hyperTextMs: 0,
+      circleSelectMs: 0,
+      circleSelectGrow: 0,
+      circleSelectPush: 0,
+      pageMs: 0,
+      pageReverseMs: 0,
+      containerMs: 0,
+      containerReverseMs: 0,
+      containerCurve: Curves.linear,
+      containerMorph: false,
+    ),
+  };
 }
 
 /// Clamp for the OS "reduce motion" accessibility setting (top-level so any
 /// Dart version resolves it identically).
 MotionStyle clampForReduceMotion(MotionStyle style) =>
     style == MotionStyle.dynamic || style == MotionStyle.smooth
-        ? MotionStyle.minimal
-        : style;
+    ? MotionStyle.minimal
+    : style;
 
 /// Base durations (ms, before style scaling).
 abstract final class MotionDurations {
@@ -469,12 +551,146 @@ abstract final class MotionDurations {
 
   /// Sheet / page transitions.
   static const int page = 320;
+
+  // ── r27: the central sweep. Every one-off animation duration in lib
+  // reads a named token here instead of a literal. Values are the exact
+  // ones the call sites shipped with (no visual change); the comment says
+  // whether the caller scales it by the style (`motionDuration`) or keeps
+  // it fixed on purpose, and how OFF is honoured there.
+
+  /// Press-down half of [PressScale] (the release is the style spring).
+  static const int pressDown = 100;
+
+  /// App theme / accent palette cross-fade and the theme-reveal wipe.
+  /// Fixed across styles on purpose (the two must stay in sync); OFF is
+  /// an instant swap at the call sites.
+  static const int themeFade = 420;
+
+  /// Tap-ripple ring life and the stagger between a burst's rings.
+  static const int tapRipple = 600;
+  static const int tapRippleStagger = 80;
+
+  /// Period of a value-less frame driver (the ripple clock repeats it and
+  /// reads elapsed ticks; the number itself is never seen).
+  static const int frameDriver = 1000;
+
+  /// Spark loader rest when a step would be zero-length (anti-spin clamp).
+  static const int loaderRest = loopRest;
+
+  /// Traffic charts: area morph, donut sweep, bar growth.
+  static const int chartMorph = 420;
+  static const int donutSweep = 520;
+  static const int barGrow = 480;
+
+  /// Look 2 map camera flight (style-scaled).
+  static const int mapCamera = 1100;
+
+  /// Hero bob swing, and the rest beat shared by the bob and the spark
+  /// loader between steps.
+  static const int bobSwing = 420;
+  static const int loopRest = 240;
+
+  /// A looping ambient controller settling back to its rest value.
+  static const int loopSettle = 260;
+
+  /// Spark loader: one step, and the landing on its rest pose.
+  static const int loaderStep = 420;
+  static const int loaderLand = 600;
+
+  /// Connect core rings: ignition (starting) and release (disconnecting).
+  static const int ignitionRing = 400;
+  static const int releaseRing = 320;
+
+  /// Look 2 map dimming while a session is transitional.
+  static const int mapDim = 450;
+
+  /// Look 2 map pin pulse period (paused under OFF).
+  static const int mapPulse = 2600;
+
+  /// Protocol sheet: the selected tile's settle pulse, and the beat the
+  /// selection is shown before the sheet auto-closes.
+  static const int tilePulse = 300;
+  static const int sheetAutoCloseBeat = 300;
+
+  /// Failure shake of the connect core (skipped under OFF).
+  static const int failureShake = 330;
+
+  /// Connect-button glow cross-fade default.
+  static const int connectGlow = 400;
+
+  /// Scan rings period (status badge).
+  static const int scanRings = 1800;
+
+  /// Location wheel: nearest-instance snap, short-set glide, the connect
+  /// roulette (two laps), and a tap-to-page spin. OFF jumps.
+  static const int wheelSnap = 480;
+  static const int wheelGlide = 900;
+  static const int wheelRoulette = 2600;
+  static const int wheelTap = 320;
+
+  /// Flag saturation (grey while disconnected) tween.
+  static const int saturation = 420;
+
+  /// Side-pattern sway settling back to rest when the sway stops.
+  static const int swaySettle = 480;
+
+  /// Onboarding: step block entrance, option / flag selection pulse.
+  static const int onboardingStep = 560;
+  static const int onboardingPulse = 340;
+
+  /// One ~60 fps frame — the cadence of timer-driven text decodes.
+  static const int frameTick = 16;
+
+  /// Splash hold before its fade (no splash at all under OFF).
+  static const int splashHold = 800;
+}
+
+/// Round 29 — the location wheel's selection ring is drawn PER FLAG and
+/// belongs to it: it rides the flag while the wheel scrolls and hands
+/// over to the next flag as that one reaches the centre. The hand-off is
+/// driven by the scroll position itself (never by a clock), so it is
+/// always in step with the finger; these tokens shape it.
+abstract final class FlagRingMotion {
+  /// How far from the centre (in wheel pages) a flag's ring is fully
+  /// gone. Two neighbours sharing the centre (0.5 page each) both show a
+  /// faint ring — the hand-off cross-fades instead of popping.
+  static const double handoffSpan = 0.6;
+
+  /// The fade shape across [handoffSpan] (ring strong near the centre,
+  /// quick to leave).
+  static const Curve handoffCurve = Curves.easeOutCubic;
+
+  /// The ring's extra scale at the far end of the hand-off (it settles
+  /// from slightly loose onto the flag's concentric size — never tighter,
+  /// which would tuck the stroke under the flag).
+  static const double handoffScale = 1.08;
+
+  /// The ring's presence (0…1) for a flag [distance] pages from the
+  /// centre. Animations OFF: no cross-fade — the nearest flag owns the
+  /// ring outright and it jumps with the wheel's settle.
+  static double presence(double distance, MotionStyle style) {
+    final d = distance.abs();
+    if (style == MotionStyle.off) return d < 0.5 ? 1.0 : 0.0;
+    if (d >= handoffSpan) return 0.0;
+    return handoffCurve.transform(1.0 - d / handoffSpan);
+  }
+
+  /// The ring's presence for the flag at wheel [page] while the wheel
+  /// sits at [position]. Under OFF exactly one flag owns the ring — the
+  /// one the wheel rounds to — even at a dead-even half page.
+  static double presenceAt(double position, int page, MotionStyle style) {
+    if (style == MotionStyle.off) return position.round() == page ? 1.0 : 0.0;
+    return presence(position - page, style);
+  }
+
+  /// The ring's scale for a [presence] (1 when fully on the flag).
+  static double scale(double presence) =>
+      handoffScale + (1.0 - handoffScale) * presence;
 }
 
 /// Scales [baseMs] by the style multiplier; OFF yields [Duration.zero].
-Duration motionDuration(MotionStyle style, int baseMs) => Duration(
-      milliseconds: (baseMs * style.durationMultiplier).round(),
-    );
+Duration motionDuration(MotionStyle style, int baseMs) =>
+    Duration(milliseconds: (baseMs * style.durationMultiplier).round());
 
 /// The block-entrance cascade every staggered page shares (v4.25 — the
 /// v4.17/v4.22 `subpageEnter`/`_enter` recipes, generalized per style).
@@ -502,10 +718,19 @@ Widget motionCascade(
     animation: anim,
     builder: (context, _) {
       final t = anim.value;
-      final start = (block * r.staggerStep).clamp(0.0, 0.45);
-      final bt =
-          r.blockCurve.transform(Interval(start, start + r.staggerSpan).transform(t));
-      if (bt >= 0.999) return child;
+      // The slice never runs past the route's end (a long-span style on a
+      // late block used to build an Interval ending beyond 1.0).
+      final end = (block * r.staggerStep).clamp(0.0, 0.45) + r.staggerSpan;
+      final sliceEnd = end > 1.0 ? 1.0 : end;
+      final start = (block * r.staggerStep)
+          .clamp(0.0, 0.45)
+          .clamp(0.0, sliceEnd - 0.05);
+      final local = Interval(start, sliceEnd).transform(t);
+      // Round 26 — springs (DYNAMIC) overshoot past 1 on purpose, so the
+      // block is "done" when its own slice is, not when the curve first
+      // touches 1.
+      if (local >= 1.0) return child;
+      final bt = r.blockCurve.transform(local);
       final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
       // The flavor's per-math tweaks (v1.0.2). `rise`/`scaleFrom` override
       // the recipe's own values; `slideDx` (ref px) adds a DIRECTIONAL
@@ -516,10 +741,7 @@ Widget motionCascade(
       Widget node = child;
       if (slideDx != 0) {
         node = Transform.translate(
-          offset: Offset(
-            -horizontalSign(context) * (1 - bt) * slideDx * s,
-            0,
-          ),
+          offset: Offset(-horizontalSign(context) * (1 - bt) * slideDx * s, 0),
           child: node,
         );
       }
@@ -535,7 +757,7 @@ Widget motionCascade(
           child: node,
         );
       }
-      return Opacity(opacity: bt, child: node);
+      return Opacity(opacity: bt.clamp(0.0, 1.0), child: node);
     },
   );
 }
@@ -572,29 +794,27 @@ enum EntranceFlavor {
   onboarding;
 
   double rise(double recipeRise) => switch (this) {
-        EntranceFlavor.stat => recipeRise * 0.6,
-        EntranceFlavor.status => 0,
-        EntranceFlavor.onboarding => recipeRise * 1.3 + 6,
-        EntranceFlavor.route => 0,
-        _ => recipeRise,
-      };
+    EntranceFlavor.stat => recipeRise * 0.6,
+    EntranceFlavor.status => 0,
+    EntranceFlavor.onboarding => recipeRise * 1.3 + 6,
+    EntranceFlavor.route => 0,
+    _ => recipeRise,
+  };
 
   double scaleFrom(double recipeScaleFrom) => switch (this) {
-        EntranceFlavor.action =>
-          recipeScaleFrom < 1 ? recipeScaleFrom : 0.97,
-        EntranceFlavor.info => 1.0,
-        EntranceFlavor.stat => 1.0,
-        EntranceFlavor.status => 1.0,
-        EntranceFlavor.gauge =>
-          recipeScaleFrom < 1 ? recipeScaleFrom : 0.965,
-        EntranceFlavor.route => 1.0,
-        _ => recipeScaleFrom,
-      };
+    EntranceFlavor.action => recipeScaleFrom < 1 ? recipeScaleFrom : 0.97,
+    EntranceFlavor.info => 1.0,
+    EntranceFlavor.stat => 1.0,
+    EntranceFlavor.status => 1.0,
+    EntranceFlavor.gauge => recipeScaleFrom < 1 ? recipeScaleFrom : 0.965,
+    EntranceFlavor.route => 1.0,
+    _ => recipeScaleFrom,
+  };
 
   double get slideDxRef => switch (this) {
-        EntranceFlavor.route => 26,
-        _ => 0,
-      };
+    EntranceFlavor.route => 26,
+    _ => 0,
+  };
 }
 
 /// v1.0.2 — the horizontal reading-direction sign: +1 under LTR, −1 under
@@ -628,8 +848,8 @@ PageRouteBuilder<T> aethPageRoute<T>({
 }) {
   final r = style.recipe;
   return PageRouteBuilder<T>(
-    transitionDuration: motionDuration(style, 380),
-    reverseTransitionDuration: motionDuration(style, 320),
+    transitionDuration: Duration(milliseconds: r.pageMs),
+    reverseTransitionDuration: Duration(milliseconds: r.pageReverseMs),
     pageBuilder: (context, _, _) => builder(context),
     transitionsBuilder: (context, animation, _, child) {
       // `.drive(CurveTween(...))` (not `CurvedAnimation`) — the driven
@@ -661,11 +881,7 @@ PageRouteBuilder<T> aethPageRoute<T>({
 /// style parameter through every constructor. Bare harnesses (widget
 /// tests that pump controls directly) fall back to SILK.
 class MotionScope extends InheritedWidget {
-  const MotionScope({
-    super.key,
-    required this.style,
-    required super.child,
-  });
+  const MotionScope({super.key, required this.style, required super.child});
 
   final MotionStyle style;
 
@@ -715,8 +931,10 @@ Widget aethDialogTransition(
     opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
     child: ScaleTransition(
       scale: animation.drive(
-        Tween<double>(begin: 0.94, end: 1.0)
-            .chain(CurveTween(curve: style.recipe.stateCurve)),
+        Tween<double>(
+          begin: 0.94,
+          end: 1.0,
+        ).chain(CurveTween(curve: style.recipe.stateCurve)),
       ),
       child: child,
     ),

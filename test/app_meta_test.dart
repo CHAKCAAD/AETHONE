@@ -128,9 +128,6 @@ void main() {
       s.motionMinimal;
       s.animationsOffTitle;
       s.animationsOffDesc;
-      s.secPatterns;
-      s.showPatterns;
-      s.showPatternsDesc;
       s.secKillSwitch;
       s.killSwitchDesc;
       s.secDiagnostics;

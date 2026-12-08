@@ -3,7 +3,7 @@ description: >-
   AETHONE — cross-platform VPN client. Flutter UI layer; network engines are
   Aether (Rust, WARP client) and zeptun (Zig, userspace TUN router).
 publish_to: none
-version: 1.0.2+3
+version: 1.0.2+5
 
 environment:
   sdk: ^3.13.0
@@ -117,6 +117,9 @@ flutter:
     #     domains + the country's aggregated IPv4 space); the adapter
     #     plants the selected one as AETHER_ROUTES_FILE at every connect. ---
     - design/routing/
+    # --- Home Look 2 map: the offline Natural Earth 1:50m outline
+    #     (public domain), built by scripts/map/build_map_assets.py. ---
+    - design/map/world_50m.bin
     # --- country flags: pre-rendered 256×256 PNGs (v4.10 — 265 of 266 SVGs
     # embed the artwork as raster <image> inside <pattern>, unsupported by
     # flutter_svg; PNGs are extracted from the owner's own embedded artwork.
