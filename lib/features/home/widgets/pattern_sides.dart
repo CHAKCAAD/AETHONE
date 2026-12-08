@@ -104,7 +104,7 @@ class _PatternSidesState extends State<PatternSides>
       if (_sway.value != 0) {
         _sway.animateTo(
           0,
-          duration: const Duration(milliseconds: 480),
+          duration: const Duration(milliseconds: MotionDurations.swaySettle),
           curve: Curves.easeInOutCubic,
         );
       }

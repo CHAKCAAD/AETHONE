@@ -19,7 +19,6 @@ import '../../../core/app_theme.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
-import '../onboarding/login_steps.dart' show LoginFlagButton;
 import 'accent_picker.dart';
 import 'preview_picker.dart';
 import 'settings_controls.dart';
@@ -204,49 +203,24 @@ class _LanguagePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final current = store.appLocale;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Directionality(
-          textDirection: appContentDirection(context),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final (flag, code, name) in _langs)
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LoginFlagButton(
-                          keyId: 'settings-lang-$code',
-                          code: flag,
-                          selected: current == code,
-                          onTap: () => store.setAppLocale(code),
-                        ),
-                        SizedBox(height: 6 * s),
-                        Text(
-                          name,
-                          style: TextStyle(
-                            fontFamily: 'IRANYekanX',
-                            fontWeight: current == code
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                            fontSize: 11 * s,
-                            color: current == code
-                                ? AethColors.textPrimary
-                                : AethColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        // Round 27 — the shared flag-choice row (the Routing page's
+        // routing region now wears the same picker).
+        SettingFlagChoices<String?>(
+          options: [
+            for (final (flag, code, name) in _langs)
+              FlagChoice<String?>(
+                value: code,
+                label: name,
+                keyId: 'settings-lang-$code',
+                flag: flag,
+              ),
+          ],
+          selected: current,
+          onSelect: store.setAppLocale,
         ),
         const SubSectionDivider(),
         SettingToggleRow(

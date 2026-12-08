@@ -64,8 +64,6 @@ class _PressSpringState extends State<PressSpring>
     vsync: this,
   );
 
-  static const _downMs = 100;
-
   @override
   void initState() {
     super.initState();
@@ -88,7 +86,7 @@ class _PressSpringState extends State<PressSpring>
       ..stop()
       ..animateTo(
         1,
-        duration: const Duration(milliseconds: _downMs),
+        duration: const Duration(milliseconds: MotionDurations.pressDown),
         curve: Curves.easeOut,
       );
   }

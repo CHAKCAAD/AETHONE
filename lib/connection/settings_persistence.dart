@@ -59,6 +59,10 @@ abstract final class SettingsKeys {
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
   static const routingRegion = 'aethone.settings.routingRegion';
 
+  /// Round 27 — the stored form of the «None» routing area (a missing
+  /// key means «never chosen» → the built-in default).
+  static const routingNone = 'none';
+
   /// v4.41 — per-app tunneling (Android, tunnel mode): the mode name +
   /// the selected package list.
   static const appTunnelMode = 'aethone.settings.appTunnelMode';
@@ -188,9 +192,21 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
       }
+      // Round 27 (onboarding routing bug): «None» is now written as the
+      // explicit sentinel 'none'. Before, None was stored as a MISSING key,
+      // so a fresh install (no key yet) restored as None while onboarding
+      // showed — but never applied — Iran. A missing key now keeps the
+      // built-in default ('ir') on a fresh install; an install that already
+      // finished onboarding under the old scheme keeps its legacy None
+      // (it may have been the user's explicit pick — never silently
+      // re-routed).
       final region = prefs.getString(SettingsKeys.routingRegion);
-      if (region == null) {
+      if (region == SettingsKeys.routingNone) {
         store.routingRegion = null;
+      } else if (region == null) {
+        if (prefs.getBool(SettingsKeys.onboardingComplete) ?? false) {
+          store.routingRegion = null;
+        }
       } else if (region.length == 2 && region == region.toLowerCase()) {
         store.routingRegion = region;
       }
@@ -221,7 +237,10 @@ class SettingsPersistence {
       store.protocolPickerStyle = ProtocolPickerStyle.fromName(
         prefs.get(SettingsKeys.protocolPickerStyle),
       );
-      final motion = prefs.getString(SettingsKeys.motionStyle);
+      // Round 27 — a corrupt value of ANY type (a non-string included)
+      // keeps the Dynamic default instead of throwing.
+      final motionRaw = prefs.get(SettingsKeys.motionStyle);
+      final motion = motionRaw is String ? motionRaw : null;
       if (motion == MotionStyle.standard.name) {
         store.animationStyle = MotionStyle.standard;
       } else if (motion == MotionStyle.smooth.name) {
@@ -425,12 +444,10 @@ class SettingsPersistence {
         SettingsKeys.protocolModeSmart,
         store.protocolModeSmart,
       );
-      final region = store.routingRegion;
-      if (region == null) {
-        await prefs.remove(SettingsKeys.routingRegion);
-      } else {
-        await prefs.setString(SettingsKeys.routingRegion, region);
-      }
+      await prefs.setString(
+        SettingsKeys.routingRegion,
+        store.routingRegion ?? SettingsKeys.routingNone,
+      );
       // v4.41 — per-app tunneling.
       await prefs.setString(
         SettingsKeys.appTunnelMode,

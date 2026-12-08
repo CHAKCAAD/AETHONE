@@ -129,39 +129,6 @@ class AccentPicker extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const Spacer(),
-              Flexible(
-                child: AnimatedOpacity(
-                  duration: Duration(
-                    milliseconds: MotionScope.of(context).recipe.controlMs,
-                  ),
-                  opacity: accent == AethAccent.brandDefault ? 0 : 1,
-                  child: IgnorePointer(
-                    ignoring: accent == AethAccent.brandDefault,
-                    child: TextButton.icon(
-                      key: const ValueKey('accent-reset'),
-                      onPressed: () => store.setAccent(AethAccent.brandDefault),
-                      style: TextButton.styleFrom(
-                        foregroundColor: AethColors.accentInk,
-                        padding: EdgeInsets.symmetric(horizontal: 10 * s),
-                        minimumSize: Size(0, 36 * s),
-                      ),
-                      icon: Icon(Icons.restart_alt_rounded, size: 16 * s),
-                      label: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          t.accentReset,
-                          style: TextStyle(
-                            fontFamily: 'IRANYekanX',
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12 * s,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             ],
           ),
         ],
@@ -242,7 +209,7 @@ class _AccentSwatchState extends State<AccentSwatch> {
               scale: _pressed ? 0.9 : 1,
               child: AnimatedContainer(
                 duration: d,
-                curve: recipe.controlCurve,
+                curve: ClampedCurve(recipe.controlCurve),
                 width: disc + 10 * s,
                 height: disc + 10 * s,
                 padding: EdgeInsets.all(3 * s),

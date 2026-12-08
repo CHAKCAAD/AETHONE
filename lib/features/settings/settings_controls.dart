@@ -18,6 +18,8 @@ import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../home/widgets/hero_logo.dart' show ScanRings;
+import '../home/widgets/location_header.dart' show LocationHeader;
+import '../onboarding/login_steps.dart' show LoginFlagButton;
 import 'subpage_frame.dart' show SettingsIconBox;
 
 /// A small secondary caption (option descriptions, section notes).
@@ -239,19 +241,22 @@ class SettingToggleRow extends StatelessWidget {
   }
 }
 
-/// Owner round 25 (item 6) — the AETHONE switch.
+/// The AETHONE switch — round 25 shape, round 27 ON state.
 ///
-/// A distinctive, still-obvious toggle:
-///  * the TRACK: OFF is a quiet inset capsule with an «O» ring mark at its
-///    free end; ON fills with the accent gradient, a soft top sheen and an
-///    «I» bar mark (state is never colour-only);
-///  * the THUMB MORPHS: a round knob when OFF, the AETHONE squircle (the
-///    connect button's shape) when ON, carrying an accent tick; it
-///    stretches while pressed;
-///  * travel follows the READING direction (ON = the end side: right in
-///    LTR, left in RTL);
-///  * every timing rides the ambient motion recipe (OFF = instant), the
-///    touch target is ≥ 48 dp, semantics expose `toggled` + the row title.
+///  * OFF (owner: «looks good», unchanged): a quiet inset capsule, a round
+///    knob at the start, an «O» ring mark at the free end;
+///  * ON (round 27 redesign — the old gradient + sheen + «I» bar + squircle
+///    morph read busy): ONE flat accent fill, the SAME round white knob as
+///    OFF slid to the end, and a small accent tick inside the knob — so
+///    the state is never colour-only and the two states share one shape
+///    language. The knob carries a hairline on the accent so it stays
+///    crisp on both palettes (white knob on a light accent in night mode,
+///    on a deep accent in light mode);
+///  * the knob stretches while pressed; travel follows the READING
+///    direction (ON = the end side: right in LTR, left in RTL);
+///  * every timing rides the ambient motion recipe (OFF style = instant),
+///    the touch target is ≥ 48 dp, semantics expose `toggled` + the row
+///    title.
 class AethSwitch extends StatefulWidget {
   const AethSwitch({
     super.key,
@@ -289,9 +294,11 @@ class _AethSwitchState extends State<AethSwitch> {
     final trackOff = light
         ? Color.lerp(AethColors.sheetDescCard, AethColors.textSecondary, 0.10)!
         : AethColors.sheetDescCard;
-    final markInk = on
-        ? AethColors.onAccent.withValues(alpha: 0.85)
-        : AethColors.textSecondary.withValues(alpha: 0.75);
+    final trackOn = AethColors.accentConnected;
+    const white = Color(0xFFFFFFFF);
+    final knobOff = light
+        ? white
+        : Color.lerp(white, AethColors.textSecondary, 0.30)!;
     return Semantics(
       toggled: on,
       enabled: enabled,
@@ -317,89 +324,44 @@ class _AethSwitchState extends State<AethSwitch> {
             child: Opacity(
               opacity: enabled ? 1 : 0.45,
               child: AnimatedContainer(
+                key: const ValueKey('aeth-switch-track'),
                 duration: duration,
                 curve: curve,
                 width: AethSwitch.width,
                 height: AethSwitch.height,
                 decoration: BoxDecoration(
-                  gradient: on
-                      ? LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color.lerp(
-                              AethColors.accentLight,
-                              AethColors.accent,
-                              0.35,
-                            )!,
-                            AethColors.accentDeep,
-                          ],
-                        )
-                      : null,
-                  color: on ? null : trackOff,
+                  color: on ? trackOn : trackOff,
                   borderRadius: BorderRadius.circular(AethSwitch.height / 2),
-                  border: Border.all(
-                    color: on
-                        ? AethColors.accentDeep.withValues(alpha: 0.6)
-                        : AethColors.hairline,
-                  ),
+                  border: Border.all(color: on ? trackOn : AethColors.hairline),
                 ),
                 child: Stack(
                   children: [
-                    // The ON sheen: a soft highlight along the top edge.
-                    Positioned(
-                      left: 6,
-                      right: 6,
-                      top: 2,
-                      height: 9,
+                    // OFF only: the «O» ring mark at the free end.
+                    PositionedDirectional(
+                      end: 10,
+                      top: 0,
+                      bottom: 0,
                       child: AnimatedOpacity(
                         duration: duration,
-                        opacity: on ? 1 : 0,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(6),
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                const Color(0xFFFFFFFF).withValues(alpha: 0.28),
-                                const Color(0x00FFFFFF),
-                              ],
+                        opacity: on ? 0 : 1,
+                        child: Center(
+                          child: Container(
+                            key: on
+                                ? null
+                                : const ValueKey('aeth-switch-mark-off'),
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: AethColors.textSecondary.withValues(
+                                  alpha: 0.75,
+                                ),
+                                width: 1.6,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                    // The I / O marks at the free end of the track.
-                    Positioned.directional(
-                      textDirection: Directionality.of(context),
-                      start: on ? 11 : null,
-                      end: on ? null : 10,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: on
-                            ? Container(
-                                key: const ValueKey('aeth-switch-mark-on'),
-                                width: 2.2,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                  color: markInk,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              )
-                            : Container(
-                                key: const ValueKey('aeth-switch-mark-off'),
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: markInk,
-                                    width: 1.6,
-                                  ),
-                                ),
-                              ),
                       ),
                     ),
                     Padding(
@@ -417,22 +379,14 @@ class _AethSwitchState extends State<AethSwitch> {
                           width: knobW,
                           height: _knob,
                           decoration: BoxDecoration(
-                            color: on
-                                ? const Color(0xFFFFFFFF)
-                                : (light
-                                      ? const Color(0xFFFFFFFF)
-                                      : Color.lerp(
-                                          const Color(0xFFFFFFFF),
-                                          AethColors.textSecondary,
-                                          0.30,
-                                        )!),
-                            // The morph: circle (OFF) → AETHONE squircle (ON).
-                            borderRadius: BorderRadius.circular(
-                              on ? 8 : _knob / 2,
-                            ),
+                            color: on ? white : knobOff,
+                            // ONE shape in both states: the round knob.
+                            borderRadius: BorderRadius.circular(_knob / 2),
                             border: Border.all(
                               color: on
-                                  ? const Color(0x00000000)
+                                  ? AethColors.accentDeep.withValues(
+                                      alpha: 0.18,
+                                    )
                                   : AethColors.hairline,
                             ),
                           ),
@@ -446,8 +400,11 @@ class _AethSwitchState extends State<AethSwitch> {
                               opacity: on ? 1 : 0,
                               child: Icon(
                                 Icons.check_rounded,
-                                size: 15,
-                                color: AethColors.accentDeep,
+                                key: on
+                                    ? const ValueKey('aeth-switch-mark-on')
+                                    : null,
+                                size: 14,
+                                color: AethColors.accentConnected,
                               ),
                             ),
                           ),
@@ -488,11 +445,29 @@ class SettingPills<T> extends StatelessWidget {
   /// Optional [ValueKey] id prefix for widget tests.
   final String? keyId;
 
+  /// Round 27 (item 4) — the longest label that still rides the
+  /// Appearance page's segmented track comfortably on a phone.
+  static const int segmentedMaxLabel = 14;
+
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final recipe = MotionScope.of(context).recipe;
     final duration = Duration(milliseconds: recipe.controlMs);
+    // Round 27 (item 4) — the Appearance page is the reference: a short,
+    // mutually exclusive set (2–4 short labels) IS the Animation
+    // section's segmented track (same keys, same taps); longer sets keep
+    // the wrap below, selected with the SAME accent pill treatment.
+    if (options.length >= 2 &&
+        options.length <= 4 &&
+        options.every((o) => o.$2.characters.length <= segmentedMaxLabel)) {
+      return SettingSegmented<T>(
+        keyId: keyId,
+        options: options,
+        selected: selected,
+        onSelect: onSelect,
+      );
+    }
     return Directionality(
       textDirection: appContentDirection(context),
       child: Wrap(
@@ -546,7 +521,8 @@ class _PillFace extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: duration,
-      curve: curve,
+      // Round 27 — the decoration (glow) must never overshoot.
+      curve: ClampedCurve(curve),
       constraints: BoxConstraints(minHeight: 36 * s),
       padding: EdgeInsetsDirectional.only(
         start: selected ? 10 * s : 14 * s,
@@ -554,14 +530,19 @@ class _PillFace extends StatelessWidget {
         top: 8 * s,
         bottom: 8 * s,
       ),
-      decoration: BoxDecoration(
-        color: selected ? AethColors.accentContainer : AethColors.sheetDescCard,
-        borderRadius: BorderRadius.circular(14 * s),
-        border: Border.all(
-          color: selected ? AethColors.accentBorder : AethColors.hairline,
-          width: selected ? 1.4 : 1,
-        ),
-      ),
+      // Round 27 (item 4) — selected = the Appearance page's segmented
+      // pill (accent gradient + soft glow, on-accent bold label); the
+      // unselected chip is the segmented track's own ground.
+      decoration: selected
+          ? segmentPillDecoration(
+              s,
+              radius: 14 * s,
+            ).copyWith(border: Border.all(color: const Color(0x00000000)))
+          : BoxDecoration(
+              color: AethColors.sheetDescCard,
+              borderRadius: BorderRadius.circular(14 * s),
+              border: Border.all(color: AethColors.hairline),
+            ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -574,7 +555,7 @@ class _PillFace extends StatelessWidget {
                     child: Icon(
                       Icons.check_rounded,
                       size: 15 * s,
-                      color: AethColors.accentInk,
+                      color: AethColors.onAccent,
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -589,7 +570,7 @@ class _PillFace extends StatelessWidget {
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 fontSize: 13 * s,
                 height: 1.3,
-                color: selected ? AethColors.accentInk : AethColors.textPrimary,
+                color: selected ? AethColors.onAccent : AethColors.textPrimary,
               ),
             ),
           ),
@@ -616,7 +597,13 @@ class SettingSegmented<T> extends StatelessWidget {
     this.inset,
     this.pillWidthFraction,
     this.fontSize,
+    this.slotKeyOf,
   });
+
+  /// Round 27 — an optional per-option key for the hit slot (pages that
+  /// keep their own established keys, e.g. `conn-mode-tunnel`); null =
+  /// `pill-<keyId>-<label>`.
+  final String Function(T value)? slotKeyOf;
 
   final List<(T, String)> options;
   final T selected;
@@ -740,7 +727,9 @@ class SettingSegmented<T> extends StatelessWidget {
                           label: label,
                           excludeSemantics: true,
                           child: GestureDetector(
-                            key: keyId == null
+                            key: slotKeyOf != null
+                                ? ValueKey(slotKeyOf!(v))
+                                : keyId == null
                                 ? null
                                 : ValueKey('pill-$keyId-$label'),
                             behavior: HitTestBehavior.opaque,
@@ -891,7 +880,7 @@ class _ChoiceCard<T> extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: duration,
-          curve: curve,
+          curve: ClampedCurve(curve),
           padding: EdgeInsets.fromLTRB(8 * s, 12 * s, 8 * s, 10 * s),
           decoration: BoxDecoration(
             color: selected
@@ -1335,84 +1324,234 @@ class SvgGlyph extends StatelessWidget {
   }
 }
 
-/// The family-pages flag strip: a horizontally scrolling row of flag
-/// tiles (AUTO first — the placeholder globe), the selected one ringed
-/// accent green and grown, exactly like the home wheel's selected flag.
-class FlagPickStrip extends StatelessWidget {
-  const FlagPickStrip({
+/// One entry of a [SettingFlagChoices] row.
+class FlagChoice<T> {
+  const FlagChoice({
+    required this.value,
+    required this.label,
+    required this.keyId,
+    this.flag,
+    this.icon,
+  });
+
+  final T value;
+  final String label;
+
+  /// The button's [ValueKey] id (tests and semantics).
+  final String keyId;
+
+  /// The flag ASSET code; null = a glyph disc ([icon]) instead.
+  final String? flag;
+
+  /// The glyph for a flag-less entry (e.g. «None»).
+  final String? icon;
+}
+
+/// Round 27 (item 4) — the App language section's picker, generalised:
+/// one row of flag circles (greyscale → full colour when picked, the
+/// onboarding's own [LoginFlagButton]) with the name under each, bold
+/// when picked. Used by the App language section and by the Routing
+/// page's routing region (whose «None» entry is a glyph disc that fills
+/// with the accent when picked). Reading-direction aware.
+class SettingFlagChoices<T> extends StatelessWidget {
+  const SettingFlagChoices({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<FlagChoice<T>> options;
+  final T selected;
+  final ValueChanged<T> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return Directionality(
+      textDirection: appContentDirection(context),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final o in options)
+            Expanded(
+              // Round 27 — the WHOLE entry (flag + name) is one button for
+              // touch and for screen readers: the name is tappable too,
+              // and the spoken label is the human name, never the key id.
+              child: Semantics(
+                container: true,
+                button: true,
+                selected: selected == o.value,
+                label: o.label,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      AethHaptics.tap();
+                      onSelect(o.value);
+                    },
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (o.flag != null)
+                            LoginFlagButton(
+                              keyId: o.keyId,
+                              code: o.flag!,
+                              selected: selected == o.value,
+                              onTap: () => onSelect(o.value),
+                            )
+                          else
+                            _GlyphChoiceDisc(
+                              keyId: o.keyId,
+                              icon: o.icon ?? AppAssets.iconCloseCircle,
+                              selected: selected == o.value,
+                              onTap: () => onSelect(o.value),
+                            ),
+                          SizedBox(height: 6 * s),
+                          Text(
+                            o.label,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontFamily: 'IRANYekanX',
+                              fontWeight: selected == o.value
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                              fontSize: 11 * s,
+                              color: selected == o.value
+                                  ? AethColors.textPrimary
+                                  : AethColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A flag-sized disc for an entry without a flag: the quiet card ground
+/// with a secondary glyph, filling with the accent gradient (and an
+/// on-accent glyph) when picked — the same «grey → colour» reading as the
+/// flags beside it.
+class _GlyphChoiceDisc extends StatelessWidget {
+  const _GlyphChoiceDisc({
+    required this.keyId,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String keyId;
+  final String icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final size = AethGeometry.loginFlagSize * s;
+    final recipe = MotionScope.of(context).recipe;
+    return Semantics(
+      label: keyId,
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        key: ValueKey(keyId),
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          AethHaptics.tap();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: Duration(milliseconds: recipe.controlMs),
+          curve: ClampedCurve(recipe.controlCurve),
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: selected ? null : AethColors.sheetDescCard,
+            gradient: selected ? AethColors.accentConnectedGradient : null,
+            border: Border.all(
+              color: selected ? const Color(0x00000000) : AethColors.hairline,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: SvgPicture.asset(
+            icon,
+            width: size * 0.46,
+            height: size * 0.46,
+            colorFilter: ColorFilter.mode(
+              selected ? AethColors.onAccent : AethColors.textSecondary,
+              BlendMode.srcIn,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Round 27 (item 5) — the family pages' exit-location picker (Psiphon,
+/// Tor, Lantern) IS the home screen's location selector: the same flag
+/// wheel (52/42/35 falloff, the selection ring, the circles-selector
+/// arrival pop, the drag-to-spin and tap-to-pick), laid out on the card's
+/// own width, with the picked country's name under it. The round-26 flag
+/// strip is retired. [codes] is the exact wheel list (AUTO first, from the
+/// caller — the same list the home wheel offers for that family).
+class SettingsLocationWheel extends StatelessWidget {
+  const SettingsLocationWheel({
     super.key,
     required this.codes,
     required this.selected,
     required this.onSelect,
   });
 
-  /// Display order: 'auto' first (the caller supplies it), then the codes.
   final List<String> codes;
   final String selected;
   final ValueChanged<String> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    return Directionality(
-      textDirection: appContentDirection(
-        context,
-      ), // first tile at the visual RIGHT
-      child: SizedBox(
-        height: 72 * s,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: codes.length,
-          separatorBuilder: (_, _) => SizedBox(width: 10 * s),
-          itemBuilder: (context, i) {
-            final code = codes[i];
-            final isSel = code == selected;
-            // v4.25 — the selection ring snaps in the ambient style.
-            final recipe = MotionScope.of(context).recipe;
-            // v4.30 — the home wheel's EXACT flag look (owner round 6:
-            // «از همون پرچم کشور ها که در صفحه اصلی استفاده کردیم باید
-            // در تنظیمات هم استفاده کنیم با همون ظاهر و همون میزان گردی
-            // گوشه ها»): the same 24 %-of-size corner radius and the same
-            // cover crop as the wheel's _FlagItem; the selection ring
-            // FOLLOWS the flag's rounding (radius + the 3 px padding)
-            // instead of the old flat 12.
-            final size =
-                (isSel
-                    ? AethGeometry.flagSizeSelected
-                    : AethGeometry.flagSize) *
-                s;
-            final flagRadius = BorderRadius.circular(size * 0.24);
-            return GestureDetector(
-              key: ValueKey('flag-pick-$code'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onSelect(code),
-              child: Center(
-                child: AnimatedContainer(
-                  duration: Duration(milliseconds: recipe.controlMs),
-                  curve: recipe.controlCurve,
-                  padding: EdgeInsets.all(3 * s),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(size * 0.24 + 3 * s),
-                    border: Border.all(
-                      width: 2,
-                      color: isSel
-                          ? AethColors.accentConnected
-                          : Colors.transparent,
-                    ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: flagRadius,
-                    child: Image.asset(
-                      AppAssets.flag(code),
-                      width: size,
-                      height: size,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+    return LayoutBuilder(
+      // Round 27 — the card's inner edges fade the outermost flags out
+      // (the home wheel fades into the screen edge; a hard cut at the card
+      // padding read as clipped artwork).
+      builder: (context, c) => ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => const LinearGradient(
+          colors: [
+            Color(0x00000000),
+            Color(0xFF000000),
+            Color(0xFF000000),
+            Color(0x00000000),
+          ],
+          stops: [0.0, 0.16, 0.84, 1.0],
+        ).createShader(r),
+        child: LocationHeader(
+          // The card width is the wheel's viewport; a width change (rotation,
+          // split screen) remounts it with the new pitch.
+          key: ValueKey('settings-location-wheel-${c.maxWidth.round()}'),
+          compact: true,
+          viewportWidth: c.maxWidth,
+          connected: false,
+          protocolIsTorOrPsiphon: true,
+          selectable: true,
+          allowedCodes: codes,
+          autoEntry: false,
+          anchorCode: selected,
+          pingMs: null,
+          exitCountryCode: null,
+          onCountrySelected: onSelect,
+          style: MotionScope.of(context),
         ),
       ),
     );
@@ -1464,7 +1603,7 @@ class SettingActionButton extends StatelessWidget {
       onTap: busy ? null : onTap,
       child: AnimatedContainer(
         duration: Duration(milliseconds: recipe.controlMs),
-        curve: recipe.controlCurve,
+        curve: ClampedCurve(recipe.controlCurve),
         width: double.infinity,
         padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
         decoration: BoxDecoration(

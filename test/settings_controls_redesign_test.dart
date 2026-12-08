@@ -103,7 +103,10 @@ void main() {
       expect(store.accent, const AethAccent.preset(AccentPreset.rose));
       expect(find.text('#E11D48'), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('accent-reset')));
+      // Round 27 — the reset-to-default button is gone (owner); picking
+      // Blue again is the way back.
+      expect(find.byKey(const ValueKey('accent-reset')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('accent-swatch-blue')));
       await tester.pumpAndSettle();
       expect(store.accent, AethAccent.brandDefault);
     });
@@ -153,6 +156,32 @@ void main() {
   });
 
   group('reusable controls', () {
+    testWidgets('pills: a short exclusive set IS the segmented track '
+        '(round 27)', (tester) async {
+      await _phone(tester);
+      var picked = 'a';
+      await tester.pumpWidget(
+        _booth(
+          Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => SettingPills<String>(
+                keyId: 't',
+                options: const [('a', 'Alpha'), ('b', 'Beta')],
+                selected: picked,
+                onSelect: (v) => setState(() => picked = v),
+              ),
+            ),
+          ),
+          locale: 'en',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingSegmented<String>), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('pill-t-Beta')));
+      await tester.pumpAndSettle();
+      expect(picked, 'b');
+    });
+
     testWidgets('pills: selected has check + selected semantics; tap selects', (
       tester,
     ) async {
@@ -164,7 +193,14 @@ void main() {
             body: StatefulBuilder(
               builder: (context, setState) => SettingPills<String>(
                 keyId: 't',
-                options: const [('a', 'Alpha'), ('b', 'Beta')],
+                // Five options — the wrap (a long set keeps its chips).
+                options: const [
+                  ('a', 'Alpha'),
+                  ('b', 'Beta'),
+                  ('c', 'Gamma'),
+                  ('d', 'Delta'),
+                  ('e', 'Epsilon'),
+                ],
                 selected: picked,
                 onSelect: (v) => setState(() => picked = v),
               ),
@@ -279,7 +315,7 @@ void main() {
         _booth(
           Scaffold(
             body: SettingPills<int>(
-              options: const [(0, 'A'), (1, 'B')],
+              options: const [(0, 'A'), (1, 'B'), (2, 'C'), (3, 'D'), (4, 'E')],
               selected: 0,
               onSelect: (_) {},
             ),
@@ -297,7 +333,7 @@ void main() {
         _booth(
           Scaffold(
             body: SettingPills<int>(
-              options: const [(0, 'A'), (1, 'B')],
+              options: const [(0, 'A'), (1, 'B'), (2, 'C'), (3, 'D'), (4, 'E')],
               selected: 0,
               onSelect: (_) {},
             ),

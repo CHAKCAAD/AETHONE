@@ -48,6 +48,7 @@ import '../../l10n/app_strings.dart';
 import '../home/widgets/glow_pill.dart';
 import '../home/widgets/pattern_sides.dart';
 import '../settings/subpage_frame.dart' show subpageEnter;
+import '../shared/brand_lockup.dart';
 import '../shared/theme_toggle_tile.dart';
 
 /// The family route — v4.25: the STYLE'S OWN personality via
@@ -292,29 +293,10 @@ class _SpeedTopBar extends StatelessWidget {
             tileKey: const ValueKey('speed-info'),
           ),
           const Spacer(),
-          // The home wordmark lockup: the brand mark 38 behind the letters.
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              BrandSvg(
-                AppAssets.brandMark,
-                width: AethGeometry.brandMarkSize * s,
-                height: AethGeometry.brandMarkSize * s,
-                fit: BoxFit.contain,
-              ),
-              Text(
-                'AETHONE',
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w700,
-                  fontSize: AethGeometry.wordmarkFontSize * s,
-                  letterSpacing: AethGeometry.wordmarkLetterSpacing * s,
-                  // v4.41 (round 17, item 10): pinned pure white at night.
-                  color: AethColors.wordmarkInk,
-                ),
-              ),
-            ],
-          ),
+          // The wordmark lockup: the brand mark 38 behind the letters
+          // (round 27 — the shared widget the home top bar wears too).
+          // ignore: prefer_const_constructors
+          AethBrandLockup(),
           const Spacer(),
           _TopTile(
             key: const ValueKey('speed-back'),

@@ -570,12 +570,13 @@ class ProtocolCard extends StatelessWidget {
               ),
               // Owner defect #12: the forward chevron is the set's own
               // «Right 2.svg» artwork, tinted like the reference card.
-              // Round 26 — in the «Button» style it becomes the set's own
-              // cycle glyph (redo): the tap advances, it opens nothing.
+              // Round 27 — the «Button» style keeps the SAME chevron as
+              // Compact and Gallery (the round-26 redo glyph is retired).
               SvgPicture.asset(
-                cycleMode ? AppAssets.iconRedo : AppAssets.iconRight2,
-                width: (cycleMode ? 20 : 26) * s,
-                height: (cycleMode ? 20 : 26) * s,
+                AppAssets.iconRight2,
+                key: const ValueKey('home-protocol-chevron'),
+                width: 26 * s,
+                height: 26 * s,
                 fit: BoxFit.contain,
                 colorFilter: ColorFilter.mode(
                   AethColors.textPrimary,

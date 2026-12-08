@@ -204,6 +204,20 @@ echo "[zeptun $ABI] exported: libzeptun.so libzeptun-jni.so libzeptun.a (interme
 echo "== [2/4] aether @ $AETHER_SHA (cargo-ndk --platform $API_LEVEL, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
+# Round 27 — the routing audit: AETHONE's recorded patch on the pinned
+# socks.rs (scripts/aether-routes-reload.patch). The core runs in-process and
+# outlives one session; upstream cached the route rules in a OnceLock, so the
+# FIRST session's routing area / route lists stayed in force until the app
+# process died. The patch rebuilds the rule set whenever AETHER_ROUTE_BLOCK,
+# AETHER_ROUTE_DIRECT or AETHER_ROUTES_FILE change. Only that one file is
+# reset first (the pt-build.sh pin patch below keeps its own cached-tree
+# handling), so a restored cache never double-applies.
+AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
+[ -f "$AETHER_ROUTES_PATCH" ] || die "aether routes patch not found: $AETHER_ROUTES_PATCH"
+git -C "$AETHER_SRC" checkout -- aether/src/socks.rs
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
+  || die "aether routes patch does not apply to $AETHER_SHA"
+echo "[aether] routes-reload patch applied ($(sha256sum "$AETHER_ROUTES_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')

@@ -23,6 +23,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../core/app_assets.dart' show ProtocolId;
+
 /// The per-country profile assets (the routing-area pills' codes). The
 /// files' [direct] rules ship verbatim — data sources and dates are
 /// recorded in each file's header.
@@ -37,6 +39,24 @@ const Map<String, String> countryRouteAssets = <String, String>{
 /// user opted out — no file, no env var, exactly the pre-v4.41 behavior).
 bool hasCountryRouteProfile(String? code) =>
     code != null && countryRouteAssets.containsKey(code);
+
+/// The absolute path the [region]'s rules file is written to.
+String countryRoutesFilePath(String filesDir, String region) =>
+    '$filesDir/aether/routes-$region.txt';
+
+/// Round 27 routing audit: whether the routing area can reach [protocol]'s
+/// user traffic. The rules live in Aether's own SOCKS router (the main
+/// listener, and the Tor family's listener with the round-27 core patch).
+/// Two kinds of mode never pass it:
+///  * Lantern — a standalone core whose sidecar serves the SOCKS port;
+///  * Psiphon only / AETHER → PSIPHON — the user-facing listener is a raw
+///    byte relay into psiphon-tunnel-core's own SOCKS port.
+bool routingAreaAppliesTo(ProtocolId protocol) => switch (protocol) {
+  ProtocolId.lantern ||
+  ProtocolId.psiphonOnly ||
+  ProtocolId.psiphonChain => false,
+  _ => true,
+};
 
 /// Materializes the selected country's routes file inside the app's
 /// writable engine directory and returns its ABSOLUTE path — the value the
@@ -58,7 +78,11 @@ Future<String> materializeCountryRoutes({
   final text = await rootBundle.loadString(asset);
   final dir = Directory('$filesDir/aether');
   await dir.create(recursive: true);
-  final file = File('${dir.path}/routes.txt');
+  // Round 27 — one file PER REGION (routes-ir.txt, routes-ru.txt …): the
+  // patched core (scripts/aether-routes-reload.patch) rebuilds its rule
+  // set when AETHER_ROUTES_FILE changes, so a region switch between two
+  // sessions of the same process is a new path and is always picked up.
+  final file = File(countryRoutesFilePath(filesDir, region));
   await file.writeAsString(text, flush: true);
   return file.path;
 }

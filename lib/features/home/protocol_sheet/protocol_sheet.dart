@@ -177,7 +177,8 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
     final already = widget.store.selectedProtocol == id;
     setState(() => _pulseId = id);
     if (!already) widget.store.selectProtocol(id);
-    Future.delayed(const Duration(milliseconds: 300), () {
+    Future.delayed(
+        const Duration(milliseconds: MotionDurations.sheetAutoCloseBeat), () {
       if (mounted) _controller.reverse();
     });
   }
@@ -198,10 +199,13 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
       final bottomInset = MediaQuery.paddingOf(context).bottom;
       // The panel height is the frame's own 565 ref px (clamped on squat
       // viewports so the sheet can never swallow the whole screen).
-      final sheetH =
-          box.maxHeight >= AethGeometry.protoSheetH * s + bottomInset
-              ? AethGeometry.protoSheetH * s
-              : (box.maxHeight - bottomInset) * 0.92;
+      // Round 27 (item 6) — the panel hugs its CONTENT: the gallery's
+      // grid is shorter than the compact frame, and the fixed 649 ref px
+      // left a blank band under it. Each style now gets its own height.
+      final natural = protocolSheetHeightFor(widget.store.protocolPickerStyle);
+      final sheetH = box.maxHeight >= natural * s + bottomInset
+          ? natural * s
+          : (box.maxHeight - bottomInset) * 0.92;
 
       return Stack(
         children: [
@@ -280,7 +284,7 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
                       // v4.46 — the squat-viewport guard: only a CLAMPED
                       // sheet scrolls its grid (the fixed column keeps
                       // the whole-panel drag-to-dismiss).
-                      gridScrolls: sheetH < AethGeometry.protoSheetH * s - 0.5,
+                      gridScrolls: sheetH < natural * s - 0.5,
                     ),
                   ),
                 ),
@@ -291,6 +295,29 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
       );
     });
   }
+}
+
+/// Round 27 (item 6) — the gallery grid's geometry (ref px) and the
+/// panel height each picker style needs: the handle band down to the grid
+/// top, the grid itself, and the frame's own bottom rhythm
+/// ([AethGeometry.protoSheetH] − the compact grid's end).
+const double _galleryTileH = 96;
+const double _galleryWideH = 60;
+const double _galleryGap = 10;
+
+double protocolSheetHeightFor(ProtocolPickerStyle style) {
+  if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
+  const compactRows = 7; // 6 pair rows + the Lantern card
+  const compactGridEnd = AethGeometry.protoSheetGridTop +
+      compactRows * AethGeometry.protoSheetCardH +
+      (compactRows - 1) * AethGeometry.protoSheetCardGap;
+  const bottom = AethGeometry.protoSheetH - compactGridEnd;
+  const galleryRows = 5; // 4 tile rows + the Lantern card
+  return AethGeometry.protoSheetGridTop +
+      (galleryRows - 1) * _galleryTileH +
+      _galleryWideH +
+      (galleryRows - 1) * _galleryGap +
+      bottom;
 }
 
 /// The sheet's own surface: handle + the 2×6 grid, LTR-locked. When
@@ -486,12 +513,12 @@ const List<List<_TileSpec>> _sheetRows = [
     _TileSpec(ProtocolId.psiphonOnly, 'Psiphon', 34),
   ],
   [
-    _TileSpec(ProtocolId.torChain, 'T O W', 28),
-    _TileSpec(ProtocolId.psiphonChain, 'P O W', 30),
+    _TileSpec(ProtocolId.torChain, 'tow', 28),
+    _TileSpec(ProtocolId.psiphonChain, 'pow', 30),
   ],
   [
-    _TileSpec(ProtocolId.torReverse, 'W O T', 31),
-    _TileSpec(ProtocolId.psiphonReverse, 'W O P', 31),
+    _TileSpec(ProtocolId.torReverse, 'wot', 31),
+    _TileSpec(ProtocolId.psiphonReverse, 'wop', 31),
   ],
   // Lantern round — the owner's frame: one full-width Lantern card under
   // the grid (the sidecar core, Android only).
@@ -532,7 +559,7 @@ class _ProtoTileState extends State<_ProtoTile>
   // rides 0.97 → 1.0 (the v4.16 spring-settle on a selection tap).
   late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    duration: const Duration(milliseconds: MotionDurations.tilePulse),
     lowerBound: 0.97,
   )..value = 1.0;
 
@@ -576,14 +603,10 @@ class _ProtoTileState extends State<_ProtoTile>
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'IRANYekanX',
-              fontWeight: FontWeight.w400,
+              fontWeight: t > 0.5 ? FontWeight.w700 : FontWeight.w400,
               fontSize: AethGeometry.protoSheetLabelSize * s,
               height: 18 / 16,
-              color: Color.lerp(
-                AethColors.textPrimary,
-                const Color(0xFFFFFFFF),
-                t,
-              ),
+              color: Color.lerp(AethColors.textPrimary, AethColors.onAccent, t),
             ),
           ),
         ),
@@ -605,10 +628,18 @@ class _ProtoTileState extends State<_ProtoTile>
           key: ValueKey('proto-tile-${spec.id.name}'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onSelect(spec.id),
+          // Round 27 (item 14) — the selection rides the app's ONE
+          // selection treatment (the Animation/Appearance segmented pill,
+          // [segmentPillDecoration]): the accent gradient, the soft accent
+          // glow and a bold on-accent label, on the style's control timing
+          // (OFF lands instantly). The old 4 px ring is retired.
           child: TweenAnimationBuilder<double>(
             tween: Tween(end: widget.selected ? 1.0 : 0.0),
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOut,
+            duration: Duration(
+              milliseconds: MotionScope.of(context).recipe.controlMs,
+            ),
+            // Round 27 — the glow/gradient tween never overshoots.
+            curve: ClampedCurve(MotionScope.of(context).recipe.controlCurve),
             builder: (context, t, _) {
               final chip = AethColors.protoSheetChip;
               return Container(
@@ -635,12 +666,23 @@ class _ProtoTileState extends State<_ProtoTile>
                   borderRadius: BorderRadius.circular(
                     AethGeometry.protoSheetCardRadius * s,
                   ),
+                  // The ring slot stays (geometry-stable padding) but is
+                  // transparent; the glow carries the lift instead.
                   border: Border.all(
                     width: AethGeometry.protoSheetCardBorder * s,
-                    color: AethColors.accentConnected.withValues(
-                      alpha: AethGeometry.protoSheetCardRingAlpha * t,
-                    ),
+                    color: const Color(0x00000000),
                   ),
+                  boxShadow: t == 0
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: AethColors.accentGlow.withValues(
+                              alpha: AethColors.accentGlow.a * t,
+                            ),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                 ),
                 // Round 25 — the group packs to the tile's LEFT edge
                 // (the owner: «لوگو ها به سمت چپ تراز بشن»): every logo
@@ -686,12 +728,13 @@ class _ProtoTileState extends State<_ProtoTile>
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: 'IRANYekanX',
-                          fontWeight: FontWeight.w400,
+                          fontWeight:
+                              t > 0.5 ? FontWeight.w700 : FontWeight.w400,
                           fontSize: AethGeometry.protoSheetLabelSize * s,
                           height: 18 / 16,
                           color: Color.lerp(
                             AethColors.textPrimary,
-                            const Color(0xFFFFFFFF),
+                            AethColors.onAccent,
                             t,
                           ),
                         ),
@@ -730,13 +773,13 @@ const List<List<_TileSpec>> _galleryRows = [
   ],
   [
     _TileSpec(ProtocolId.torOnly, 'Tor', 28),
-    _TileSpec(ProtocolId.torChain, 'T O W', 28),
-    _TileSpec(ProtocolId.torReverse, 'W O T', 31),
+    _TileSpec(ProtocolId.torChain, 'tow', 28),
+    _TileSpec(ProtocolId.torReverse, 'wot', 31),
   ],
   [
     _TileSpec(ProtocolId.psiphonOnly, 'Psiphon', 34),
-    _TileSpec(ProtocolId.psiphonChain, 'P O W', 30),
-    _TileSpec(ProtocolId.psiphonReverse, 'W O P', 31),
+    _TileSpec(ProtocolId.psiphonChain, 'pow', 30),
+    _TileSpec(ProtocolId.psiphonReverse, 'wop', 31),
   ],
   [
     _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
@@ -757,7 +800,7 @@ class _ProtocolGallery extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    const gap = 10.0;
+    const gap = _galleryGap;
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Padding(
@@ -842,8 +885,8 @@ class _GalleryTile extends StatelessWidget {
         onTap: () => onSelect(spec.id),
         child: AnimatedContainer(
             duration: duration,
-            curve: recipe.controlCurve,
-            height: (spec.wide ? 60 : 96) * s,
+            curve: ClampedCurve(recipe.controlCurve),
+            height: (spec.wide ? _galleryWideH : _galleryTileH) * s,
             decoration: BoxDecoration(
               color: selected
                   ? AethColors.accentContainer

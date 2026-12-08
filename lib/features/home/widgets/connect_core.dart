@@ -196,7 +196,7 @@ class _ConnectHaloState extends State<ConnectHalo>
           // The ignition ring belongs to the halo's walk vocabulary —
           // suppressed on the spark-loader look with the rest of them.
           if (!widget.hideWalkStates) {
-            _fire(motionDuration(widget.style, 400));
+            _fire(motionDuration(widget.style, MotionDurations.ignitionRing));
           }
         case VpnState.connected:
           // v6 (owner round 23) — the landing flourish is the GITHUB-SPARK
@@ -206,7 +206,7 @@ class _ConnectHaloState extends State<ConnectHalo>
           // — one landing story, not two.
           break;
         case VpnState.disconnecting:
-          _fire(motionDuration(widget.style, 320));
+          _fire(motionDuration(widget.style, MotionDurations.releaseRing));
         default:
           break;
       }
@@ -550,7 +550,7 @@ class _ConnectShakeState extends State<ConnectShake>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shake = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 330),
+    duration: const Duration(milliseconds: MotionDurations.failureShake),
   );
 
   @override

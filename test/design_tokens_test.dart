@@ -195,7 +195,7 @@ void main() {
       expect(AethGeometry.patternLeftAnchorLookOne, 0.58);
       expect(AethGeometry.patternRightAnchorLookOne, 0.42);
       // The circular flag clips + the «Ellipse 74» ring.
-      expect(AethGeometry.flagRadiusFactor, 0.47);
+      expect(AethGeometry.flagRadiusFactor, 0.30); // round 27: rounded-rect
       expect(AethGeometry.flagRingSize, 58);
       expect(AethGeometry.flagRingBorder, 4);
     });
