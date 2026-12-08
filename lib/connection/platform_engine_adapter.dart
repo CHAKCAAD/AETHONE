@@ -2411,8 +2411,25 @@ class PlatformEngineAdapter implements EngineAdapter {
   /// success, or the reason it could not be started.
   Future<String?> _startLantern(String filesDir) async {
     _lanternFailure = null;
+    // Round 28 — the routing area reaches Lantern: the session's rules file
+    // (country profile + the user's own block/direct lists) rides the start
+    // and the sidecar's routed front enforces it (routefront.go). Best-effort
+    // like the Aether file: a missing profile must never stop a connect.
+    String? routesFile;
+    try {
+      final config = _config;
+      routesFile = await materializeLanternRoutes(
+        filesDir: filesDir,
+        region: config?.routingRegion,
+        routeBlock: config?.coreSettings.routeBlock ?? '',
+        routeDirect: config?.coreSettings.routeDirect ?? '',
+      );
+    } catch (error) {
+      debugPrint('lantern routes skipped: $error');
+    }
     try {
       await _channel.invokeMethod<void>('lanternStart', {
+        'routesFile': routesFile ?? '',
         'port': TransportModes.lantern.socksEndpoint.port,
         'dataDir': '$filesDir/lantern',
         'locale': PlatformDispatcher.instance.locale.toLanguageTag(),

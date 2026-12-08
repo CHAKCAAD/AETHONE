@@ -321,7 +321,6 @@ class AppStrings {
 
   /// v4.41 (round 17, item 3) — the routing-area profile description.
   String get routingAreaDesc => _v['routingAreaDesc']!;
-  String get routingAreaNotApplied => _v['routingAreaNotApplied']!;
 
   /// v4.41 (round 17, item 4) — the per-app tunneling section.
   String get tunnelApps => _v['tunnelApps']!;
@@ -1103,7 +1102,6 @@ class AppStrings {
       'protoStyleButton': 'دکمه',
       'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
       'protocolCurrent': 'پروتکل فعلی: {name}',
-      'routingAreaNotApplied': 'منطقهٔ مسیریابی روی {p} اعمال نمی‌شود: ترافیک این پروتکل از مسیریاب هستهٔ اتر عبور نمی‌کند و همه‌چیز از تونل می‌رود.',
     },
     'en': {
       'offline': 'Offline',
@@ -1536,7 +1534,6 @@ class AppStrings {
       'protoStyleButton': 'Button',
       'protocolCycleHint': 'Tap to switch to the next protocol',
       'protocolCurrent': 'Current protocol: {name}',
-      'routingAreaNotApplied': 'The routing region does not apply to {p}: this protocol\'s traffic never passes the Aether core\'s router, so everything tunnels.',
     },
     'ru': {
       'offline': 'Офлайн',
@@ -1965,7 +1962,6 @@ class AppStrings {
       'protoStyleButton': 'Кнопка',
       'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
       'protocolCurrent': 'Текущий протокол: {name}',
-      'routingAreaNotApplied': 'Регион маршрутизации не действует для {p}: трафик этого протокола не проходит через маршрутизатор ядра Aether, поэтому всё идёт через туннель.',
     },
     'zh': {
       'offline': '离线',
@@ -2394,7 +2390,6 @@ class AppStrings {
       'protoStyleButton': '按钮',
       'protocolCycleHint': '轻点切换到下一个协议',
       'protocolCurrent': '当前协议：{name}',
-      'routingAreaNotApplied': '路由区域对 {p} 不生效：该协议的流量不经过 Aether 内核的路由器，因此全部走隧道。',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2833,7 +2828,6 @@ class AppStrings {
       'protoStyleButton': 'Düwme',
       'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
       'protocolCurrent': 'Häzirki protokol: {name}',
-      'routingAreaNotApplied': 'Ugrukdyryş sebiti {p} üçin işlemeýär: bu protokolyň trafigi Aether ýadrosynyň ugrukdyryjysyndan geçmeýär, şonuň üçin hemmesi tunelden gidýär.',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language
