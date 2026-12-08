@@ -1,0 +1,374 @@
+# AETHONE — lean signed RELEASE build, arm64-v8a only (owner-approved, r30)
+# ---------------------------------------------------------------------------
+# Purpose: one installable, release-signed arm64-v8a APK that updates IN PLACE
+# over the installed v1.0.3 arm64 split (versionCode 2004) — WITHOUT touching
+# the public Releases page.
+#
+#   * Trigger: workflow_dispatch ONLY (no push / pull_request triggers).
+#   * permissions: contents: read — this workflow cannot write releases/tags.
+#   * There is deliberately NO publish job. The APK leaves the runner ONLY as
+#     a workflow artifact (aethone-release-arm64-v8a-r<run_number>).
+#   * Native steps mirror native-ci.yml (same frozen pins, same
+#     scripts/build_native.sh with the Aether / zeptun / pt-build patches,
+#     same scripts/build_lantern.sh Lantern sidecar) but for arm64-v8a only.
+#   * Signing: the committed permanent release key
+#     (android/app/aethone-release.keystore via build.gradle.kts) — the same
+#     key as v1.0.1+ (cert SHA-256 EBF39C82…1C79). Gated fail-closed below.
+#   * versionCode: Flutter's --split-per-abi adds 1000 * abiCode (arm64-v8a
+#     = 2) to the pubspec build number → 1.0.4+5 gives 2005. Gated
+#     fail-closed below against pubspec.yaml.
+#
+# native-ci.yml (incl. its publish-release job) is NOT touched by this file.
+# ---------------------------------------------------------------------------
+name: Android release (arm64-v8a, artifact only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # ---------- frozen source pins — identical to native-ci.yml (N1/N8) ----------
+  AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
+  AETHER_SHA:   d58f9d568083129ce2c767c85054021eb3ee6a38   # v2.4.0 (2026-10-24)
+  ZEPTUN_REPO:  https://github.com/Noisemux/zeptun.git
+  ZEPTUN_SHA:   08a1ab05aab315b7872ed582c52b7c230930d05d   # 1.1.3
+  PSIPHON_FORK_REPO: https://github.com/CluvexStudio/psiphon-tunnel-core.git
+  PSIPHON_FORK_SHA:  2956a96b56fe09b99e72a8eb4bed3e79d29e3543
+
+  # ---------- exact tool pins — identical to native-ci.yml ----------
+  RUST_VERSION:       "1.99.1"
+  GO_VERSION:         "1.26.3"
+  LANTERN_GO_VERSION: "1.26.10"
+  ZIG_VERSION:        "0.16.0"
+  ZIG_SHA256_X86_64:  70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+  NDK_VERSION:        "r26d"
+  NDK_PKG_REVISION:   "26.3.11579264"
+  CARGO_NDK_VERSION:  "4.1.2"
+  API_LEVEL:          "29"
+  JDK_VERSION:        "17.0.21+9"
+  GRADLE_VERSION:     "9.8.2"
+  AGP_VERSION:        "9.4.0"
+  BUILD_TOOLS_VERSION: "36.0.0"
+  FLUTTER_VERSION:    "3.47.9"
+
+  # ---------- this workflow's own gates ----------
+  ABI: arm64-v8a
+  # Signer of the published v1.0.3 arm64 APK (r29: downloaded + parsed).
+  EXPECTED_CERT_SHA256: ebf39c82fd46d5a44691aa08ce9a3ab6906874ae9d54d6e43064756f386d1c79
+  # The installed build this APK must update over.
+  INSTALLED_VERSION_CODE: "2004"
+
+jobs:
+  # =========================================================================
+  # Native cores (arm64-v8a) — same steps as native-ci.yml native-build.
+  # =========================================================================
+  native-build:
+    name: Native build (arm64-v8a)
+    runs-on: ubuntu-latest
+    env:
+      RUST_TARGET: aarch64-linux-android
+      GOARCH_T: arm64
+      ZIG_PREFIX: ${{ github.workspace }}/.tools/zig
+      SRC_CACHE: ${{ github.workspace }}/.srccache
+      OUT_DIR: ${{ github.workspace }}/out/arm64-v8a
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Restore source caches (frozen SHAs)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.SRC_CACHE }}
+          key: srccache-${{ env.AETHER_SHA }}-${{ env.ZEPTUN_SHA }}-${{ env.PSIPHON_FORK_SHA }}
+
+      - name: Install Rust toolchain (exact pin)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch stable @ 2026-10-31
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android
+
+      - name: Install Go toolchain (exact pin, no silent toolchain switching)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go env -w GOTOOLCHAIN=local
+
+      - name: Install Zig toolchain (exact pin + sha256)
+        run: |
+          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
+          rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
+          tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
+          "$ZIG_PREFIX/zig" version
+
+      - name: Install Android NDK (exact pin r26d)
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Verify installed NDK full revision (fail-closed)
+        env:
+          NDK_INSTALLED_FULL: ${{ steps.ndk.outputs.ndk-full-version }}
+        run: |
+          if [ -z "${NDK_INSTALLED_FULL}" ] || [ "${NDK_INSTALLED_FULL}" != "${NDK_PKG_REVISION}" ]; then
+            echo "::error::NDK full-revision mismatch: expected '${NDK_PKG_REVISION}' (r26d), got '${NDK_INSTALLED_FULL}'"
+            exit 1
+          fi
+          echo "NDK pin verified: r26d == ${NDK_INSTALLED_FULL}"
+
+      - name: Install cargo-ndk (exact pin)
+        run: cargo install cargo-ndk --version "${CARGO_NDK_VERSION}" --locked
+
+      # build_native.sh applies the recorded patches itself (pt-build-pin,
+      # aether-routes-reload / aether-psiphon-routing, zeptun-hybrid-routing).
+      - name: Build all native components for arm64-v8a
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+          ZIG: ${{ env.ZIG_PREFIX }}/zig
+        run: |
+          bash scripts/build_native.sh \
+            --abi "arm64-v8a" \
+            --rust-target "${RUST_TARGET}" \
+            --goarch "${GOARCH_T}" --goarm "" \
+            --api-level "$API_LEVEL" \
+            --src-cache "$SRC_CACHE" \
+            --out "$OUT_DIR"
+
+      - name: Upload native artifacts (arm64-v8a)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-arm64-v8a
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # =========================================================================
+  # Lantern sidecar (arm64-v8a) — same steps as native-ci.yml lantern-build.
+  # =========================================================================
+  lantern-build:
+    name: Lantern sidecar (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain (Lantern pin)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+
+      - name: Install Android NDK (exact pin r26d)
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Verify installed NDK full revision (fail-closed)
+        env:
+          NDK_INSTALLED_FULL: ${{ steps.ndk.outputs.ndk-full-version }}
+        run: |
+          [ "${NDK_INSTALLED_FULL}" = "${NDK_PKG_REVISION}" ] || { echo "::error::NDK ${NDK_INSTALLED_FULL} != ${NDK_PKG_REVISION}"; exit 1; }
+
+      - name: Build liblantern.so for arm64-v8a
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          bash scripts/build_lantern.sh \
+            --abi "arm64-v8a" \
+            --goarch "arm64" --goarm "" \
+            --api-level "$API_LEVEL" \
+            --out "out/lantern/arm64-v8a"
+
+      - name: Upload Lantern artifact (arm64-v8a)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lantern-arm64-v8a
+          path: out/lantern/arm64-v8a
+          if-no-files-found: error
+          retention-days: 3
+
+  # =========================================================================
+  # Signed release APK — arm64-v8a split only. Artifact upload ONLY.
+  # =========================================================================
+  android-release-arm64:
+    name: "Android release APK (arm64-v8a, release-signed, artifact only)"
+    needs: [native-build, lantern-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK (Temurin)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+
+      - name: Install Flutter (exact pin)
+        uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Toolchain proof (fail-closed)
+        run: |
+          set -euo pipefail
+          actual="$(flutter --version | awk '/^Flutter /{print $2}')"
+          [ "$actual" = "$FLUTTER_VERSION" ] || { echo "::error::flutter $actual != pinned $FLUTTER_VERSION"; exit 1; }
+          java -version 2>&1 | head -2
+
+      - name: Accept Android SDK licenses
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Install pinned build-tools (zipalign + apksigner + aapt2)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;${BUILD_TOOLS_VERSION}" > /dev/null
+          for t in zipalign apksigner aapt2 dexdump; do
+            [ -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/$t" ] || { echo "::error::$t missing for build-tools ${BUILD_TOOLS_VERSION}"; exit 1; }
+          done
+
+      - name: Expected version from pubspec.yaml
+        run: |
+          set -euo pipefail
+          v="$(awk '/^version:/{print $2}' pubspec.yaml)"
+          name="${v%%+*}"; build="${v##*+}"
+          code=$((2000 + build))   # Flutter split-per-abi: 1000 * abiCode(arm64-v8a=2) + build
+          echo "pubspec version=$v → expected versionName=$name versionCode=$code"
+          [ "$code" -gt "$INSTALLED_VERSION_CODE" ] || { echo "::error::versionCode $code is not above the installed $INSTALLED_VERSION_CODE"; exit 1; }
+          echo "EXP_NAME=$name" >> "$GITHUB_ENV"
+          echo "EXP_CODE=$code" >> "$GITHUB_ENV"
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Download native artifact (arm64-v8a)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-arm64-v8a
+          path: native-out/native-arm64-v8a
+
+      - name: Download Lantern artifact (arm64-v8a)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lantern-arm64-v8a
+          path: lantern-out/lantern-arm64-v8a
+
+      - name: Stage native cores into jniLibs (arm64-v8a only)
+        run: |
+          set -euo pipefail
+          JL="android/app/src/main/jniLibs"
+          d="native-out/native-arm64-v8a"
+          rm -rf "$JL" && mkdir -p "$JL/$ABI"
+          for f in aether/libaether.so aether/pt/lyrebird aether/pt/psiphon-tunnel-core zeptun/libzeptun-jni.so; do
+            [ -f "$d/$f" ] || { echo "::error::$ABI/$f missing from the native artifact"; exit 1; }
+          done
+          cp "$d/aether/libaether.so"            "$JL/$ABI/libaether.so"
+          cp "$d/aether/pt/lyrebird"             "$JL/$ABI/liblyrebird.so"
+          cp "$d/aether/pt/psiphon-tunnel-core"  "$JL/$ABI/libpsiphon.so"
+          cp "$d/zeptun/libzeptun-jni.so"        "$JL/$ABI/libzeptun-jni.so"
+          lt="lantern-out/lantern-$ABI/liblantern.so"
+          [ -f "$lt" ] || { echo "::error::$ABI/liblantern.so missing from the lantern artifact"; exit 1; }
+          cp "$lt" "$JL/$ABI/liblantern.so"
+          find "$JL" -type f -printf '%p  %s bytes\n' | sort
+
+      - name: Build release APK (arm64-v8a split, release key)
+        run: |
+          set -euo pipefail
+          ok=0
+          for i in 1 2 3; do
+            if flutter build apk --release --split-per-abi --target-platform android-arm64; then ok=1; break; fi
+            echo "::warning::release build attempt $i failed; retrying in $((i*60))s"
+            sleep $((i*60))
+          done
+          [ "$ok" = 1 ] || { echo "::error::release APK build failed after 3 attempts"; exit 1; }
+          ls -la build/app/outputs/flutter-apk/
+          [ -f build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ] || { echo "::error::app-arm64-v8a-release.apk missing"; exit 1; }
+
+      - name: Gates — version, signer, ABI, JNI callback, zipalign
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
+          APK=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          # versionCode / versionName
+          badging="$("$BT/aapt2" dump badging "$APK" | head -1)"
+          echo "$badging"
+          echo "$badging" | grep -q "versionCode='${EXP_CODE}'" || { echo "::error::versionCode != ${EXP_CODE}"; exit 1; }
+          echo "$badging" | grep -q "versionName='${EXP_NAME}'" || { echo "::error::versionName != ${EXP_NAME}"; exit 1; }
+          echo "$badging" | grep -q "name='com.chakcaad.aethone'" || { echo "::error::applicationId is not com.chakcaad.aethone"; exit 1; }
+          # signer = the permanent release key (same as v1.0.3)
+          certs="$("$BT/apksigner" verify --print-certs "$APK")"
+          echo "$certs" | sed -n '1,4p'
+          echo "$certs" | grep -qi "certificate SHA-256 digest: ${EXPECTED_CERT_SHA256}" || { echo "::error::signer is not the AETHONE release key"; exit 1; }
+          # only arm64-v8a native libs
+          libs="$(unzip -Z1 "$APK" 'lib/*' || true)"
+          echo "$libs"
+          if echo "$libs" | grep -v '^lib/arm64-v8a/' | grep -q .; then echo "::error::non-arm64 libs in APK"; exit 1; fi
+          for so in libaether.so liblyrebird.so libpsiphon.so libzeptun-jni.so liblantern.so; do
+            echo "$libs" | grep -qx "lib/arm64-v8a/$so" || { echo "::error::lib/arm64-v8a/$so missing"; exit 1; }
+          done
+          # R8 regression gate (same as native-ci): JNI callback kept
+          rm -rf /tmp/apkdex && mkdir -p /tmp/apkdex
+          unzip -q -o "$APK" 'classes*.dex' -d /tmp/apkdex
+          "$BT/dexdump" /tmp/apkdex/classes*.dex > /tmp/apkdex/dump.txt
+          python3 - <<'PY'
+          import re, sys
+          t = open('/tmp/apkdex/dump.txt').read()
+          m = re.search(r"Class descriptor\s*: 'Ldev/zeptun/Zeptun;'(.*?)(?=Class #|\Z)", t, re.S)
+          ok = m and re.search(r"name\s*: 'route'\s*\n\s*type\s*: '\(II\[BI\[BILjava/lang/String;\)I'", m.group(1))
+          if not ok:
+              print("::error::dev.zeptun.Zeptun.route missing from the release dex (R8 stripped the JNI callback)"); sys.exit(1)
+          print("JNI callback present")
+          PY
+          "$BT/zipalign" -c -P 16 -v 4 "$APK" > /tmp/zipalign.log 2>&1 \
+            || { echo "::error::zipalign -c -P 16 FAILED"; tail -40 /tmp/zipalign.log; exit 1; }
+          echo "all gates PASS"
+
+      - name: Dist naming + BUILD_INFO + sha256
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/aethone-${EXP_NAME}-arm64-v8a-release.apk"
+          {
+            echo "run_id=${{ github.run_id }}"
+            echo "run_number=${{ github.run_number }}"
+            echo "commit=${{ github.sha }}"
+            echo "ref=${{ github.ref }}"
+            echo "versionName=${EXP_NAME} versionCode=${EXP_CODE} abi=arm64-v8a applicationId=com.chakcaad.aethone"
+            echo "signer_sha256=${EXPECTED_CERT_SHA256}"
+            echo "flutter=${FLUTTER_VERSION} agp=${AGP_VERSION} gradle_wrapper=${GRADLE_VERSION} build_tools=${BUILD_TOOLS_VERSION} jdk=${JDK_VERSION}"
+            echo "native_pins=aether@${AETHER_SHA} zeptun@${ZEPTUN_SHA} psiphon@${PSIPHON_FORK_SHA}"
+            echo "distribution=workflow artifact only (no GitHub Release)"
+            echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > dist/BUILD_INFO.txt
+          (cd dist && sha256sum *.apk | tee SHA256SUMS.txt)
+
+      - name: Upload APK artifact (NOT a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aethone-release-arm64-v8a-r${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
