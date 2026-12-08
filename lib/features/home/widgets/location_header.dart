@@ -29,10 +29,12 @@
 ///
 /// FLAG FALLOFF, owner CSS «Group 9» (301×52 strip, 402 frame) — unchanged:
 ///   centre 52×52 @ opacity 1.0 · ±1 42×42 @ 0.5 · ±2 35×35 @ 0.2.
-/// v5: the clips are CIRCULAR (radius ≈ 0.47·size) and the centre slot
-/// rides a 4px ring («Ellipse 74», 58×58) painted BEHIND the flags — the
-/// ring marks the selection slot; scrolling flags glide over it and the
-/// settled flag sits inside it.
+/// v5: the clips are CIRCULAR (radius ≈ 0.47·size; round 27: rounded
+/// rects, 0.30·size) and the centre flag carries a 4px ring («Ellipse 74»,
+/// 58×58). Round 29: the ring is drawn PER FLAG, behind it, sized to its
+/// live size and faded by its distance from the centre — it moves with
+/// the flag while scrolling and hands over to the next centred flag
+/// (FlagRingMotion; a hard switch under animations-off).
 ///
 /// Flag wheel — UNBOUNDED PageView (v4.13): silently re-centered after
 /// every settle — there are ALWAYS flags on BOTH edges and the cycle wraps.
@@ -849,44 +851,32 @@ class _LocationHeaderState extends State<LocationHeader> {
       },
     );
 
-    // v5 — the ring behind the wheel's CENTRE slot («Ellipse 74»: 58×58,
-    /// 4px #F4F4F4). Painted UNDER the flags: scrolling flags glide over
-    /// it, the settled (selected) flag sits inside it.
-    final ring = Container(
-      width: AethGeometry.flagRingSize * s,
-      height: AethGeometry.flagRingSize * s,
-      decoration: BoxDecoration(
-        // Round 27 — a rounded rect concentric with the selected flag.
-        borderRadius: BorderRadius.circular(
-          AethGeometry.flagRingRadius * s,
-        ),
-        border: Border.all(
-          color: AethColors.flagRing,
-          width: AethGeometry.flagRingBorder * s,
-        ),
-      ),
-    );
-
     final band = Column(
       key: const ValueKey('location-band'),
       children: [
         // v5 — the WHEEL leads the band (owner CSS «Group 15»: flags y
-        // 636–688, country row 703–748); the ring centres behind it.
+        // 636–688, country row 703–748).
         Padding(
           // v5 — the mockup's clean side margins: the strip spans
           // x 33–369 on the 402 frame (the ±2 flags end inside them).
           padding: EdgeInsets.symmetric(
             horizontal: widget.compact ? 0 : AethGeometry.pageHPadding * s,
           ),
+          // Round 29 — the selection ring is no longer a fixed slot
+          // painted behind the strip: every flag carries its own ring
+          // (see _FlagsWheel), so it travels with the flag. The band keeps
+          // its ring-tall layout; the wheel overflows it by a hair of
+          // headroom so the arrival pop never clips the ring's stroke.
           child: SizedBox(
             height: AethGeometry.flagRingSize * s,
             child: Stack(
-              alignment: Alignment.center,
+              clipBehavior: Clip.none,
               children: [
-                ring,
-                SizedBox(
-                  height: AethGeometry.flagSizeSelected * s,
-                  width: double.infinity,
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: -_FlagsWheelState.ringHeadroom * s,
+                  bottom: -_FlagsWheelState.ringHeadroom * s,
                   child: wheel,
                 ),
               ],
@@ -1069,6 +1059,11 @@ class _FlagsWheelState extends State<_FlagsWheel>
   /// demo's neighbour displacement, scaled to the 72-px pitch strip.
   static const double _pushMax = 6.0;
 
+  /// Round 29 — vertical headroom (design px, each side) past the ring's
+  /// resting 58: the pop's peak flag (≈ 56.6) + the ring gap reaches
+  /// ≈ 62.6, so 3 px keeps the stroke whole through the overshoot.
+  static const double ringHeadroom = 3.0;
+
   (double, double) _lookFor(double distance) {
     final d = distance.abs();
     if (d >= _sizes.length - 1) return (_sizes.last, _opacities.last);
@@ -1236,12 +1231,13 @@ class _FlagsWheelState extends State<_FlagsWheel>
           return false;
         },
         child: SizedBox(
-          // The circles-selector overshoot peaks ≈ 8 % past the selected
-          // size — the strip gets that much headroom so the pop never
-          // clips against the PageView's own viewport edge. The resting
-          // geometry is untouched: the flags still centre on the same
-          // line and the committed frames keep their sizes.
-          height: AethGeometry.flagSizeSelected * 1.15 * s,
+          // The circles-selector overshoot peaks ≈ 9 % past the selected
+          // size — the strip is the ring's resting height plus headroom
+          // on both sides so neither the popping flag nor the ring it
+          // carries clips against the PageView's own viewport edge. The
+          // resting geometry is untouched: the flags still centre on the
+          // same line and the committed frames keep their sizes.
+          height: (AethGeometry.flagRingSize + 2 * ringHeadroom) * s,
           child: PageView.builder(
             controller: controller,
             physics: widget.locked ? const NeverScrollableScrollPhysics() : null,
@@ -1319,19 +1315,40 @@ class _FlagsWheelState extends State<_FlagsWheel>
                     final ramp = d < 0 ? -mag : mag;
                     dx = -_pushMax * v * ramp;
                   }
+                  // Round 29 — the selection ring belongs to THIS flag: its
+                  // presence follows the flag's own distance from the
+                  // centre (scroll-driven, so it moves with the finger and
+                  // cross-fades onto the next flag as that one arrives),
+                  // and its size tracks the flag's live size — concentric
+                  // through the falloff, the shove and the arrival pop.
+                  final ringT =
+                      FlagRingMotion.presenceAt(pos, page, widget.style);
                   return Center(
-                    child: Opacity(
-                      opacity: opacity,
-                      child: Transform.translate(
-                        offset: Offset(dx * s, 0),
-                        child: _FlagItem(
-                          key: ValueKey<int>(page),
-                          asset: AppAssets.flag(code),
-                          size: sz * s,
-                          onTap: widget.onTapFlag == null
-                              ? null
-                              : () => widget.onTapFlag!(page),
-                        ),
+                    child: Transform.translate(
+                      offset: Offset(dx * s, 0),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        clipBehavior: Clip.none,
+                        children: [
+                          if (ringT > 0)
+                            _FlagRing(
+                              key: ValueKey<String>('flag-ring-$page'),
+                              flagSize: sz * s,
+                              scale: s,
+                              presence: ringT,
+                            ),
+                          Opacity(
+                            opacity: opacity,
+                            child: _FlagItem(
+                              key: ValueKey<int>(page),
+                              asset: AppAssets.flag(code),
+                              size: sz * s,
+                              onTap: widget.onTapFlag == null
+                                  ? null
+                                  : () => widget.onTapFlag!(page),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   );
@@ -1366,5 +1383,56 @@ class _FlagItem extends StatelessWidget {
     );
     if (onTap == null) return flag;
     return GestureDetector(onTap: onTap, child: flag);
+  }
+}
+
+/// Round 29 — one flag's selection ring: the rounded rect concentric with
+/// the flag (corner = [AethGeometry.flagRingRadius] at the selected size,
+/// following the flag's own corner as it grows or shrinks), its gap and
+/// stroke the committed «Ellipse 74» 58/4. [presence] (0…1) fades it and
+/// loosens it slightly while it hands over (see [FlagRingMotion]).
+class _FlagRing extends StatelessWidget {
+  const _FlagRing({
+    super.key,
+    required this.flagSize,
+    required this.scale,
+    required this.presence,
+  });
+
+  /// The flag's live, already-scaled size.
+  final double flagSize;
+
+  /// The screen scale (width / ref width).
+  final double scale;
+  final double presence;
+
+  @override
+  Widget build(BuildContext context) {
+    final gap = (AethGeometry.flagRingSize - AethGeometry.flagSizeSelected) * scale;
+    final side = flagSize + gap;
+    // At the selected size this is exactly flagRingRadius·s; off-size it
+    // stays concentric with the flag's own (size × radius factor) corner.
+    final radius = AethGeometry.flagRingRadius * scale +
+        (flagSize - AethGeometry.flagSizeSelected * scale) *
+            AethGeometry.flagRadiusFactor;
+    final base = AethColors.flagRing;
+    return IgnorePointer(
+      child: Transform.scale(
+        scale: FlagRingMotion.scale(presence),
+        child: SizedBox(
+          width: side,
+          height: side,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: base.withValues(alpha: base.a * presence),
+                width: AethGeometry.flagRingBorder * scale,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

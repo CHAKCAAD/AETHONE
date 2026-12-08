@@ -11,15 +11,10 @@
 /// so it can never cover the connect button.
 library;
 
-import 'dart:async';
-import 'dart:collection';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
 
-import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
@@ -101,13 +96,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
   MapCamera _to = kNeutralCamera;
   MotionStyle _style = MotionStyle.standard;
 
-  /// Round 27 (item 15) — the connected country's FLAG, clipped to its
-  /// outline: the decoded image, the code it belongs to and its fade-in
-  /// (the style's state tempo; OFF lands at once).
-  late final AnimationController _flagFade = AnimationController(vsync: this);
-  ui.Image? _flag;
-  String? _flagCode;
-
   MapCamera get _camera =>
       MapCamera.lerp(_from, _to, Curves.easeInOutCubic.transform(_cam.value));
 
@@ -117,7 +105,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     widget.controller.addListener(_onMap);
     _to = _from = cameraFor(widget.controller.state, widget.controller.data);
     _cam.value = 1;
-    _syncFlag();
   }
 
   @override
@@ -155,41 +142,7 @@ class _HomeMapLayerState extends State<HomeMapLayer>
       }
     }
     _syncPulse();
-    _syncFlag();
     setState(() {});
-  }
-
-  /// The code whose flag fills the highlighted country: only an honest
-  /// CONNECTED exit (point or country), never the approximate device
-  /// location or a transitional frame.
-  String? _flagTarget() {
-    final st = widget.controller.state;
-    final exit =
-        st.kind == HomeMapKind.exitPoint || st.kind == HomeMapKind.exitCountry;
-    if (!exit || st.transitional) return null;
-    return st.countryCode;
-  }
-
-  void _syncFlag() {
-    final code = _flagTarget();
-    if (code == _flagCode) return;
-    _flagCode = code;
-    _flag = null;
-    _flagFade.value = 0;
-    if (code == null) return;
-    unawaited(
-      MapFlagCache.load(code).then((img) {
-        if (!mounted || _flagCode != code || img == null) return;
-        setState(() => _flag = img);
-        final d = motionDuration(_style, MotionDurations.state);
-        if (d == Duration.zero) {
-          _flagFade.value = 1;
-        } else {
-          _flagFade.duration = d;
-          _flagFade.forward(from: 0);
-        }
-      }),
-    );
   }
 
   void _syncPulse() {
@@ -208,7 +161,6 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     widget.controller.removeListener(_onMap);
     _cam.dispose();
     _pulse.dispose();
-    _flagFade.dispose();
     super.dispose();
   }
 
@@ -235,17 +187,13 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                 shaderCallback: (r) => const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  // Round 27 — a slightly deeper top fade: with the flag
-                  // fill a dark band (Germany's black) could sit right
-                  // under the top bar's wordmark; the bar band now stays
-                  // quiet while the pin area keeps full strength.
                   colors: [
-                    Color(0x14000000),
+                    Color(0x33000000),
                     Color(0xFF000000),
                     Color(0xFF000000),
                     Color(0x00000000),
                   ],
-                  stops: [0.0, 0.26, 0.58, 1.0],
+                  stops: [0.0, 0.22, 0.58, 1.0],
                 ).createShader(r),
                 child: AnimatedOpacity(
                   duration: motionDuration(_style, MotionDurations.mapDim),
@@ -258,12 +206,10 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                           key: const ValueKey('home-map-paint'),
                           painter: WorldMapPainter(
                             data: data,
-                            camera: Listenable.merge([_cam, _flagFade]),
+                            camera: _cam,
                             cameraOf: () => _camera,
                             ink: colors,
                             highlight: st.countryCode,
-                            flag: _flag,
-                            flagOpacityOf: () => _flagFade.value,
                           ),
                         ),
                       ),
@@ -345,25 +291,12 @@ class WorldMapPainter extends CustomPainter {
     required this.cameraOf,
     required this.ink,
     required this.highlight,
-    this.flag,
-    this.flagOpacityOf,
   }) : super(repaint: camera);
 
   final WorldMapData? data;
   final MapCamera Function() cameraOf;
   final MapInk ink;
   final String? highlight;
-
-  /// Round 27 — the highlighted country's flag (null = the colour fill
-  /// alone: no flag asset, still decoding, or not connected).
-  final ui.Image? flag;
-
-  /// The flag's current fade (0…1).
-  final double Function()? flagOpacityOf;
-
-  /// How opaque the flag lands — strong enough to read as the flag, soft
-  /// enough to stay a background (the map fades into the screen anyway).
-  static const double flagAlpha = 0.9;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -414,32 +347,6 @@ class WorldMapPainter extends CustomPainter {
       }
       if (hi != null) {
         canvas.drawPath(hi.path, Paint()..color = ink.highlightFill);
-        final img = flag;
-        final ft = flagOpacityOf?.call() ?? 0;
-        if (img != null && ft > 0) {
-          // The flag, cover-fitted on the country's MAIN landmass and
-          // clipped to the whole outline (outlying islands outside the
-          // fitted rect keep the colour fill beneath).
-          final b = hi.mainBounds;
-          final iw = img.width.toDouble(), ih = img.height.toDouble();
-          final k = math.max(b.width / iw, b.height / ih);
-          final dst = Rect.fromCenter(
-            center: b.center,
-            width: iw * k,
-            height: ih * k,
-          );
-          canvas.save();
-          canvas.clipPath(hi.path);
-          canvas.drawImageRect(
-            img,
-            Rect.fromLTWH(0, 0, iw, ih),
-            dst,
-            Paint()
-              ..filterQuality = FilterQuality.medium
-              ..color = Color.fromRGBO(0, 0, 0, flagAlpha * ft),
-          );
-          canvas.restore();
-        }
         canvas.drawPath(
           hi.path,
           Paint()
@@ -455,10 +362,7 @@ class WorldMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(WorldMapPainter old) =>
-      old.data != data ||
-      old.ink != ink ||
-      old.highlight != highlight ||
-      old.flag != flag;
+      old.data != data || old.ink != ink || old.highlight != highlight;
 }
 
 class MapMarkerPainter extends CustomPainter {
@@ -516,48 +420,4 @@ class MapMarkerPainter extends CustomPainter {
   @override
   bool shouldRepaint(MapMarkerPainter old) =>
       old.point != point || old.ink != ink || old.device != device;
-}
-
-/// Round 27 — the decoded flag images the Look 2 map fills countries with.
-/// Decoded once per code at a small size (the map draws them a few dozen
-/// px wide) and kept in a tiny LRU, so reconnects and camera moves never
-/// re-decode. A code without a bundled flag resolves to null (the colour
-/// fill stays).
-abstract final class MapFlagCache {
-  static const int _capacity = 8;
-  static const int _decodeWidth = 160;
-  static final LinkedHashMap<String, Future<ui.Image?>> _cache =
-      LinkedHashMap<String, Future<ui.Image?>>();
-
-  static Future<ui.Image?> load(String code) {
-    final hit = _cache.remove(code);
-    if (hit != null) {
-      _cache[code] = hit; // most recently used
-      return hit;
-    }
-    final f = _decode(code);
-    _cache[code] = f;
-    while (_cache.length > _capacity) {
-      _cache.remove(_cache.keys.first);
-    }
-    return f;
-  }
-
-  static Future<ui.Image?> _decode(String code) async {
-    try {
-      final data = await rootBundle.load(AppAssets.flag(code));
-      final codec = await ui.instantiateImageCodec(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        targetWidth: _decodeWidth,
-      );
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return frame.image;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @visibleForTesting
-  static void clear() => _cache.clear();
 }
