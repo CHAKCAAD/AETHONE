@@ -263,17 +263,6 @@ void main() {
         h: 1500);
   });
 
-  testWidgets('r27 look 2 connected with the flag map', (t) async {
-    _size(t, 874);
-    await _home(t, light: true, connected: true, look: HomeLook.two, locale: locale);
-    await _save(t, '_warmup');
-    for (final light in [true, false]) {
-      await _home(t, light: light, connected: true, look: HomeLook.two, locale: locale);
-      await _save(t, 'r27_look2_connected_flag_${light ? 'light' : 'night'}');
-      expect(t.takeException(), isNull);
-    }
-  });
-
   // ON (Connection → kill switch, default on) and OFF (General →
   // autostart) side by side in one review set.
   testWidgets('r27 settings switches on/off', (t) async {

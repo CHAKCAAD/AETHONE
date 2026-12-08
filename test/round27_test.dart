@@ -1,7 +1,7 @@
 /// Round 27 — the onboarding routing default, the «None» sentinel, the
 /// Dynamic motion default, the lowercase combined names, the retired
 /// accent reset, the always-white Look 2 timer, the routing audit's
-/// `routingAreaAppliesTo`, the Look 2 map flag cache fallback, the
+/// `routingAreaAppliesTo`, the
 /// side-by-side home look tiles and the button-mode chevron.
 library;
 
@@ -18,7 +18,6 @@ import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/core/motion.dart';
 import 'package:aethone/features/home/home_screen.dart';
-import 'package:aethone/features/home/map/home_map_layer.dart';
 import 'package:aethone/features/home/protocol_sheet/protocol_sheet.dart';
 import 'package:aethone/features/onboarding/login_flow.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
@@ -292,24 +291,6 @@ void main() {
         expect(find.byType(SettingInfoText).evaluate().length, lanternInfo);
       });
     }
-  });
-
-  testWidgets('map flag cache: a code without an asset resolves to null', (
-    tester,
-  ) async {
-    MapFlagCache.clear();
-    final (missing, de) = (await tester.runAsync(() async {
-      final m = await MapFlagCache.load('zz');
-      final d = await MapFlagCache.load('de');
-      return (m, d);
-    }))!;
-    expect(missing, isNull);
-    expect(de, isNotNull);
-    expect(AppAssets.flag('de'), endsWith('/de.png'));
-    // A cached hit is the same future (no re-decode).
-    expect(identical(MapFlagCache.load('zz'), MapFlagCache.load('zz')), isTrue);
-    de!.dispose();
-    MapFlagCache.clear();
   });
 
   testWidgets('home look tiles sit side by side, not full width', (

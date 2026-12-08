@@ -264,10 +264,6 @@ abstract final class AethCurves {
   static const Curve springSoft = SpringCurve(dampingRatio: 0.72);
 }
 
-/// Round 26 — a damped-spring easing curve: the closed-form response of an
-/// under-damped spring released from 0 towards 1, time-normalized so it
-/// has settled (within 0.5 %) by t = 1. [dampingRatio] < 1 overshoots;
-/// lower = bouncier. Pure math, so it is deterministic in tests.
 /// Round 27 — clamps [parent]'s output to 0…1. A spring overshoots, and
 /// an overshoot is right for position/scale but wrong for a DECORATION
 /// tween (a glow lerped past its end scales its blur negative — a
@@ -281,6 +277,10 @@ class ClampedCurve extends Curve {
   double transformInternal(double t) => parent.transform(t).clamp(0.0, 1.0);
 }
 
+/// Round 26 — a damped-spring easing curve: the closed-form response of an
+/// under-damped spring released from 0 towards 1, time-normalized so it
+/// has settled (within 0.5 %) by t = 1. [dampingRatio] < 1 overshoots;
+/// lower = bouncier. Pure math, so it is deterministic in tests.
 class SpringCurve extends Curve {
   const SpringCurve({this.dampingRatio = 0.6});
 
@@ -643,6 +643,49 @@ abstract final class MotionDurations {
 
   /// Splash hold before its fade (no splash at all under OFF).
   static const int splashHold = 800;
+}
+
+/// Round 29 — the location wheel's selection ring is drawn PER FLAG and
+/// belongs to it: it rides the flag while the wheel scrolls and hands
+/// over to the next flag as that one reaches the centre. The hand-off is
+/// driven by the scroll position itself (never by a clock), so it is
+/// always in step with the finger; these tokens shape it.
+abstract final class FlagRingMotion {
+  /// How far from the centre (in wheel pages) a flag's ring is fully
+  /// gone. Two neighbours sharing the centre (0.5 page each) both show a
+  /// faint ring — the hand-off cross-fades instead of popping.
+  static const double handoffSpan = 0.6;
+
+  /// The fade shape across [handoffSpan] (ring strong near the centre,
+  /// quick to leave).
+  static const Curve handoffCurve = Curves.easeOutCubic;
+
+  /// The ring's extra scale at the far end of the hand-off (it settles
+  /// from slightly loose onto the flag's concentric size — never tighter,
+  /// which would tuck the stroke under the flag).
+  static const double handoffScale = 1.08;
+
+  /// The ring's presence (0…1) for a flag [distance] pages from the
+  /// centre. Animations OFF: no cross-fade — the nearest flag owns the
+  /// ring outright and it jumps with the wheel's settle.
+  static double presence(double distance, MotionStyle style) {
+    final d = distance.abs();
+    if (style == MotionStyle.off) return d < 0.5 ? 1.0 : 0.0;
+    if (d >= handoffSpan) return 0.0;
+    return handoffCurve.transform(1.0 - d / handoffSpan);
+  }
+
+  /// The ring's presence for the flag at wheel [page] while the wheel
+  /// sits at [position]. Under OFF exactly one flag owns the ring — the
+  /// one the wheel rounds to — even at a dead-even half page.
+  static double presenceAt(double position, int page, MotionStyle style) {
+    if (style == MotionStyle.off) return position.round() == page ? 1.0 : 0.0;
+    return presence(position - page, style);
+  }
+
+  /// The ring's scale for a [presence] (1 when fully on the flag).
+  static double scale(double presence) =>
+      handoffScale + (1.0 - handoffScale) * presence;
 }
 
 /// Scales [baseMs] by the style multiplier; OFF yields [Duration.zero].
