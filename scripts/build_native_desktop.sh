@@ -218,6 +218,20 @@ fi
 echo "== [2/4] aether @ $AETHER_SHA (cargo, host target, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
+# Round 28 — the same two recorded core patches as build_native.sh (the core
+# is the same in-process library on desktop): the per-session route-rule
+# reload (aether-routes-reload.patch) and the routed Psiphon listener
+# (aether-psiphon-routing.patch, on top of it). Both touched files are reset
+# first, so a restored source cache never double-applies.
+for p in aether-routes-reload.patch aether-psiphon-routing.patch; do
+  [ -f "$SCRIPT_DIR/$p" ] || die "aether patch not found: $SCRIPT_DIR/$p"
+done
+git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$SCRIPT_DIR/aether-routes-reload.patch" \
+  || die "aether routes patch does not apply to $AETHER_SHA"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$SCRIPT_DIR/aether-psiphon-routing.patch" \
+  || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
+echo "[aether] routes-reload + psiphon-routing patches applied"
 (
   cd "$AETHER_SRC/aether"
   # The boring-sys 5.3.0 enum-name fix (identical to build_native.sh — the

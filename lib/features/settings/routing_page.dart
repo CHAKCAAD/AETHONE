@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/app_catalog.dart';
 import '../../../connection/app_tunnel.dart';
-import '../../../connection/country_routes.dart' show routingAreaAppliesTo;
 import '../../../connection/hybrid_routing.dart';
 import 'hybrid_routing_page.dart';
 import '../../../connection/connection_store.dart';
@@ -89,18 +88,6 @@ class RoutingSettingsPage extends StatelessWidget {
               // the picked country's own domains + IP space go DIRECT, the
               // rest tunnels. Stated plainly so the pick is an informed one.
               SettingInfoText(strings.routingAreaDesc),
-              // Round 27 routing audit — say it plainly where the area
-              // cannot reach the traffic (Lantern / Psiphon modes).
-              if (store.routingRegion != null &&
-                  !routingAreaAppliesTo(store.selectedProtocol)) ...[
-                const SubSectionGap.betweenRows(),
-                SettingInfoText(
-                  strings.routingAreaNotApplied.replaceAll(
-                    '{p}',
-                    strings.protocolName(store.selectedProtocol),
-                  ),
-                ),
-              ],
             ],
           ),
         ),

@@ -501,6 +501,7 @@ class MainActivity : FlutterActivity() {
                             call.argument<String>("locale") ?: "",
                             call.argument<Int>("connectTimeout") ?: 180,
                             call.argument<String>("location") ?: "",
+                            call.argument<String>("routesFile") ?: "",
                         )
                         result.success(null)
                     } catch (t: Throwable) {

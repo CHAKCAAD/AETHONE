@@ -23,6 +23,7 @@ import 'package:aethone/features/home/protocol_sheet/protocol_sheet.dart';
 import 'package:aethone/features/onboarding/login_flow.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/routing_page.dart';
+import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -254,31 +255,22 @@ void main() {
   });
 
   group('routing audit', () {
-    test('routingAreaAppliesTo: only Lantern and the Psiphon relay modes '
-        'bypass Aether\'s router', () {
-      const bypass = {
-        ProtocolId.lantern,
-        ProtocolId.psiphonOnly,
-        ProtocolId.psiphonChain,
-      };
+    // Round 28: the three modes that bypassed Aether's router in round 27
+    // (Lantern, Psiphon only, AETHER -> PSIPHON) are routed now, so the
+    // area applies to every protocol (details in round28_test.dart).
+    test('routingAreaAppliesTo: every protocol honours the routing area', () {
       for (final p in ProtocolId.values) {
-        expect(routingAreaAppliesTo(p), !bypass.contains(p), reason: p.name);
+        expect(routingAreaAppliesTo(p), isTrue, reason: p.name);
       }
       expect(countryRoutesFilePath('/f', 'ru'), '/f/aether/routes-ru.txt');
     });
 
-    test('the bypass note exists in all five languages', () {
-      for (final l in ['fa', 'en', 'ru', 'zh', 'tk']) {
-        final s = AppStrings.forLocale(l);
-        expect(s.routingAreaNotApplied, contains('{p}'), reason: l);
-        expect(s.routingAreaNotApplied.length, greaterThan(20), reason: l);
-      }
-    });
-
-    // (tk needs the app's private Turkmen Material seam — its string is
-    // covered above; the widget runs in the four Global* locales.)
+    // (tk needs the app's private Turkmen Material seam; the widget runs
+    // in the four Global* locales.)
     for (final locale in ['fa', 'en', 'ru', 'zh']) {
-      testWidgets('Routing page notes the bypass ($locale)', (tester) async {
+      testWidgets('Routing page carries no bypass note ($locale)', (
+        tester,
+      ) async {
         _phone(tester, h: 2000);
         final store = _offStore()..selectProtocol(ProtocolId.lantern);
         await tester.pumpWidget(
@@ -286,16 +278,18 @@ void main() {
         );
         await tester.pumpAndSettle();
         final s = AppStrings.forLocale(locale);
-        final note = s.routingAreaNotApplied.replaceAll(
-          '{p}',
-          s.protocolName(ProtocolId.lantern),
-        );
-        expect(find.text(note), findsOneWidget);
+        // the area description is still there, and it is the only info
+        // text under the area pills for Lantern and Masque alike
+        expect(find.text(s.routingAreaDesc), findsOneWidget);
+        final lanternInfo = find.byType(SettingInfoText).evaluate().length;
         expect(tester.takeException(), isNull);
 
         store.selectProtocol(ProtocolId.masque);
         await tester.pumpAndSettle();
-        expect(find.text(note), findsNothing);
+        expect(find.byType(SettingInfoText).evaluate().length, lanternInfo);
+        store.selectProtocol(ProtocolId.psiphonOnly);
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingInfoText).evaluate().length, lanternInfo);
       });
     }
   });
