@@ -184,6 +184,24 @@ class _HomeScreenState extends State<HomeScreen> {
     _protocolSheet.open();
   }
 
+  /// Round 26 — the protocol card's tap: the «Button» picker style
+  /// advances to the next protocol in place (the store's
+  /// [ConnectionStore.cycleProtocol] commits through the SAME
+  /// [ConnectionStore.selectProtocol] path the sheet uses, so a switch
+  /// while connected behaves exactly like a sheet pick); the other styles
+  /// open the sheet.
+  void _onProtocolCardTap() {
+    if (store.protocolPickerStyle == ProtocolPickerStyle.button) {
+      AethHaptics.tap();
+      store.cycleProtocol();
+    } else {
+      _openProtocolSheet();
+    }
+  }
+
+  bool get _protocolCycleMode =>
+      store.protocolPickerStyle == ProtocolPickerStyle.button;
+
   /// v4.19 (#3) — tap-to-cancel, owner device test: «حین اتصال کاربر باید
   /// بتونه اتصال رو کنسل کنه». Every connect surface (hero logo, look-2
   /// center button, bottom FAB) routes through THIS toggle: while the
@@ -294,7 +312,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 // Owner round 25: «نمای 2 — پترن‌های چپ و راست پس‌زمینه را
                 // کامل حذف کن». The side patterns now belong to LOOK 1 only;
                 // look 2 shows the map alone.
-                if (store.showPatterns && isLookOne)
+                if (isLookOne)
                   Positioned.fill(
                     child: PatternSides(
                       connected: connected,
@@ -395,8 +413,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             downBytes: store.downBytes,
                             upBytes: store.upBytes,
                             showConnectButton: true,
-                            onProtocolCardTap: () =>
-                                _openProtocolSheet(),
+                            onProtocolCardTap: _onProtocolCardTap,
+                            protocolCycleMode: _protocolCycleMode,
                             onConnect: _toggleConnection,
                             onDisconnect: _toggleConnection,
                           ),
@@ -432,8 +450,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           connected: connected,
                           locationHeader: locationHeader,
                           protocolLabel: protocolLabel(strings, showScan),
-                          onProtocolCardTap: () =>
-                              _openProtocolSheet(),
+                          onProtocolCardTap: _onProtocolCardTap,
+                          protocolCycleMode: _protocolCycleMode,
                           onSpeedTap: () => _openSpeedTest(context),
                         ),
                       ],
@@ -840,6 +858,7 @@ class _LookTwoSheet extends StatelessWidget {
     required this.locationHeader,
     required this.protocolLabel,
     required this.onProtocolCardTap,
+    this.protocolCycleMode = false,
     required this.onSpeedTap,
   });
 
@@ -851,6 +870,7 @@ class _LookTwoSheet extends StatelessWidget {
   final Widget locationHeader;
   final String protocolLabel;
   final VoidCallback onProtocolCardTap;
+  final bool protocolCycleMode;
   final VoidCallback onSpeedTap;
 
   @override
@@ -907,6 +927,7 @@ class _LookTwoSheet extends StatelessWidget {
                 upBytes: store.upBytes,
                 showConnectButton: false,
                 onProtocolCardTap: onProtocolCardTap,
+                protocolCycleMode: protocolCycleMode,
                 onConnect: () {},
                 onDisconnect: () {},
               ),

@@ -15,6 +15,7 @@ import 'package:aethone/core/motion.dart';
 import 'package:aethone/features/settings/accent_picker.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/general_page.dart';
+import 'package:aethone/features/settings/preview_picker.dart';
 import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -328,10 +329,14 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.byType(AccentPicker), findsOneWidget);
-          // the look cards + theme cards exist
-          expect(find.byType(SettingChoiceCards<HomeLook>), findsOneWidget);
+          // Round 26 — the owner-design preview pickers.
+          expect(find.byType(SettingPreviewPicker<HomeLook>), findsOneWidget);
           expect(
-            find.byType(SettingChoiceCards<AethThemePick>),
+            find.byType(SettingPreviewPicker<AethThemePick>),
+            findsOneWidget,
+          );
+          expect(
+            find.byType(SettingPreviewPicker<ProtocolPickerStyle>),
             findsOneWidget,
           );
         }

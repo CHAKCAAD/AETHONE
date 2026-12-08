@@ -76,22 +76,17 @@ class HomeMapController extends ChangeNotifier {
 
   void _onStore() {
     final s = store.state;
-    final key = (
-      s,
-      store.exitLocation,
-      store.exitCountryCode,
-      store.homeMapDeviceLocation,
-    );
+    // Round 26 — the «show my approximate location» switch is retired:
+    // the disconnected map always resolves the IP-location pin.
+    final key = (s, store.exitLocation, store.exitCountryCode);
     if (key == _key) return; // unrelated store change (bytes, ping, …)
-    final prev = _key as (VpnState, Object?, Object?, bool)?;
+    final prev = _key as (VpnState, Object?, Object?)?;
     _key = key;
     final restNow = _isRest(s);
     final restBefore = prev != null && _isRest(prev.$1);
-    final settingChanged =
-        prev != null && prev.$4 != store.homeMapDeviceLocation;
     final lookupNow = _mayLookUp(s);
     final lookupBefore = prev != null && _mayLookUp(prev.$1);
-    if (restNow && (!restBefore || settingChanged || lookupNow != lookupBefore)) {
+    if (restNow && (!restBefore || lookupNow != lookupBefore)) {
       unawaited(_resolveDevice());
     } else if (!restNow) {
       _deviceGen++; // drop any in-flight lookup …
@@ -107,12 +102,6 @@ class HomeMapController extends ChangeNotifier {
 
   Future<void> _resolveDevice() async {
     final gen = ++_deviceGen;
-    if (!store.homeMapDeviceLocation) {
-      _setDevice(
-        const DeviceLocationState(DeviceLocationStatus.disabledBySetting),
-      );
-      return;
-    }
     if (_cacheFresh) {
       _setDevice(DeviceLocationState(DeviceLocationStatus.located, _cached));
       return;

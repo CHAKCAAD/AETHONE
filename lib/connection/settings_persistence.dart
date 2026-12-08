@@ -78,9 +78,13 @@ abstract final class SettingsKeys {
   static const appLocale = 'aethone.settings.appLocale';
 
   /// v4.22 — the background-patterns switch (default ON).
-  static const showPatterns = 'aethone.settings.showPatterns';
-  static const homeMapDeviceLocation =
-      'aethone.settings.homeMapDeviceLocation';
+  /// Round 26 — keys of settings that no longer exist (the background
+  /// patterns switch and the Look 2 map approximate-location switch).
+  /// Restore removes them; nothing writes them any more.
+  static const List<String> retired = [
+    'aethone.settings.showPatterns',
+    'aethone.settings.homeMapDeviceLocation',
+  ];
 
   /// v4.25 — the master animation kill-switch (default ON).
   static const animationsEnabled = 'aethone.settings.animationsEnabled';
@@ -251,11 +255,11 @@ class SettingsPersistence {
       } else if (ConnectionStore.supportedLocaleCodes.contains(localeCode)) {
         store.appLocale = localeCode;
       }
-      if (prefs.containsKey(SettingsKeys.showPatterns)) {
-        store.showPatterns = prefs.getBool(SettingsKeys.showPatterns)!;
+      // Round 26 — the retired patterns / map-location switches: their
+      // stale keys are dropped, never read.
+      for (final k in SettingsKeys.retired) {
+        if (prefs.containsKey(k)) await prefs.remove(k);
       }
-      final mapDevice = prefs.get(SettingsKeys.homeMapDeviceLocation);
-      if (mapDevice is bool) store.homeMapDeviceLocation = mapDevice;
       // v4.25 — the master animation kill-switch.
       if (prefs.containsKey(SettingsKeys.animationsEnabled)) {
         store.animationsEnabled = prefs.getBool(SettingsKeys.animationsEnabled)!;
@@ -458,11 +462,6 @@ class SettingsPersistence {
       } else {
         await prefs.setString(SettingsKeys.appLocale, locale);
       }
-      await prefs.setBool(SettingsKeys.showPatterns, store.showPatterns);
-      await prefs.setBool(
-        SettingsKeys.homeMapDeviceLocation,
-        store.homeMapDeviceLocation,
-      );
       // v4.25 — the animation kill-switch rides every snapshot.
       await prefs.setBool(
         SettingsKeys.animationsEnabled,

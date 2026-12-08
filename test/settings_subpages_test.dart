@@ -306,13 +306,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.animationStyle, MotionStyle.smooth);
 
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('toggle-show-patterns')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('toggle-show-patterns')));
-      await tester.pumpAndSettle();
-      expect(store.showPatterns, isFalse);
+      // Round 26 — the background-patterns switch is gone.
+      expect(find.byKey(const ValueKey('toggle-show-patterns')), findsNothing);
 
       // v1.1.0 — the language section lives on this page now (the
       // login's flag buttons + the follow-system switch).
@@ -842,7 +837,6 @@ void main() {
         c.expertRevealed = true;
       });
       a.setAppLocale('en');
-      a.setShowPatterns(false);
       await persistence.save(a);
 
       final b = makeStore();
@@ -862,7 +856,6 @@ void main() {
       expect(b.coreSettings.routeBlock, 'ads.example.com');
       expect(b.coreSettings.expertRevealed, isTrue);
       expect(b.appLocale, 'en');
-      expect(b.showPatterns, isFalse);
     });
 
     test('a malformed blob falls back to the defaults', () async {

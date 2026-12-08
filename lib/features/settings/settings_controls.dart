@@ -223,7 +223,9 @@ class SettingToggleRow extends StatelessWidget {
       textDirection: appContentDirection(context),
       child: SettingRowLayout(
         icon: icon,
-        iconColor: value ? AethColors.accentConnected : AethColors.textSecondary,
+        iconColor: value
+            ? AethColors.accentConnected
+            : AethColors.textSecondary,
         title: title,
         description: description,
         trailing: AethSwitch(
@@ -325,7 +327,11 @@ class _AethSwitchState extends State<AethSwitch> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Color.lerp(AethColors.accentLight, AethColors.accent, 0.35)!,
+                            Color.lerp(
+                              AethColors.accentLight,
+                              AethColors.accent,
+                              0.35,
+                            )!,
                             AethColors.accentDeep,
                           ],
                         )
@@ -388,7 +394,10 @@ class _AethSwitchState extends State<AethSwitch> {
                                 height: 9,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  border: Border.all(color: markInk, width: 1.6),
+                                  border: Border.all(
+                                    color: markInk,
+                                    width: 1.6,
+                                  ),
                                 ),
                               ),
                       ),
@@ -601,12 +610,43 @@ class SettingSegmented<T> extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.keyId,
+    this.height,
+    this.trackRadius,
+    this.pillRadius,
+    this.inset,
+    this.pillWidthFraction,
+    this.fontSize,
   });
 
   final List<(T, String)> options;
   final T selected;
   final ValueChanged<T> onSelect;
   final String? keyId;
+
+  // ---- Round 26 — geometry knobs (null = the Animation section's own
+  // standing geometry, byte-identical to before). The owner's picker
+  // designs reuse the SAME selection treatment (accent-gradient pill,
+  // accent glow, on-accent bold label, the style's control timing) on a
+  // rounder, taller track with a pill narrower than its slot. ----
+
+  /// Track height (logical px). Default 42 ref px.
+  final double? height;
+
+  /// Track corner radius. Default 14 ref px.
+  final double? trackRadius;
+
+  /// Pill corner radius. Default 11 ref px.
+  final double? pillRadius;
+
+  /// The track's inner padding around the pill. Default 3 ref px.
+  final EdgeInsets? inset;
+
+  /// The pill width as a fraction of the INNER track width. Default 1/n.
+  /// When narrower than a slot, the end pills hug the track ends and the
+  /// labels ride the pill centres (the owner's layout).
+  final double? pillWidthFraction;
+
+  final double? fontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -617,44 +657,79 @@ class SettingSegmented<T> extends StatelessWidget {
     final n = options.length;
     var index = options.indexWhere((o) => o.$1 == selected);
     if (index < 0) index = 0;
-    final h = 42 * s;
+    final h = height ?? 42 * s;
     return Directionality(
       textDirection: appContentDirection(context),
       child: Container(
         height: h,
-        padding: EdgeInsets.all(3 * s),
+        padding: inset ?? EdgeInsets.all(3 * s),
         decoration: BoxDecoration(
           color: AethColors.sheetDescCard,
-          borderRadius: BorderRadius.circular(14 * s),
+          borderRadius: BorderRadius.circular(trackRadius ?? 14 * s),
           border: Border.all(color: AethColors.hairline),
         ),
         child: LayoutBuilder(
           builder: (context, c) {
-            final w = c.maxWidth / n;
-            final visual = rtl ? n - 1 - index : index;
+            final inner = c.maxWidth;
+            final pw = inner * (pillWidthFraction ?? 1 / n);
+            final step = n > 1 ? (inner - pw) / (n - 1) : 0.0;
+            double leftOf(int i) => (rtl ? n - 1 - i : i) * step;
             return Stack(
               children: [
                 AnimatedPositioned(
                   duration: duration,
                   curve: recipe.controlCurve,
-                  left: visual * w,
+                  left: leftOf(index),
                   top: 0,
                   bottom: 0,
-                  width: w,
+                  width: pw,
                   child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: AethColors.accentConnectedGradient,
-                      borderRadius: BorderRadius.circular(11 * s),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AethColors.accentGlow,
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
+                    key: keyId == null ? null : ValueKey('segment-pill-$keyId'),
+                    decoration: segmentPillDecoration(s, radius: pillRadius),
                   ),
                 ),
+                for (var i = 0; i < n; i++)
+                  Positioned(
+                    left: leftOf(i),
+                    top: 0,
+                    bottom: 0,
+                    width: pw,
+                    // The label itself is tappable too (it may sit off its
+                    // slot's centre when the pill is narrower than a slot).
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        AethHaptics.tap();
+                        onSelect(options[i].$1);
+                      },
+                      child: ExcludeSemantics(
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 4 * s),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: AnimatedDefaultTextStyle(
+                                duration: duration,
+                                style: TextStyle(
+                                  fontFamily: 'IRANYekanX',
+                                  fontWeight: options[i].$1 == selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  fontSize: fontSize ?? 13 * s,
+                                  color: options[i].$1 == selected
+                                      ? AethColors.onAccent
+                                      : AethColors.textPrimary,
+                                ),
+                                child: Text(options[i].$2, maxLines: 1),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                // The hit slots: equal shares of the track, in reading
+                // order (the Row follows the content direction).
                 Row(
                   children: [
                     for (final (v, label) in options)
@@ -673,30 +748,7 @@ class SettingSegmented<T> extends StatelessWidget {
                               AethHaptics.tap();
                               onSelect(v);
                             },
-                            child: Center(
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 4 * s,
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: AnimatedDefaultTextStyle(
-                                    duration: duration,
-                                    style: TextStyle(
-                                      fontFamily: 'IRANYekanX',
-                                      fontWeight: v == selected
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      fontSize: 13 * s,
-                                      color: v == selected
-                                          ? AethColors.onAccent
-                                          : AethColors.textPrimary,
-                                    ),
-                                    child: Text(label, maxLines: 1),
-                                  ),
-                                ),
-                              ),
-                            ),
+                            child: const SizedBox.expand(),
                           ),
                         ),
                       ),
@@ -710,6 +762,22 @@ class SettingSegmented<T> extends StatelessWidget {
     );
   }
 }
+
+/// Round 26 — THE selection treatment of every segmented picker on the
+/// appearance page (Animation, Display mode, Home look, Protocol picker):
+/// the accent gradient pill with the soft accent glow.
+BoxDecoration segmentPillDecoration(double s, {double? radius}) =>
+    BoxDecoration(
+      gradient: AethColors.accentConnectedGradient,
+      borderRadius: BorderRadius.circular(radius ?? 11 * s),
+      boxShadow: [
+        BoxShadow(
+          color: AethColors.accentGlow,
+          blurRadius: 10,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    );
 
 /// One option of a [SettingChoiceCards] group.
 class ChoiceOption<T> {
@@ -1194,10 +1262,8 @@ class SettingNavRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
-                    style: settingsDescStyle(s).copyWith(
-                      fontSize: 12 * s,
-                      height: 1.3,
-                    ),
+                    style: settingsDescStyle(s)
+                        .copyWith(fontSize: 12 * s, height: 1.3),
                   ),
                 );
               } else if (chevron) {

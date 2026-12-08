@@ -34,6 +34,7 @@ import '../../connection/core_log.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
+import '../../core/container_transform.dart';
 import '../../core/country_names.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -60,6 +61,11 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+/// Round 26 — the last tapped settings entry's global rect (and its
+/// corner radius in ref px), handed from the row's tap handler to
+/// [_SettingsScreenState._open] for the container transform.
+(Rect, double)? _tapOrigin;
+
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _query = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
@@ -73,11 +79,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
+  /// Round 26 — every category / protocol entry opens through the
+  /// CONTAINER TRANSFORM: the tapped card (its rect captured by the row's
+  /// own tap handler into [_tapOrigin]) grows into the sub-page, driven by
+  /// the active motion style (MINIMAL cross-fades, OFF cuts).
   void _open(Widget page) {
     _searchFocus.unfocus();
+    final origin = _tapOrigin;
+    _tapOrigin = null;
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     Navigator.of(context).push(
-      aethPageRoute<void>(
+      aethContainerRoute<void>(
         style: store.effectiveMotionStyle(context),
+        origin: origin?.$1,
+        originRadius: (origin?.$2 ?? 16) * s,
         builder: (_) => page,
       ),
     );
@@ -181,7 +196,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _SearchEntry(t.secHomeLook, lk, AppAssets.iconHome1, look),
       _SearchEntry(t.secMotion, lk, AppAssets.iconActivity4, look),
       _SearchEntry(t.animationsOffTitle, lk, AppAssets.iconCloseCircle, look),
-      _SearchEntry(t.secPatterns, lk, AppAssets.iconPalette, look),
+      _SearchEntry(t.secProtocolPicker, lk, AppAssets.iconCategory, look),
+      _SearchEntry(t.secAccent, lk, AppAssets.iconPalette, look),
       _SearchEntry(t.secAppLanguage, lk, AppAssets.iconWebsite, look),
       _SearchEntry(t.secAbout, gn, AppAssets.iconInformationCircle, general),
       _SearchEntry(t.secNotifications, gn, AppAssets.iconNotification, general),
@@ -568,6 +584,9 @@ class _GroupCard extends StatelessWidget {
   }
 }
 
+Widget _maybeHero(bool on, String asset, Widget child) =>
+    on ? Hero(tag: settingsArtHeroTag(asset), child: child) : child;
+
 class _ListRow extends StatelessWidget {
   const _ListRow({
     required this.keyId,
@@ -576,6 +595,7 @@ class _ListRow extends StatelessWidget {
     required this.summary,
     required this.onTap,
     this.tinted = true,
+    this.heroIcon = false,
   });
 
   final String keyId;
@@ -584,6 +604,10 @@ class _ListRow extends StatelessWidget {
   final String summary;
   final VoidCallback onTap;
   final bool tinted;
+
+  /// Round 26 — the icon badge flies into the sub-page header (the
+  /// category rows only — one hero per tag per route).
+  final bool heroIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -597,6 +621,8 @@ class _ListRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () {
           AethHaptics.tap();
+          final rect = globalRectOf(context);
+          _tapOrigin = rect == null ? null : (rect, 14);
           onTap();
         },
         child: Directionality(
@@ -605,11 +631,15 @@ class _ListRow extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: 16 * s, vertical: 10 * s),
             child: Row(
               children: [
-                SettingsIconBox(
-                  asset: icon,
-                  size: 40 * s,
-                  glyph: tinted ? 20 * s : 26 * s,
-                  tinted: tinted,
+                _maybeHero(
+                  heroIcon,
+                  icon,
+                  SettingsIconBox(
+                    asset: icon,
+                    size: 40 * s,
+                    glyph: tinted ? 20 * s : 26 * s,
+                    tinted: tinted,
+                  ),
                 ),
                 SizedBox(width: 14 * s),
                 Expanded(
@@ -697,6 +727,7 @@ class _CategoryList extends StatelessWidget {
     return _GroupCard(
       children: [
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-connection',
           icon: AppAssets.iconLock1,
           title: t.settingsConnSecTitle,
@@ -705,6 +736,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(ConnectionSettingsPage(store: store)),
         ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-routing',
           icon: AppAssets.iconRedo,
           title: t.settingsRouting,
@@ -721,6 +753,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(RoutingSettingsPage(store: store)),
         ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-look',
           icon: AppAssets.iconPalette,
           title: t.settingsLookLangTitle,
@@ -729,6 +762,7 @@ class _CategoryList extends StatelessWidget {
         ),
         // Traffic Analytics — usage per app / route from the engine's meter.
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-traffic',
           icon: AppAssets.iconGraphUp,
           title: TrafficStrings.of(context).title,
@@ -736,6 +770,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
         ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-general',
           icon: AppAssets.iconFilter5,
           title: t.settingsGeneral,
@@ -870,6 +905,8 @@ class _ProtocolTile extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () {
           AethHaptics.tap();
+          final rect = globalRectOf(context);
+          _tapOrigin = rect == null ? null : (rect, 20);
           onTap();
         },
         child: Container(
