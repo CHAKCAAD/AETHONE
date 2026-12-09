@@ -1,6 +1,6 @@
 /// v6.1 — the SPLASH GATE's own suite («اسپلش اسکرین»): the factory
 /// LIGHT face renders the beat PURE WHITE with the app logo centred at
-/// [AethGeometry.splashLogoSize]; a night pick renders the app's own dark
+/// [AethGeometry.splashGlyphHeight]; a night pick renders the app's own dark
 /// face («اسپلش اسکرین هم باید از تم تبعیت کنه»); the master kill-switch
 /// mounts no overlay at all; and while the beat plays the child beneath
 /// stays mounted and TAPPABLE (the overlay is IgnorePointer — art never
@@ -71,9 +71,14 @@ void main() {
     );
     expect(surface.color, const Color(0xFFFFFFFF));
 
-    final logo = find.byType(SvgPicture);
+    // ONLY the glyph — no tile, no SVG icon artwork — at the fixed native
+    // dp height (120) so the native→Flutter handoff has no size jump.
+    expect(find.byType(SvgPicture), findsNothing);
+    final logo = find.byKey(const ValueKey('splash-glyph'));
     expect(logo, findsOneWidget);
-    expect(tester.getSize(logo), const Size(140, 140));
+    expect(tester.getSize(logo).height, AethGeometry.splashGlyphHeight);
+    expect(tester.getSize(logo).width,
+        closeTo(120 * SplashGlyphPainter.aspect, 0.01));
     expect(
       tester.getCenter(logo),
       const Offset(201, 437),
@@ -109,7 +114,12 @@ void main() {
     final surface = tester.widget<ColoredBox>(
       find.byKey(const ValueKey('splash-surface')),
     );
+    expect(surface.color, const Color(0xFF0A101D));
     expect(surface.color, AethPal.night.bgScreen);
+    expect(
+      tester.widget<SplashGlyph>(find.byType(SplashGlyph)).night,
+      isTrue,
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('splash-surface')), findsNothing);
   });
@@ -171,9 +181,9 @@ void main() {
     expect(find.byKey(const ValueKey('splash-surface')), findsNothing);
   });
 
-  test('the token: the logo rides the splash geometry (the ~35 % face)',
+  test('the token: the glyph height matches the native splash (120 dp)',
       () {
-    expect(AethGeometry.splashLogoSize, 140);
+    expect(AethGeometry.splashGlyphHeight, 120);
     // Light face: PURE WHITE — the owner's decree, brighter than the light
     // bgScreen #EDEDED. Night face: the app's own dark screen family.
     AethThemeSync.palette = AethPal.light;
@@ -181,6 +191,6 @@ void main() {
     expect(AethColors.splashBg, const Color(0xFFFFFFFF));
     AethThemeSync.palette = AethPal.night;
     AethThemeSync.light = false;
-    expect(AethColors.splashBg, AethPal.night.bgScreen);
+    expect(AethColors.splashBg, const Color(0xFF0A101D));
   });
 }

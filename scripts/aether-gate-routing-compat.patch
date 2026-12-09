@@ -1,0 +1,60 @@
+diff --git a/aether/src/socks.rs b/aether/src/socks.rs
+index 992c995..3d817f7 100644
+--- a/aether/src/socks.rs
++++ b/aether/src/socks.rs
+@@ -461,13 +461,48 @@ async fn forward_one_routed(mut sock: TcpStream, to: SocketAddr) -> Result<()> {
+     let replayed = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+         let mut remote = TcpStream::connect(to).await?;
+         let _ = remote.set_nodelay(true);
+-        remote.write_all(&[VER, 0x01, 0x00]).await?;
+-        let mut choice = [0u8; 2];
+-        remote.read_exact(&mut choice).await?;
+-        if choice != [VER, 0x00] {
+-            return Err(std::io::Error::other(
+-                "the server behind this listener refused the no-auth greeting",
+-            ));
++        // AETHONE patch (scripts/aether-gate-routing-compat.patch): with the
++        // Family Shield loopback gate armed, Psiphon's own listener demands
++        // the session secret (LocalProxyAuthLoopback, set in build_config),
++        // so the replayed greeting authenticates with RFC 1929. Armed but
++        // unreadable fails closed; unarmed keeps the no-auth greeting.
++        if crate::loopback_gate::armed().is_some() {
++            let secret = crate::loopback_gate::secret().ok_or_else(|| {
++                std::io::Error::other("the loopback gate is armed but its session secret is unreadable")
++            })?;
++            remote.write_all(&[VER, 0x01, 0x02]).await?;
++            let mut choice = [0u8; 2];
++            remote.read_exact(&mut choice).await?;
++            if choice != [VER, 0x02] {
++                return Err(std::io::Error::other(
++                    "the server behind this listener refused the username/password greeting",
++                ));
++            }
++            let user = crate::loopback_gate::USER.as_bytes();
++            let pass = secret.as_bytes();
++            let mut auth = Vec::with_capacity(3 + user.len() + pass.len());
++            auth.push(0x01);
++            auth.push(user.len() as u8);
++            auth.extend_from_slice(user);
++            auth.push(pass.len() as u8);
++            auth.extend_from_slice(pass);
++            remote.write_all(&auth).await?;
++            let mut status = [0u8; 2];
++            remote.read_exact(&mut status).await?;
++            if status != [0x01, 0x00] {
++                return Err(std::io::Error::other(
++                    "the server behind this listener refused the session secret",
++                ));
++            }
++        } else {
++            remote.write_all(&[VER, 0x01, 0x00]).await?;
++            let mut choice = [0u8; 2];
++            remote.read_exact(&mut choice).await?;
++            if choice != [VER, 0x00] {
++                return Err(std::io::Error::other(
++                    "the server behind this listener refused the no-auth greeting",
++                ));
++            }
+         }
+         remote.write_all(&request).await?;
+         Ok::<TcpStream, std::io::Error>(remote)

@@ -34,6 +34,7 @@ import '../../connection/core_log.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
+import '../../core/container_transform.dart';
 import '../../core/country_names.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -62,6 +63,11 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+/// Round 26 — the last tapped settings entry's global rect (and its
+/// corner radius in ref px), handed from the row's tap handler to
+/// [_SettingsScreenState._open] for the container transform.
+(Rect, double)? _tapOrigin;
+
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _query = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
@@ -75,11 +81,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
+  /// Round 26 — every category / protocol entry opens through the
+  /// CONTAINER TRANSFORM: the tapped card (its rect captured by the row's
+  /// own tap handler into [_tapOrigin]) grows into the sub-page, driven by
+  /// the active motion style (MINIMAL cross-fades, OFF cuts).
   void _open(Widget page) {
     _searchFocus.unfocus();
+    final origin = _tapOrigin;
+    _tapOrigin = null;
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     Navigator.of(context).push(
-      aethPageRoute<void>(
+      aethContainerRoute<void>(
         style: store.effectiveMotionStyle(context),
+        origin: origin?.$1,
+        originRadius: (origin?.$2 ?? 16) * s,
         builder: (_) => page,
       ),
     );
@@ -183,7 +198,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _SearchEntry(t.secHomeLook, lk, AppAssets.iconHome1, look),
       _SearchEntry(t.secMotion, lk, AppAssets.iconActivity4, look),
       _SearchEntry(t.animationsOffTitle, lk, AppAssets.iconCloseCircle, look),
-      _SearchEntry(t.secPatterns, lk, AppAssets.iconPalette, look),
+      _SearchEntry(t.secProtocolPicker, lk, AppAssets.iconCategory, look),
+      _SearchEntry(t.secAccent, lk, AppAssets.iconPalette, look),
       _SearchEntry(t.secAppLanguage, lk, AppAssets.iconWebsite, look),
       _SearchEntry(t.secAbout, gn, AppAssets.iconInformationCircle, general),
       _SearchEntry(t.secNotifications, gn, AppAssets.iconNotification, general),
@@ -258,7 +274,8 @@ class _SectionTitle extends StatelessWidget {
     return Directionality(
       textDirection: appContentDirection(context),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 6 * s),
+        // Round 25: the mark starts on the rows' chip line (16 dp).
+        padding: EdgeInsetsDirectional.only(start: 16 * s, end: 8 * s),
         child: Row(
           children: [
             // The login indicator's ACTIVE pill as the section mark.
@@ -301,60 +318,56 @@ class _SettingsTopBar extends StatelessWidget {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final tile = AethGeometry.topTileSize * s;
+    // Round 25: back at the reading START, pointing outward.
+    final rtl = appContentDirection(context) == TextDirection.rtl;
+    final theme = ThemeToggleTile(
+      store: store,
+      size: tile,
+      iconSize: AethGeometry.topTileIcon * s,
+      tileKey: const ValueKey('settings-theme-toggle'),
+    );
+    final back = Semantics(
+      label: 'Back',
+      button: true,
+      child: GestureDetector(
+        key: const ValueKey('settings-back'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onBack,
+        child: Container(
+          width: tile,
+          height: tile,
+          decoration: BoxDecoration(
+            color: AethColors.topTile,
+            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            // Owner: the round top buttons carry NO shadow, light or night.
+          ),
+          alignment: Alignment.center,
+          child: SvgPicture.asset(
+            rtl ? AppAssets.iconRight2 : AppAssets.iconLeft2,
+            width: AethGeometry.topTileIcon * s,
+            height: AethGeometry.topTileIcon * s,
+            colorFilter: ColorFilter.mode(
+              AethColors.textPrimary,
+              BlendMode.srcIn,
+            ),
+          ),
+        ),
+      ),
+    );
     return Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
         height: tile,
         child: Row(
           children: [
-            ThemeToggleTile(
-              store: store,
-              size: tile,
-              iconSize: AethGeometry.topTileIcon * s,
-              tileKey: const ValueKey('settings-theme-toggle'),
-            ),
+            rtl ? theme : back,
             const Spacer(),
             Text(
               strings.settingsTitle,
               style: _yekan(17 * s, FontWeight.w700, AethColors.textPrimary),
             ),
             const Spacer(),
-            Semantics(
-              label: 'Back',
-              button: true,
-              child: GestureDetector(
-                key: const ValueKey('settings-back'),
-                behavior: HitTestBehavior.opaque,
-                onTap: onBack,
-                child: Container(
-                  width: tile,
-                  height: tile,
-                  decoration: BoxDecoration(
-                    color: AethColors.topTile,
-                    borderRadius: BorderRadius.circular(
-                      AethGeometry.topTileRadius * s,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AethColors.tileShadow,
-                        offset: const Offset(0, 4),
-                        blurRadius: 4,
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: SvgPicture.asset(
-                    AppAssets.iconRight2,
-                    width: AethGeometry.topTileIcon * s,
-                    height: AethGeometry.topTileIcon * s,
-                    colorFilter: ColorFilter.mode(
-                      AethColors.textPrimary,
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            rtl ? back : theme,
           ],
         ),
       ),
@@ -539,10 +552,11 @@ class _GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Container(
-      padding: EdgeInsets.symmetric(vertical: 6 * s),
+      padding: EdgeInsets.symmetric(vertical: 4 * s),
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(22 * s),
+        borderRadius: BorderRadius.circular(20 * s),
+        border: Border.all(color: AethColors.hairline),
       ),
       child: Column(
         children: [
@@ -551,11 +565,17 @@ class _GroupCard extends StatelessWidget {
               Directionality(
                 textDirection: appContentDirection(context),
                 child: Padding(
+                  // Inset to the TEXT column (16 pad + 40 chip + 14 gap).
                   padding: EdgeInsetsDirectional.only(
                     start: 70 * s,
                     end: 16 * s,
                   ),
-                  child: Container(height: 1, color: AethColors.sheetSubtile),
+                  child: Container(
+                    height: 0.8,
+                    color: AethColors.hairline.withValues(
+                      alpha: AethThemeSync.light ? 0.9 : 0.75,
+                    ),
+                  ),
                 ),
               ),
             children[i],
@@ -566,6 +586,9 @@ class _GroupCard extends StatelessWidget {
   }
 }
 
+Widget _maybeHero(bool on, String asset, Widget child) =>
+    on ? Hero(tag: settingsArtHeroTag(asset), child: child) : child;
+
 class _ListRow extends StatelessWidget {
   const _ListRow({
     required this.keyId,
@@ -574,6 +597,7 @@ class _ListRow extends StatelessWidget {
     required this.summary,
     required this.onTap,
     this.tinted = true,
+    this.heroIcon = false,
   });
 
   final String keyId;
@@ -582,6 +606,10 @@ class _ListRow extends StatelessWidget {
   final String summary;
   final VoidCallback onTap;
   final bool tinted;
+
+  /// Round 26 — the icon badge flies into the sub-page header (the
+  /// category rows only — one hero per tag per route).
+  final bool heroIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -595,19 +623,25 @@ class _ListRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () {
           AethHaptics.tap();
+          final rect = globalRectOf(context);
+          _tapOrigin = rect == null ? null : (rect, 14);
           onTap();
         },
         child: Directionality(
           textDirection: appContentDirection(context),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 10 * s),
+            padding: EdgeInsets.symmetric(horizontal: 16 * s, vertical: 10 * s),
             child: Row(
               children: [
-                SettingsIconBox(
-                  asset: icon,
-                  size: 44 * s,
-                  glyph: tinted ? 22 * s : 28 * s,
-                  tinted: tinted,
+                _maybeHero(
+                  heroIcon,
+                  icon,
+                  SettingsIconBox(
+                    asset: icon,
+                    size: 40 * s,
+                    glyph: tinted ? 20 * s : 26 * s,
+                    tinted: tinted,
+                  ),
                 ),
                 SizedBox(width: 14 * s),
                 Expanded(
@@ -619,7 +653,7 @@ class _ListRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: _yekan(
-                          15 * s,
+                          14.5 * s,
                           FontWeight.w600,
                           AethColors.textPrimary,
                         ),
@@ -695,6 +729,7 @@ class _CategoryList extends StatelessWidget {
     return _GroupCard(
       children: [
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-connection',
           icon: AppAssets.iconLock1,
           title: t.settingsConnSecTitle,
@@ -703,6 +738,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(ConnectionSettingsPage(store: store)),
         ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-routing',
           icon: AppAssets.iconRedo,
           title: t.settingsRouting,
@@ -719,6 +755,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(RoutingSettingsPage(store: store)),
         ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-look',
           icon: AppAssets.iconPalette,
           title: t.settingsLookLangTitle,
@@ -727,6 +764,7 @@ class _CategoryList extends StatelessWidget {
         ),
         // Traffic Analytics — usage per app / route from the engine's meter.
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-traffic',
           icon: AppAssets.iconGraphUp,
           title: TrafficStrings.of(context).title,
@@ -744,6 +782,7 @@ class _CategoryList extends StatelessWidget {
             onTap: () => onOpen(FamilyShieldPage(store: store)),
           ),
         _ListRow(
+          heroIcon: true,
           keyId: 'settings-cat-general',
           icon: AppAssets.iconFilter5,
           title: t.settingsGeneral,
@@ -878,24 +917,27 @@ class _ProtocolTile extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () {
           AethHaptics.tap();
+          final rect = globalRectOf(context);
+          _tapOrigin = rect == null ? null : (rect, 20);
           onTap();
         },
         child: Container(
-          height: 74 * s,
-          padding: EdgeInsets.symmetric(horizontal: 12 * s),
+          height: 72 * s,
+          padding: EdgeInsets.symmetric(horizontal: 14 * s),
           decoration: BoxDecoration(
             color: AethColors.cardDark,
-            borderRadius: BorderRadius.circular(22 * s),
+            borderRadius: BorderRadius.circular(20 * s),
+            border: Border.all(color: AethColors.hairline),
           ),
           child: Row(
             children: [
               SettingsIconBox(
                 asset: logo,
-                size: 44 * s,
-                glyph: tinted ? 22 * s : 28 * s,
+                size: 40 * s,
+                glyph: tinted ? 20 * s : 26 * s,
                 tinted: tinted,
               ),
-              SizedBox(width: 10 * s),
+              SizedBox(width: 12 * s),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -1125,7 +1167,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                                           ),
                                         ),
                                       )
-                                    : const CircularProgressIndicator(
+                                    : CircularProgressIndicator(
                                         color: AethColors.accentConnected,
                                       ),
                               )

@@ -32,6 +32,8 @@ import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../core/motion_widgets.dart';
+import '../../../l10n/app_strings.dart';
+import '../../shared/circle_selector.dart';
 import '../../shared/hyper_text.dart';
 import '../../shared/protocol_glyph.dart';
 import 'glow_pill.dart';
@@ -50,10 +52,15 @@ class BottomPanel extends StatelessWidget {
     required this.onConnect,
     required this.onDisconnect,
     this.state,
+    this.protocolCycleMode = false,
   });
 
   final bool connected;
   final MotionStyle style;
+
+  /// Round 26 — the «Button» protocol picker style: the card advances to
+  /// the next protocol on tap (see [ProtocolCard.cycleMode]).
+  final bool protocolCycleMode;
 
   /// v1.0.2 — the REAL VPN state, threaded to [FabColumn]'s three-slot
   /// ride (top = connected, middle = walking, bottom = rest). Optional:
@@ -91,6 +98,8 @@ class BottomPanel extends StatelessWidget {
           protocol: selectedProtocol,
           label: protocolLabel,
           onTap: onProtocolCardTap,
+          cycleMode: protocolCycleMode,
+          style: style,
         ),
       );
     }
@@ -108,6 +117,7 @@ class BottomPanel extends StatelessWidget {
               downBytes: downBytes,
               upBytes: upBytes,
               onProtocolCardTap: onProtocolCardTap,
+              protocolCycleMode: protocolCycleMode,
             ),
           ),
           SizedBox(width: 7 * s),
@@ -195,17 +205,17 @@ class HomeStatsRow extends StatelessWidget {
     // The gate carries a key (the house pattern) so the tests can read
     // the hidden/shown state directly.
     Widget stateHidden(Key key, Widget child) => AnimatedScale(
-          key: key,
-          scale: connected ? 1.0 : 0.0,
-          duration: duration,
-          curve: style.curve,
-          child: AnimatedOpacity(
-            opacity: connected ? 1.0 : 0.0,
-            duration: duration,
-            curve: style.curve,
-            child: child,
-          ),
-        );
+      key: key,
+      scale: connected ? 1.0 : 0.0,
+      duration: duration,
+      curve: style.curve,
+      child: AnimatedOpacity(
+        opacity: connected ? 1.0 : 0.0,
+        duration: duration,
+        curve: style.curve,
+        child: child,
+      ),
+    );
 
     return Directionality(
       textDirection: TextDirection.ltr,
@@ -219,6 +229,11 @@ class HomeStatsRow extends StatelessWidget {
         // value texts read; only the block's own text can shrink
         // (FittedBox), never the button's position.
         child: Padding(
+          // Owner: the UP block mirrors DOWN — the SAME inset from its
+          // screen edge (statRowPadLeft == statRowPadRight), so the row is
+          // symmetric about the centred Speed Test entry. The row is
+          // LTR-locked, so RTL (Persian) renders the identical mirrored
+          // pair: DOWN hugs the left edge, UP hugs the right edge.
           padding: EdgeInsets.only(
             left: AethGeometry.statRowPadLeft * s,
             right: AethGeometry.statRowPadRight * s,
@@ -230,8 +245,9 @@ class HomeStatsRow extends StatelessWidget {
               // rides at y 575 while the band's sits at 569 (a pure
               // translate — the row's own layout height stays the 74px
               // band, so the button never moves).
-              SizedBox(
-                width: 132 * s,
+              // Equal flex slots (132 design px each on the 402 frame) keep
+              // the speed entry on the exact screen centre.
+              Expanded(
                 child: _nudged(
                   s,
                   stateHidden(
@@ -255,8 +271,7 @@ class HomeStatsRow extends StatelessWidget {
                 style: style,
                 onTap: onSpeedTap,
               ),
-              SizedBox(
-                width: 110 * s,
+              Expanded(
                 child: _nudged(
                   s,
                   stateHidden(
@@ -316,77 +331,80 @@ class _StatGroup extends StatelessWidget {
   /// clamp), exactly like the ping readout.
   final MotionStyle style;
 
-  /// v5.3 — false (DOWN): the group packs to its slot's LEFT edge (the
-  /// row's own left pad already sits at the CSS x 32); true (UP): the
-  /// block hugs its slot's RIGHT end (the CSS's x 348 edge).
+  /// false (DOWN): glyph then text, packed to the slot's LEFT edge;
+  /// true (UP): the mirror — text then glyph, packed to the slot's RIGHT
+  /// edge (the same 32 design-px inset from the screen edge as DOWN).
   final bool packEnd;
 
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    return Row(
-      mainAxisAlignment:
-          packEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SvgPicture.asset(
-          iconAsset,
-          width: AethGeometry.statGlyphSize * s,
-          height: AethGeometry.statGlyphSize * s,
-          fit: BoxFit.contain,
-          // The set's own stroke colors (#00D589 / the red family) — the
-          // owner's rule: the icon files' own colors, no tinting.
-        ),
-        SizedBox(width: AethGeometry.statGlyphTextGap * s),
-        // Flexible so the FittedBox RECEIVES bounded width (a bare
-        // non-flex child in a Row sizes to its intrinsic width and can
-        // overflow the shrunken slot) while letting the Row stay packed:
-        // a long value scales DOWN instead of pushing the icon off its
-        // slot edge.
-        Flexible(
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: packEnd ? Alignment.centerRight : Alignment.centerLeft,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: packEnd
-                    ? CrossAxisAlignment.end
-                    : CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w200,
-                      fontSize: 13 * s,
-                      height: 18 / 13,
-                      color: AethColors.statLabel,
-                    ),
-                  ),
-                  // v5.2 — the VALUE rides the HyperText decode (the
-                  // ping readout's own animation, owner round 21).
-                  HyperText(
-                    valueText,
-                    style: style,
-                    textDirection: TextDirection.ltr,
-                    textStyle: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 14 * s,
-                      height: 18 / 14,
-                      color: AethColors.textPrimary,
-                    ),
-                  ),
-                ],
+    final glyph = SvgPicture.asset(
+      iconAsset,
+      width: AethGeometry.statGlyphSize * s,
+      height: AethGeometry.statGlyphSize * s,
+      fit: BoxFit.contain,
+      // The set's own stroke colors (#00D589 / the red family) — the
+      // owner's rule: the icon files' own colors, no tinting.
+    );
+    final gap = SizedBox(width: AethGeometry.statGlyphTextGap * s);
+    // Flexible so the FittedBox RECEIVES bounded width (a bare
+    // non-flex child in a Row sizes to its intrinsic width and can
+    // overflow the shrunken slot) while letting the Row stay packed:
+    // a long value scales DOWN instead of pushing the icon off its
+    // slot edge.
+    final text = Flexible(
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: packEnd ? Alignment.centerRight : Alignment.centerLeft,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: packEnd
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w200,
+                  fontSize: 13 * s,
+                  height: 18 / 13,
+                  color: AethColors.statLabel,
+                ),
               ),
-            ),
+              // v5.2 — the VALUE rides the HyperText decode (the
+              // ping readout's own animation, owner round 21).
+              HyperText(
+                valueText,
+                style: style,
+                textDirection: TextDirection.ltr,
+                textStyle: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w400,
+                  fontSize: 14 * s,
+                  height: 18 / 14,
+                  color: AethColors.textPrimary,
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
+    );
+    // UP (packEnd) is the exact mirror of DOWN: the glyph at the OUTER
+    // (right) edge, the text block right-aligned against it.
+    return Row(
+      key: packEnd ? const ValueKey('look2-stat-up-row') : null,
+      mainAxisAlignment: packEnd
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: packEnd ? [text, gap, glyph] : [glyph, gap, text],
     );
   }
 }
@@ -400,6 +418,7 @@ class _CardsColumn extends StatelessWidget {
     required this.downBytes,
     required this.upBytes,
     required this.onProtocolCardTap,
+    this.protocolCycleMode = false,
   });
 
   final bool connected;
@@ -412,6 +431,7 @@ class _CardsColumn extends StatelessWidget {
   final int downBytes;
   final int upBytes;
   final VoidCallback onProtocolCardTap;
+  final bool protocolCycleMode;
 
   @override
   Widget build(BuildContext context) {
@@ -423,6 +443,8 @@ class _CardsColumn extends StatelessWidget {
           protocol: selectedProtocol,
           label: protocolLabel,
           onTap: onProtocolCardTap,
+          cycleMode: protocolCycleMode,
+          style: style,
         ),
         SizedBox(height: 8 * s),
         Row(
@@ -473,19 +495,41 @@ class ProtocolCard extends StatelessWidget {
     required this.protocol,
     required this.label,
     required this.onTap,
+    this.cycleMode = false,
+    this.style = MotionStyle.standard,
   });
 
   final ProtocolId protocol;
   final String label;
   final VoidCallback onTap;
 
+  /// Round 26 — the «Button» picker style: a tap advances to the next
+  /// protocol instead of opening the sheet. The swap animates with the
+  /// LOCATION FLAG's own vocabulary: the glyph gets the flag wheel's
+  /// circle-selector arrival pop ([CircleImpulseCurve] ×
+  /// [MotionRecipe.circleSelectGrow] over [MotionRecipe.circleSelectMs])
+  /// while it cross-fades, and the label decodes through the same
+  /// [HyperText] the country name rides. OFF lands instantly.
+  final bool cycleMode;
+
+  /// The ambient motion style (the swap's tempo and its OFF clamp).
+  final MotionStyle style;
+
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final labelStyle = TextStyle(
+      fontFamily: 'IRANYekanX',
+      fontWeight: FontWeight.w400,
+      fontSize: 16 * s,
+      color: AethColors.textPrimary,
+    );
+    final glyph = ProtocolGlyph(id: protocol, size: 34 * s);
 
-    return Material(
+    Widget card = Material(
       color: Colors.transparent,
       child: InkWell(
+        key: const ValueKey('home-protocol-card'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(AethRadius.protocolCard * s),
         child: Container(
@@ -503,26 +547,34 @@ class ProtocolCard extends StatelessWidget {
                 child: Center(
                   // v5 — the shared theme-aware glyph; 34 renders the CSS's
                   // ~37px-wide W at the card's left end.
-                  child: ProtocolGlyph(id: protocol, size: 34 * s),
+                  child: cycleMode
+                      ? ProtocolSwapGlyph(
+                          protocol: protocol,
+                          style: style,
+                          child: glyph,
+                        )
+                      : glyph,
                 ),
               ),
               Expanded(
                 child: Center(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 16 * s,
-                      color: AethColors.textPrimary,
-                    ),
-                  ),
+                  child: cycleMode
+                      ? HyperText(
+                          label,
+                          key: const ValueKey('home-protocol-label'),
+                          style: style,
+                          textStyle: labelStyle,
+                        )
+                      : Text(label, style: labelStyle),
                 ),
               ),
               // Owner defect #12: the forward chevron is the set's own
               // «Right 2.svg» artwork, tinted like the reference card.
+              // Round 27 — the «Button» style keeps the SAME chevron as
+              // Compact and Gallery (the round-26 redo glyph is retired).
               SvgPicture.asset(
                 AppAssets.iconRight2,
+                key: const ValueKey('home-protocol-chevron'),
                 width: 26 * s,
                 height: 26 * s,
                 fit: BoxFit.contain,
@@ -533,6 +585,99 @@ class ProtocolCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+    if (cycleMode) {
+      // Accessibility: the current protocol + what a tap does; a live
+      // region so a screen reader announces each new protocol.
+      final strings = AppStrings.of(context);
+      card = Semantics(
+        key: const ValueKey('home-protocol-cycle-semantics'),
+        button: true,
+        liveRegion: true,
+        label: strings.protocolCurrent(label),
+        hint: strings.protocolCycleHint,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: card,
+      );
+    }
+    return card;
+  }
+}
+
+/// Round 26 — the protocol glyph swap of the «Button» style: the old glyph
+/// cross-fades into the new one while the newcomer gets the location flag
+/// wheel's circle-selector ARRIVAL pop (same curve, same recipe tokens).
+class ProtocolSwapGlyph extends StatefulWidget {
+  const ProtocolSwapGlyph({
+    super.key,
+    required this.protocol,
+    required this.style,
+    required this.child,
+  });
+
+  final ProtocolId protocol;
+  final MotionStyle style;
+  final Widget child;
+
+  @override
+  State<ProtocolSwapGlyph> createState() => _ProtocolSwapGlyphState();
+}
+
+class _ProtocolSwapGlyphState extends State<ProtocolSwapGlyph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pop = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: widget.style.recipe.circleSelectMs),
+  );
+
+  @override
+  void didUpdateWidget(covariant ProtocolSwapGlyph old) {
+    super.didUpdateWidget(old);
+    _pop.duration = Duration(milliseconds: widget.style.recipe.circleSelectMs);
+    if (old.protocol != widget.protocol &&
+        widget.style != MotionStyle.off &&
+        widget.style.recipe.circleSelectMs > 0) {
+      _pop.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pop.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.style.recipe;
+    final off = widget.style == MotionStyle.off;
+    // The flag wheel's arrival grows the selected flag by ~25 % at peak;
+    // the glyph rides the style's own circle-select grow, doubled so the
+    // 34 px logo reads the pop as clearly as the 52 px flag does.
+    final grow = off ? 0.0 : r.circleSelectGrow * 2;
+    return AnimatedBuilder(
+      animation: _pop,
+      builder: (context, child) {
+        final p = const CircleImpulseCurve().transform(_pop.value);
+        return Transform.scale(scale: 1 + grow * p, child: child);
+      },
+      child: AnimatedSwitcher(
+        duration: Duration(milliseconds: off ? 0 : r.circleSelectMs),
+        switchInCurve: r.stateCurve,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.6, end: 1).animate(anim),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(widget.protocol),
+          child: widget.child,
         ),
       ),
     );
@@ -696,7 +841,7 @@ class FabColumn extends StatelessWidget {
     final gradient = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: connected ? AethColors.greenStops : AethColors.redStops,
+      colors: connected ? AethColors.accentStops : AethColors.redStops,
     );
     final effective =
         state ?? (connected ? VpnState.connected : VpnState.disconnected);

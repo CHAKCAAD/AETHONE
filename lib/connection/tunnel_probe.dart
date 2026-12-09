@@ -28,6 +28,7 @@ class TunnelProbeResult {
     required this.exitIp,
     this.warp = false,
     this.countryIsPseudo = false,
+    this.colo,
   });
 
   /// RTT of the trace request THROUGH the tunnel (request written → first
@@ -61,6 +62,10 @@ class TunnelProbeResult {
   /// None of these has a flag or a Persian name — displaying them raw is
   /// the bug; the UI must treat a pseudo exit as UNKNOWN until resolved.
   final bool countryIsPseudo;
+
+  /// The Cloudflare data centre (IATA code, e.g. `FRA`) that answered the
+  /// trace — the `colo=` field. Null when the body did not carry it.
+  final String? colo;
 }
 
 /// Family Shield 2.1 — the loopback gate session's RFC 1929 credentials
@@ -254,6 +259,7 @@ class TunnelProbe {
       exitIp: fields['ip'],
       warp: fields['warp'] == 'on',
       countryIsPseudo: pseudoCountryCodes.contains(code),
+      colo: fields['colo'],
     );
   }
 

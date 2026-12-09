@@ -111,11 +111,12 @@ class _HyperTextState extends State<HyperText> {
     final ms = widget.style.recipe.hyperTextMs;
     // ~16 ms ticks (60 fps); the frontier advances so the whole decode
     // spans exactly `ms` regardless of length.
-    final ticks = (ms ~/ 16).clamp(1, 600);
+    final ticks = (ms ~/ MotionDurations.frameTick).clamp(1, 600);
     final step = len / ticks;
     _frontier = 0;
 
-    _timer = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+    _timer = Timer.periodic(
+        const Duration(milliseconds: MotionDurations.frameTick), (timer) {
       if (_run != run) {
         timer.cancel();
         return;

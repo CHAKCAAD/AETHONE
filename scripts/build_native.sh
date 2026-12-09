@@ -204,6 +204,42 @@ echo "[zeptun $ABI] exported: libzeptun.so libzeptun-jni.so libzeptun.a (interme
 echo "== [2/4] aether @ $AETHER_SHA (cargo-ndk --platform $API_LEVEL, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
+# Two independent patch lines meet on the pinned aether tree and are applied in
+# this fixed order (verified to apply cleanly in both orders on $AETHER_SHA):
+#   1. round 27/28 routing — routes-reload + psiphon-routing (socks.rs, psiphon.rs)
+#   2. Family Shield 2.1 — the loopback accept gate (cli.rs, exitloc.rs, lib.rs,
+#      loopback_gate.rs, psiphon.rs, socks.rs)
+#   3. gate x routing compat — the routed Psiphon front authenticates its replay
+#      to Psiphon's own listener with the session secret when the gate is armed
+#      (scripts/aether-gate-routing-compat.patch)
+# Every touched file is reset first so a restored cache never double-applies.
+# Round 27 — the routing audit: AETHONE's recorded patch on the pinned
+# socks.rs (scripts/aether-routes-reload.patch). The core runs in-process and
+# outlives one session; upstream cached the route rules in a OnceLock, so the
+# FIRST session's routing area / route lists stayed in force until the app
+# process died. The patch rebuilds the rule set whenever AETHER_ROUTE_BLOCK,
+# AETHER_ROUTE_DIRECT or AETHER_ROUTES_FILE change. Only that one file is
+# reset first (the pt-build.sh pin patch below keeps its own cached-tree
+# handling), so a restored cache never double-applies.
+AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
+[ -f "$AETHER_ROUTES_PATCH" ] || die "aether routes patch not found: $AETHER_ROUTES_PATCH"
+# Round 28 — the routing area reaches the Psiphon modes too
+# (scripts/aether-psiphon-routing.patch, applied ON TOP of the routes-reload
+# patch): the listener the user dials in Psiphon only / AETHER -> PSIPHON was
+# a raw relay into psiphon-tunnel-core; it now reads the socks5 request,
+# sends direct-rule targets out directly, refuses block-rule ones and hands
+# the rest to Psiphon with a strictly sequential handshake. It touches
+# socks.rs and psiphon.rs, so both are reset first.
+AETHER_PSIPHON_ROUTING_PATCH="$SCRIPT_DIR/aether-psiphon-routing.patch"
+[ -f "$AETHER_PSIPHON_ROUTING_PATCH" ] || die "aether psiphon routing patch not found: $AETHER_PSIPHON_ROUTING_PATCH"
+git -C "$AETHER_SRC" checkout -- aether/src
+rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
+  || die "aether routes patch does not apply to $AETHER_SHA"
+echo "[aether] routes-reload patch applied ($(sha256sum "$AETHER_ROUTES_PATCH" | cut -c1-16))"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PSIPHON_ROUTING_PATCH" \
+  || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
+echo "[aether] psiphon-routing patch applied ($(sha256sum "$AETHER_PSIPHON_ROUTING_PATCH" | cut -c1-16))"
 # Family Shield phase 2.1 — the loopback accept gate (own-process check on every
 # loopback listener, session secret on the socks5 server for the Psiphon child,
 # Psiphon config with LocalProxyAuthLoopback): scripts/aether-loopback-gate.patch,
@@ -211,11 +247,14 @@ clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
 # double-applied); pt-build.sh at the tree root is not touched here.
 AETHER_GATE_PATCH="$SCRIPT_DIR/aether-loopback-gate.patch"
 [ -f "$AETHER_GATE_PATCH" ] || die "aether loopback-gate patch not found: $AETHER_GATE_PATCH"
-git -C "$AETHER_SRC" checkout -- aether/src
-rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_GATE_PATCH" \
   || die "aether loopback-gate patch does not apply to $AETHER_SHA"
 echo "[aether] loopback-gate patch applied ($(sha256sum "$AETHER_GATE_PATCH" | cut -c1-16))"
+AETHER_COMPAT_PATCH="$SCRIPT_DIR/aether-gate-routing-compat.patch"
+[ -f "$AETHER_COMPAT_PATCH" ] || die "aether gate/routing compat patch not found: $AETHER_COMPAT_PATCH"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_COMPAT_PATCH" \
+  || die "aether gate/routing compat patch does not apply on top of routes + gate"
+echo "[aether] gate/routing compat patch applied ($(sha256sum "$AETHER_COMPAT_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')

@@ -33,13 +33,21 @@ enum AppTunnelMode {
 
 /// One launchable app of the picker (Android `installedApps` channel).
 class InstalledApp {
-  const InstalledApp({required this.packageName, required this.label});
+  const InstalledApp({
+    required this.packageName,
+    required this.label,
+    this.isSystem = false,
+  });
 
   factory InstalledApp.fromMap(Map<Object?, Object?> map) => InstalledApp(
         packageName: map['package'] as String? ?? '',
         label: map['label'] as String? ?? '',
+        isSystem: map['system'] == true,
       );
 
   final String packageName;
   final String label;
+
+  /// Pre-installed (FLAG_SYSTEM) — informational only.
+  final bool isSystem;
 }

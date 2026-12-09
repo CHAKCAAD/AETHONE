@@ -69,13 +69,24 @@ func run() error {
 	// it from every client (scripts/radiance-socks-auth.patch). Never passed
 	// on the command line itself (argv is readable by the shell uid).
 	socksAuthFile := flag.String("socks-auth-file", "", "session secret file; the SOCKS/HTTP inbound then requires RFC 1929 / Proxy-Authorization")
+	// AETHONE round 28: the app's routing area (+ the user's own block/direct
+	// lists) in the aether core's rules-file language. When it holds any
+	// rule, Radiance's inbound moves to a private loopback port and the
+	// routed front (routefront.go) serves --socks-address.
+	routesFile := flag.String("routes-file", "", "routing rules ([block]/[direct] sections, aether syntax); empty = route everything through Lantern")
 	flag.Parse()
+	// Family Shield 2.1 x round 28: the routed front (routefront.go) serves
+	// --socks-address when a routes file holds rules, so it must demand the
+	// same session secret as Radiance's inbound, and authenticate itself to
+	// that inbound when it replays a proxied request.
+	var frontUser, frontPass string
 	if *socksAuthFile != "" {
 		user, pass, err := readSocksAuth(*socksAuthFile)
 		if err != nil {
 			// fail closed: never serve an unauthenticated listener when auth was asked for
 			return fmt.Errorf("socks auth file: %w", err)
 		}
+		frontUser, frontPass = user, pass
 		_ = os.Setenv("AETHONE_SOCKS_USERNAME", user)
 		_ = os.Setenv("AETHONE_SOCKS_PASSWORD", pass)
 		log.Printf("Lantern SOCKS/HTTP inbound: session authentication required (loopback gate)")
@@ -148,10 +159,38 @@ func run() error {
 	}()
 	log.Printf("Lantern sidecar control socket ready; SOCKS=%s control-socket=%s", *socksAddress, listener.Addr().String())
 
-	if err := lanternbridge.Init(*dataDir, *logDir, *socksAddress, *locale); err != nil {
+	// Round 28 — the routed front. Best-effort by design: an unreadable or
+	// empty rules file leaves Radiance on the user-facing address exactly as
+	// before, so routing can never stop Lantern from connecting.
+	radianceAddress := *socksAddress
+	var front *routeFront
+	if *routesFile != "" {
+		rules, err := loadRoutesFile(*routesFile)
+		switch {
+		case err != nil:
+			log.Printf("LANTERN_ROUTES ignored: %v", err)
+		case rules.empty():
+			log.Printf("LANTERN_ROUTES ignored: %s holds no rule", *routesFile)
+		default:
+			internal, err := freeLoopbackAddress()
+			if err != nil {
+				log.Printf("LANTERN_ROUTES ignored: no private port for Radiance: %v", err)
+				break
+			}
+			radianceAddress = internal
+			front = newRouteFront(rules, internal)
+			front.user, front.pass = frontUser, frontPass
+			log.Printf("LANTERN_ROUTES %s; Radiance inbound moved to %s", rules.summary(), internal)
+		}
+	}
+
+	if err := lanternbridge.Init(*dataDir, *logDir, radianceAddress, *locale); err != nil {
 		_ = listener.Close()
 		_ = os.Remove(*controlSocket)
 		return fmt.Errorf("initialize Radiance: %w", err)
+	}
+	if front != nil {
+		go front.run(signalCtx, *socksAddress)
 	}
 	connectErr := make(chan error, 1)
 	if *autoConnect {

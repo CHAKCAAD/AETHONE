@@ -22,7 +22,6 @@ import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
-import '../../core/motion.dart';
 
 class ConnectionSettingsPage extends StatelessWidget {
   const ConnectionSettingsPage({super.key, required this.store});
@@ -64,75 +63,20 @@ class ConnectionSettingsPage extends StatelessWidget {
         ),
         const SubSectionGap.headingToCard(),
         SubSectionCard(
-          child: _ModeSegmentsRow(
+          // Round 27 (item 4) — the Appearance page's segmented track
+          // (the Animation section's selection treatment).
+          child: SettingSegmented<ConnectionMode>(
+            keyId: 'conn-mode',
+            options: [
+              (ConnectionMode.tunnel, strings.modeTunnel),
+              (ConnectionMode.proxy, strings.modeProxy),
+            ],
             selected: store.connectionMode,
             onSelect: store.setConnectionMode,
+            slotKeyOf: (m) => 'conn-mode-${m.name}',
           ),
         ),
       ],
-    );
-  }
-}
-
-/// The تونل/پروکسی segments — the protocol page's own segment look
-/// (h35 r14 gap21, selected = accent fill + WHITE text on both, dark
-/// unselected), so the SAME setting reads the same on both pages.
-class _ModeSegmentsRow extends StatelessWidget {
-  const _ModeSegmentsRow({required this.selected, required this.onSelect});
-
-  final ConnectionMode selected;
-  final ValueChanged<ConnectionMode> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final h = AethGeometry.protoSegmentH * s;
-    final r = AethGeometry.protoSegmentRadius * s;
-
-    Widget segment(ConnectionMode mode, String label) {
-      final isSel = selected == mode;
-      return Expanded(
-        child: GestureDetector(
-          key: ValueKey('conn-mode-${mode.name}'),
-          onTap: () => onSelect(mode),
-          child: AnimatedContainer(
-            // v1.0.2 — the segment follows the ambient style (was 260 ms).
-            duration: Duration(
-              milliseconds: MotionScope.of(context).recipe.controlMs,
-            ),
-            curve: MotionScope.of(context).recipe.controlCurve,
-            height: h,
-            decoration: BoxDecoration(
-              color: isSel
-                  ? AethColors.accentConnected
-                  : AethColors.sheetDescCard,
-              borderRadius: BorderRadius.circular(r),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w700,
-                fontSize: AethGeometry.protoSegmentTextSize * s,
-                color: isSel ? AethColors.onCoreDark : AethColors.textPrimary,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Directionality(
-      textDirection: TextDirection.rtl, // تونل first = visual RIGHT
-      child: Row(
-        children: [
-          segment(ConnectionMode.tunnel, strings.modeTunnel),
-          SizedBox(width: AethGeometry.protoSegmentGap * s),
-          segment(ConnectionMode.proxy, strings.modeProxy),
-        ],
-      ),
     );
   }
 }

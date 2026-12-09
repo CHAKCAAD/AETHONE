@@ -20,17 +20,57 @@ abstract final class AethColors {
   /// (the owner's light-mode CSS). Theme-dependent (v4.34).
   static Color get bgScreen => AethThemeSync.palette.bgScreen;
 
-  /// Connected / active accent — owner + pattern XML `#1AD995`.
-  static const Color accentConnected = Color(0xFF1AD995);
+  /// The BRAND ACCENT (connected / active / selected). Was the const green
+  /// `#1AD995`; since the blue-identity redesign it is the user's dynamic
+  /// accent (default Blue `#2563EB`) — read from the lerped palette so
+  /// widgets and CustomPainters follow accent and mode changes alike.
+  static Color get accentConnected => AethThemeSync.palette.accent;
+
+  /// Alias with the redesign's vocabulary.
+  static Color get accent => AethThemeSync.palette.accent;
+
+  /// Bright accent tone (highlights, glows, night readouts).
+  static Color get accentLight => AethThemeSync.palette.accentLight;
+
+  /// Deep accent tone (pressed states, gradient tails, chart fills).
+  static Color get accentDeep => AethThemeSync.palette.accentDeep;
+
+  /// Accent-tinted container (selected cards, chips, icon boxes).
+  static Color get accentContainer => AethThemeSync.palette.accentContainer;
+
+  /// Accent border for selected controls.
+  static Color get accentBorder => AethThemeSync.palette.accentBorder;
+
+  /// Soft accent glow (alpha baked in).
+  static Color get accentGlow => AethThemeSync.palette.accentGlow;
+
+  /// Foreground on accent fills (contrast-picked).
+  static Color get onAccent => AethThemeSync.palette.onAccent;
+
+  /// Accent ink for brand artwork (patterns, brand-mark facets, decor).
+  static Color get accentArt => AethThemeSync.palette.accentArt;
+
+  /// Accent as text/glyph ink on neutral or tinted surfaces.
+  static Color get accentInk => AethThemeSync.palette.accentInk;
+
+  /// Disabled accent.
+  static Color get accentDisabled => AethThemeSync.palette.accentDisabled;
+
+  /// Floating surface tier (sheets / popovers / pickers).
+  static Color get surfaceFloating => AethThemeSync.palette.surfaceFloating;
+
+  /// Hairline separators / card outlines.
+  static Color get hairline => AethThemeSync.palette.hairline;
 
   /// v4.45 — the owner's standing GREEN gradient (the new protocol-sheet
   /// selected card): 180° `#2FF8B1 0% → #1AD995 100%` (the owner's own
   /// Figma CSS).
-  static const LinearGradient accentConnectedGradient = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [Color(0xFF2FF8B1), Color(0xFF1AD995)],
-  );
+  /// Since the redesign: the ACCENT gradient (lerped palette pair).
+  static LinearGradient get accentConnectedGradient => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: accentStops,
+      );
 
   /// Disconnected / error accent — owner + pattern XML `#EA2323`.
   static const Color statusDisconnected = Color(0xFFEA2323);
@@ -54,7 +94,8 @@ abstract final class AethColors {
   /// The pill gradient's LIGHT end — owner CSS «لایه 1»:
   /// `linear-gradient(266.14deg, #2FF8B1 -4.82%, #1AD995 100%)` (the
   /// connected pill). The dark end is [accentConnected] itself.
-  static const Color pillGreenFrom = Color(0xFF2FF8B1);
+  /// Since the redesign: the accent gradient's light end.
+  static Color get accentGradientFrom => AethThemeSync.palette.accentGradFrom;
 
   /// The DISCONNECTED pill gradient — owner CSS «گرادینت قرمز»:
   /// `linear-gradient(180deg, #FF5B5E 0%, #FF383C 100%)`. The deep end
@@ -69,7 +110,11 @@ abstract final class AethColors {
   /// the look-1 hero logo tint, the ping readout and the failure caption.
   /// Vertical 180° stops (equal stops = the flat solid at either end of a
   /// crossfade — see [lerpGradientStops]).
-  static const List<Color> greenStops = [pillGreenFrom, accentConnected];
+  /// Since the redesign: the ACCENT stops (light end → accent end).
+  static List<Color> get accentStops => [
+        AethThemeSync.palette.accentGradFrom,
+        AethThemeSync.palette.accentGradTo,
+      ];
   static const List<Color> redStops = [pillRedFrom, pillRedTo];
 
   /// Crossfades a gradient's stops toward a flat [solid] (t = 0 → the
@@ -167,7 +212,8 @@ abstract final class AethColors {
 
   /// Dark stroke of the on-core icons per the owner Figma CSS
   /// (Activity 4 vector: border 1.5px #0D4D36).
-  static const Color onCoreDark = Color(0xFF0D4D36);
+  /// Since the redesign: the ink on accent fills (contrast-picked).
+  static Color get onCoreDark => AethThemeSync.palette.onAccent;
 
   /// v4.35 (owner round 11, item 9): the speed-test start button's REST
   /// glyph — WHITE in BOTH modes (the owner's light-mode CSS «border: 1.5px
@@ -289,7 +335,7 @@ abstract final class AethColors {
   /// Binary by design: the splash lives ~1 s at cold start, when the
   /// restored palette is already at rest — no cross-fade to ride.
   static Color get splashBg =>
-      AethThemeSync.light ? const Color(0xFFFFFFFF) : AethThemeSync.palette.bgScreen;
+      AethThemeSync.light ? const Color(0xFFFFFFFF) : const Color(0xFF0A101D);
 
   // ---- v4.24 speed test («صفحه تست سرعت») — measured programmatically on
   // the three committed frames (قبل از شروع / در حال تست سرعت / اتمام
@@ -306,11 +352,11 @@ abstract final class AethColors {
   static Color get speedTrackLive => AethThemeSync.palette.speedTrackLive;
 
   /// The progress fill's tail at the 180° end (#0C7650, running frame).
-  static const Color speedFillTail = Color(0xFF0C7650);
+  static Color get speedFillTail => AethThemeSync.palette.accentDeep;
 
   /// The progress fill's head at the leading edge (#1ACE8D, running frame;
   /// within JPEG drift of [accentConnected] — kept distinct, evidence rule).
-  static const Color speedFillHead = Color(0xFF1ACE8D);
+  static Color get speedFillHead => AethThemeSync.palette.accentLight;
 
   /// The rest-state core of the page's start button — v4.33: the owner's
   /// own CSS (Rectangle 13) says `#080C09`; it flips to [accentConnected]
@@ -327,7 +373,7 @@ abstract final class AethColors {
 
   /// v4.33 (owner CSS, the look-2 connect button «Hicon / Linear / Off»):
   /// the power glyph's stroke on the GREEN core = `#0D5138`.
-  static const Color onConnectCore = Color(0xFF0D5138);
+  static Color get onConnectCore => AethThemeSync.palette.onAccent;
 
   /// v4.33 (owner CSS, Rectangle 13 — the wizard CTA): the continue /
   /// «برو بریم» button's fill `#0F1510` (the dark-card family). v4.34
@@ -538,7 +584,17 @@ abstract final class AethGeometry {
   static const double flagSize = 42;
   static const double flagSizeSelected = 52;
   static const double flagPitch = 72;
-  static const double flagRadiusFactor = 0.47;
+  /// Round 27 (item 5) — the flags are no longer near-circles: their
+  /// corner follows the app's general element rounding (the settings icon
+  /// chip 11/36, the top tiles 16/50 ≈ 0.30 of the side), on the home
+  /// wheel and in the settings location pickers alike.
+  static const double flagRadiusFactor = 0.30;
+
+  /// The selection ring's corner, concentric with the selected flag's
+  /// (the ring's inner edge sits (ring − flag) / 2 outside the flag).
+  static const double flagRingRadius =
+      flagSizeSelected * flagRadiusFactor +
+      (flagRingSize - flagSizeSelected) / 2;
   static const double flagRingSize = 58;
   static const double flagRingBorder = 4;
 
@@ -587,14 +643,14 @@ abstract final class AethGeometry {
   /// icon→text gap (icon 32–62, label 79), the label 13px/w200 over the
   /// value 14px/w400, both 18px line-height. The groups sit 6px BELOW
   /// the speed band's centre (the icon's centre rides at y 575, the
-  /// band's at 569) — [statGroupNudge]. The ROW itself spans x 32–348
-  /// (the UP group ends 54px short of the right edge, clear of the right
-  /// pattern's ink) — [statRowPadLeft]/[statRowPadRight].
+  /// band's at 569) — [statGroupNudge]. Owner: the row is SYMMETRIC —
+  /// DOWN hugs x 32 on the left, UP mirrors it hugging x 370 on the right
+  /// (the same 32px inset) — [statRowPadLeft]/[statRowPadRight].
   static const double statGlyphSize = 36;
   static const double statGlyphTextGap = 17;
   static const double statGroupNudge = 6;
   static const double statRowPadLeft = 32;
-  static const double statRowPadRight = 54;
+  static const double statRowPadRight = 32;
 
   /// Speed Test button group — v5 owner CSS (Group 13): 74×74 at
   /// (164,532); layers 74 r32 / 62 r27 / 44 r17; icon 28×28 in WHITE.
@@ -1234,15 +1290,14 @@ abstract final class AethGeometry {
   static const double loginBtnChevron = 26;
 
   // -------------------------------------------------------------------
-  // v6.1 — THE SPLASH («اسپلش اسکرین»): the app logo centred on the
-  // splash background with «ابعاد مناسب». The reference value is the
-  // ~35 % of the 402 ref width that the owner's own login mockup gives
-  // its icon (the video band's 1080×1350 frame), landing close to the
-  // 140 dp the NATIVE launch screen draws (pre-12 layer-list and the
-  // API-31 splash icon) so the native→Flutter handoff reads as ONE
-  // continuous splash.
+  // Round 25 (item 10) — THE SPLASH: the app-icon GLYPH alone (no tile),
+  // centred on the plain theme field. The height is FIXED dp (not scaled
+  // by width) because the native launch layers draw it in dp too:
+  // scripts/brand/build_splash_glyph.py renders splash_logo (pre-12) and
+  // splash_icon_12 (API 31+) with the glyph exactly this tall, so the
+  // native→Flutter handoff has no size jump.
   // -------------------------------------------------------------------
 
-  /// The in-app splash logo's edge (ref px, scaled by screenWidth/402).
-  static const double splashLogoSize = 140;
+  /// The splash glyph's height in logical px (= dp), matching GLYPH_DP.
+  static const double splashGlyphHeight = 120;
 }

@@ -97,14 +97,14 @@ void main() {
       }
     });
 
-    test('the owner-approved SILK baseline is kept verbatim', () {
+    test('round 26 — STANDARD is Material 3 emphasized', () {
       final r = MotionStyle.standard.recipe;
-      expect(r.blockRise, 22); // the v4.17 cascade rise
+      expect(r.blockRise, 16); // a measured cascade rise
       expect(r.blockScaleFrom, 1.0); // no zoom on the baseline
-      expect(r.pageSlide, const Offset(0, 0.03)); // the v4.17 route slide
+      expect(r.pageSlide, const Offset(0, 0.04)); // shared-axis Y
       expect(r.swayPeriodMs, 6500); // the v4.17 pattern drift
       expect(r.swayAmpRef, 7);
-      expect(r.controlMs, 200); // the v4.22 control snap
+      expect(r.controlMs, 250); // emphasized control tempo
       expect(r.heroBreathMs, 2600); // the v4.12 hero pulse
       expect(r.rippleMs, 3900); // the v4.15 aurora ripple
     });
@@ -124,20 +124,20 @@ void main() {
     });
 
     test('the personalities land on their designed values', () {
-      // TIDE — long, flowing, deep.
+      // SMOOTH (round 26) — long decelerating fades/slides, no zoom.
       final tide = MotionStyle.smooth.recipe;
-      expect(tide.blockRise, 34);
-      expect(tide.blockScaleFrom, 0.965);
-      expect(tide.pageSlide, Offset.zero); // the zoom-dissolve: no slide
-      expect(tide.pageScaleFrom, 0.965);
+      expect(tide.blockRise, 36);
+      expect(tide.blockScaleFrom, 1.0);
+      expect(tide.pageSlide, const Offset(0, 0.08));
+      expect(tide.pageScaleFrom, 1.0);
       expect(tide.swayPeriodMs, 9500);
       expect(tide.swayAmpRef, 11);
-      // SPRING — snappy, overshooting.
+      // DYNAMIC (round 26) — springs with overshoot and scale.
       final spring = MotionStyle.dynamic.recipe;
-      expect(spring.blockRise, 12);
-      expect(spring.blockScaleFrom, 0.90);
-      expect(spring.pageSlide, const Offset(0, 0.055));
-      expect(spring.controlMs, 140);
+      expect(spring.blockRise, 10);
+      expect(spring.blockScaleFrom, 0.86);
+      expect(spring.pageScaleFrom, 0.88);
+      expect(spring.controlMs, 320);
       // BLINK — pure quick fades.
       final blink = MotionStyle.minimal.recipe;
       expect(blink.blockRise, 0);
@@ -179,14 +179,14 @@ void main() {
       );
       expect(route.transitionDuration, Duration.zero);
       expect(route.reverseTransitionDuration, Duration.zero);
-      // SILK keeps the owner-approved 380/320 ms pairing.
+      // Round 26 — STANDARD rides the M3 400/300 ms pairing.
       final silk = aethPageRoute<void>(
         style: MotionStyle.standard,
         builder: (_) => const SizedBox(),
       );
-      expect(silk.transitionDuration, const Duration(milliseconds: 380));
+      expect(silk.transitionDuration, const Duration(milliseconds: 400));
       expect(silk.reverseTransitionDuration,
-          const Duration(milliseconds: 320));
+          const Duration(milliseconds: 300));
     });
   });
 
@@ -230,13 +230,19 @@ void main() {
       await tester.pumpWidget(_booth(AppearanceSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      // The fourth style pill (حداقلی) commits.
+      // The fourth style pill (حداقلی) commits. (Redesign: the accent
+      // picker above pushes the motion section below the fold.)
+      await tester.ensureVisible(find.text('حداقلی'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('حداقلی'));
       await tester.pumpAndSettle();
       expect(store.animationStyle, MotionStyle.minimal);
       expect(store.animationsEnabled, isTrue);
 
       // The kill-switch row: ON = animations disabled.
+      await tester.ensureVisible(
+          find.byKey(const ValueKey('toggle-animations-off')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-animations-off')));
       await tester.pumpAndSettle();
       expect(store.animationsEnabled, isFalse);

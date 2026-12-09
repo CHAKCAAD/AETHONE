@@ -128,7 +128,7 @@ class _RangeChips extends StatelessWidget {
                 },
                 child: AnimatedContainer(
                   duration: Duration(milliseconds: recipe.controlMs),
-                  curve: recipe.controlCurve,
+                  curve: ClampedCurve(recipe.controlCurve),
                   padding: EdgeInsets.symmetric(horizontal: 13 * s, vertical: 7 * s),
                   decoration: BoxDecoration(
                     color: state.range == r ? AethColors.accentConnected : AethColors.sheetDescCard,

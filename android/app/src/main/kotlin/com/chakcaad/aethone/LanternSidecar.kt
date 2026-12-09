@@ -69,6 +69,7 @@ object LanternSidecar {
         locale: String,
         connectTimeout: Int = 180,
         location: String = "",
+        routesFile: String = "",
     ) {
         stop()
         val bin = File(context.applicationInfo.nativeLibraryDir, BINARY)
@@ -99,6 +100,15 @@ object LanternSidecar {
             // v1.0.2 — the Lantern location pick: connect straight to it.
             if (location.matches(Regex("^[A-Za-z]{2}$"))) listOf("--location", location.uppercase())
             else emptyList()
+        ) + (
+            // Round 28 — the routing area for Lantern: the sidecar serves
+            // --socks-address with its routed front (direct / block / Lantern
+            // per the aether-syntax rules file) and moves Radiance's own
+            // inbound to a private loopback port. The sidecar is a child of
+            // the app process, so its direct dials carry the app uid, which
+            // the VpnService excludes from the TUN (no loop).
+            if (routesFile.isNotEmpty() && File(routesFile).isFile) listOf("--routes-file", routesFile)
+            else emptyList()
         )
         // Family Shield 2.1 — the gate session's secret FILE (never the secret
         // itself in argv: the shell uid can read other processes' cmdline).
@@ -115,7 +125,10 @@ object LanternSidecar {
         authArmed = gate != null
         controlPort = ctlPort
         controlToken = token
-        Log.i(TAG, "Lantern sidecar started (socks 127.0.0.1:$port, session auth ${if (gate != null) "required" else "off"})")
+        Log.i(
+            TAG,
+            "Lantern sidecar started (socks 127.0.0.1:$port, session auth ${if (gate != null) "required" else "off"}, routes=${routesFile.ifEmpty { "off" }})",
+        )
     }
 
     @Synchronized
