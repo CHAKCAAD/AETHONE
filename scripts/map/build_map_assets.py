@@ -8,7 +8,7 @@ Inputs (public data, re-download to refresh):
     (snapshot committed next to this script as cloudflare_locations.json)
 
 Outputs:
-  * design/map/world_50m.bin  — compact binary country outlines (format below)
+  * assets/map/world_50m.bin  — compact binary country outlines (format below)
   * lib/connection/cf_colos.dart — const IATA → (lat, lng, cca2, city) table
 
 Binary format "AEM1" (little endian):

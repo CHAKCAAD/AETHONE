@@ -219,7 +219,7 @@ void main() {
 
   group('r31 every main page at the Windows window sizes (no overflow)', () {
     final map = WorldMapData.parse(
-      ByteData.sublistView(File('design/map/world_50m.bin').readAsBytesSync()),
+      ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
     );
     for (final entry in _windowsClients.entries) {
       testWidgets('speed test page — ${entry.key}', (t) async {

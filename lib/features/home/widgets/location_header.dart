@@ -313,7 +313,7 @@ class _LocationHeaderState extends State<LocationHeader> {
 
   Future<void> _loadCodes() async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-    const prefix = 'design/flags_png/';
+    const prefix = 'assets/flags/';
     final codes =
         manifest
             .listAssets()

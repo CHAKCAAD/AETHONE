@@ -10,7 +10,7 @@
 /// the user's own expert fields flow through, and its `[block]` section to
 /// `--route-block` — so this file only needs to carry the COUNTRY rules.
 ///
-/// Each profile (`design/routing/direct-<cc>.txt`) sends the country's own
+/// Each profile (`assets/routing/direct-<cc>.txt`) sends the country's own
 /// traffic DIRECT (ccTLD + IDN TLD suffix rules covering every subdomain,
 /// a curated domestic-domain list, and the country's aggregated IPv4 space
 /// from the RIR delegation data) while everything else keeps tunneling;
@@ -29,10 +29,10 @@ import '../core/app_assets.dart' show ProtocolId;
 /// files' [direct] rules ship verbatim — data sources and dates are
 /// recorded in each file's header.
 const Map<String, String> countryRouteAssets = <String, String>{
-  'ir': 'design/routing/direct-ir.txt',
-  'tm': 'design/routing/direct-tm.txt',
-  'ru': 'design/routing/direct-ru.txt',
-  'cn': 'design/routing/direct-cn.txt',
+  'ir': 'assets/routing/direct-ir.txt',
+  'tm': 'assets/routing/direct-tm.txt',
+  'ru': 'assets/routing/direct-ru.txt',
+  'cn': 'assets/routing/direct-cn.txt',
 };
 
 /// True when [code] is a region with a routing profile (null/none = the

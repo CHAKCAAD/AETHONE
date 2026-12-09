@@ -1,8 +1,14 @@
-/// Typed asset manifest — single source of truth for every design asset the
-/// UI uses. Paths point INTO the committed `design/` package (single source of
-/// truth, no duplication). File and folder names are used EXACTLY as committed
-/// (owner rule: never rename). See `test/app_assets_test.dart` — it fails CI
-/// if any referenced file is missing.
+/// Typed asset manifest — single source of truth for every asset the UI
+/// uses. r31: every BUNDLED asset lives under `assets/` with a short ASCII
+/// path (assets/icons, assets/protocols, assets/logo, assets/flags, ...).
+/// Flutter percent-encodes non-ASCII asset paths inside flutter_assets; the
+/// owner's Persian folder/file names reached ~280-char paths on Windows
+/// (beyond MAX_PATH), which broke the Inno Setup build and would break an
+/// install under Program Files. The owner's original files stay committed,
+/// byte-identical and UNRENAMED, under `design/` as the design record (not
+/// bundled); docs/ASSET_PATHS.md maps every shipped name to its original.
+/// See `test/app_assets_test.dart` — it fails CI if any referenced file is
+/// missing.
 library;
 
 /// Protocol identifiers — the 11 transport modes of the evidence table
@@ -45,11 +51,11 @@ extension ProtocolIdX on ProtocolId {
 }
 
 abstract final class AppAssets {
-  static const String _icons = 'design/آیکون های اپ';
-  static const String _protocols = 'design/آیکون پروتکل ها';
-  static const String _patterns = 'design/patterns_png';
-  static const String _logo = 'design/آیکون اپ';
-  static const String _flags = 'design/flags_png';
+  static const String _icons = 'assets/icons';
+  static const String _protocols = 'assets/protocols';
+  static const String _patterns = 'assets/patterns';
+  static const String _logo = 'assets/logo';
+  static const String _flags = 'assets/flags';
 
   // --- app logo: 1 = green (connected artwork, rotated), 3 = clean white
   // (tintable — used for BOTH hero states with the owner's rotation
@@ -63,7 +69,7 @@ abstract final class AppAssets {
   // its owner-given name. It renders with its OWN colors in BOTH modes
   // (theme-independent by construction — green at night AND in light).
   static const String appLogoConnected = '$_logo/1.svg';
-  static const String brandMark = '$_logo/آیکون بالای اپ.svg';
+  static const String brandMark = '$_logo/mark.svg';
   static const String appLogoNeutralWhite = '$_logo/3.svg';
 
   // --- background patterns (red when disconnected, green when connected).
@@ -77,78 +83,78 @@ abstract final class AppAssets {
 
   // --- linear icon set (subset actually used; owner forbids other icon
   // sources — no Material icons, no emoji, no online images).
-  static const String iconShieldTick = '$_icons/Shield Tick.svg';
-  static const String iconShieldCross = '$_icons/Shield Cross.svg';
-  static const String iconGraphDown = '$_icons/Graph Down.svg';
-  static const String iconGraphUp = '$_icons/Graph Up.svg';
-  static const String iconDownload = '$_icons/Download.svg';
-  static const String iconUpload = '$_icons/Upload.svg';
+  static const String iconShieldTick = '$_icons/shield-tick.svg';
+  static const String iconShieldCross = '$_icons/shield-cross.svg';
+  static const String iconGraphDown = '$_icons/graph-down.svg';
+  static const String iconGraphUp = '$_icons/graph-up.svg';
+  static const String iconDownload = '$_icons/download.svg';
+  static const String iconUpload = '$_icons/upload.svg';
   // v1.1.0 — the settings search field.
-  static const String iconSearch = '$_icons/Search 1.svg';
-  static const String iconSetting = '$_icons/Setting.svg';
-  static const String iconInformationCircle = '$_icons/Information Circle.svg';
-  static const String iconMap = '$_icons/Map.svg';
+  static const String iconSearch = '$_icons/search-1.svg';
+  static const String iconSetting = '$_icons/setting.svg';
+  static const String iconInformationCircle = '$_icons/information-circle.svg';
+  static const String iconMap = '$_icons/map.svg';
 
   /// v4.41 (round 17, item 4) — the per-app tunneling section's heading
   /// (the launchable-apps grid) + the selected-row check.
-  static const String iconCategory = '$_icons/Category.svg';
-  static const String iconTick = '$_icons/Tick.svg';
+  static const String iconCategory = '$_icons/category.svg';
+  static const String iconTick = '$_icons/tick.svg';
 
   /// v4.41 (round 17, item 12) — the notifications section's heading (the
   /// owner's icon-set glyph).
-  static const String iconNotification = '$_icons/Notification 1.svg';
-  static const String iconSend = '$_icons/Send 1.svg';
+  static const String iconNotification = '$_icons/notification-1.svg';
+  static const String iconSend = '$_icons/send-1.svg';
 
   /// v1.0.0 (round 18) — the About-card link rows' glyphs, the owner's
   /// own picks: «برای تلگرام از آیکون: Send 3 استفاده کن و برای
   /// اینستاگرام از Instagram.svg استفاده کن که توی پوشه آیکون های اپ
   /// هست». The repo row rides the committed GitHub logo (logoGithub).
-  static const String iconSend3 = '$_icons/Send 3.svg';
-  static const String iconInstagram = '$_icons/Instagram.svg';
+  static const String iconSend3 = '$_icons/send-3.svg';
+  static const String iconInstagram = '$_icons/instagram.svg';
 
   // --- v4.34 light mode (owner round 10): the theme-toggle icons the
   // owner named — «آیکون با نام Sun 1 برای حالت لایت و آیکون با نام Moon
   // برای حالت نایت مود که هردو در پوشه آیکون های اپ موجود هستند».
-  static const String iconSun1 = '$_icons/Sun 1.svg';
-  static const String iconMoon = '$_icons/Moon.svg';
+  static const String iconSun1 = '$_icons/sun-1.svg';
+  static const String iconMoon = '$_icons/moon.svg';
 
   // --- owner-mandated assets for the connect/speed/chevron surfaces
   // (v4.11 defect reports #2/#4/#12):
-  static const String iconOff = '$_icons/Off.svg';
-  static const String iconActivity4 = '$_icons/Activity 4.svg';
-  static const String iconRight2 = '$_icons/Right 2.svg';
+  static const String iconOff = '$_icons/off.svg';
+  static const String iconActivity4 = '$_icons/activity-4.svg';
+  static const String iconRight2 = '$_icons/right-2.svg';
 
   // --- Family Shield phase 3 — glyphs from the same committed linear set
   // (owner rule: only icons already in the project folder; no emoji).
-  static const String iconShield1 = '$_icons/Shield 1.svg';
-  static const String iconShieldPlus = '$_icons/Shield Plus.svg';
-  static const String iconDangerTriangle = '$_icons/Danger Triangle.svg';
-  static const String iconProfile1 = '$_icons/Profile 1.svg';
-  static const String iconUnlock1 = '$_icons/Unlock 1.svg';
-  static const String iconChart = '$_icons/Chart.svg';
-  static const String iconDelete1 = '$_icons/Delete 1.svg';
-  static const String iconTickCircle = '$_icons/Tick Circle.svg';
-  static const String iconWarning = '$_icons/Warning.svg';
-  static const String iconTimeCircle1 = '$_icons/Time Circle 1.svg';
+  static const String iconShield1 = '$_icons/shield-1.svg';
+  static const String iconShieldPlus = '$_icons/shield-plus.svg';
+  static const String iconDangerTriangle = '$_icons/danger-triangle.svg';
+  static const String iconProfile1 = '$_icons/profile-1.svg';
+  static const String iconUnlock1 = '$_icons/unlock-1.svg';
+  static const String iconChart = '$_icons/chart.svg';
+  static const String iconDelete1 = '$_icons/delete-1.svg';
+  static const String iconTickCircle = '$_icons/tick-circle.svg';
+  static const String iconWarning = '$_icons/warning.svg';
+  static const String iconTimeCircle1 = '$_icons/time-circle-1.svg';
 
   /// v5 («نمای 2») — the country-row expander chevron («Hicon / Linear /
   /// Down 2», rotated −180° so it points UP at the flags wheel above).
-  static const String iconDown2 = '$_icons/Down 2.svg';
+  static const String iconDown2 = '$_icons/down-2.svg';
 
   // --- step 2 (settings main page): pixel-matched against the design
   // frame — the six card icons, the status-card icons, the section
   // heading icon, and the owner's GitHub logo for the server cards.
   // The routing / Kill-Switch / routing-area cards all use the set's
   // single curved arrow (Redo) — 9× zoom verification against the frame.
-  static const String iconRedo = '$_icons/Redo.svg';
-  static const String iconFilter5 = '$_icons/Filter 5.svg';
-  static const String iconLock1 = '$_icons/Lock 1.svg';
-  static const String iconWebsite = '$_icons/Website.svg';
-  static const String iconPalette = '$_icons/Palette.svg';
-  static const String iconShieldStar = '$_icons/Shield Star.svg';
-  static const String iconScan1 = '$_icons/Scan 1.svg';
-  static const String iconMenuHamburger = '$_icons/Menu Hamburger.svg';
-  static const String logoGithub = 'design/صفحه تنظیمات/لوگو گیت هاب.svg';
+  static const String iconRedo = '$_icons/redo.svg';
+  static const String iconFilter5 = '$_icons/filter-5.svg';
+  static const String iconLock1 = '$_icons/lock-1.svg';
+  static const String iconWebsite = '$_icons/website.svg';
+  static const String iconPalette = '$_icons/palette.svg';
+  static const String iconShieldStar = '$_icons/shield-star.svg';
+  static const String iconScan1 = '$_icons/scan-1.svg';
+  static const String iconMenuHamburger = '$_icons/menu-hamburger.svg';
+  static const String logoGithub = 'assets/brand/github.svg';
 
   // --- v4.15 (owner settings round #1/#7/#8): the three real set icons the
   // owner named for the settings page — «Security Safe.svg» for the
@@ -158,9 +164,9 @@ abstract final class AppAssets {
   // from the UI; the constants above stay for reference). [iconSend]
   // (Send 1.svg) gains its first real use: the status pill's connecting
   // icon (owner home round #6).
-  static const String iconSecuritySafe = '$_icons/Security Safe.svg';
-  static const String iconMenuFries = '$_icons/Menu Fries.svg';
-  static const String iconSituation1 = '$_icons/Situation 1.svg';
+  static const String iconSecuritySafe = '$_icons/security-safe.svg';
+  static const String iconMenuFries = '$_icons/menu-fries.svg';
+  static const String iconSituation1 = '$_icons/situation-1.svg';
 
   // --- v4.16 protocol sheet: the two heading badges measured on the sheet
   // frame — «حالت اتصال» carries the key-in-frame glyph (Password 1.svg —
@@ -169,11 +175,11 @@ abstract final class AppAssets {
   // Scan 1.svg» — the protocol heading swaps to [iconSwap1] (both on the
   // protocol page and on the settings status card) and the scan-speed
   // heading takes [iconScan1] (already declared).
-  static const String iconPassword1 = '$_icons/Password 1.svg';
-  static const String iconSwap1 = '$_icons/Swap 1.svg';
+  static const String iconPassword1 = '$_icons/password-1.svg';
+  static const String iconSwap1 = '$_icons/swap-1.svg';
 
   // v4.16 descriptions popup: the × close glyph (the set's own Close.svg).
-  static const String iconClose = '$_icons/Close.svg';
+  static const String iconClose = '$_icons/close.svg';
 
   // --- v4.22 (owner round: «تنظیمات جزیی»): the settings sub-page icons —
   // every glyph from the app's own icon pack ONLY (owner: «از آیکون های
@@ -195,30 +201,30 @@ abstract final class AppAssets {
   //   psiphon cdn fronting      -> Shuffle 1
   //   kill-switch row           -> Off (iconOff above)
   //   stepper +/-               -> Add / Minus
-  static const String iconCrop1 = '$_icons/Crop 1.svg';
+  static const String iconCrop1 = '$_icons/crop-1.svg';
   static const String iconArrowSwapHorizontal =
-      '$_icons/Arrow Swap Horizontal.svg';
-  static const String iconDown1 = '$_icons/Down 1.svg';
-  static const String iconUp1 = '$_icons/Up 1.svg';
-  static const String iconWatch1 = '$_icons/Watch 1.svg';
-  static const String iconLocation = '$_icons/Location.svg';
-  static const String iconDiscovery1 = '$_icons/Discovery 1.svg';
-  static const String iconShuffle1 = '$_icons/Shuffle 1.svg';
-  static const String iconAdd = '$_icons/Add.svg';
-  static const String iconMinus = '$_icons/Minus.svg';
+      '$_icons/arrow-swap-horizontal.svg';
+  static const String iconDown1 = '$_icons/down-1.svg';
+  static const String iconUp1 = '$_icons/up-1.svg';
+  static const String iconWatch1 = '$_icons/watch-1.svg';
+  static const String iconLocation = '$_icons/location.svg';
+  static const String iconDiscovery1 = '$_icons/discovery-1.svg';
+  static const String iconShuffle1 = '$_icons/shuffle-1.svg';
+  static const String iconAdd = '$_icons/add.svg';
+  static const String iconMinus = '$_icons/minus.svg';
 
   // v4.22 — the settings sub-page set, second batch: the in-page nav
   // chevron (Left 2 = the mirror sibling of the back chevron Right 2;
   // in this RTL app a LEFT-pointing chevron reads “deeper”) and the
   // home-look section glyph.
-  static const String iconLeft2 = '$_icons/Left 2.svg';
-  static const String iconHome1 = '$_icons/Home 1.svg';
+  static const String iconLeft2 = '$_icons/left-2.svg';
+  static const String iconHome1 = '$_icons/home-1.svg';
 
   // --- v4.23 onboarding («صفحه شروع»), RETIRED by the v6 «صفحه ورود»
   // redesign below: the four-page wizard and its glyph table are gone;
   // [iconCloseCircle] stays (the settings animations kill-switch row's own
   // glyph). ---
-  static const String iconCloseCircle = '$_icons/Close Circle.svg';
+  static const String iconCloseCircle = '$_icons/close-circle.svg';
 
   // --- v6 (the «صفحه ورود» redesign — the owner's five committed frames
   // ورود1..ورود5, every glyph pixel-matched against them):
@@ -231,7 +237,7 @@ abstract final class AppAssets {
   //                                     RIGHT — measured on the frames)
   //   «قبلی» chevron                 -> Left 2 (iconLeft2 above)
   // (owner-swappable table — a one-line edit here.) ---
-  static const String iconFilter1 = '$_icons/Filter 1.svg';
+  static const String iconFilter1 = '$_icons/filter-1.svg';
 
   // --- v6 login assets: the owner's own 6-second loop video (its committed
   // filename, never renamed), its first-frame poster (shown instantly while
@@ -241,7 +247,7 @@ abstract final class AppAssets {
   // matrix can express (a gamma ≈ 0.75 lift), so the gray faces are baked
   // once the flags_png way and shipped as assets.
   //
-  // v6.1 — THE VIDEO LIVES UNDER THE ASCII `design/login/` PATH, not beside
+  // v6.1 — THE VIDEO LIVES UNDER THE ASCII `assets/login/` PATH, not beside
   // the frames in «صفحه ورود»: the build pipeline percent-encodes non-ASCII
   // asset paths inside the APK (the zip entry reads
   // `design/%D8%B5%D9%81%D8%AD%D9%87%20%D9%88%D8%B1%D9%88%D8%AF/…`), and
@@ -253,9 +259,9 @@ abstract final class AppAssets {
   // poster showed («به جای عکسی که الان وجود داره…»). An ASCII path ships
   // as a raw zip entry both sides agree on. The FILENAME stays the owner's
   // own, byte-identical — only the folder moved. ---
-  static const String _loginAssets = 'design/صفحه ورود';
+  static const String _loginAssets = 'assets/login';
   static const String loginVideo =
-      'design/login/app-icon-mockup-1080x1350-6s.mp4';
+      'assets/login/app-icon-mockup-1080x1350-6s.mp4';
   static const String loginPoster = '$_loginAssets/poster.png';
 
   /// The grayscale face of a login flag by ISO code (lowercase) —
@@ -269,17 +275,17 @@ abstract final class AppAssets {
   // are traced as vectors from the committed design frames themselves
   // (the patterns_png precedent — the design package is the source of
   // truth):
-  //   jitter (drop + rain)  -> Drop Rain (design/speed_glyphs)
+  //   jitter (drop + rain)  -> drop-rain (assets/speed)
   //   badge + button core   -> Hex Wave (the brand hexagon+wave mark)
-  static const String iconWifi = '$_icons/Wifi.svg';
-  static const String _speedGlyphs = 'design/speed_glyphs';
-  static const String iconDropRain = '$_speedGlyphs/Drop Rain.svg';
-  static const String iconHexWave = '$_speedGlyphs/Hex Wave.svg';
+  static const String iconWifi = '$_icons/wifi.svg';
+  static const String _speedGlyphs = 'assets/speed';
+  static const String iconDropRain = '$_speedGlyphs/drop-rain.svg';
+  static const String iconHexWave = '$_speedGlyphs/hex-wave.svg';
 
   /// v4.33 (owner round 9) — the dial needle: the owner's own SVG «عقربه
   /// صفحه تست سرعت» (15×52, #1AD995→transparent gradient), committed under
   /// its owner-given name. It sweeps with the measured download speed.
-  static const String speedNeedle = '$_speedGlyphs/عقربه صفحه تست سرعت.svg';
+  static const String speedNeedle = '$_speedGlyphs/needle.svg';
 
   // --- protocol logos. v4.40 (owner round 16) — THE OWNER'S OWN ICON
   // FILES, verbatim: «رنگ و شکل آیکون ها باید دقیقا همین فایل هایی باشه که
@@ -289,23 +295,23 @@ abstract final class AppAssets {
   // the four combined-mode logos (no variant files were sent — one face for
   // both themes). The old v4.10/v4.35 tinting and shadow-rebuild rules are
   // RETIRED: these render with their OWN colors, no colorFilter ever.
-  static const String _protoTorBoth = '$_protocols/تور هر دو حالت.svg';
+  static const String _protoTorBoth = '$_protocols/tor.svg';
   static const String _protoPsiphonBoth =
-      '$_protocols/سایفون هر دو حالت.svg';
+      '$_protocols/psiphon.svg';
   static const String _protoGoolClassicBoth =
-      '$_protocols/گول کلاسیک هردو حالت.svg';
-  static const String _protoPsiphonOverWarp = '$_protocols/سایفون اور وارپ.svg';
-  static const String _protoWarpOverPsiphon = '$_protocols/وارپ اور سایفون.svg';
-  static const String _protoTorOverWarp = '$_protocols/تور اور وارپ.svg';
-  static const String _protoWarpOverTor = '$_protocols/وارپ اور تور.svg';
+      '$_protocols/gool-classic.svg';
+  static const String _protoPsiphonOverWarp = '$_protocols/psiphon-over-warp.svg';
+  static const String _protoWarpOverPsiphon = '$_protocols/warp-over-psiphon.svg';
+  static const String _protoTorOverWarp = '$_protocols/tor-over-warp.svg';
+  static const String _protoWarpOverTor = '$_protocols/warp-over-tor.svg';
 
   /// Lantern — v1.0.2: the owner's three faces («آیکون لنترن رو هم تو مود
   /// های رنگی مختلف آپلود کردم»): light (yellow body, dark cap), night
   /// mode (all white) and the selected green tile (white + yellow), each
   /// rendered exactly as delivered.
-  static const String _protoLanternLight = '$_protocols/لنترن لایت.svg';
-  static const String _protoLanternDark = '$_protocols/لنترن دارک.svg';
-  static const String protocolLanternSelected = '$_protocols/لنترن انتخاب.svg';
+  static const String _protoLanternLight = '$_protocols/lantern-light.svg';
+  static const String _protoLanternDark = '$_protocols/lantern-dark.svg';
+  static const String protocolLanternSelected = '$_protocols/lantern-selected.svg';
 
   /// Public protocol-logo paths (the settings Psiphon/Tor pills render the
   /// REAL logos — v4.40: the owner's own «هر دو حالت» files, own colors).
@@ -321,7 +327,7 @@ abstract final class AppAssets {
   /// selected green card — the file's native face) so it reads on every
   /// surface in both themes.
   static const String protocolAutoLogo =
-      '$_protocols/auto هر دو حالت.png';
+      '$_protocols/auto.png';
 
   /// Logo for a transport mode. AUTO/SMART has NO dedicated file in the
   /// owner's round-16 set — pending design decision D-pending (report §6.9
@@ -339,12 +345,12 @@ abstract final class AppAssets {
       switch (id) {
         ProtocolId.auto => iconShieldTick,
         ProtocolId.masque =>
-          '$_protocols/ماسک ${light ? 'لایت' : 'دارک'}.svg',
+          '$_protocols/masque-${light ? 'light' : 'dark'}.svg',
         ProtocolId.wireguard =>
-          '$_protocols/وایرگارد ${light ? 'لایت' : 'دارک'}.svg',
-        ProtocolId.gool => '$_protocols/گول ${light ? 'لایت' : 'دارک'}.svg',
+          '$_protocols/wireguard-${light ? 'light' : 'dark'}.svg',
+        ProtocolId.gool => '$_protocols/gool-${light ? 'light' : 'dark'}.svg',
         ProtocolId.goolClassic => _protoGoolClassicBoth,
-        ProtocolId.mim => '$_protocols/میم ${light ? 'لایت' : 'دارک'}.svg',
+        ProtocolId.mim => '$_protocols/mim-${light ? 'light' : 'dark'}.svg',
         ProtocolId.torChain => _protoTorOverWarp,
         ProtocolId.torReverse => _protoWarpOverTor,
         ProtocolId.torOnly => _protoTorBoth,

@@ -97,7 +97,7 @@ void main() {
         );
         expect(path, lanternRoutesFilePath(dir.path));
         expect(path, '${dir.path}/lantern/routes.txt');
-        expect(loaded, ['design/routing/direct-ir.txt']);
+        expect(loaded, ['assets/routing/direct-ir.txt']);
         expect(
           File(path!).readAsStringSync(),
           '[direct]\nir\n[block]\nads.example\n',

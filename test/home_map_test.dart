@@ -56,7 +56,7 @@ class FakeLocation extends IpLocationProvider {
 }
 
 final WorldMapData world = WorldMapData.parse(
-  ByteData.sublistView(File('design/map/world_50m.bin').readAsBytesSync()),
+  ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
 );
 
 final ExitLocation fra = ExitLocation.fromCloudflareColo('FRA')!;

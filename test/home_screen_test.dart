@@ -768,7 +768,7 @@ void main() {
           (w) =>
               w is Image &&
               (w.image as AssetImage).assetName ==
-                  'design/flags_png/at.png',
+                  'assets/flags/at.png',
         ),
         warnIfMissed: false,
       );

@@ -64,7 +64,7 @@ class _Loc extends IpLocationProvider {
 const _key = Key('shot');
 final String _dir = Platform.environment['SHOT_DIR'] ?? '/tmp/aethone_shots';
 final WorldMapData _map = WorldMapData.parse(
-  ByteData.sublistView(File('design/map/world_50m.bin').readAsBytesSync()),
+  ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
 );
 
 Future<void> _fonts() async {
