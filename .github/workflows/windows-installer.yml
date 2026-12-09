@@ -28,6 +28,14 @@ name: Windows installer (x64, artifact only)
 
 on:
   workflow_dispatch:
+  # TEMPORARY (r31 first flight only): a workflow_dispatch-only file that
+  # exists only on a feature branch cannot be dispatched through the API
+  # (404 until GitHub has registered it), so this single push trigger,
+  # scoped to this one branch, creates the one first-flight run. It is
+  # removed again in the very next commit (that push carries no push
+  # trigger, so it starts nothing).
+  push:
+    branches: [feature/windows-r31]
 
 permissions:
   contents: read
