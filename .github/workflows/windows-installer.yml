@@ -237,6 +237,12 @@ jobs:
               elseif ($n -match '^(api|ext)-ms-win-') { $how = "apiset" }
               elseif ($n -match $vcFamily) { $how = "MISSING (VC runtime not app-local)" }
               elseif (Test-Path "$sys\$d") { $how = "system" }
+              elseif ($pe.Name.ToLower() -eq "dartjni.dll" -and $n -eq "jvm.dll") {
+                # package:jni (transitive, Android-only) ships dartjni.dll on Windows
+                # too; it is loaded only when Dart opens a JVM, which AETHONE never
+                # does on Windows, so jvm.dll is never resolved at runtime.
+                $how = "allowed (Android-only JNI bridge, never loaded on Windows)"
+              }
               else { $how = "MISSING" }
               Write-Host ("[imports] {0} -> {1}: {2}" -f $pe.Name, $d, $how)
               if ($how -like "MISSING*") {
