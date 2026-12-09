@@ -58,7 +58,7 @@ class _StepBlockState extends State<_StepBlock>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 560),
+    duration: const Duration(milliseconds: MotionDurations.onboardingStep),
   );
   bool _armed = false;
 
@@ -68,7 +68,7 @@ class _StepBlockState extends State<_StepBlock>
     if (_armed) return;
     _armed = true;
     final style = MotionScope.of(context);
-    _c.duration = motionDuration(style, 560);
+    _c.duration = motionDuration(style, MotionDurations.onboardingStep);
     if (style == MotionStyle.off) {
       _c.value = 1;
     } else {
@@ -229,7 +229,7 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 340),
+    duration: const Duration(milliseconds: MotionDurations.onboardingPulse),
   );
   MotionStyle? _style;
 
@@ -244,7 +244,7 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selected != widget.selected) {
       final style = _style ?? MotionStyle.standard;
-      _pulse.duration = motionDuration(style, 340);
+      _pulse.duration = motionDuration(style, MotionDurations.onboardingPulse);
       if (style != MotionStyle.off) _pulse.forward(from: 0);
     }
   }
@@ -308,6 +308,17 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
                       AppAssets.flag(widget.code),
                       fit: BoxFit.cover,
                       gaplessPlayback: true,
+                    ),
+                  ),
+                  // Round 27 — a hairline rim keeps the circle's edge on a
+                  // white card (a white flag band — Russia's — otherwise
+                  // dissolved into the card and read as a half disc).
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AethColors.hairline),
+                      ),
                     ),
                   ),
                 ],
@@ -418,7 +429,10 @@ class LoginRoutingBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final current = store.routingRegion ?? 'ir';
+    // Round 27 — the circle shows the store's REAL value (no display-only
+    // fallback): the fresh-install default 'ir' now lives in the store
+    // and survives restore, so what is ringed is what gets applied.
+    final current = store.routingRegion;
     LoginFlagButton flag(String code) => LoginFlagButton(
           keyId: 'login-route-$code',
           code: code,
@@ -511,7 +525,7 @@ class _LoginGlowPreview extends StatelessWidget {
             width: outer,
             height: outer,
             decoration: BoxDecoration(
-              color: const Color(0x292FF8B1), // rgba(47,248,177,0.16)
+              color: AethColors.accentLight.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(43 * s),
             ),
           ),
@@ -519,7 +533,7 @@ class _LoginGlowPreview extends StatelessWidget {
             width: 99 * s,
             height: 99 * s,
             decoration: BoxDecoration(
-              color: const Color(0x732FF8B1), // rgba(47,248,177,0.45)
+              color: AethColors.accentLight.withValues(alpha: 0.45),
               borderRadius: BorderRadius.circular(32 * s),
             ),
           ),
@@ -569,10 +583,10 @@ class _LoginLogoMark extends StatelessWidget {
     }
     return ShaderMask(
       blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => const LinearGradient(
+      shaderCallback: (bounds) => LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: AethColors.greenStops,
+        colors: AethColors.accentStops,
       ).createShader(bounds),
       child: SvgPicture.asset(
         AppAssets.appLogoNeutralWhite,
@@ -615,7 +629,7 @@ class _LoginLookOptionState extends State<_LoginLookOption>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 340),
+    duration: const Duration(milliseconds: MotionDurations.onboardingPulse),
   );
   MotionStyle? _style;
 
@@ -630,7 +644,7 @@ class _LoginLookOptionState extends State<_LoginLookOption>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selected != widget.selected) {
       final style = _style ?? MotionStyle.standard;
-      _pulse.duration = motionDuration(style, 340);
+      _pulse.duration = motionDuration(style, MotionDurations.onboardingPulse);
       if (style != MotionStyle.off) _pulse.forward(from: 0);
     }
   }

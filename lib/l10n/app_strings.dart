@@ -412,6 +412,53 @@ class AppStrings {
   String get themePickLight => _v['themePickLight']!;
   String get themePickAuto => _v['themePickAuto']!;
   String get themeAutoNote => _v['themeAutoNote']!;
+
+  // ---- blue-identity redesign: accent picker, theme cards, Look-2 timer
+  // and map (all five languages) ----
+  String get secAccent => _v['secAccent']!;
+  String get accentDesc => _v['accentDesc']!;
+  String get accentBlue => _v['accentBlue']!;
+  String get accentIndigo => _v['accentIndigo']!;
+  String get accentViolet => _v['accentViolet']!;
+  String get accentCyan => _v['accentCyan']!;
+  String get accentTeal => _v['accentTeal']!;
+  String get accentEmerald => _v['accentEmerald']!;
+  String get accentOrange => _v['accentOrange']!;
+  String get accentRose => _v['accentRose']!;
+  String get accentCustom => _v['accentCustom']!;
+  String get accentCustomTitle => _v['accentCustomTitle']!;
+  String get accentHexHint => _v['accentHexHint']!;
+  String get accentHexInvalid => _v['accentHexInvalid']!;
+  String get accentHue => _v['accentHue']!;
+  String get accentTone => _v['accentTone']!;
+  String get accentApply => _v['accentApply']!;
+  String get accentCancel => _v['accentCancel']!;
+  String get accentPreview => _v['accentPreview']!;
+  String get accentSelectedLabel => _v['accentSelectedLabel']!;
+  String get themePickNightDesc => _v['themePickNightDesc']!;
+  String get themePickLightDesc => _v['themePickLightDesc']!;
+  String get themePickAutoDesc => _v['themePickAutoDesc']!;
+  String get timerSemantics => _v['timerSemantics']!;
+  String get mapExitServer => _v['mapExitServer']!;
+  String get mapExitApprox => _v['mapExitApprox']!;
+  String get mapExitEdge => _v['mapExitEdge']!;
+  String get mapYourLocation => _v['mapYourLocation']!;
+  String get mapLocating => _v['mapLocating']!;
+  String get mapConnecting => _v['mapConnecting']!;
+  String get mapReconnecting => _v['mapReconnecting']!;
+  String get mapUnavailable => _v['mapUnavailable']!;
+  String get mapExitUnknown => _v['mapExitUnknown']!;
+  String get tunnelAppsNoMatch => _v['tunnelAppsNoMatch']!;
+  String get tunnelAppsSelected => _v['tunnelAppsSelected']!;
+  String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
+  String get protoStyleTilesDesc => _v['protoStyleTilesDesc']!;
+  String get protoStyleGallery => _v['protoStyleGallery']!;
+  String get protoStyleTiles => _v['protoStyleTiles']!;
+  String get secProtocolPicker => _v['secProtocolPicker']!;
+  String protocolCurrent(String name) =>
+      _v['protocolCurrent']!.replaceAll('{name}', name);
+  String get protocolCycleHint => _v['protocolCycleHint']!;
+  String get protoStyleButton => _v['protoStyleButton']!;
   String get secMotion => _v['secMotion']!;
   String get motionStandard => _v['motionStandard']!;
   String get motionSmooth => _v['motionSmooth']!;
@@ -421,9 +468,6 @@ class AppStrings {
   String get motionMinimal => _v['motionMinimal']!;
   String get animationsOffTitle => _v['animationsOffTitle']!;
   String get animationsOffDesc => _v['animationsOffDesc']!;
-  String get secPatterns => _v['secPatterns']!;
-  String get showPatterns => _v['showPatterns']!;
-  String get showPatternsDesc => _v['showPatternsDesc']!;
 
   // security page
   String get secKillSwitch => _v['secKillSwitch']!;
@@ -915,6 +959,39 @@ class AppStrings {
       'themePickNight': 'نایت',
       'themePickLight': 'لایت',
       'themePickAuto': 'خودکار',
+      'secAccent': 'رنگ تأکیدی',
+      'accentDesc': 'رنگ دکمه‌ها، سوئیچ‌ها، انتخاب‌ها و جلوه‌های اتصال را تعیین می‌کند.',
+      'accentBlue': 'آبی',
+      'accentIndigo': 'نیلی',
+      'accentViolet': 'بنفش',
+      'accentCyan': 'فیروزه‌ای',
+      'accentTeal': 'سبزآبی',
+      'accentEmerald': 'زمردی',
+      'accentOrange': 'نارنجی',
+      'accentRose': 'سرخابی',
+      'accentCustom': 'سفارشی',
+      'accentCustomTitle': 'رنگ سفارشی',
+      'accentHexHint': 'کد HEX، مثلاً #2563EB',
+      'accentHexInvalid': 'یک کد HEX شش‌رقمی وارد کنید',
+      'accentHue': 'فام',
+      'accentTone': 'روشنی',
+      'accentApply': 'اعمال',
+      'accentCancel': 'انصراف',
+      'accentPreview': 'پیش‌نمایش زنده',
+      'accentSelectedLabel': 'انتخاب‌شده',
+      'themePickNightDesc': 'سرمه‌ای عمیق',
+      'themePickLightDesc': 'روشن و تمیز',
+      'themePickAutoDesc': 'بر اساس ساعت',
+      'timerSemantics': 'مدت اتصال: {m} دقیقه و {s} ثانیه',
+      'mapExitServer': 'سرور خروجی',
+      'mapExitApprox': 'کشور خروجی · تقریبی',
+      'mapExitEdge': 'نقطهٔ خروج کلودفلر · تقریبی',
+      'mapYourLocation': 'موقعیت تقریبی شما (بر اساس IP)',
+      'mapLocating': 'در حال تخمین موقعیت از روی IP…',
+      'mapConnecting': 'در انتظار سرور خروجی…',
+      'mapReconnecting': 'اتصال مجدد · آخرین خروجی',
+      'mapUnavailable': 'موقعیت در دسترس نیست',
+      'mapExitUnknown': 'موقعیت سرور خروجی مشخص نیست',
       'themeAutoNote': 'در حالت خودکار از ساعت ۶ صبح تا ۶ عصر حالت لایت و از ساعت ۶ عصر تا ۶ صبح حالت نایت فعال است.',
       'secAppLanguage': 'زبان برنامه',
       'langSystem': 'همراه سیستم',
@@ -929,9 +1006,6 @@ class AppStrings {
       'motionMinimal': 'حداقلی',
       'animationsOffTitle': 'خاموش کردن همهٔ انیمیشن‌ها',
       'animationsOffDesc': 'همهٔ انیمیشن‌های برنامه فوراً متوقف می‌شوند',
-      'secPatterns': 'الگوهای پس‌زمینه',
-      'showPatterns': 'نمایش الگوهای پس‌زمینه',
-      'showPatternsDesc': 'الگوهای سبز/قرمز دو طرف همهٔ صفحات',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'جلوگیری از نشت ترافیک هنگام قطع اتصال — یکپارچه‌سازی کامل با سیستم‌عامل در گام بعدی',
       'secDiagnostics': 'تشخیص خطا',
@@ -1022,6 +1096,16 @@ class AppStrings {
       'speedStart': 'شروع',
       'speedStarted': 'شروع شده...',
       'speedRestart': 'شروع دوباره',
+      'secProtocolPicker': 'سبک انتخاب پروتکل',
+      'protoStyleTiles': 'فشرده',
+      'protoStyleGallery': 'گالری',
+      'protoStyleTilesDesc': 'دو ستون، لوگو کنار نام',
+      'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
+      'tunnelAppsSelected': '{n} برنامه انتخاب شده',
+      'tunnelAppsNoMatch': 'برنامه‌ای پیدا نشد',
+      'protoStyleButton': 'دکمه',
+      'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
+      'protocolCurrent': 'پروتکل فعلی: {name}',
     },
     'en': {
       ..._shieldEn,
@@ -1308,6 +1392,39 @@ class AppStrings {
       'themePickNight': 'Night',
       'themePickLight': 'Light',
       'themePickAuto': 'Auto',
+      'secAccent': 'Accent color',
+      'accentDesc': 'Colors buttons, switches, selections and the connection visuals.',
+      'accentBlue': 'Blue',
+      'accentIndigo': 'Indigo',
+      'accentViolet': 'Violet',
+      'accentCyan': 'Cyan',
+      'accentTeal': 'Teal',
+      'accentEmerald': 'Emerald',
+      'accentOrange': 'Orange',
+      'accentRose': 'Rose',
+      'accentCustom': 'Custom',
+      'accentCustomTitle': 'Custom color',
+      'accentHexHint': 'HEX, e.g. #2563EB',
+      'accentHexInvalid': 'Enter a 6-digit HEX color',
+      'accentHue': 'Hue',
+      'accentTone': 'Lightness',
+      'accentApply': 'Apply',
+      'accentCancel': 'Cancel',
+      'accentPreview': 'Live preview',
+      'accentSelectedLabel': 'Selected',
+      'themePickNightDesc': 'Deep navy',
+      'themePickLightDesc': 'Clean & bright',
+      'themePickAutoDesc': 'Follows the clock',
+      'timerSemantics': 'Connected for {m} minutes {s} seconds',
+      'mapExitServer': 'Exit server',
+      'mapExitApprox': 'Exit country · approximate',
+      'mapExitEdge': 'Cloudflare exit point · approximate',
+      'mapYourLocation': 'Your approximate location (IP-based)',
+      'mapLocating': 'Estimating location from IP…',
+      'mapConnecting': 'Waiting for the exit server…',
+      'mapReconnecting': 'Reconnecting · last exit',
+      'mapUnavailable': 'Location unavailable',
+      'mapExitUnknown': 'Exit location not reported',
       'themeAutoNote': 'Auto: light from 6 AM to 6 PM, night from 6 PM to 6 AM.',
       'secAppLanguage': 'App language',
       'langSystem': 'Follow system',
@@ -1322,9 +1439,6 @@ class AppStrings {
       'motionMinimal': 'Minimal',
       'animationsOffTitle': 'Turn off all animations',
       'animationsOffDesc': 'Stops every animation in the app instantly',
-      'secPatterns': 'Background patterns',
-      'showPatterns': 'Show background patterns',
-      'showPatternsDesc': 'The green/red patterns on every page',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Stops traffic leaking when the connection drops — full OS integration lands in the next step',
       'secDiagnostics': 'Diagnostics',
@@ -1415,6 +1529,16 @@ class AppStrings {
       'speedStart': 'Start',
       'speedStarted': 'Started...',
       'speedRestart': 'Start again',
+      'secProtocolPicker': 'Protocol picker style',
+      'protoStyleTiles': 'Compact',
+      'protoStyleGallery': 'Gallery',
+      'protoStyleTilesDesc': 'Two columns, logo beside name',
+      'protoStyleGalleryDesc': 'Three columns, large tiles',
+      'tunnelAppsSelected': '{n} selected',
+      'tunnelAppsNoMatch': 'No app matches',
+      'protoStyleButton': 'Button',
+      'protocolCycleHint': 'Tap to switch to the next protocol',
+      'protocolCurrent': 'Current protocol: {name}',
     },
     'ru': {
       ..._shieldRu,
@@ -1697,6 +1821,39 @@ class AppStrings {
       'themePickNight': 'Ночной',
       'themePickLight': 'Светлый',
       'themePickAuto': 'Авто',
+      'secAccent': 'Акцентный цвет',
+      'accentDesc': 'Цвет кнопок, переключателей, выделений и эффектов подключения.',
+      'accentBlue': 'Синий',
+      'accentIndigo': 'Индиго',
+      'accentViolet': 'Фиолетовый',
+      'accentCyan': 'Голубой',
+      'accentTeal': 'Бирюзовый',
+      'accentEmerald': 'Изумрудный',
+      'accentOrange': 'Оранжевый',
+      'accentRose': 'Розовый',
+      'accentCustom': 'Свой',
+      'accentCustomTitle': 'Свой цвет',
+      'accentHexHint': 'HEX, напр. #2563EB',
+      'accentHexInvalid': 'Введите 6-значный HEX-цвет',
+      'accentHue': 'Оттенок',
+      'accentTone': 'Яркость',
+      'accentApply': 'Применить',
+      'accentCancel': 'Отмена',
+      'accentPreview': 'Предпросмотр',
+      'accentSelectedLabel': 'Выбрано',
+      'themePickNightDesc': 'Тёмно-синий',
+      'themePickLightDesc': 'Светлая',
+      'themePickAutoDesc': 'По времени',
+      'timerSemantics': 'Подключено {m} мин {s} сек',
+      'mapExitServer': 'Сервер выхода',
+      'mapExitApprox': 'Страна выхода · примерно',
+      'mapExitEdge': 'Точка выхода Cloudflare · примерно',
+      'mapYourLocation': 'Ваше примерное местоположение (по IP)',
+      'mapLocating': 'Определение по IP…',
+      'mapConnecting': 'Ожидание сервера выхода…',
+      'mapReconnecting': 'Переподключение · последний выход',
+      'mapUnavailable': 'Местоположение недоступно',
+      'mapExitUnknown': 'Расположение выхода неизвестно',
       'themeAutoNote': 'Авто: светлый с 6:00 до 18:00, ночной с 18:00 до 6:00.',
       'secAppLanguage': 'Язык приложения',
       'langSystem': 'Как в системе',
@@ -1711,9 +1868,6 @@ class AppStrings {
       'motionMinimal': 'Минимальная',
       'animationsOffTitle': 'Отключить все анимации',
       'animationsOffDesc': 'Мгновенно останавливает все анимации приложения',
-      'secPatterns': 'Фоновые узоры',
-      'showPatterns': 'Показывать фоновые узоры',
-      'showPatternsDesc': 'Зелёные/красные узоры по краям всех страниц',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Не пропускает трафик при разрыве — полная интеграция с ОС в следующем шаге',
       'secDiagnostics': 'Диагностика',
@@ -1804,6 +1958,16 @@ class AppStrings {
       'speedStart': 'Старт',
       'speedStarted': 'Начато...',
       'speedRestart': 'Начать заново',
+      'secProtocolPicker': 'Стиль выбора протокола',
+      'protoStyleTiles': 'Компактно',
+      'protoStyleGallery': 'Галерея',
+      'protoStyleTilesDesc': 'Два столбца, логотип рядом с названием',
+      'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
+      'tunnelAppsSelected': 'Выбрано: {n}',
+      'tunnelAppsNoMatch': 'Приложения не найдены',
+      'protoStyleButton': 'Кнопка',
+      'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
+      'protocolCurrent': 'Текущий протокол: {name}',
     },
     'zh': {
       ..._shieldZh,
@@ -2086,6 +2250,39 @@ class AppStrings {
       'themePickNight': '夜间',
       'themePickLight': '浅色',
       'themePickAuto': '自动',
+      'secAccent': '强调色',
+      'accentDesc': '用于按钮、开关、选中状态和连接效果。',
+      'accentBlue': '蓝色',
+      'accentIndigo': '靛蓝',
+      'accentViolet': '紫罗兰',
+      'accentCyan': '青色',
+      'accentTeal': '蓝绿',
+      'accentEmerald': '翡翠绿',
+      'accentOrange': '橙色',
+      'accentRose': '玫瑰红',
+      'accentCustom': '自定义',
+      'accentCustomTitle': '自定义颜色',
+      'accentHexHint': 'HEX，例如 #2563EB',
+      'accentHexInvalid': '请输入 6 位 HEX 颜色',
+      'accentHue': '色相',
+      'accentTone': '明度',
+      'accentApply': '应用',
+      'accentCancel': '取消',
+      'accentPreview': '实时预览',
+      'accentSelectedLabel': '已选择',
+      'themePickNightDesc': '深海军蓝',
+      'themePickLightDesc': '明亮简洁',
+      'themePickAutoDesc': '随时间切换',
+      'timerSemantics': '已连接 {m} 分 {s} 秒',
+      'mapExitServer': '出口服务器',
+      'mapExitApprox': '出口国家 · 大致位置',
+      'mapExitEdge': 'Cloudflare 出口节点 · 大致位置',
+      'mapYourLocation': '您的大致位置（基于 IP）',
+      'mapLocating': '正在根据 IP 估算位置…',
+      'mapConnecting': '等待出口服务器…',
+      'mapReconnecting': '重新连接中 · 上一个出口',
+      'mapUnavailable': '位置不可用',
+      'mapExitUnknown': '出口位置未知',
       'themeAutoNote': '自动：早 6 点至晚 6 点使用浅色模式，晚 6 点至次日早 6 点使用夜间模式。',
       'secAppLanguage': '应用语言',
       'langSystem': '跟随系统',
@@ -2100,9 +2297,6 @@ class AppStrings {
       'motionMinimal': '极简',
       'animationsOffTitle': '关闭所有动画',
       'animationsOffDesc': '立即停止应用中的所有动画',
-      'secPatterns': '背景花纹',
-      'showPatterns': '显示背景花纹',
-      'showPatternsDesc': '所有页面两侧的绿/红花纹',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': '断线时防止流量泄漏 — 与操作系统的完整集成在下一步实现',
       'secDiagnostics': '诊断',
@@ -2193,6 +2387,16 @@ class AppStrings {
       'speedStart': '开始',
       'speedStarted': '已开始...',
       'speedRestart': '重新开始',
+      'secProtocolPicker': '协议选择样式',
+      'protoStyleTiles': '紧凑',
+      'protoStyleGallery': '图库',
+      'protoStyleTilesDesc': '两列，标志在名称旁',
+      'protoStyleGalleryDesc': '三列，大卡片',
+      'tunnelAppsSelected': '已选择 {n} 个',
+      'tunnelAppsNoMatch': '没有匹配的应用',
+      'protoStyleButton': '按钮',
+      'protocolCycleHint': '轻点切换到下一个协议',
+      'protocolCurrent': '当前协议：{name}',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2485,6 +2689,39 @@ class AppStrings {
       'themePickNight': 'Gije',
       'themePickLight': 'Ýagty',
       'themePickAuto': 'Awtomatiki',
+      'secAccent': 'Aksent reňki',
+      'accentDesc': 'Düwmeleriň, açarlaryň, saýlawlaryň we birikme effektleriniň reňki.',
+      'accentBlue': 'Gök',
+      'accentIndigo': 'Indigo',
+      'accentViolet': 'Melewşe',
+      'accentCyan': 'Mawy',
+      'accentTeal': 'Ýaşyl-gök',
+      'accentEmerald': 'Zümerret',
+      'accentOrange': 'Mämişi',
+      'accentRose': 'Gülgüne',
+      'accentCustom': 'Öz reňkiň',
+      'accentCustomTitle': 'Öz reňkiň',
+      'accentHexHint': 'HEX, meselem #2563EB',
+      'accentHexInvalid': '6 sanly HEX reňk giriziň',
+      'accentHue': 'Öwüşgin',
+      'accentTone': 'Ýagtylyk',
+      'accentApply': 'Ulan',
+      'accentCancel': 'Ýatyr',
+      'accentPreview': 'Göni syn',
+      'accentSelectedLabel': 'Saýlandy',
+      'themePickNightDesc': 'Goýy gök',
+      'themePickLightDesc': 'Ýagty',
+      'themePickAutoDesc': 'Sagada görä',
+      'timerSemantics': '{m} minut {s} sekunt birikdi',
+      'mapExitServer': 'Çykyş serweri',
+      'mapExitApprox': 'Çykyş ýurdy · takmynan',
+      'mapExitEdge': 'Cloudflare çykyş nokady · takmynan',
+      'mapYourLocation': 'Siziň takmynan ýeriňiz (IP boýunça)',
+      'mapLocating': 'Ýer IP boýunça kesgitlenýär…',
+      'mapConnecting': 'Çykyş serweri garaşylýar…',
+      'mapReconnecting': 'Täzeden birikýär · soňky çykyş',
+      'mapUnavailable': 'Ýer elýeterli däl',
+      'mapExitUnknown': 'Çykyş ýeri belli däl',
       'themeAutoNote': 'Awtomatiki: ir 06:00-dan agşam 18:00-a çenli ýagty, agşam 18:00-dan ir 06:00-a çenli gije režimi.',
       'secAppLanguage': 'Programma dili',
       'langSystem': 'Sistemany yzla',
@@ -2499,9 +2736,6 @@ class AppStrings {
       'motionMinimal': 'Minimal',
       'animationsOffTitle': 'Ähli animasiýalary öçür',
       'animationsOffDesc': 'Programmadaky ähli animasiýalary derrew bes edýär',
-      'secPatterns': 'Fon naýşlary',
-      'showPatterns': 'Fon naýşlaryny görkez',
-      'showPatternsDesc': 'Her sahypadaky ýaşyl/gyzyl naýşlar',
       'secKillSwitch': 'Kill Switch',
       'killSwitchDesc': 'Birikme ýykylanda trafigiň sizmegini bes edýär — ulgam bilen doly birleşdiriş indiki ädimde',
       'secDiagnostics': 'Diagnostika',
@@ -2592,6 +2826,16 @@ class AppStrings {
       'speedStart': 'Başla',
       'speedStarted': 'Başlandy...',
       'speedRestart': 'Täzeden başla',
+      'secProtocolPicker': 'Protokol saýlaýjy görnüşi',
+      'protoStyleTiles': 'Ykjam',
+      'protoStyleGallery': 'Galereýa',
+      'protoStyleTilesDesc': 'Iki sütün, nyşan adyň gapdalynda',
+      'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
+      'tunnelAppsSelected': '{n} saýlandy',
+      'tunnelAppsNoMatch': 'Gabat gelýän programma ýok',
+      'protoStyleButton': 'Düwme',
+      'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
+      'protocolCurrent': 'Häzirki protokol: {name}',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language

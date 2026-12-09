@@ -333,12 +333,12 @@ void main() {
   // Axis 5 — page routes: the style's own personality, OFF = instant.
   // ---------------------------------------------------------------------
   group('axis 5 — page route personalities', () {
-    test('transition durations follow the style multiplier', () {
+    test('transition durations follow the style tokens (round 26)', () {
       final cases = {
-        MotionStyle.standard: 380,
-        MotionStyle.smooth: 570,
-        MotionStyle.dynamic: 304,
-        MotionStyle.minimal: 152,
+        MotionStyle.standard: 400,
+        MotionStyle.smooth: 640,
+        MotionStyle.dynamic: 560,
+        MotionStyle.minimal: 160,
         MotionStyle.off: 0,
       };
       for (final e in cases.entries) {
@@ -423,7 +423,7 @@ void main() {
         );
       }
       // The press depth: SPRING squeezes deepest, OFF not at all.
-      expect(r[MotionStyle.dynamic]!.pressScale, 0.94);
+      expect(r[MotionStyle.dynamic]!.pressScale, 0.92);
       expect(r[MotionStyle.off]!.pressScale, 1.0);
       // The celebration + shake + resize + dial — all zero under OFF.
       final off = r[MotionStyle.off]!;
@@ -431,11 +431,11 @@ void main() {
       expect(off.shakeAmpRef, 0);
       expect(off.sectionResizeMs, 0);
       expect(off.dialMs, 0);
-      // The v4.25 baselines stay VERBATIM (additive-only promise).
-      expect(r[MotionStyle.standard]!.blockRise, 22);
-      expect(r[MotionStyle.smooth]!.blockScaleFrom, 0.965);
+      // Round 26 — the rewritten personalities.
+      expect(r[MotionStyle.standard]!.blockRise, 16);
+      expect(r[MotionStyle.smooth]!.blockScaleFrom, 1.0);
       expect(r[MotionStyle.dynamic]!.staggerStep, 0.05);
-      expect(r[MotionStyle.minimal]!.controlMs, 90);
+      expect(r[MotionStyle.minimal]!.controlMs, 100);
     });
   });
 

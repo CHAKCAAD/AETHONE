@@ -1,6 +1,6 @@
-/// «تنظیمات ظاهری» — the appearance sub-page: the home look (the two
-/// designs of §11.2), the motion style, and the v4.22 background-patterns
-/// switch every page honors.
+/// «تنظیمات ظاهری» — the appearance sub-page. Round 26 order: display
+/// mode · app language · home look · protocol picker style · accent ·
+/// animation (the patterns and map-location switches are retired).
 ///
 /// v4.25 — the owner's «انیمیشن‌های اختصاصی» round: the style picker now
 /// offers ALL FOUR personalities (استاندارد SILK · نرم TIDE · پویا SPRING ·
@@ -19,7 +19,8 @@ import '../../../core/app_theme.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
-import '../onboarding/login_steps.dart' show LoginFlagButton;
+import 'accent_picker.dart';
+import 'preview_picker.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -38,54 +39,110 @@ class AppearanceSettingsPage extends StatelessWidget {
       icon: AppAssets.iconPalette,
       subtitle: strings.settingsLookLangSub,
       children: () => [
-        // ---- Section: the display mode (night / light / AUTO) ----
-        // v4.40 (owner round 15: «یه مکانیزم میخوام برای حالت دارک و لایت
-        // اضافه کنی به اسم حالت خودکار و به تنظیمات ضاهری اضافه کنی»).
+        // Round 26 — the owner's order: 1) display mode 2) app language
+        // 3) home screen look 4) protocol picker style 5) accent colour
+        // 6) animation. (The background-patterns and Look 2 map-location
+        // switches are retired.)
+
+        // ---- 1. Display mode (the owner's «انتخاب تم» design) ----
         SubSectionHeading(
           icon: AppAssets.iconMoon,
           title: strings.secThemeMode,
         ),
         const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SettingPills<AethThemePick>(
-                keyId: 'theme-pick',
-                options: [
-                  (AethThemePick.night, strings.themePickNight),
-                  (AethThemePick.light, strings.themePickLight),
-                  (AethThemePick.auto, strings.themePickAuto),
-                ],
-                selected: store.themePick,
-                onSelect: store.setThemePick,
+        SettingPreviewPicker<AethThemePick>(
+          keyId: 'theme-pick',
+          options: [
+            for (final p in const [
+              AethThemePick.light,
+              AethThemePick.night,
+              AethThemePick.auto,
+            ])
+              PreviewOption(
+                value: p,
+                label: switch (p) {
+                  AethThemePick.light => strings.themePickLight,
+                  AethThemePick.night => strings.themePickNight,
+                  AethThemePick.auto => strings.themePickAuto,
+                },
+                preview: (u) => ThemeModePreview(pick: p, u: u),
               ),
-              const SubSectionDivider(),
-              SettingInfoText(strings.themeAutoNote),
-            ],
-          ),
+          ],
+          selected: store.themePick,
+          onSelect: store.setThemePick,
+        ),
+        SizedBox(height: 8 * s),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 6 * s),
+          child: SettingInfoText(strings.themeAutoNote),
         ),
 
-        // ---- Section: the home screen look ----
+        // ---- 2. App language ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconWebsite,
+          title: strings.secAppLanguage,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(child: _LanguagePicker(store: store)),
+
+        // ---- 3. Home screen look (same language as the owner's designs) ----
         SizedBox(height: 24 * s),
         SubSectionHeading(
           icon: AppAssets.iconHome1,
           title: strings.secHomeLook,
         ),
         const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: SettingPills<HomeLook>(
-            keyId: 'home-look',
-            options: [
-              (HomeLook.one, strings.lookOne),
-              (HomeLook.two, strings.lookTwo),
-            ],
-            selected: store.homeLook,
-            onSelect: store.setHomeLook,
-          ),
+        SettingPreviewPicker<HomeLook>(
+          keyId: 'home-look',
+          options: [
+            for (final l in HomeLook.values)
+              PreviewOption(
+                value: l,
+                label: l == HomeLook.one ? strings.lookOne : strings.lookTwo,
+                preview: (u) => HomeLookStylePreview(look: l, u: u),
+              ),
+          ],
+          selected: store.homeLook,
+          onSelect: store.setHomeLook,
         ),
 
-        // ---- Section: animation ----
+        // ---- 4. Protocol picker style (the owner's design; + «Button») ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconCategory,
+          title: strings.secProtocolPicker,
+        ),
+        const SubSectionGap.headingToCard(),
+        SettingPreviewPicker<ProtocolPickerStyle>(
+          keyId: 'protocol-picker-style',
+          options: [
+            for (final st in ProtocolPickerStyle.values)
+              PreviewOption(
+                value: st,
+                label: switch (st) {
+                  ProtocolPickerStyle.tiles => strings.protoStyleTiles,
+                  ProtocolPickerStyle.gallery => strings.protoStyleGallery,
+                  ProtocolPickerStyle.button => strings.protoStyleButton,
+                },
+                preview: (u) => ProtocolStylePreview(style: st, u: u),
+              ),
+          ],
+          selected: store.protocolPickerStyle,
+          onSelect: store.setProtocolPickerStyle,
+        ),
+
+        // ---- 5. Accent colour ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconPalette,
+          title: strings.secAccent,
+          subtitle: strings.accentDesc,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(child: AccentPicker(store: store)),
+
+        // ---- 6. Animation ----
         SizedBox(height: 24 * s),
         SubSectionHeading(
           icon: AppAssets.iconActivity4,
@@ -96,9 +153,11 @@ class AppearanceSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // v4.25 — the four styles; each one is a distinct personality
-              // (rise/zoom/curve/stagger/sway all differ — motion.dart).
-              SettingPills<MotionStyle>(
+              // Round 26 — four distinct motion characters (motion.dart):
+              // Standard = Material 3 emphasized · Smooth = long
+              // decelerating fades/slides · Dynamic = springs with
+              // overshoot and scale · Minimal = short fades only.
+              SettingSegmented<MotionStyle>(
                 keyId: 'motion',
                 options: [
                   (MotionStyle.standard, strings.motionStandard),
@@ -110,9 +169,8 @@ class AppearanceSettingsPage extends StatelessWidget {
                 onSelect: store.setMotionStyle,
               ),
               const SubSectionGap.betweenRows(),
-              // v4.25 — the master kill-switch (owner: «یه دکمه هم برای
-              // خاموش کردن همه انیمیشن ها بزار»): ON = every animation in
-              // the app stops instantly, whatever the style pick above.
+              // The master kill-switch: ON = every animation in the app
+              // stops instantly, whatever the style pick above.
               SettingToggleRow(
                 keyId: 'animations-off',
                 icon: AppAssets.iconCloseCircle,
@@ -124,34 +182,6 @@ class AppearanceSettingsPage extends StatelessWidget {
             ],
           ),
         ),
-
-        // ---- Section: background patterns ----
-        SizedBox(height: 24 * s),
-        SubSectionHeading(
-          icon: AppAssets.iconPalette,
-          title: strings.secPatterns,
-        ),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: SettingToggleRow(
-            keyId: 'show-patterns',
-            icon: AppAssets.iconPalette,
-            title: strings.showPatterns,
-            description: strings.showPatternsDesc,
-            value: store.showPatterns,
-            onChanged: store.setShowPatterns,
-          ),
-        ),
-
-        // v1.1.0 (settings redesign) — the language page folds in here,
-        // with the login's own flag buttons (color = picked, gray = not).
-        SizedBox(height: 24 * s),
-        SubSectionHeading(
-          icon: AppAssets.iconWebsite,
-          title: strings.secAppLanguage,
-        ),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(child: _LanguagePicker(store: store)),
       ],
     );
   }
@@ -173,49 +203,24 @@ class _LanguagePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final current = store.appLocale;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Directionality(
-          textDirection: appContentDirection(context),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final (flag, code, name) in _langs)
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LoginFlagButton(
-                          keyId: 'settings-lang-$code',
-                          code: flag,
-                          selected: current == code,
-                          onTap: () => store.setAppLocale(code),
-                        ),
-                        SizedBox(height: 6 * s),
-                        Text(
-                          name,
-                          style: TextStyle(
-                            fontFamily: 'IRANYekanX',
-                            fontWeight: current == code
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                            fontSize: 11 * s,
-                            color: current == code
-                                ? AethColors.textPrimary
-                                : AethColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        // Round 27 — the shared flag-choice row (the Routing page's
+        // routing region now wears the same picker).
+        SettingFlagChoices<String?>(
+          options: [
+            for (final (flag, code, name) in _langs)
+              FlagChoice<String?>(
+                value: code,
+                label: name,
+                keyId: 'settings-lang-$code',
+                flag: flag,
+              ),
+          ],
+          selected: current,
+          onSelect: store.setAppLocale,
         ),
         const SubSectionDivider(),
         SettingToggleRow(

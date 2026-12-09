@@ -11,6 +11,9 @@
     <!-- Family Shield (phase 1): backup rules only EXCLUDE the shield store and
          PIN state (res/xml/backup_rules.xml, data_extraction_rules.xml); all
          other app data keeps its existing backup behaviour. -->
+    <!-- Home Look 2 map: NO location permission. The disconnected-state
+         map position is an approximate, IP-based estimate fetched over
+         HTTPS (INTERNET above) — see docs/HOME_MAP_IP_LOCATION.md. -->
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"

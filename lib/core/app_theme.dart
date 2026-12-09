@@ -25,7 +25,10 @@
 /// alone can never reach.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+
+import 'accent.dart';
 
 /// The two app themes. The mode itself is a user preference owned by the
 /// ConnectionStore (persisted like every other setting); the palette slot
@@ -50,9 +53,10 @@ AethThemeMode resolveAutoTheme(DateTime localNow) {
       : AethThemeMode.night;
 }
 
-/// One resolved palette. Field-for-field the themed half of `AethColors`;
-/// the accent family (green/red/gold) never changes and stays const in the
-/// tokens file.
+/// One resolved palette. Field-for-field the themed half of `AethColors`.
+/// Since the blue-identity redesign the BRAND ACCENT family rides the
+/// palette too (built per accent by [AethPal.nightFor]/[AethPal.lightFor]);
+/// the semantic reds/golds stay const in the tokens file.
 class AethPal {
   const AethPal({
     required this.bgScreen,
@@ -92,6 +96,20 @@ class AethPal {
     required this.stepDim,
     required this.obCtaBg,
     required this.tileShadow,
+    required this.accent,
+    required this.accentLight,
+    required this.accentDeep,
+    required this.accentContainer,
+    required this.accentBorder,
+    required this.accentGlow,
+    required this.onAccent,
+    required this.accentGradFrom,
+    required this.accentGradTo,
+    required this.accentDisabled,
+    required this.accentArt,
+    required this.accentInk,
+    required this.surfaceFloating,
+    required this.hairline,
   });
 
   /// Screen background — night `#000000` (the owner's dark-mode round:
@@ -270,108 +288,189 @@ class AethPal {
   /// every other surface.
   final Color tileShadow;
 
-  /// The standing night palette — v5.3: the owner's dark-mode round re-cuts
-  /// it («بکگراند کل صفحه 000000، بکگراند کارت ها 1C1C1C"); every value the
-  /// round names is evidence-locked here, the untouched derivations keep
-  /// their standing relations against the NEW black bg.
-  /// v1.1.0 — the EVERGREEN night (owner: «حالت نایت کل اپ از لحاظ رنگ
-  /// بندی خیلی تیره‌ست؛ با توجه به رنگ برند حالت دارک رو بازطراحی کن»).
-  /// The pure-black v5.3 cut is lifted to a deep green-slate family keyed
-  /// to the brand #1AD995: page #111916, cards #1A2420, tiles #1E2925,
-  /// hairlines #25322C, insets #131C18; text is a soft green-white with a
-  /// green-gray secondary (#92A49C, ~6.5:1 on the page). The accent, the
-  /// state reds/greens and the speed hues keep their values.
-  static const AethPal night = AethPal(
-    bgScreen: Color(0xFF111916),
-    cardDark: Color(0xFF1A2420),
-    topTile: Color(0xFF1E2925),
-    // «3» disconnected: rgba(66,66,66,0.19) — α 0.19 ≈ 0x30.
-    connectBaseIdle: Color(0x305B6B64),
-    // «3» connected: rgba(26,217,149,0.05) — α 0.05 ≈ 0x0D, flat pair.
-    connectBaseLiveTop: Color(0x0D1AD995),
-    connectBaseLiveBottom: Color(0x0D1AD995),
-    flagRing: Color(0xFF1A2420),
-    patternInk: Color(0xFFFFFFFF),
-    textPrimary: Color(0xFFF1F6F4),
-    textSecondary: Color(0xFF92A49C),
-    statLabel: Color(0xFFF1F6F4),
-    onPillConnected: Color(0xFF123E2B),
-    onPillDisconnected: Color(0xFF75160F),
-    statDownBg: Color(0xFF0A4F33),
-    statUpBg: Color(0xFF3A1C1C),
-    statUpBorder: Color(0xFF652325),
-    cardIconBg: Color(0xFF25322D),
-    sheetSubtile: Color(0xFF25322C),
-    sheetDescCard: Color(0xFF131C18),
-    protoSheetChip: Color(0xFF1A2420), // v1.1.0 — the evergreen cards
-    protoSheetBg: Color(0xFF111916), // v1.1.0 — the evergreen page
-    speedTrack: Color(0xFF17211D),
-    speedTrackLive: Color(0xFF16543B),
-    speedCoreRest: Color(0xFF0E1512),
-    speedIdleLayer: Color(0xFF110000),
-    homeIdleLayer: Color(0xFF3C4A44),
-    homeIdleCore: Color(0xFF3C4A44),
-    panelShadowInk: Color(0x17FFFFFF), // rgba(255,255,255,0.09)
-    speedIconDown: Color(0xFF01D589),
-    speedIconUp: Color(0xFFE83946),
-    speedTileJitter: Color(0xFF0A394B),
-    speedIconJitter: Color(0xFF008FD5),
-    speedTilePing: Color(0xFF3A3C17),
-    speedIconPing: Color(0xFFE6D83A),
-    stepDim: Color(0xFF15553B),
-    obCtaBg: Color(0xFF1A2420),
-    tileShadow: Color(0x40000000), // rgba(0,0,0,0.25) 0 4 4
-  );
+  // ---- The ACCENT family (dynamic accent system). Mode-specific
+  // derivations of the user's [AccentTones]; lerped like every other
+  // member, so an accent change cross-fades exactly like a mode change. ----
 
-  /// The owner-CSS light palette (plus the documented derivations).
-  /// v5 («نمای 2»): the committed mockups render the page PURE WHITE
-  /// (`#FFFFFF` — pixel-sampled), the cards/tiles `#F4F4F4` (owner CSS
-  /// «Rectangle 13» + the measured top tiles), so the light family moves
-  /// from the old #EDEDED/#FFFFFF pair to #FFFFFF/#F4F4F4.
-  static const AethPal light = AethPal(
-    bgScreen: Color(0xFFFFFFFF),
-    cardDark: Color(0xFFF4F4F4),
-    topTile: Color(0xFFF4F4F4),
-    // «3» disconnected: rgba(54,54,54,0.10) — α 0.10 ≈ 0x1A.
-    connectBaseIdle: Color(0x1A363636),
-    // «3» connected: rgba(26,217,149,0.10) → rgba(47,248,177,0.10).
-    connectBaseLiveTop: Color(0x1A1AD995),
-    connectBaseLiveBottom: Color(0x1A2FF8B1),
-    flagRing: Color(0xFFF4F4F4),
-    patternInk: Color(0xFF110000),
-    textPrimary: Color(0xFF141C16),
-    textSecondary: Color(0xFFA3A3A3),
-    statLabel: Color(0xFFA3A3A3),
-    onPillConnected: Color(0xFF141C16),
-    onPillDisconnected: Color(0xFF141C16),
-    statDownBg: Color(0x4D00D589), // rgba(0,213,137,0.30)
-    statUpBg: Color(0x33E63946), // rgba(230,57,70,0.20)
-    statUpBorder: Color(0x59E63946), // 35 % of the CSS red
-    cardIconBg: Color(0xFFE8ECEA),
-    sheetSubtile: Color(0xFFEFEFEF),
-    sheetDescCard: Color(0xFFE4E7E5),
-    protoSheetChip: Color(0xFFF4F4F4), // owner CSS «انتخاب پروتکل»
-    protoSheetBg: Color(0xFFFFFFFF), // owner CSS Rectangle 88 — the sheet
-    speedTrack: Color(0xFFE0E0E0),
-    speedTrackLive: Color(0xFFC8E9DA),
-    // v4.35 (owner round 11, item 9): the light-mode start button follows
-    // the owner's own CSS — core `#4C4C4C` (44 r17), the idle mid layers
-    // back on the rgba(17,0,0,α) family (SAME as night), a WHITE glyph.
-    speedCoreRest: Color(0xFF4C4C4C),
-    speedIdleLayer: Color(0xFF110000),
-    homeIdleLayer: Color(0xFF110000),
-    homeIdleCore: Color(0xFF363636),
-    panelShadowInk: Color(0x17000000), // rgba(0,0,0,0.09)
-    speedIconDown: Color(0xFF00D589),
-    speedIconUp: Color(0xFFE63946),
-    speedTileJitter: Color(0x26008FD5), // 15 % of the jitter blue
-    speedIconJitter: Color(0xFF008FD5),
-    speedTilePing: Color(0x2EE6D83A), // 18 % of the ping yellow
-    speedIconPing: Color(0xFFE6D83A),
-    stepDim: Color(0xFFCBE9DC),
-    obCtaBg: Color(0xFFFFFFFF),
-    tileShadow: Color(0x00000000), // v4.35 — NO shadow in light mode
-  );
+  /// The brand accent (fills, active indicators, selected states).
+  final Color accent;
+
+  /// The bright accent tone (glows, highlights, night readouts).
+  final Color accentLight;
+
+  /// The deep accent tone (pressed states, chart tails).
+  final Color accentDeep;
+
+  /// Accent-tinted container surface (selected cards / chips) — night a
+  /// 16 % accent mix into the card surface, light the accent's pale tone.
+  final Color accentContainer;
+
+  /// Subtle accent border for selected controls.
+  final Color accentBorder;
+
+  /// The soft glow (alpha baked in).
+  final Color accentGlow;
+
+  /// Foreground on an accent fill (contrast-picked white / deep ink).
+  final Color onAccent;
+
+  /// The brand gradient pair, top → bottom.
+  final Color accentGradFrom;
+  final Color accentGradTo;
+
+  /// Disabled accent (desaturated, translucent).
+  final Color accentDisabled;
+
+  /// The accent ink for BRAND ARTWORK (the connected home patterns, the
+  /// brand mark facets, decor): night the bright tone (reads on navy),
+  /// light the primary. Lerped, so artwork cross-fades with the mode.
+  final Color accentArt;
+
+  /// Accent used as TEXT / GLYPH ink on neutral or accent-tinted surfaces
+  /// (selected labels, heading glyphs, links): night the bright tone
+  /// (≥ 4.5:1 on the navy cards), light the primary.
+  final Color accentInk;
+
+  /// The neutral surface ladder's floating tier (sheets, popovers).
+  final Color surfaceFloating;
+
+  /// Hairline separators / card borders.
+  final Color hairline;
+
+  /// The NIGHT palette for [tones] — the blue-identity redesign: a deep
+  /// navy / blue-black family instead of pure black or the old evergreen
+  /// slate. Surface ladder (darkest → lightest): inset #0E1526 · page
+  /// #0A101D · cards #131C2E · tiles/elevated #172238 · chips #1D2942 ·
+  /// floating #18233A. Text: cool white #EEF2FA, secondary #8D99B0
+  /// (≈ 7:1 on the page). Accent-derived members follow [tones].
+  static AethPal nightFor(AccentTones tones) {
+    const bg = Color(0xFF0A101D);
+    const card = Color(0xFF131C2E);
+    return AethPal(
+      bgScreen: bg,
+      cardDark: card,
+      topTile: const Color(0xFF172238),
+      connectBaseIdle: const Color(0x305A6782),
+      connectBaseLiveTop: tones.light.withValues(alpha: 0.07),
+      connectBaseLiveBottom: tones.primary.withValues(alpha: 0.07),
+      flagRing: card,
+      patternInk: const Color(0xFFE6ECF7),
+      textPrimary: const Color(0xFFEEF2FA),
+      textSecondary: const Color(0xFF8D99B0),
+      statLabel: const Color(0xFFEEF2FA),
+      onPillConnected: tones.onAccent,
+      onPillDisconnected: const Color(0xFF75160F),
+      statDownBg: Color.lerp(card, tones.primary, 0.30)!,
+      statUpBg: const Color(0xFF3A1C24),
+      statUpBorder: const Color(0xFF652330),
+      cardIconBg: const Color(0xFF1D2942),
+      sheetSubtile: const Color(0xFF1B263C),
+      sheetDescCard: const Color(0xFF0E1526),
+      protoSheetChip: card,
+      protoSheetBg: bg,
+      speedTrack: const Color(0xFF141D30),
+      speedTrackLive: Color.lerp(bg, tones.primary, 0.38)!,
+      speedCoreRest: const Color(0xFF0E1526),
+      speedIdleLayer: const Color(0xFF0B1020),
+      homeIdleLayer: const Color(0xFF36435E),
+      homeIdleCore: const Color(0xFF36435E),
+      panelShadowInk: const Color(0x14A9C4FF),
+      speedIconDown: tones.light,
+      speedIconUp: const Color(0xFFE83946),
+      speedTileJitter: const Color(0xFF0A394B),
+      speedIconJitter: const Color(0xFF008FD5),
+      speedTilePing: const Color(0xFF3A3C17),
+      speedIconPing: const Color(0xFFE6D83A),
+      stepDim: Color.lerp(bg, tones.primary, 0.36)!,
+      obCtaBg: card,
+      tileShadow: const Color(0x40000000),
+      accent: tones.primary,
+      accentLight: tones.light,
+      accentDeep: tones.deep,
+      accentContainer: Color.lerp(card, tones.primary, 0.16)!,
+      accentBorder: tones.light.withValues(alpha: 0.55),
+      accentGlow: tones.primary.withValues(alpha: 0.42),
+      onAccent: tones.onAccent,
+      accentGradFrom: tones.gradientFrom,
+      accentGradTo: tones.gradientTo,
+      accentDisabled: tones.disabled,
+      accentArt: tones.light,
+      accentInk: tones.light,
+      surfaceFloating: const Color(0xFF18233A),
+      hairline: const Color(0xFF223050),
+    );
+  }
+
+  /// The LIGHT palette for [tones] — soft cool-neutral page (#F3F5F9, not
+  /// pure white), white elevated cards, #EDF1F7 insets, slate ink
+  /// (#0F172A / #5F6B80 ≈ 5.2:1 on the page), delicate navy-tinted shadows.
+  static AethPal lightFor(AccentTones tones) {
+    const bg = Color(0xFFF3F5F9);
+    const card = Color(0xFFFFFFFF);
+    return AethPal(
+      bgScreen: bg,
+      cardDark: card,
+      topTile: card,
+      connectBaseIdle: const Color(0x1A33415C),
+      connectBaseLiveTop: tones.light.withValues(alpha: 0.12),
+      connectBaseLiveBottom: tones.primary.withValues(alpha: 0.10),
+      flagRing: card,
+      patternInk: const Color(0xFF0F172A),
+      textPrimary: const Color(0xFF0F172A),
+      textSecondary: const Color(0xFF5F6B80),
+      statLabel: const Color(0xFF5F6B80),
+      onPillConnected: tones.onAccent,
+      onPillDisconnected: const Color(0xFFFFFFFF),
+      statDownBg: tones.primary.withValues(alpha: 0.14),
+      statUpBg: const Color(0x24E63946),
+      statUpBorder: const Color(0x4DE63946),
+      cardIconBg: const Color(0xFFEAEFF7),
+      sheetSubtile: const Color(0xFFEEF2F8),
+      sheetDescCard: const Color(0xFFE3E8F1),
+      protoSheetChip: const Color(0xFFF1F4F9),
+      protoSheetBg: card,
+      speedTrack: const Color(0xFFE2E7EF),
+      speedTrackLive: Color.lerp(card, tones.primary, 0.22)!,
+      speedCoreRest: const Color(0xFF334155),
+      speedIdleLayer: const Color(0xFF0F172A),
+      homeIdleLayer: const Color(0xFF1E293B),
+      homeIdleCore: const Color(0xFF334155),
+      panelShadowInk: const Color(0x140F172A),
+      speedIconDown: tones.primary,
+      speedIconUp: const Color(0xFFE63946),
+      speedTileJitter: const Color(0x26008FD5),
+      speedIconJitter: const Color(0xFF008FD5),
+      speedTilePing: const Color(0x2EE6D83A),
+      speedIconPing: const Color(0xFFE6D83A),
+      stepDim: Color.lerp(card, tones.primary, 0.24)!,
+      obCtaBg: card,
+      tileShadow: const Color(0x120F172A),
+      accent: tones.primary,
+      accentLight: tones.light,
+      accentDeep: tones.deep,
+      accentContainer: Color.lerp(card, tones.pale, 0.85)!,
+      accentBorder: tones.primary.withValues(alpha: 0.45),
+      accentGlow: tones.primary.withValues(alpha: 0.28),
+      onAccent: tones.onAccent,
+      accentGradFrom: tones.gradientFrom,
+      accentGradTo: tones.gradientTo,
+      accentDisabled: tones.disabled,
+      accentArt: tones.primary,
+      accentInk: Color.lerp(tones.primary, tones.deep, 0.35)!,
+      surfaceFloating: card,
+      hairline: const Color(0xFFE2E7EF),
+    );
+  }
+
+  /// Builds the palette for one mode + accent.
+  static AethPal build({required bool light, required AccentTones tones}) =>
+      light ? lightFor(tones) : nightFor(tones);
+
+  /// The standing night palette with the brand-default (blue) accent.
+  static final AethPal night = nightFor(AccentTones.blue);
+
+  /// The standing light palette with the brand-default (blue) accent.
+  static final AethPal light = lightFor(AccentTones.blue);
 
   /// Field-for-field interpolation (the animation's per-frame work).
   static AethPal lerp(AethPal a, AethPal b, double t) => AethPal(
@@ -415,6 +514,20 @@ class AethPal {
         stepDim: Color.lerp(a.stepDim, b.stepDim, t)!,
         obCtaBg: Color.lerp(a.obCtaBg, b.obCtaBg, t)!,
         tileShadow: Color.lerp(a.tileShadow, b.tileShadow, t)!,
+        accent: Color.lerp(a.accent, b.accent, t)!,
+        accentLight: Color.lerp(a.accentLight, b.accentLight, t)!,
+        accentDeep: Color.lerp(a.accentDeep, b.accentDeep, t)!,
+        accentContainer: Color.lerp(a.accentContainer, b.accentContainer, t)!,
+        accentBorder: Color.lerp(a.accentBorder, b.accentBorder, t)!,
+        accentGlow: Color.lerp(a.accentGlow, b.accentGlow, t)!,
+        onAccent: Color.lerp(a.onAccent, b.onAccent, t)!,
+        accentGradFrom: Color.lerp(a.accentGradFrom, b.accentGradFrom, t)!,
+        accentGradTo: Color.lerp(a.accentGradTo, b.accentGradTo, t)!,
+        accentDisabled: Color.lerp(a.accentDisabled, b.accentDisabled, t)!,
+        accentArt: Color.lerp(a.accentArt, b.accentArt, t)!,
+        accentInk: Color.lerp(a.accentInk, b.accentInk, t)!,
+        surfaceFloating: Color.lerp(a.surfaceFloating, b.surfaceFloating, t)!,
+        hairline: Color.lerp(a.hairline, b.hairline, t)!,
       );
 }
 
@@ -429,4 +542,27 @@ abstract final class AethThemeSync {
   /// theme pick read this. Set by the shell's `_applyPalette`, so it
   /// cross-fades with the same tween and follows the AUTO schedule.
   static bool light = false;
+
+  /// The TARGET accent family (the user's pick, not mid-fade). Binary
+  /// consumers that cannot lerp (SVG color mapping caches) key on this;
+  /// painters read the lerped `palette.accent*` members instead.
+  static AccentTones accent = AccentTones.blue;
+
+  /// Owner round 25 (item 8) — ticks whenever the shell writes a NEW
+  /// palette (every frame of a mode / accent cross-fade, the motion-off
+  /// jump, an AUTO boundary). The palette slot is a plain static, so a
+  /// widget that read it on an already-built route (a pushed settings
+  /// page) never learned it changed: the page rebuilt once on the store's
+  /// notify — BEFORE the lerp moved — and froze on the old colours.
+  /// `AethPaletteRebuildScope` (lib/core/palette_scope.dart) listens here
+  /// and re-builds every mounted route.
+  static final PaletteChanges changes = PaletteChanges._();
+}
+
+/// The [AethThemeSync.changes] notifier (public `notify` for the shell).
+class PaletteChanges extends ChangeNotifier {
+  PaletteChanges._();
+
+  /// Called by the shell after it stored a different palette.
+  void notify() => notifyListeners();
 }

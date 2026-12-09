@@ -27,6 +27,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_assets.dart';
+import '../core/accent.dart';
 import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
@@ -58,6 +59,10 @@ abstract final class SettingsKeys {
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
   static const routingRegion = 'aethone.settings.routingRegion';
 
+  /// Round 27 — the stored form of the «None» routing area (a missing
+  /// key means «never chosen» → the built-in default).
+  static const routingNone = 'none';
+
   /// v4.41 — per-app tunneling (Android, tunnel mode): the mode name +
   /// the selected package list.
   static const appTunnelMode = 'aethone.settings.appTunnelMode';
@@ -66,6 +71,7 @@ abstract final class SettingsKeys {
   static const hybridRules = 'aethone.settings.hybridRules.v110';
   static const killSwitch = 'aethone.settings.killSwitch';
   static const homeLook = 'aethone.settings.homeLook';
+  static const protocolPickerStyle = 'aethone.settings.protocolPickerStyle';
   static const motionStyle = 'aethone.settings.motionStyle';
 
   /// v4.22 — the fine-grained Aether core layer: ONE JSON blob (unknown
@@ -76,7 +82,13 @@ abstract final class SettingsKeys {
   static const appLocale = 'aethone.settings.appLocale';
 
   /// v4.22 — the background-patterns switch (default ON).
-  static const showPatterns = 'aethone.settings.showPatterns';
+  /// Round 26 — keys of settings that no longer exist (the background
+  /// patterns switch and the Look 2 map approximate-location switch).
+  /// Restore removes them; nothing writes them any more.
+  static const List<String> retired = [
+    'aethone.settings.showPatterns',
+    'aethone.settings.homeMapDeviceLocation',
+  ];
 
   /// v4.25 — the master animation kill-switch (default ON).
   static const animationsEnabled = 'aethone.settings.animationsEnabled';
@@ -90,6 +102,12 @@ abstract final class SettingsKeys {
   /// v4.40 — the appearance pick ('night' | 'light' | 'auto'; v6.1 default
   /// seeded from the legacy themeMode key, else light).
   static const themePick = 'aethone.settings.themePick';
+
+  /// The dynamic accent (blue-identity redesign): a preset name ('blue',
+  /// 'indigo', …) or 'custom:#RRGGBB'. Absent/corrupt ⇒ Blue (the new brand
+  /// default). A NEW key — no legacy value existed, so nothing migrates and
+  /// every other setting is left untouched.
+  static const accent = 'aethone.settings.accent';
 
   /// v4.40 — the desktop close behavior ('ask' | 'close' | 'tray'; default
   /// ask — the owner's round-15 ask-dialog).
@@ -174,9 +192,21 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
       }
+      // Round 27 (onboarding routing bug): «None» is now written as the
+      // explicit sentinel 'none'. Before, None was stored as a MISSING key,
+      // so a fresh install (no key yet) restored as None while onboarding
+      // showed — but never applied — Iran. A missing key now keeps the
+      // built-in default ('ir') on a fresh install; an install that already
+      // finished onboarding under the old scheme keeps its legacy None
+      // (it may have been the user's explicit pick — never silently
+      // re-routed).
       final region = prefs.getString(SettingsKeys.routingRegion);
-      if (region == null) {
+      if (region == SettingsKeys.routingNone) {
         store.routingRegion = null;
+      } else if (region == null) {
+        if (prefs.getBool(SettingsKeys.onboardingComplete) ?? false) {
+          store.routingRegion = null;
+        }
       } else if (region.length == 2 && region == region.toLowerCase()) {
         store.routingRegion = region;
       }
@@ -204,7 +234,13 @@ class SettingsPersistence {
       } else if (look == HomeLook.two.name) {
         store.homeLook = HomeLook.two;
       }
-      final motion = prefs.getString(SettingsKeys.motionStyle);
+      store.protocolPickerStyle = ProtocolPickerStyle.fromName(
+        prefs.get(SettingsKeys.protocolPickerStyle),
+      );
+      // Round 27 — a corrupt value of ANY type (a non-string included)
+      // keeps the Dynamic default instead of throwing.
+      final motionRaw = prefs.get(SettingsKeys.motionStyle);
+      final motion = motionRaw is String ? motionRaw : null;
       if (motion == MotionStyle.standard.name) {
         store.animationStyle = MotionStyle.standard;
       } else if (motion == MotionStyle.smooth.name) {
@@ -238,8 +274,10 @@ class SettingsPersistence {
       } else if (ConnectionStore.supportedLocaleCodes.contains(localeCode)) {
         store.appLocale = localeCode;
       }
-      if (prefs.containsKey(SettingsKeys.showPatterns)) {
-        store.showPatterns = prefs.getBool(SettingsKeys.showPatterns)!;
+      // Round 26 — the retired patterns / map-location switches: their
+      // stale keys are dropped, never read.
+      for (final k in SettingsKeys.retired) {
+        if (prefs.containsKey(k)) await prefs.remove(k);
       }
       // v4.25 — the master animation kill-switch.
       if (prefs.containsKey(SettingsKeys.animationsEnabled)) {
@@ -257,6 +295,11 @@ class SettingsPersistence {
       // seed; the pick owns the preference. A missing pick inherits the
       // legacy themeMode value (an existing install keeps its face); AUTO
       // re-resolves by the clock at restore.
+      // The accent: strict decode, anything unreadable ⇒ the Blue default.
+      final accentRaw = prefs.get(SettingsKeys.accent);
+      store.accent =
+          AethAccent.parse(accentRaw is String ? accentRaw : null);
+
       final pickName = prefs.getString(SettingsKeys.themePick);
       if (pickName == AethThemePick.auto.name) {
         store.themePick = AethThemePick.auto;
@@ -401,12 +444,10 @@ class SettingsPersistence {
         SettingsKeys.protocolModeSmart,
         store.protocolModeSmart,
       );
-      final region = store.routingRegion;
-      if (region == null) {
-        await prefs.remove(SettingsKeys.routingRegion);
-      } else {
-        await prefs.setString(SettingsKeys.routingRegion, region);
-      }
+      await prefs.setString(
+        SettingsKeys.routingRegion,
+        store.routingRegion ?? SettingsKeys.routingNone,
+      );
       // v4.41 — per-app tunneling.
       await prefs.setString(
         SettingsKeys.appTunnelMode,
@@ -422,6 +463,10 @@ class SettingsPersistence {
       );
       await prefs.setBool(SettingsKeys.killSwitch, store.killSwitch);
       await prefs.setString(SettingsKeys.homeLook, store.homeLook.name);
+      await prefs.setString(
+        SettingsKeys.protocolPickerStyle,
+        store.protocolPickerStyle.name,
+      );
       await prefs.setString(SettingsKeys.motionStyle, store.animationStyle.name);
       // v4.22 — the core layer, the language override, the patterns switch.
       await prefs.setString(
@@ -434,7 +479,6 @@ class SettingsPersistence {
       } else {
         await prefs.setString(SettingsKeys.appLocale, locale);
       }
-      await prefs.setBool(SettingsKeys.showPatterns, store.showPatterns);
       // v4.25 — the animation kill-switch rides every snapshot.
       await prefs.setBool(
         SettingsKeys.animationsEnabled,
@@ -450,6 +494,8 @@ class SettingsPersistence {
         SettingsKeys.themePick,
         store.themePick.name,
       );
+      // The dynamic accent rides every snapshot.
+      await prefs.setString(SettingsKeys.accent, store.accent.encode());
       // v4.40 — the desktop close behavior rides every snapshot.
       await prefs.setString(
         SettingsKeys.closeBehavior,

@@ -292,21 +292,22 @@ void main() {
       await tester.pumpWidget(_booth(AppearanceSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
+      // Redesign: the accent picker sits above the look cards now, so
+      // the look section may start below the fold.
+      await tester.ensureVisible(find.text('نمای ۲'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('نمای ۲'));
       await tester.pumpAndSettle();
       expect(store.homeLook, HomeLook.two);
 
+      await tester.ensureVisible(find.text('نرم'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('نرم'));
       await tester.pumpAndSettle();
       expect(store.animationStyle, MotionStyle.smooth);
 
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('toggle-show-patterns')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('toggle-show-patterns')));
-      await tester.pumpAndSettle();
-      expect(store.showPatterns, isFalse);
+      // Round 26 — the background-patterns switch is gone.
+      expect(find.byKey(const ValueKey('toggle-show-patterns')), findsNothing);
 
       // v1.1.0 — the language section lives on this page now (the
       // login's flag buttons + the follow-system switch).
@@ -389,14 +390,28 @@ void main() {
       await tester.pumpWidget(_booth(PsiphonSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      // AUTO first + the egress regions — anchored on AUTO by default.
-      expect(find.byKey(const ValueKey('flag-pick-auto')), findsOneWidget);
-      // The strip builds lazily — drag the 2nd tile into view first.
-      expect(find.byKey(const ValueKey('flag-pick-at')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('flag-pick-at')));
+      // Round 27 — the home screen's own wheel: AUTO first + the egress
+      // regions, anchored on AUTO by default.
+      final wheel = find.byType(SettingsLocationWheel);
+      expect(wheel, findsOneWidget);
+      expect(
+        tester.widget<SettingsLocationWheel>(wheel).codes.first,
+        LocationWheelPolicy.autoCode,
+      );
+      expect(find.byKey(const ValueKey('location-wheel-name')), findsOneWidget);
+      // A drag of one pitch toward the start spins to the NEXT code and
+      // commits it (the home wheel's settle-commit path).
+      final before = store.psiphonLocation;
+      await tester.drag(
+        find.descendant(of: wheel, matching: find.byType(PageView)),
+        const Offset(-80, 0),
+      );
       await tester.pumpAndSettle();
-      expect(store.psiphonLocation, 'at');
+      expect(store.psiphonLocation, isNot(before));
+      expect(
+        tester.widget<SettingsLocationWheel>(wheel).codes,
+        contains(store.psiphonLocation),
+      );
 
       // Fronting: auto → cdn.
       expect(store.coreSettings.psiphonFronting, PsiphonFronting.auto);
@@ -425,7 +440,7 @@ void main() {
       // The widget's OWN codes — no lazy-build vacuity: the strip list IS
       // the live set (auto first, sorted), the exact list the home wheel
       // offers for a psiphon-exit mode.
-      final strip = tester.widget<FlagPickStrip>(find.byType(FlagPickStrip));
+      final strip = tester.widget<SettingsLocationWheel>(find.byType(SettingsLocationWheel));
       expect(strip.codes, const [
         LocationWheelPolicy.autoCode,
         'de',
@@ -444,14 +459,17 @@ void main() {
       await tester.pumpWidget(_booth(LanternSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('flag-pick-auto')), findsOneWidget);
-      expect(find.byKey(const ValueKey('flag-pick-de')), findsNothing);
+      SettingsLocationWheel wheel() => tester.widget<SettingsLocationWheel>(
+        find.byType(SettingsLocationWheel),
+      );
+      expect(wheel().codes, const [LocationWheelPolicy.autoCode]);
 
       // The sidecar's /servers report lands (EngineLanternServers).
       store.applyLanternCountries(['de', 'nl']);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('flag-pick-de')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('flag-pick-de')));
+      expect(wheel().codes, contains('de'));
+      // The wheel's commit path writes the family pick.
+      wheel().onSelect('de');
       await tester.pumpAndSettle();
       expect(store.lanternLocation, 'de');
     });
@@ -488,19 +506,9 @@ void main() {
       await tester.pumpWidget(_booth(TorSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('flag-pick-auto')), findsOneWidget);
-      // The strip builds lazily — scroll 'at' into view (early in the
-      // sorted snapshot), then tap it. RTL list: forward (later items)
-      // is a RIGHTWARD finger drag.
-      await tester.dragUntilVisible(
-        find.byKey(const ValueKey('flag-pick-at')),
-        find.byType(FlagPickStrip),
-        const Offset(120, 0),
-      );
-      // Close the drag's gesture arena before tapping (a tap straight
-      // after dragUntilVisible gets eaten by the lingering recogniser).
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('flag-pick-at')));
+      final wheel = find.byType(SettingsLocationWheel);
+      expect(wheel, findsOneWidget);
+      tester.widget<SettingsLocationWheel>(wheel).onSelect('at');
       await tester.pumpAndSettle();
       expect(store.torLocation, 'at');
 
@@ -538,7 +546,7 @@ void main() {
       // The widget's OWN codes — no lazy-build vacuity: the strip list IS
       // the snapshot (auto first), never the full flag manifest ('ir' has
       // no Tor exit relay — the old strip offered it dishonestly).
-      var strip = tester.widget<FlagPickStrip>(find.byType(FlagPickStrip));
+      var strip = tester.widget<SettingsLocationWheel>(find.byType(SettingsLocationWheel));
       expect(
         strip.codes,
         const [LocationWheelPolicy.autoCode, ...torExitCountrySnapshot],
@@ -549,7 +557,7 @@ void main() {
       // home wheel (round 6 sync).
       store.applyTorExitCountries(const ['de', 'nl']);
       await tester.pumpAndSettle();
-      strip = tester.widget<FlagPickStrip>(find.byType(FlagPickStrip));
+      strip = tester.widget<SettingsLocationWheel>(find.byType(SettingsLocationWheel));
       expect(strip.codes, const [
         LocationWheelPolicy.autoCode,
         'de',
@@ -600,7 +608,7 @@ void main() {
       await back(tester);
 
       await open(tester, const ValueKey('settings-proto-psiphon'));
-      expect(find.byKey(const ValueKey('flag-pick-auto')), findsOneWidget);
+      expect(find.byType(SettingsLocationWheel), findsOneWidget);
       await back(tester);
 
       // The Aether Core tile → the core page (IP version merged in).
@@ -836,7 +844,6 @@ void main() {
         c.expertRevealed = true;
       });
       a.setAppLocale('en');
-      a.setShowPatterns(false);
       await persistence.save(a);
 
       final b = makeStore();
@@ -856,7 +863,6 @@ void main() {
       expect(b.coreSettings.routeBlock, 'ads.example.com');
       expect(b.coreSettings.expertRevealed, isTrue);
       expect(b.appLocale, 'en');
-      expect(b.showPatterns, isFalse);
     });
 
     test('a malformed blob falls back to the defaults', () async {

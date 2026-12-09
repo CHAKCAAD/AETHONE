@@ -8,17 +8,17 @@ library;
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../connection/app_catalog.dart';
 import '../../../connection/app_tunnel.dart';
 import '../../../connection/hybrid_routing.dart';
 import 'hybrid_routing_page.dart';
 import '../../../connection/connection_store.dart';
-import '../../../connection/platform_engine_adapter.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/country_names.dart';
 import '../../../l10n/app_strings.dart';
+import 'app_icon_image.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 import '../../core/motion.dart';
@@ -26,6 +26,10 @@ import '../../core/motion.dart';
 /// Tests render the hybrid-routing entry off-device (it is Android-only).
 @visibleForTesting
 bool debugShowHybridRouting = false;
+
+/// Tests render the per-app tunnel section off-device (Android-only).
+@visibleForTesting
+bool debugShowAppTunnel = false;
 
 class RoutingSettingsPage extends StatelessWidget {
   const RoutingSettingsPage({super.key, required this.store});
@@ -55,21 +59,24 @@ class RoutingSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SettingPills<String>(
-                keyId: 'routing-area',
+              // Round 27 (item 4) — the App language section's flag row
+              // (greyscale → colour when picked); «None» is a glyph disc.
+              SettingFlagChoices<String>(
                 options: [
-                  // v6 — the routing area's names read the ACTIVE LOCALE's
-                  // own table (owner round 23: the location names must
-                  // follow the app's language everywhere).
-                  ('ir',
-                      countryName('ir', locale: _lang(context))!),
-                  ('tm',
-                      countryName('tm', locale: _lang(context))!),
-                  ('ru',
-                      countryName('ru', locale: _lang(context))!),
-                  ('cn',
-                      countryName('cn', locale: _lang(context))!),
-                  ('none', strings.routingNone),
+                  for (final code in const ['ir', 'tm', 'ru', 'cn'])
+                    FlagChoice<String>(
+                      value: code,
+                      // v6 — the names read the ACTIVE LOCALE's own table.
+                      label: countryName(code, locale: _lang(context))!,
+                      keyId: 'routing-area-$code',
+                      flag: code,
+                    ),
+                  FlagChoice<String>(
+                    value: 'none',
+                    label: strings.routingNone,
+                    keyId: 'routing-area-none',
+                    icon: AppAssets.iconCloseCircle,
+                  ),
                 ],
                 selected: current,
                 onSelect: (code) => store.setRoutingRegion(
@@ -161,7 +168,7 @@ class RoutingSettingsPage extends StatelessWidget {
         // قسمت با زبان طراحی اپ هماهنگ باشه». Android only — the TUN's
         // per-app scoping is a VpnService.Builder capability; desktop
         // builds (and tests) hide the section entirely.
-        if (Platform.isAndroid) ...[
+        if (Platform.isAndroid || debugShowAppTunnel) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconCategory,
@@ -217,9 +224,18 @@ class _AppPickerList extends StatefulWidget {
   State<_AppPickerList> createState() => _AppPickerListState();
 }
 
+/// Round 25 (item 9) — the list loads FIRST (labels + packages), each
+/// visible row then asks [AppCatalog] for its icon (batched, cached,
+/// rendered natively off the main thread). The rows live in a bounded,
+/// lazily built list so a phone with hundreds of apps only decodes the
+/// icons on screen.
 class _AppPickerListState extends State<_AppPickerList> {
   List<InstalledApp>? _apps;
   bool _failed = false;
+  String _query = '';
+
+  static const double _rowH = 60;
+  static const int _visibleRows = 7;
 
   @override
   void initState() {
@@ -229,7 +245,7 @@ class _AppPickerListState extends State<_AppPickerList> {
 
   Future<void> _load() async {
     try {
-      final apps = await PlatformEngineAdapter.installedApps();
+      final apps = await AppCatalog.instance.apps();
       if (mounted) setState(() => _apps = apps);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -249,23 +265,101 @@ class _AppPickerListState extends State<_AppPickerList> {
     if (apps.isEmpty) {
       return SettingInfoText(strings.tunnelAppsLoadFailed);
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final app in apps)
-          Padding(
-            padding: EdgeInsets.only(bottom: 8 * s),
-            child: _AppRow(
-              key: ValueKey('tunnel-app-${app.packageName}'),
-              app: app,
-              selected: widget.store.appTunnelApps.contains(app.packageName),
-              onToggle: (value) => widget.store.toggleAppTunnelApp(
-                app.packageName,
-                selected: value,
+    final q = _query.trim().toLowerCase();
+    final shown = q.isEmpty
+        ? apps
+        : apps
+              .where(
+                (a) =>
+                    a.label.toLowerCase().contains(q) ||
+                    a.packageName.toLowerCase().contains(q),
+              )
+              .toList(growable: false);
+    final picked = widget.store.appTunnelApps;
+    final rows = shown.length < _visibleRows ? shown.length : _visibleRows;
+    return Directionality(
+      textDirection: appContentDirection(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('tunnel-app-search'),
+            onChanged: (v) => setState(() => _query = v),
+            style: settingsTitleStyle(s).copyWith(fontWeight: FontWeight.w500),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: strings.hybridSearchApps,
+              hintStyle: settingsDescStyle(s).copyWith(fontSize: 12.5 * s),
+              prefixIcon: Padding(
+                padding: EdgeInsetsDirectional.only(start: 12 * s, end: 8 * s),
+                child: SvgGlyph(
+                  asset: AppAssets.iconSearch,
+                  size: 18 * s,
+                  color: AethColors.textSecondary,
+                ),
+              ),
+              prefixIconConstraints: BoxConstraints(minWidth: 38 * s),
+              filled: true,
+              fillColor: AethColors.sheetDescCard,
+              contentPadding: EdgeInsets.symmetric(vertical: 12 * s),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12 * s),
+                borderSide: BorderSide(color: AethColors.hairline),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12 * s),
+                borderSide: BorderSide(color: AethColors.hairline),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12 * s),
+                borderSide: BorderSide(color: AethColors.accentConnected),
               ),
             ),
           ),
-      ],
+          SizedBox(height: 10 * s),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 2 * s),
+            child: Text(
+              strings.tunnelAppsSelected.replaceAll('{n}', '${picked.length}'),
+              key: const ValueKey('tunnel-app-count'),
+              style: settingsDescStyle(s).copyWith(
+                fontWeight: FontWeight.w600,
+                color: picked.isEmpty
+                    ? AethColors.textSecondary
+                    : AethColors.accentInk,
+              ),
+            ),
+          ),
+          SizedBox(height: 6 * s),
+          if (shown.isEmpty)
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 12 * s),
+              child: SettingInfoText(strings.tunnelAppsNoMatch),
+            )
+          else
+            SizedBox(
+              height: rows * _rowH * s,
+              child: ListView.builder(
+                key: const ValueKey('tunnel-app-list'),
+                padding: EdgeInsets.zero,
+                itemExtent: _rowH * s,
+                itemCount: shown.length,
+                itemBuilder: (context, i) {
+                  final app = shown[i];
+                  return _AppRow(
+                    key: ValueKey('tunnel-app-${app.packageName}'),
+                    app: app,
+                    selected: picked.contains(app.packageName),
+                    onToggle: (value) => widget.store.toggleAppTunnelApp(
+                      app.packageName,
+                      selected: value,
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -285,80 +379,103 @@ class _AppRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onToggle(!selected),
-      child: AnimatedContainer(
-        // v1.0.2 — the chip follows the ambient style (was 260 ms).
-        duration: Duration(
-          milliseconds: MotionScope.of(context).recipe.controlMs,
-        ),
-        curve: MotionScope.of(context).recipe.controlCurve,
-        padding: EdgeInsets.symmetric(
-          horizontal: 12 * s,
-          vertical: 9 * s,
-        ),
-        decoration: BoxDecoration(
-          color: selected
-              ? AethColors.accentConnected
-              : AethColors.sheetDescCard,
-          borderRadius: BorderRadius.circular(14 * s),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    app.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    // v4.42 — the ambient direction (was hardcoded rtl:
-                    // Latin app names got mirrored ellipsis placement in
-                    // the LTR locales).
-                    textDirection: Directionality.of(context),
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight:
-                          selected ? FontWeight.w700 : FontWeight.w600,
-                      fontSize: 13 * s,
-                      color: AethColors.textPrimary,
-                    ),
-                  ),
-                  SizedBox(height: 2 * s),
-                  Text(
-                    app.packageName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w400,
-                      fontSize: 10 * s,
-                      color: AethColors.textSecondary,
-                    ),
-                  ),
-                ],
+    final recipe = MotionScope.of(context).recipe;
+    final duration = Duration(milliseconds: recipe.controlMs);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: app.label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          AethHaptics.tap();
+          onToggle(!selected);
+        },
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 3 * s),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: ClampedCurve(recipe.controlCurve),
+            padding: EdgeInsets.symmetric(horizontal: 10 * s),
+            decoration: BoxDecoration(
+              color: selected
+                  ? AethColors.accentContainer
+                  : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(14 * s),
+              border: Border.all(
+                color: selected
+                    ? AethColors.accentBorder
+                    : const Color(0x00000000),
               ),
             ),
-            SizedBox(width: 10 * s),
-            SizedBox(
-              width: 22 * s,
-              height: 22 * s,
-              // The Tick glyph's own ink is dark navy — on the selected
-              // accent-green tile it must re-ink like every heading icon.
-              child: selected
-                  ? SvgPicture.asset(
-                      AppAssets.iconTick,
-                      fit: BoxFit.contain,
-                      colorFilter: ColorFilter.mode(
-                        AethColors.textPrimary,
-                        BlendMode.srcIn,
+            child: Row(
+              children: [
+                AppIconImage(
+                  packageName: app.packageName,
+                  label: app.label,
+                  size: 38 * s,
+                ),
+                SizedBox(width: 12 * s),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: settingsTitleStyle(s).copyWith(
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w600,
+                          height: 1.25,
+                        ),
                       ),
-                    )
-                  : null,
+                      Text(
+                        app.packageName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: TextDirection.ltr,
+                        style: settingsDescStyle(s).copyWith(
+                          fontSize: 10.5 * s,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 12 * s),
+                // The check indicator: a hairline ring → an accent disc
+                // with a tick (shape + colour, never colour-only).
+                AnimatedContainer(
+                  duration: duration,
+                  curve: ClampedCurve(recipe.controlCurve),
+                  width: 22 * s,
+                  height: 22 * s,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: selected
+                        ? AethColors.accentConnected
+                        : const Color(0x00000000),
+                    border: Border.all(
+                      width: 1.6,
+                      color: selected
+                          ? AethColors.accentConnected
+                          : AethColors.textSecondary.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: selected
+                      ? Icon(
+                          Icons.check_rounded,
+                          size: 15 * s,
+                          color: AethColors.onAccent,
+                        )
+                      : null,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

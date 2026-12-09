@@ -15,10 +15,11 @@ import 'package:flutter/material.dart';
 import '../../analytics/traffic_models.dart';
 import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
+import '../../core/motion.dart';
 
 abstract final class TrafficPalette {
-  static const Color down = AethColors.accentConnected; // #1AD995
-  static const Color downLight = AethColors.pillGreenFrom; // #2FF8B1
+  static Color get down => AethColors.accentConnected;
+  static Color get downLight => AethColors.accentLight;
   static const Color up = AethColors.pillRedFrom; // #FF5B5E
   static const Color upDeep = AethColors.statusDisconnected; // #EA2323
   static Color get grid => AethColors.textSecondary.withValues(alpha: 0.12);
@@ -34,7 +35,7 @@ abstract final class TrafficPalette {
   static Color route(int i) => switch (i) {
         0 => down,
         1 => up,
-        2 => const Color(0xFF0C7650),
+        2 => AethColors.accentDeep,
         3 => const Color(0xFFB3262B),
         _ => AethColors.textSecondary.withValues(alpha: 0.5),
       };
@@ -138,10 +139,26 @@ class TrafficAreaChart extends StatefulWidget {
 }
 
 class _TrafficAreaChartState extends State<TrafficAreaChart> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..forward();
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: MotionDurations.chartMorph),
+  );
+  bool _started = false;
   List<TrafficPoint> _from = const [];
   int? _sel;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // r27 — animations-off lands the morph at once.
+    _c.duration = MotionScope.of(context) == MotionStyle.off
+        ? Duration.zero
+        : const Duration(milliseconds: MotionDurations.chartMorph);
+    if (!_started) {
+      _started = true;
+      _c.forward();
+    }
+  }
 
   @override
   void didUpdateWidget(covariant TrafficAreaChart old) {
@@ -502,7 +519,9 @@ class TrafficDonut extends StatelessWidget {
       height: d,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 520),
+        duration: MotionScope.of(context) == MotionStyle.off
+            ? Duration.zero
+            : const Duration(milliseconds: MotionDurations.donutSweep),
         curve: Curves.easeOutCubic,
         builder: (context, t, _) => CustomPaint(
           painter: _DonutPainter(shares(values), colors, t, s, selected),
@@ -595,7 +614,9 @@ class TrafficHBar extends StatelessWidget {
       final m = max <= 0 ? 1 : max;
       return TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 480),
+        duration: MotionScope.of(context) == MotionStyle.off
+            ? Duration.zero
+            : const Duration(milliseconds: MotionDurations.barGrow),
         curve: Curves.easeOutCubic,
         builder: (context, t, _) {
           final dw = w * (down / m) * t;
@@ -611,7 +632,7 @@ class TrafficHBar extends StatelessWidget {
                   width: dw,
                   height: h,
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [TrafficPalette.downLight, TrafficPalette.down]),
+                    gradient: LinearGradient(colors: [TrafficPalette.downLight, TrafficPalette.down]),
                     borderRadius: BorderRadiusDirectional.horizontal(
                       start: Radius.circular(h),
                       end: Radius.circular(uw < 1 ? h : 0),
