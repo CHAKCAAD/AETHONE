@@ -65,6 +65,20 @@ class ShieldTestReceiver : BroadcastReceiver() {
         }
 
         fun result(name: String, v: Any?) = Log.i(TAG, "RESULT $name ${MiniJson.write(v)}")
+
+        /** Replace lists.sources (one row per list, can exceed the logcat line limit) with counts. */
+        fun compactLists(status: Map<String, Any?>): Map<String, Any?> {
+            val lists = status["lists"] as? Map<*, *> ?: return status
+            val sources = lists["sources"] as? List<*> ?: return status
+            val rows = sources.filterIsInstance<Map<*, *>>()
+            val st = rows.map { (it["status"] as? String).orEmpty() }
+            val compact = lists.entries.associate { it.key.toString() to it.value }.toMutableMap()
+            compact.remove("sources")
+            compact["sourceCount"] = rows.size
+            compact["sourcesOk"] = st.count { it == "ok" || it.startsWith("ok") }
+            compact["sourcesFailed"] = st.count { it.startsWith("failed") }
+            return status + mapOf("lists" to compact)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -150,7 +164,10 @@ class ShieldTestReceiver : BroadcastReceiver() {
                 val rv = try { Zeptun.nativeRevalidateFlows() } catch (t: Throwable) { -99 }
                 result("restrict-uid", mapOf("uid" to uid, "on" to i.getBooleanExtra("on", true), "revalidate" to rv))
             }
-            "status" -> result("status", FamilyShield.status(app) + mapOf("pid" to android.os.Process.myPid()))
+            // logcat caps one line at ~4 KB: the per-source list manifest (phase 2) made the
+            // status JSON overflow it and the e2e harness read truncated JSON. The full
+            // manifest stays available through "lists-status"; here it is summarised.
+            "status" -> result("status", compactLists(FamilyShield.status(app)) + mapOf("pid" to android.os.Process.myPid()))
             // phase 2 lists: run an update now (through the running tunnel), report the manifest
             "lists-update" -> {
                 val r = ShieldLists.updateNow(app)
