@@ -232,7 +232,8 @@ AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
 # socks.rs and psiphon.rs, so both are reset first.
 AETHER_PSIPHON_ROUTING_PATCH="$SCRIPT_DIR/aether-psiphon-routing.patch"
 [ -f "$AETHER_PSIPHON_ROUTING_PATCH" ] || die "aether psiphon routing patch not found: $AETHER_PSIPHON_ROUTING_PATCH"
-git -C "$AETHER_SRC" checkout -- aether/src
+git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs \
+  aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs
 rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
   || die "aether routes patch does not apply to $AETHER_SHA"
