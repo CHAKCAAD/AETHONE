@@ -1596,6 +1596,13 @@ jobs:
       - name: Psiphon SOCKS handshake contract (byte-level proof)
         run: python3 scripts/psiphon_socks_pipeline_check.py
 
+      # Family Shield 2.1 — the loopback gate session is armed ONCE, before
+      # startVpn: zeptun's RFC 1929 credentials and the Psiphon child's /
+      # Lantern sidecar's secret must be the same session (device log
+      # 0ee47b644975: psiphon + lantern passed no traffic with the shield on).
+      - name: Shield loopback gate session order (byte-level + walk order)
+        run: python3 scripts/shield_gate_session_order_check.py
+
       - name: Record test status (real result, uploaded even on failure)
         if: always()
         run: |

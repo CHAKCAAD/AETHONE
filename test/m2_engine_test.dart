@@ -1038,6 +1038,81 @@ void main() {
       },
     );
 
+    // Family Shield 2.1 — device log 0ee47b644975: with the shield on,
+    // Psiphon and Lantern passed NO tunnel traffic. zeptun reads its RFC 1929
+    // credentials (LoopbackSession.current) when startVpn builds its TOML;
+    // the walk armed the gate — rotating the secret the Psiphon child and the
+    // Lantern sidecar read — only AFTER startVpn, so zeptun always presented
+    // the previous session's secret. The gate must be armed exactly once,
+    // before startVpn, and the core must get that same session's file.
+    test(
+      'tunnel mode + shield: the loopback gate is armed ONCE, BEFORE startVpn '
+      '(zeptun and the cores share one session secret)',
+      () async {
+        final psiphonListener = await _FakeSocks5Server().startOn(1821);
+        try {
+          for (final protocol in [
+            ProtocolId.psiphonChain,
+            ProtocolId.torChain,
+            ProtocolId.masque,
+          ]) {
+            final calls = <String>[];
+            var armed = 0;
+            mockChannel(
+              onCall: calls.add,
+              loopbackGate: (tunnel) {
+                armed++;
+                return <Object?, Object?>{
+                  'file': '/f/nobackup/loopback-gate/secret',
+                  'user': 'aethone',
+                  'secret': 'ab' * 32,
+                };
+              },
+            );
+            final torListener = protocol == ProtocolId.torChain
+                ? await _FakeSocks5Server().startOn(1820)
+                : null;
+            try {
+              final core = _FakeCore();
+              final adapter = PlatformEngineAdapter(coreFactory: () => core);
+              final events = <EngineEvent>[];
+              adapter.events.listen(events.add);
+              adapter.bind(
+                _FixedConfig(
+                  selectedProtocol: protocol,
+                  connectionMode: ConnectionMode.tunnel,
+                ),
+              );
+              unawaited(adapter.connect());
+              await Future<void>.delayed(const Duration(milliseconds: 600));
+              await pumpEventQueue();
+
+              expect(armed, 1, reason: '$protocol: one gate session per walk');
+              final gateAt = calls.indexOf('loopbackGate');
+              final vpnAt = calls.indexOf('startVpn');
+              expect(gateAt, greaterThanOrEqualTo(0), reason: '$protocol');
+              expect(vpnAt, greaterThan(gateAt),
+                  reason: '$protocol: zeptun must start on the ARMED session '
+                      '(calls: $calls)');
+              expect(
+                core.startedArgs.single,
+                containsAllInOrder(
+                    ['--loopback-gate', '/f/nobackup/loopback-gate/secret']),
+                reason: '$protocol: the core reads the same session file',
+              );
+              await adapter.disconnect();
+              await pumpEventQueue();
+            } finally {
+              await torListener?.dispose();
+            }
+          }
+        } finally {
+          await psiphonListener.dispose();
+        }
+        TunnelProbe.sessionCredentials = null;
+      },
+    );
+
     test('VPN permission denial → failed(vpnPermissionDenied), nothing started', () async {
       var vpnStarted = false;
       mockChannel(
@@ -1830,10 +1905,19 @@ void mockChannel({
   void Function(int?)? onSetCoreJob,
   void Function()? onClearCoreJob,
   void Function()? onStopCoreHold,
+  // Family Shield 2.1 — every method call in order (walk-order tests) and
+  // the platform's answer to `loopbackGate` (null = gate disarmed).
+  void Function(String method)? onCall,
+  Map<Object?, Object?>? Function(bool tunnel)? loopbackGate,
 }) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel(_channelName), (call) async {
+        onCall?.call(call.method);
         switch (call.method) {
+          case 'loopbackGate':
+            final tunnel =
+                (call.arguments as Map?)?['tunnel'] as bool? ?? false;
+            return loopbackGate?.call(tunnel);
           case 'paths':
             return <String, Object?>{
               'filesDir': '/data/test/files',
