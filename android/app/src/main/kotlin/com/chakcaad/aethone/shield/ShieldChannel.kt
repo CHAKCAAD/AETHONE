@@ -1,5 +1,6 @@
 package com.chakcaad.aethone.shield
 
+import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
@@ -25,8 +26,13 @@ object ShieldChannel {
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val FLUTTER_PREFIX = "flutter."
 
+    /// The activity the biometric prompt attaches to (MainActivity passes
+    /// itself as [register]'s context). Weak: never keeps it alive.
+    private var activityRef: java.lang.ref.WeakReference<Activity>? = null
+
     fun register(context: Context, messenger: BinaryMessenger, picker: (String, Map<String, Any?>, MethodChannel.Result) -> Unit): MethodChannel {
         val app = context.applicationContext
+        (context as? Activity)?.let { activityRef = java.lang.ref.WeakReference(it) }
         // phase 2: the cached category lists (only when the shield is on)
         ShieldLists.preload(app)
         val ch = MethodChannel(messenger, NAME)
@@ -35,10 +41,31 @@ object ShieldChannel {
             val args = (call.arguments as? Map<String, Any?>) ?: emptyMap()
             when (call.method) {
                 "settingsExport", "settingsImport" -> picker(call.method, args, result)
+                // biometric unlock / enrollment: the system prompt needs the
+                // activity and the main thread (ShieldBiometric)
+                "bioEnable", "bioUnlock" -> biometric(app, call.method, args, result)
                 else -> io(result) { handle(app, call.method, args) }
             }
         }
         return ch
+    }
+
+    private fun biometric(app: Context, method: String, args: Map<String, Any?>, result: MethodChannel.Result) {
+        val activity = activityRef?.get()
+        if (activity == null || activity.isFinishing) {
+            result.success(mapOf("ok" to false, "error" to "biometric-unavailable", "detail" to "no-activity"))
+            return
+        }
+        val pin = FamilyShield.pin(app)
+        val texts = ShieldBiometric.Texts.from(args)
+        val reply: (Map<String, Any?>) -> Unit = { result.success(it) }
+        try {
+            if (method == "bioEnable") ShieldBiometric.enable(activity, pin, args["token"] as? String, texts, reply)
+            else ShieldBiometric.unlock(activity, pin, texts, reply)
+        } catch (t: Throwable) {
+            Log.e(TAG, "biometric call failed", t)
+            result.success(mapOf("ok" to false, "error" to "biometric-error", "detail" to t.javaClass.simpleName))
+        }
     }
 
     fun handle(app: Context, method: String, args: Map<String, Any?>): Any? = when (method) {
@@ -49,6 +76,15 @@ object ShieldChannel {
         }
         "flushEvents" -> { FamilyShield.flush(); mapOf("ok" to true) }
         "listsStatus" -> ShieldLists.status(app)
+        // pinState + whether a class-3 biometric can be offered on this phone
+        "pinState" -> {
+            val dropped = ShieldBiometric.dropIfInvalidated(FamilyShield.pin(app))
+            FamilyShield.admin(app).handle(method, args) + mapOf(
+                "biometricAvailability" to ShieldBiometric.availability(app),
+                // a new fingerprint / face was enrolled since biometric unlock was set up
+                "biometricInvalidated" to dropped,
+            )
+        }
         else -> {
             if (method == "events") FamilyShield.flush() // batched rows first
             val r = FamilyShield.admin(app).handle(method, args)

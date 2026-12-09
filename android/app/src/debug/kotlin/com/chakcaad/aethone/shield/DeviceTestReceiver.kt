@@ -34,9 +34,11 @@ class DeviceTestReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION = "com.chakcaad.aethone.DEVICE_TEST"
         private const val TAG = "AethoneDeviceTest"
-        /// The device-test build's parent PIN (the same fixed test PIN the CI
-        /// e2e uses). Never used by a release build.
+        /// The device-test build's parent lock: the fixed test PATTERN the CI
+        /// e2e uses (1→4→7→5→3); a device whose lock was set before the
+        /// pattern lock keeps the legacy test PIN. Never used by a release build.
         const val TEST_PIN = ShieldTestReceiver.TEST_PIN
+        const val TEST_PATTERN = ShieldTestReceiver.TEST_PATTERN
         const val PROFILE = "device-test"
         @Volatile private var token: String? = null
 
@@ -68,7 +70,7 @@ class DeviceTestReceiver : BroadcastReceiver() {
     private fun session(app: Context): String? {
         val pin = FamilyShield.pin(app)
         if (pin.isSet && !pin.checkToken(token)) {
-            token = (ShieldChannel.handle(app, "pinVerify", mapOf("pin" to TEST_PIN)) as Map<*, *>)["token"] as? String
+            token = (ShieldChannel.handle(app, "pinVerify", ShieldTestReceiver.testCredential(pin.kind)) as Map<*, *>)["token"] as? String
         }
         return token
     }
@@ -109,11 +111,11 @@ class DeviceTestReceiver : BroadcastReceiver() {
     private fun run(app: Context, cmd: String, i: Intent) {
         when (cmd) {
             "ping" -> result("ping", mapOf("ok" to true, "pid" to android.os.Process.myPid(), "package" to app.packageName))
-            // PIN + one custom profile ("device-test", unknown = allow) + shield enabled.
+            // parent lock (test pattern) + one custom profile ("device-test", unknown = allow) + shield enabled.
             "setup" -> {
                 val pin = FamilyShield.pin(app)
                 var recovery: Any? = null
-                if (!pin.isSet) recovery = (ShieldChannel.handle(app, "pinSetup", mapOf("pin" to TEST_PIN)) as Map<*, *>)["recoveryCode"]
+                if (!pin.isSet) recovery = (ShieldChannel.handle(app, "pinSetup", mapOf("pattern" to TEST_PATTERN)) as Map<*, *>)["recoveryCode"]
                 session(app)
                 var pid = FamilyShield.repo(app).profiles().firstOrNull { it.name == PROFILE }?.id
                 if (pid == null) {
@@ -124,7 +126,7 @@ class DeviceTestReceiver : BroadcastReceiver() {
                 val sw = handle(app, "switchProfile", mapOf("id" to pid))
                 val en = handle(app, "setEnabled", mapOf("enabled" to true))
                 result("setup", mapOf("ok" to (token != null && en["ok"] == true), "profileId" to pid,
-                    "switch" to sw["ok"], "enable" to en, "recoveryCode" to recovery))
+                    "switch" to sw["ok"], "enable" to en, "recoveryCode" to recovery, "lockKind" to pin.kind?.wire))
             }
             "status" -> result("status", FamilyShield.status(app) + mapOf("pid" to android.os.Process.myPid()))
             "config" -> result("config", handle(app, "config", emptyMap(), withSession = false))
@@ -152,7 +154,7 @@ class DeviceTestReceiver : BroadcastReceiver() {
                 val parsed = SettingsBackup.parse(text)
                 result("export-file", mapOf("ok" to true, "path" to f.absolutePath, "bytes" to bytes.size, "sha256" to sha256(bytes),
                     "prefs" to parsed.prefs.size, "profiles" to parsed.shield?.profiles?.size,
-                    "containsTestPin" to text.contains(TEST_PIN)))
+                    "containsTestPin" to ShieldTestReceiver.leaksTestCredential(text)))
             }
             "import-file" -> {
                 val f = File(dir(app), i.getStringExtra("file") ?: "aethone-settings-export.json")

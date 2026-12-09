@@ -48,7 +48,7 @@ can't be tested with it. The DA build carries a debug-only adb test hook, descri
   an ordinary app can only get it through adb. (2) the property `debug.aethone.shieldtest=1`, which
   `hooks.sh on` sets and `hooks.sh off` or a reboot clears. (3) it exists only in the DA build.
 * It calls the same admin API the method channel uses (`ShieldChannel.handle`, parent-session gated),
-  and the same export/import code as the picker. It uses the fixed **test PIN `583920`** (the CI PIN).
+  and the same export/import code as the picker. It uses the fixed **test pattern `14753`** (dots 1→4→7→5→3 on the row-major 1..9 grid; the CI pattern). A device whose parent lock was set before the pattern lock keeps the legacy **test PIN `583920`** (`pin-try`).
   The DA build is for testing only.
 * The release build keeps the existing CI-only `ShieldTestReceiver`. It is **not exported**, needs root
   to reach, and is inert without the property, so a non-rooted phone can't reach it. No hook was added

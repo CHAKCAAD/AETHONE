@@ -3,7 +3,8 @@
 # Every answer is printed and appended to $EV_ROOT/shield-calls.log.
 #
 # Usage:
-#   shield.sh setup [preset]          PIN (test PIN) + profile "device-test" + enable
+#   shield.sh setup [preset]          parent lock (test pattern 1-4-7-5-3 = "14753") + profile "device-test" + enable
+#                                     (a device set up before the pattern lock keeps its legacy test PIN 583920)
 #   shield.sh status                  status JSON (state, reasons, counters, listeners)
 #   shield.sh config
 #   shield.sh block <domain>          parent rule: root <domain> -> block (live)
@@ -17,7 +18,8 @@
 #   shield.sh strict on|off [dot quic altdns directip]   (flags default: dot quic altdns)
 #   shield.sh enable | disable
 #   shield.sh pin-state
-#   shield.sh pin-try <pin>           pinVerify WITHOUT the script's session (backoff tests)
+#   shield.sh pin-try <pin>           pinVerify (legacy numeric PIN) WITHOUT the script's session (backoff tests)
+#   shield.sh pattern-try <dots>      pinVerify with a pattern (dot sequence 1..9, e.g. 14753) WITHOUT the session
 #   shield.sh recover <code>          pinRecover (one-time recovery code)
 #   shield.sh export [file]           settings export -> app's external files dir, then pulled
 #   shield.sh import <local-file>     push + import (needs the DA build installed)
@@ -57,6 +59,7 @@ case "$cmd" in
   disable) admin setEnabled --ez a.enabled false;;
   pin-state) say "pinState => $(hook admin --es method pinState --ez nosession true)";;
   pin-try) say "pinVerify(nosession) => $(hook admin --es method pinVerify --es a.pin "${1:?pin}" --ez nosession true)";;
+  pattern-try) say "pinVerify(pattern, nosession) => $(hook admin --es method pinVerify --es a.pattern "${1:?dot sequence}" --ez nosession true)";;
   recover) say "pinRecover => $(hook admin --es method pinRecover --es a.code "${1:?code}" --ez nosession true)";;
   export)
     f="${1:-aethone-settings-export.json}"
@@ -86,5 +89,5 @@ case "$cmd" in
       esac
     done
     admin "$m" ${args[@]+"${args[@]}"};;
-  *) sed -n '2,25p' "$0"; exit 1;;
+  *) sed -n '2,27p' "$0"; exit 1;;
 esac

@@ -34,7 +34,7 @@ device attached, set `ANDROID_SERIAL`.
 ./scripts/device-test/install.sh aethone-DEVICE-TEST-DA-debuggable-arm64-v8a-r<run>.apk
 ./scripts/device-test/hooks.sh on
 ./scripts/device-test/baseline.sh wifi-home          # AETHONE disconnected, Always-on off
-./scripts/device-test/shield.sh setup                # DA build: test PIN 583920 + profile + enable
+./scripts/device-test/shield.sh setup                # DA build: test pattern 14753 (1→4→7→5→3) + profile + enable
 # connect in the AETHONE DA app, then:
 ./scripts/device-test/dns-check.sh DT-DNS-01
 ./scripts/device-test/matrix.sh --quick              # walk the protocols

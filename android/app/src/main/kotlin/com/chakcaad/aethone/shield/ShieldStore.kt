@@ -27,7 +27,9 @@ class ShieldStore(context: Context) :
 
     companion object {
         const val DB_NAME = "family_shield.db"
-        const val VERSION = 1
+        /// v2: pin_state gains the credential kind (pin | pattern) and the
+        /// prompt-bound biometric enrollment (bio_ct, bio_iv, bio_check).
+        const val VERSION = 2
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -62,12 +64,23 @@ class ShieldStore(context: Context) :
         db.execSQL(
             "CREATE TABLE pin_state (id INTEGER PRIMARY KEY CHECK (id = 1), iterations INTEGER NOT NULL, " +
                 "salt BLOB NOT NULL, hash BLOB NOT NULL, fail_count INTEGER NOT NULL, locked_until INTEGER NOT NULL, " +
-                "rsalt BLOB, rhash BLOB, rused INTEGER NOT NULL, bio INTEGER NOT NULL, created_at INTEGER NOT NULL)",
+                "rsalt BLOB, rhash BLOB, rused INTEGER NOT NULL, bio INTEGER NOT NULL, created_at INTEGER NOT NULL, " +
+                "kind TEXT NOT NULL DEFAULT 'pin', bio_ct BLOB, bio_iv BLOB, bio_check BLOB)",
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 is the first schema; future versions migrate here.
+        if (oldVersion < 2) {
+            // Existing parents keep their numeric PIN (kind = 'pin') until
+            // they switch to a pattern. The v1 biometric flag had no
+            // prompt-bound key behind it, so it is cleared: biometric unlock
+            // must be re-enabled through the new Keystore enrollment.
+            db.execSQL("ALTER TABLE pin_state ADD COLUMN kind TEXT NOT NULL DEFAULT 'pin'")
+            db.execSQL("ALTER TABLE pin_state ADD COLUMN bio_ct BLOB")
+            db.execSQL("ALTER TABLE pin_state ADD COLUMN bio_iv BLOB")
+            db.execSQL("ALTER TABLE pin_state ADD COLUMN bio_check BLOB")
+            db.execSQL("UPDATE pin_state SET bio = 0")
+        }
     }
 
     // ---- config --------------------------------------------------------
@@ -241,7 +254,8 @@ class ShieldStore(context: Context) :
 
     @Synchronized override fun pinState(): PinState? =
         readableDatabase.rawQuery(
-            "SELECT iterations, salt, hash, fail_count, locked_until, rsalt, rhash, rused, bio, created_at FROM pin_state WHERE id = 1",
+            "SELECT iterations, salt, hash, fail_count, locked_until, rsalt, rhash, rused, bio, created_at, " +
+                "kind, bio_ct, bio_iv, bio_check FROM pin_state WHERE id = 1",
             null,
         ).use { c ->
             if (!c.moveToFirst()) null
@@ -250,6 +264,10 @@ class ShieldStore(context: Context) :
                 lockedUntil = c.getLong(4), recoverySalt = if (c.isNull(5)) null else c.getBlob(5),
                 recoveryHash = if (c.isNull(6)) null else c.getBlob(6), recoveryUsed = c.getInt(7) != 0,
                 biometricEnabled = c.getInt(8) != 0, createdAt = c.getLong(9),
+                kind = CredentialKind.fromWire(c.getString(10)),
+                bioCiphertext = if (c.isNull(11)) null else c.getBlob(11),
+                bioIv = if (c.isNull(12)) null else c.getBlob(12),
+                bioCheck = if (c.isNull(13)) null else c.getBlob(13),
             )
         }
 
@@ -267,6 +285,8 @@ class ShieldStore(context: Context) :
                 put("rsalt", s.recoverySalt); put("rhash", s.recoveryHash)
                 put("rused", if (s.recoveryUsed) 1 else 0); put("bio", if (s.biometricEnabled) 1 else 0)
                 put("created_at", s.createdAt)
+                put("kind", s.kind.wire)
+                put("bio_ct", s.bioCiphertext); put("bio_iv", s.bioIv); put("bio_check", s.bioCheck)
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )
