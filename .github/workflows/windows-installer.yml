@@ -306,6 +306,37 @@ jobs:
           done < <(find "$B" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.so' \) | sed "s|^$B/||")
           echo "PE audit PASS"
 
+      # r31 MAX_PATH guard: Flutter percent-encodes non-ASCII asset names in
+      # flutter_assets (one Persian letter = 6 chars), and the Persian-named
+      # design folders once produced ~280-char bundle paths that ISCC could
+      # not read ("The system cannot find the path specified") and that an
+      # install under Program Files could not create. Every path relative to
+      # the bundle root must stay <= 150 chars (Program Files\AETHONE\ adds
+      # ~30) and must be plain ASCII. Fail-closed, offenders printed.
+      - name: Bundle path-length guard (<= 150 chars, ASCII only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $B = (Resolve-Path "build/windows/x64/runner/Release").Path
+          $max = 150
+          $files = Get-ChildItem -LiteralPath $B -Recurse -File -Force
+          $bad = @()
+          $longest = 0
+          foreach ($f in $files) {
+            $rel = $f.FullName.Substring($B.Length).TrimStart('\', '/')
+            if ($rel.Length -gt $longest) { $longest = $rel.Length }
+            if ($rel.Length -gt $max -or $rel -match '[^\x20-\x7E]' -or $rel -match '%[0-9A-Fa-f]{2}') {
+              $bad += ("{0,4}  {1}" -f $rel.Length, $rel)
+            }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Host "Offending bundle paths (length  relative path):"
+            $bad | ForEach-Object { Write-Host $_ }
+            Write-Host "::error::$($bad.Count) bundle path(s) exceed $max chars or are not plain ASCII (percent-encoded asset names) - move the asset under assets/ with a short ASCII name"
+            exit 1
+          }
+          Write-Host "Path guard PASS: $($files.Count) files, longest relative path $longest chars (limit $max)"
+
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
