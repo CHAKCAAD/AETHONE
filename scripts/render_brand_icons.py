@@ -39,7 +39,22 @@ from pathlib import Path
 from PIL import Image
 
 REPO = Path(__file__).resolve().parent.parent
-SRC = REPO / "design" / "brand" / "app-icon.png"
+GREEN_SRC = REPO / "design" / "brand" / "app-icon.png"
+# Round 32 — the blue identity: the desktop faces (Windows exe / installer /
+# tray / shortcuts, Linux) render from the BLUE tile, which is the owner's
+# green original passed through scripts/recolor_brand_png.py — the SAME
+# hue rotation that produced the committed blue Android launcher mipmaps
+# (feature/blue-identity-accent-home2). Measured: the blue 256 tile,
+# LANCZOS-downsampled to 192, differs from the committed xxxhdpi
+# ic_launcher.png by < 1/255 mean per channel. Regenerate with:
+#   cp design/brand/app-icon.png design/brand/app-icon-blue.png
+#   python3 scripts/recolor_brand_png.py design/brand/app-icon-blue.png
+#   python3 scripts/render_brand_icons.py
+SRC = REPO / "design" / "brand" / "app-icon-blue.png"
+# The Android mipmaps are NOT re-rendered here any more: they are the
+# committed blue originals from the blue-identity branch (pass --android to
+# overwrite them from SRC anyway).
+WITH_ANDROID = "--android" in sys.argv
 
 
 def render(size: int) -> Image.Image:
@@ -78,8 +93,8 @@ def main() -> int:
     render(256).save(p, format="PNG")
     outputs.append(p)
 
-    for dpi, px in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
-                    ("xxhdpi", 144), ("xxxhdpi", 192)):
+    for dpi, px in (() if not WITH_ANDROID else (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
+                    ("xxhdpi", 144), ("xxxhdpi", 192))):
         p = (REPO / "android" / "app" / "src" / "main" / "res"
              / f"mipmap-{dpi}" / "ic_launcher.png")
         render(px).save(p, format="PNG")
