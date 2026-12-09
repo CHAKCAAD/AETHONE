@@ -32,7 +32,7 @@ dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
 ## Home Look 2 map data
 
 ### Natural Earth — 1:50m Admin 0 countries
-- Files: `design/map/world_50m.bin` (derived: Douglas-Peucker simplified,
+- Files: `assets/map/world_50m.bin` (derived: Douglas-Peucker simplified,
   quantized to 0.01°, by `scripts/map/build_map_assets.py`).
 - Source: https://www.naturalearthdata.com/ (GeoJSON mirror:
   https://github.com/nvkelso/natural-earth-vector).

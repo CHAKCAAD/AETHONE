@@ -348,8 +348,8 @@ void main() {
         findsOneWidget,
       );
       // The Sun 1 / Moon assets are the owner-named files.
-      expect(AppAssets.iconSun1, contains('Sun 1.svg'));
-      expect(AppAssets.iconMoon, contains('Moon.svg'));
+      expect(AppAssets.iconSun1, contains('sun-1.svg'));
+      expect(AppAssets.iconMoon, contains('moon.svg'));
     });
   });
 }

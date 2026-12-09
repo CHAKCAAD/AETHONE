@@ -14,7 +14,7 @@
 /// are covered in every table; tk's remaining iso-codes gaps fall back to
 /// ENGLISH (the app's declared fallback tongue), never to a raw code.
 ///
-/// The flags bundle ships 266 artworks (`design/flags_png/<code>.png`,
+/// The flags bundle ships 266 artworks (`assets/flags/<code>.png`,
 /// alpha-2 ISO codes plus the extended set). A widget/asset test keeps
 /// every table complete against the asset manifest.
 library;

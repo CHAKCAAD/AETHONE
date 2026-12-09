@@ -24,7 +24,7 @@ These cannot follow a runtime accent, so they now carry the default blue:
 - Home-screen widget (RemoteViews) colors: `values/widget_colors.xml`,
   `drawable/widget_*.xml`, `ic_widget_power_off.xml` (green accent → blue,
   green-tinted darks → navy). RemoteViews cannot read the Flutter theme.
-- Onboarding loop video `design/login/app-icon-mockup-1080x1350-6s.mp4` and
+- Onboarding loop video `assets/login/app-icon-mockup-1080x1350-6s.mp4` and
   its poster frame `design/صفحه ورود/poster.png` (the mockup shows the app
   icon on a phone dock).
 
