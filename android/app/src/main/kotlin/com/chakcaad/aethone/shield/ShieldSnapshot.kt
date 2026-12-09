@@ -93,21 +93,20 @@ object ShieldSnapshot {
     }
 
     fun build(spec: Spec): ByteArray {
-        val names = spec.domains.keys.toList() // sorted: deterministic bytes
+        // Memory: list databases make this hot (hundreds of thousands of
+        // names). The strings are written straight into the one output
+        // buffer (no per-name byte arrays kept, no intermediate stream and
+        // its copy); the bytes produced are identical to the format spec.
+        val count = spec.domains.size // TreeMap: sorted, deterministic bytes
         var buckets = 1
-        while (buckets < names.size * 2 + 1) buckets *= 2
-        val strings = java.io.ByteArrayOutputStream()
-        val offs = IntArray(names.size)
-        val nameBytes = names.map { it.toByteArray(Charsets.US_ASCII) }
-        for ((i, nb) in nameBytes.withIndex()) {
-            offs[i] = strings.size()
-            strings.write(nb)
-        }
+        while (buckets < count * 2 + 1) buckets *= 2
+        // names are normalized ASCII (DomainNames.valid): 1 char = 1 byte
+        var stringsLen = 0L
+        for (n in spec.domains.keys) stringsLen += n.length
         val v4 = spec.cidrRules(false)
         val v6 = spec.cidrRules(true)
-        val sb = strings.toByteArray()
-        val total = HEADER_LEN.toLong() + names.size.toLong() * ENTRY_LEN + buckets.toLong() * 4 +
-            v4.size.toLong() * V4_LEN + v6.size.toLong() * V6_LEN + sb.size
+        val total = HEADER_LEN.toLong() + count.toLong() * ENTRY_LEN + buckets.toLong() * 4 +
+            v4.size.toLong() * V4_LEN + v6.size.toLong() * V6_LEN + stringsLen
         require(total <= Int.MAX_VALUE) { "snapshot too large" }
         val buf = ByteBuffer.allocate(total.toInt()).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(MAGIC.toByteArray(Charsets.US_ASCII))
@@ -119,21 +118,26 @@ object ShieldSnapshot {
         buf.putLong(spec.enabledCats)
         buf.putLong(spec.mandatoryCats)
         buf.putLong(spec.allowCats)
-        buf.putInt(names.size)
+        buf.putInt(count)
         buf.putInt(buckets)
         buf.putInt(v4.size)
         buf.putInt(v6.size)
-        buf.putInt(sb.size)
+        buf.putInt(stringsLen.toInt())
         buf.putInt(spec.profile)
         // 72..128: reserved + checksum (zero for now)
         buf.position(HEADER_LEN)
         val bucketArr = IntArray(buckets)
-        for ((i, name) in names.withIndex()) {
-            val e = spec.domains[name]!!
-            val h = fnv1a64(nameBytes[i])
+        val stringsOff = (total - stringsLen).toInt()
+        var strOff = 0
+        var i = 0
+        for ((name, e) in spec.domains) {
+            val nb = name.toByteArray(Charsets.US_ASCII)
+            val h = fnv1a64(nb)
+            System.arraycopy(nb, 0, buf.array(), stringsOff + strOff, nb.size)
             buf.putLong(h)
-            buf.putInt(offs[i])
-            buf.putShort(nameBytes[i].size.toShort())
+            buf.putInt(strOff)
+            buf.putShort(nb.size.toShort())
+            strOff += nb.size
             buf.putShort(0)
             buf.putInt(e.selfFlags)
             buf.putInt(e.subFlags)
@@ -141,7 +145,7 @@ object ShieldSnapshot {
             buf.putLong(e.subCats)
             var slot = (h and (buckets - 1).toLong()).toInt()
             while (bucketArr[slot] != 0) slot = (slot + 1) and (buckets - 1)
-            bucketArr[slot] = i + 1
+            bucketArr[slot] = ++i
         }
         for (v in bucketArr) buf.putInt(v)
         for (r in v4) {
@@ -159,7 +163,8 @@ object ShieldSnapshot {
             buf.putInt(r.flags)
             buf.putLong(r.cats)
         }
-        buf.put(sb)
+        // the strings were copied in place above
+        check(buf.position() == stringsOff && strOff.toLong() == stringsLen)
         val out = buf.array()
         seal(out)
         return out
@@ -340,9 +345,13 @@ object ShieldSnapshot {
                 if (bc == 0L || bc and (bc - 1) != 0L || dc >= bc) bad("bad bucket count")
                 val total = HEADER_LEN + dc * ENTRY_LEN + bc * 4 + v4 * V4_LEN + v6 * V6_LEN + sl
                 if (total != b.size.toLong()) bad("layout mismatch")
-                val copy = b.copyOf()
-                java.util.Arrays.fill(copy, 96, 128, 0)
-                val d = MessageDigest.getInstance("SHA-256").digest(copy)
+                // sha256 of the file with its checksum field zeroed — streamed,
+                // no copy of a (possibly very large) snapshot
+                val md = MessageDigest.getInstance("SHA-256")
+                md.update(b, 0, 96)
+                md.update(ByteArray(32))
+                md.update(b, HEADER_LEN, b.size - HEADER_LEN)
+                val d = md.digest()
                 if (!d.contentEquals(b.copyOfRange(96, 128))) bad("checksum mismatch")
                 val r = Reader(b)
                 r.validateBody()

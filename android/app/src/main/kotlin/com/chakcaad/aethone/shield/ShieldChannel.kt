@@ -27,6 +27,8 @@ object ShieldChannel {
 
     fun register(context: Context, messenger: BinaryMessenger, picker: (String, Map<String, Any?>, MethodChannel.Result) -> Unit): MethodChannel {
         val app = context.applicationContext
+        // phase 2: the cached category lists (only when the shield is on)
+        ShieldLists.preload(app)
         val ch = MethodChannel(messenger, NAME)
         ch.setMethodCallHandler { call, result ->
             @Suppress("UNCHECKED_CAST")
@@ -46,11 +48,14 @@ object ShieldChannel {
                 "apps" to a.entries.map { mapOf("package" to it.packageName, "state" to it.state.wire) })
         }
         "flushEvents" -> { FamilyShield.flush(); mapOf("ok" to true) }
+        "listsStatus" -> ShieldLists.status(app)
         else -> {
             if (method == "events") FamilyShield.flush() // batched rows first
             val r = FamilyShield.admin(app).handle(method, args)
             if (r["changed"] == true) {
                 val err = FamilyShield.applyLive(app)
+                // enabling with no lists yet: fetch them now (through the tunnel)
+                if (method == "setEnabled" && args["enabled"] == true) ShieldLists.onShieldEnabled(app)
                 r + mapOf("applied" to (err ?: "ok"))
             } else r
         }
