@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Round 32 — the idle (disconnected) dot is the look-2 home Speed Test
+     button's idle grey (design_tokens AethColors.statusIdle = homeIdleCore,
+     night #36435E — the widget card is always the night surface). Red is
+     reserved for genuine errors. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="#EA2323"/>
+    <solid android:color="#36435E"/>
 </shape>

@@ -47,9 +47,15 @@ import '../../../core/motion.dart';
 
 /// The per-state accent — ONE mapping so the pill, the button, the FAB and
 /// the halo can never disagree. Honest: green only when REALLY connected.
-Color connectAccentFor(VpnState state) => state == VpnState.connected
-    ? AethColors.accentConnected
-    : AethColors.statusDisconnected;
+///
+/// Round 32 — the plain not-connected states wear the idle GREY (the
+/// look-2 speed button's own [AethColors.statusIdle]); RED is kept only
+/// for the genuine error ([VpnState.failed]).
+Color connectAccentFor(VpnState state) => switch (state) {
+      VpnState.connected => AethColors.accentConnected,
+      VpnState.failed => AethColors.statusDisconnected,
+      _ => AethColors.statusIdle,
+    };
 
 /// The per-state glyph from the brand's own asset set (the v4.15 pill
 /// mapping extended to the three previously-unlabelled states).

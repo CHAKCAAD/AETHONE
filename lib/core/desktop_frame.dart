@@ -27,8 +27,14 @@ class DesktopFrame extends StatelessWidget {
   final bool? enabled;
 
   static bool get onDesktopRunner =>
-      (Platform.isWindows || Platform.isLinux) &&
-      Platform.environment['AETHONE_DESKTOP_ENGINE'] == '1';
+      debugForceDesktopRunner ??
+      ((Platform.isWindows || Platform.isLinux) &&
+          Platform.environment['AETHONE_DESKTOP_ENGINE'] == '1');
+
+  /// Test seam (round 32): force the desktop-runner answer so the REAL
+  /// shell can be driven exactly as the Windows build lays it out.
+  @visibleForTesting
+  static bool? debugForceDesktopRunner;
 
   static const double aspect = AethGeometry.refWidth / AethGeometry.refHeight;
 
