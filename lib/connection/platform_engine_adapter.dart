@@ -85,6 +85,28 @@ import 'transport_modes.dart';
 ///  * [chain] — the overlay family member (torChain…psiphonOnly) or null
 ///    for a plain connection.
 class AetherArguments {
+  /// r31 — the Windows whole-device tunnel of a `-only` family (tor alone /
+  /// psiphon alone) needs the runner's bypass relay: the core's direct leg
+  /// must leave through the physical uplink, not the TUN it feeds. Every
+  /// other mode rides the WARP carrier (whose CIDRs zeptun excludes) or is
+  /// not a tunnel.
+  static bool needsWindowsBypassRelay({
+    required bool windows,
+    required bool tunnel,
+    required ProtocolId? overlay,
+  }) =>
+      windows &&
+      tunnel &&
+      (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly);
+
+  /// r31 — the core's upstream for the bypass relay: plain `socks5://`
+  /// without credentials (the only form arti's channel proxy accepts —
+  /// aether/src/tor.rs refuses anything else for tor).
+  static List<String> bypassRelayArgs(int port) => <String>[
+    '--upstream',
+    'socks5://127.0.0.1:$port',
+  ];
+
   static List<String> build({
     required ProtocolId protocol,
     ProtocolId? chain,
@@ -808,6 +830,9 @@ class PlatformEngineAdapter implements EngineAdapter {
   int _probeStrikes = 0;
   bool _connecting = false;
   bool _disconnecting = false;
+
+  /// r31 — the Windows bypass relay is up for the current session.
+  bool _bypassRelayActive = false;
   Completer<bool>? _tunnelUp;
 
   /// v4.20 — the platform's own reason a tunnel came down during the walk
@@ -1239,26 +1264,20 @@ class PlatformEngineAdapter implements EngineAdapter {
     _activeMode = config.connectionMode;
     _activePort = mode.socksEndpoint.port + portOffset;
 
-    // v4.36 — the honest Windows desktop limit (documented, not hidden):
-    // the `-only` family modes (tor-only / psiphon-only) dial the internet
-    // DIRECTLY — no WARP carrier to ride on — and zeptun's Windows routing
-    // cannot exempt the app's own unmarked sockets from the TUN default
-    // route the way Android's VpnService exempts the app uid (and Linux the
-    // exclude_uid rule does): the tunnel would loop back into itself. The
-    // walk fails BEFORE starting anything; the same family keeps working
-    // through those cores in proxy mode, and every other mode (plain WARP
-    // legs + the chain families, whose inner legs ride the WARP carrier)
-    // tunnels fine on Windows.
-    if (tunnel &&
-        Platform.isWindows &&
-        (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly)) {
-      fail(
-        'platformLimit',
-        'the whole-device tunnel for this family needs a direct internet '
-        'leg the Windows routing cannot exempt yet — use proxy mode for it',
-      );
-      return false;
-    }
+    // v4.36 — the `-only` family modes (tor-only / psiphon-only) dial the
+    // internet DIRECTLY, and zeptun's Windows routing cannot exempt the
+    // app's own sockets from the TUN default route (Android exempts the app
+    // uid, Linux the exclude_uid rule) — v4.36..r30 refused them up-front
+    // (platformLimit). r31 — the exemption exists now: the runner's BYPASS
+    // RELAY (desktop_shared/windows_net.cpp) is a loopback SOCKS5 server
+    // whose sockets are pinned to the physical uplink (IP_UNICAST_IF), and
+    // the core dials through it as its upstream proxy (arti's channel
+    // proxy / psiphon's UpstreamProxyURL) — loopback never enters the TUN.
+    final bypassRelay = AetherArguments.needsWindowsBypassRelay(
+      windows: Platform.isWindows,
+      tunnel: tunnel,
+      overlay: overlay,
+    );
 
     // Lantern ships as an Android sidecar only (liblantern.so in jniLibs);
     // the desktop runners have no Lantern build yet — fail honestly.
@@ -1553,6 +1572,28 @@ class PlatformEngineAdapter implements EngineAdapter {
           debugPrint('country routes profile skipped: $error');
         }
       }
+      // r31 — the Windows bypass relay for the `-only` families (see the
+      // walk's head): started BEFORE the synchronous coreStart block.
+      int? relayPort;
+      if (bypassRelay) {
+        try {
+          final reply = await _channel.invokeMethod<Map<Object?, Object?>>(
+            'startBypassRelay',
+          );
+          relayPort = (reply?['port'] as num?)?.toInt();
+        } on PlatformException catch (e) {
+          fail(
+            'platformLimit',
+            'the direct leg for this family could not be exempted from the '
+            'tunnel: ${e.message ?? e.code}',
+          );
+          return false;
+        } on MissingPluginException {
+          relayPort = null; // a test host — the core keeps its own dial
+        }
+        _bypassRelayActive = relayPort != null;
+        if (_stale(gen)) return false;
+      }
       // v4.34 — the SMART tour's variant settings (masque HTTP/2 vs HTTP/3)
       // replace the user's own for THIS attempt only.
       final effectiveCore = coreOverride ?? config.coreSettings;
@@ -1574,6 +1615,10 @@ class PlatformEngineAdapter implements EngineAdapter {
           lyrebirdPath: paths.lyrebirdPath,
           psiphonPath: paths.psiphonPath,
           loopbackGateFile: gateFile,
+        )..addAll(
+          relayPort == null
+              ? const <String>[]
+              : AetherArguments.bypassRelayArgs(relayPort),
         ),
       );
       // v4.26 — record the job id on the PROCESS side (Kotlin companion):
@@ -2365,6 +2410,17 @@ class PlatformEngineAdapter implements EngineAdapter {
   /// (or the grace ran out), so a slow abort can no longer leak a live job
   /// with bound listeners into the "disconnected" state.
   Future<void> _hardCleanup() async {
+    // r31 — the Windows bypass relay dies with the session it served.
+    if (_bypassRelayActive) {
+      _bypassRelayActive = false;
+      try {
+        await _channel.invokeMethod<void>('stopBypassRelay');
+      } on PlatformException {
+        // already stopped
+      } on MissingPluginException {
+        // no platform (tests)
+      }
+    }
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;

@@ -1,6 +1,8 @@
 #include "win32_window.h"
 
 #include <dwmapi.h>
+
+#include <algorithm>
 #include <flutter_windows.h>
 
 #include "resource.h"
@@ -16,7 +18,23 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+// r31 — an app-unique class name: the single-instance hand-off finds the
+// running window by it (the stock FLUTTER_RUNNER_WIN32_WINDOW is shared by
+// every Flutter app on the machine).
+constexpr const wchar_t kWindowClassName[] = L"AETHONE_MAIN_WINDOW";
+
+// r31 — the design frame's aspect (402x874, AethGeometry.refWidth/Height):
+// the CLIENT area opens at exactly this aspect so the Flutter layout fills
+// it with no letterbox; any other size the user drags to is letterboxed by
+// the Dart DesktopFrame instead of overflowing.
+constexpr double kDesignAspect = 402.0 / 874.0;
+// The share of the monitor work area the window may take by default (the
+// owner: the v4.40 window opened at the FULL work-area height).
+constexpr double kMaxWorkShare = 0.88;
+// The smallest client area (logical px) the layout is verified at
+// (test/round31_windows_test.dart) — WM_GETMINMAXINFO enforces it.
+constexpr int kMinClientHeight = 560;
+constexpr int kMinClientWidth = 300;
 
 /// Registry key for app theme preference.
 ///
@@ -136,31 +154,50 @@ bool Win32Window::Create(const std::wstring& title,
 
   // v4.40 — the small-monitor fit (owner round 15: «قصد دارم در آینده سایز و
   // ضاهر نسخه ویندوز و لینوکس رو بهینه کنم … توی مانیتور های کوچیک هم
-  // زیبا نمایش داده بشه»). The design frame is the 402x874 phone window; on
-  // a short screen (a 1366x768 panel at 125% DPI has ~614 logical px of
-  // height) the unclamped window was TALLER than the work area — the caption
-  // buttons and the bottom panel fell off-screen. The window now never
-  // exceeds the monitor's work area and centres inside it; the Flutter
-  // layout scales by width, so the app stays fully usable at the smaller
-  // height.
+  // زیبا نمایش داده بشه»).
+  // r31 — the owner's next report: the window opened at the FULL screen
+  // height (402x874 logical is 1311 px at 150 % — always clamped to the
+  // whole work area). Now `size` is the DEFAULT OUTER box (logical px):
+  // its height is capped at kMaxWorkShare of the work area, the client is
+  // fitted to the design aspect inside it, and the window is centred.
+  const DWORD style = WS_OVERLAPPEDWINDOW;
+  RECT nc = {0, 0, 0, 0};
+  AdjustWindowRectExForDpi(&nc, style, FALSE, 0, dpi);
+  const int nc_w = nc.right - nc.left;
+  const int nc_h = nc.bottom - nc.top;
   int px = Scale(origin.x, scale_factor);
   int py = Scale(origin.y, scale_factor);
-  int pw = Scale(size.width, scale_factor);
   int ph = Scale(size.height, scale_factor);
+  int pw = Scale(size.width, scale_factor);
   MONITORINFO mi{};
   mi.cbSize = sizeof(mi);
-  if (GetMonitorInfoW(monitor, &mi)) {
-    const RECT work = mi.rcWork;
-    const int work_w = work.right - work.left;
-    const int work_h = work.bottom - work.top;
-    if (pw > work_w) pw = work_w;
-    if (ph > work_h) ph = work_h;
-    px = work.left + (work_w - pw) / 2;
-    py = work.top + (work_h - ph) / 2;
+  RECT work = {0, 0, pw, ph};
+  if (GetMonitorInfoW(monitor, &mi)) work = mi.rcWork;
+  const int work_w = work.right - work.left;
+  const int work_h = work.bottom - work.top;
+  const int max_h = static_cast<int>(work_h * kMaxWorkShare);
+  if (ph > max_h) ph = max_h;
+  int client_h = ph - nc_h;
+  int client_w = static_cast<int>(client_h * kDesignAspect + 0.5);
+  // The width follows the design aspect (`size.width` is only the box the
+  // caller allows; the aspect always wins inside it).
+  pw = std::min(pw, client_w + nc_w);
+  if (pw < client_w + nc_w) {
+    client_w = pw - nc_w;
+    client_h = static_cast<int>(client_w / kDesignAspect + 0.5);
+    ph = client_h + nc_h;
   }
+  if (pw > work_w) {  // a very narrow work area: fit the width instead
+    pw = work_w;
+    client_w = pw - nc_w;
+    client_h = static_cast<int>(client_w / kDesignAspect + 0.5);
+    ph = client_h + nc_h;
+  }
+  px = work.left + (work_w - pw) / 2;
+  py = work.top + (work_h - ph) / 2;
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), style,
       px, py, pw, ph,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
@@ -210,6 +247,29 @@ Win32Window::MessageHandler(HWND hwnd,
         PostQuitMessage(0);
       }
       return 0;
+
+    case WM_GETMINMAXINFO: {
+      // r31 — the minimum the layout is verified at, never larger than the
+      // monitor's work area (tiny screens still get a usable window).
+      auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+      const UINT dpi = GetDpiForWindow(hwnd);
+      RECT nc = {0, 0, 0, 0};
+      AdjustWindowRectExForDpi(&nc, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+      LONG min_w = MulDiv(kMinClientWidth, static_cast<int>(dpi), 96) +
+                   (nc.right - nc.left);
+      LONG min_h = MulDiv(kMinClientHeight, static_cast<int>(dpi), 96) +
+                   (nc.bottom - nc.top);
+      MONITORINFO info{};
+      info.cbSize = sizeof(info);
+      if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                          &info)) {
+        min_w = std::min(min_w, info.rcWork.right - info.rcWork.left);
+        min_h = std::min(min_h, info.rcWork.bottom - info.rcWork.top);
+      }
+      mmi->ptMinTrackSize.x = min_w;
+      mmi->ptMinTrackSize.y = min_h;
+      return 0;
+    }
 
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);

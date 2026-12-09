@@ -1,0 +1,668 @@
+// windows_net.cpp — see windows_net.h for the contract (r31).
+//
+// Pure ASCII (the runner compiles without /utf-8) and /W4 /WX clean by
+// construction: every size_t -> int narrowing is an explicit cast, no
+// exceptions (_HAS_EXCEPTIONS=0), no deprecated Winsock calls.
+#include "windows_net.h"
+
+// Winsock before windows.h (otherwise windows.h drags the old winsock.h in).
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifndef IP_UNICAST_IF
+#define IP_UNICAST_IF 31
+#endif
+#ifndef IPV6_UNICAST_IF
+#define IPV6_UNICAST_IF 31
+#endif
+
+namespace aethone {
+namespace winnet {
+
+const char kTunGuidText[] = "{6B9C1A4E-8F2D-4C37-9E61-2D0A5F3B7E88}";
+
+namespace {
+
+// {6B9C1A4E-8F2D-4C37-9E61-2D0A5F3B7E88} — keep in sync with kTunGuidText
+// and BuildZeptunToml.
+const GUID kTunGuid = {0x6B9C1A4E, 0x8F2D, 0x4C37,
+                       {0x9E, 0x61, 0x2D, 0x0A, 0x5F, 0x3B, 0x7E, 0x88}};
+
+void Log(const std::string& line) {
+  // stderr is the captured core log (InstallCoreLogCapture).
+  fprintf(stderr, "%s\n", line.c_str());
+  fflush(stderr);
+}
+
+bool EnsureWinsock() {
+  static std::once_flag once;
+  static bool ok = false;
+  std::call_once(once, [] {
+    WSADATA data{};
+    ok = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+  });
+  return ok;
+}
+
+bool SendAll(SOCKET s, const char* data, int len) {
+  int sent = 0;
+  while (sent < len) {
+    const int n = send(s, data + sent, len - sent, 0);
+    if (n <= 0) return false;
+    sent += n;
+  }
+  return true;
+}
+
+// Reads exactly `len` bytes (blocking with an overall timeout per call).
+bool RecvExact(SOCKET s, char* out, int len, int timeout_ms) {
+  int got = 0;
+  while (got < len) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    if (select(0, &rd, nullptr, nullptr, &tv) <= 0) return false;
+    const int n = recv(s, out + got, len - got, 0);
+    if (n <= 0) return false;
+    got += n;
+  }
+  return true;
+}
+
+// Listens on 127.0.0.1:0 and returns the socket (INVALID_SOCKET on error).
+SOCKET ListenLoopback(int* port_out) {
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  // Exclusive: no other process may hijack the port while it is ours.
+  BOOL excl = TRUE;
+  setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+             reinterpret_cast<const char*>(&excl), sizeof(excl));
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = 0;
+  inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+  if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 ||
+      listen(s, SOMAXCONN) != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  int alen = sizeof(a);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &alen) != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  *port_out = ntohs(a.sin_port);
+  return s;
+}
+
+// ------------------------------------------------------- physical route --
+
+// The interface of the best DEFAULT route (prefix length 0) that is not the
+// TUN — zeptun installs 0/1 + 128/1 on the TUN and never a /0, so a /0 row
+// is always a physical (or another, pre-existing) uplink. Lowest route
+// metric + interface metric wins, exactly the order Windows itself uses.
+NET_IFINDEX BestPhysicalIndex(ADDRESS_FAMILY family) {
+  PMIB_IPFORWARD_TABLE2 table = nullptr;
+  if (GetIpForwardTable2(family, &table) != NO_ERROR || table == nullptr) {
+    return 0;
+  }
+  NET_LUID tun{};
+  const bool have_tun = ConvertInterfaceGuidToLuid(&kTunGuid, &tun) == NO_ERROR;
+  NET_IFINDEX best = 0;
+  ULONG best_metric = 0xFFFFFFFFu;
+  for (ULONG i = 0; i < table->NumEntries; ++i) {
+    const MIB_IPFORWARD_ROW2& row = table->Table[i];
+    if (row.DestinationPrefix.PrefixLength != 0) continue;
+    if (have_tun && row.InterfaceLuid.Value == tun.Value) continue;
+    MIB_IPINTERFACE_ROW ifr;
+    InitializeIpInterfaceEntry(&ifr);
+    ifr.Family = family;
+    ifr.InterfaceLuid = row.InterfaceLuid;
+    if (GetIpInterfaceEntry(&ifr) != NO_ERROR) continue;
+    if (!ifr.Connected) continue;
+    const ULONG metric = row.Metric + ifr.Metric;
+    if (metric < best_metric) {
+      best_metric = metric;
+      best = row.InterfaceIndex;
+    }
+  }
+  FreeMibTable(table);
+  return best;
+}
+
+bool PinToInterface(SOCKET s, int family, NET_IFINDEX index) {
+  if (family == AF_INET) {
+    // IPv4 takes the index in NETWORK byte order (documented quirk).
+    const DWORD v = htonl(index);
+    return setsockopt(s, IPPROTO_IP, IP_UNICAST_IF,
+                      reinterpret_cast<const char*>(&v), sizeof(v)) == 0;
+  }
+  const DWORD v = index;
+  return setsockopt(s, IPPROTO_IPV6, IPV6_UNICAST_IF,
+                    reinterpret_cast<const char*>(&v), sizeof(v)) == 0;
+}
+
+// ------------------------------------------------------- physical DNS ----
+
+bool IsBadAnswer(const in_addr& a) {
+  const unsigned char* b = reinterpret_cast<const unsigned char*>(&a);
+  if (b[0] == 0) return true;                                // 0.0.0.0/8
+  if (b[0] == 127) return true;                              // loopback
+  if (b[0] == 198 && (b[1] & 0xFE) == 18) return true;       // fake-ip 198.18/15
+  if (b[0] == 10 && b[1] == 10 && b[2] == 34) return true;   // the known
+                                                             // poisoning sink
+  return false;
+}
+
+std::vector<in_addr> DnsServersOf(NET_IFINDEX index) {
+  std::vector<in_addr> out;
+  ULONG size = 16 * 1024;
+  std::vector<unsigned char> buf(size);
+  ULONG rc = ERROR_BUFFER_OVERFLOW;
+  for (int attempt = 0; attempt < 3 && rc == ERROR_BUFFER_OVERFLOW; ++attempt) {
+    buf.resize(size);
+    rc = GetAdaptersAddresses(
+        AF_UNSPEC,
+        GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+            GAA_FLAG_SKIP_FRIENDLY_NAME,
+        nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &size);
+  }
+  if (rc != NO_ERROR) return out;
+  for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data());
+       a != nullptr; a = a->Next) {
+    if (a->IfIndex != index) continue;
+    for (auto* d = a->FirstDnsServerAddress; d != nullptr; d = d->Next) {
+      const sockaddr* sa = d->Address.lpSockaddr;
+      if (sa != nullptr && sa->sa_family == AF_INET) {
+        out.push_back(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr);
+      }
+    }
+  }
+  return out;
+}
+
+// Skips one (possibly compressed) DNS name; returns the offset after it or
+// -1 on a malformed packet.
+int SkipName(const unsigned char* p, int len, int off) {
+  for (int guard = 0; guard < 128; ++guard) {
+    if (off >= len) return -1;
+    const unsigned char c = p[off];
+    if (c == 0) return off + 1;
+    if ((c & 0xC0) == 0xC0) return off + 2 <= len ? off + 2 : -1;
+    off += 1 + c;
+  }
+  return -1;
+}
+
+bool QueryA(const std::string& name, const in_addr& server, NET_IFINDEX index,
+            std::vector<in_addr>* out) {
+  if (name.empty() || name.size() > 253) return false;
+  std::vector<unsigned char> q;
+  const unsigned short id =
+      static_cast<unsigned short>(GetTickCount64() ^ (GetCurrentThreadId() << 3));
+  const unsigned char header[12] = {
+      static_cast<unsigned char>(id >> 8), static_cast<unsigned char>(id & 0xFF),
+      0x01, 0x00,  // RD
+      0x00, 0x01,  // QDCOUNT 1
+      0, 0, 0, 0, 0, 0};
+  q.insert(q.end(), header, header + 12);
+  size_t start = 0;
+  while (start <= name.size()) {
+    size_t dot = name.find('.', start);
+    if (dot == std::string::npos) dot = name.size();
+    const size_t label = dot - start;
+    if (label == 0) {
+      if (dot == name.size()) break;  // trailing dot
+      return false;
+    }
+    if (label > 63) return false;
+    q.push_back(static_cast<unsigned char>(label));
+    q.insert(q.end(), name.begin() + static_cast<std::ptrdiff_t>(start),
+             name.begin() + static_cast<std::ptrdiff_t>(dot));
+    start = dot + 1;
+  }
+  const unsigned char tail[5] = {0, 0x00, 0x01, 0x00, 0x01};  // root, A, IN
+  q.insert(q.end(), tail, tail + 5);
+
+  SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return false;
+  PinToInterface(s, AF_INET, index);
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(53);
+  to.sin_addr = server;
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(q.data()),
+             static_cast<int>(q.size()), 0,
+             reinterpret_cast<const sockaddr*>(&to), sizeof(to)) > 0) {
+    unsigned char resp[1500];
+    for (int tries = 0; tries < 4 && !ok; ++tries) {
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(s, &rd);
+      timeval tv{2, 500000};
+      if (select(0, &rd, nullptr, nullptr, &tv) <= 0) break;
+      const int n = recv(s, reinterpret_cast<char*>(resp), sizeof(resp), 0);
+      if (n < 12) continue;
+      if (resp[0] != header[0] || resp[1] != header[1]) continue;  // not ours
+      if ((resp[3] & 0x0F) != 0) break;                             // rcode
+      const int qd = (resp[4] << 8) | resp[5];
+      const int an = (resp[6] << 8) | resp[7];
+      int off = 12;
+      for (int i = 0; i < qd && off >= 0; ++i) {
+        off = SkipName(resp, n, off);
+        if (off >= 0) off += 4;
+      }
+      for (int i = 0; i < an && off >= 0 && off < n; ++i) {
+        off = SkipName(resp, n, off);
+        if (off < 0 || off + 10 > n) break;
+        const int type = (resp[off] << 8) | resp[off + 1];
+        const int rdlen = (resp[off + 8] << 8) | resp[off + 9];
+        off += 10;
+        if (off + rdlen > n) break;
+        if (type == 1 && rdlen == 4) {
+          in_addr a{};
+          memcpy(&a, resp + off, 4);
+          if (!IsBadAnswer(a)) out->push_back(a);
+        }
+        off += rdlen;
+      }
+      ok = !out->empty();
+      if (!ok) break;  // an answer without a usable A — try the next server
+    }
+  }
+  closesocket(s);
+  return ok;
+}
+
+bool ResolvePhysical(const std::string& name, NET_IFINDEX index,
+                     std::vector<in_addr>* out) {
+  std::vector<in_addr> servers = DnsServersOf(index);
+  for (const char* fallback : {"1.1.1.1", "8.8.8.8", "9.9.9.9"}) {
+    in_addr a{};
+    inet_pton(AF_INET, fallback, &a);
+    servers.push_back(a);
+  }
+  for (const in_addr& server : servers) {
+    out->clear();
+    if (QueryA(name, server, index, out)) return true;
+  }
+  return false;
+}
+
+// -------------------------------------------------------- PAC server -----
+
+std::mutex g_pac_mutex;
+SOCKET g_pac_listen = INVALID_SOCKET;
+int g_pac_port = 0;
+std::atomic<int> g_pac_socks_port{0};
+
+void PacServe(SOCKET listener) {
+  for (;;) {
+    SOCKET c = accept(listener, nullptr, nullptr);
+    if (c == INVALID_SOCKET) return;  // closed by PacServerStop
+    // Drain the request head (bounded); the answer is the same for any path.
+    char buf[2048];
+    int got = 0;
+    for (int i = 0; i < 16 && got < static_cast<int>(sizeof(buf)) - 1; ++i) {
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(c, &rd);
+      timeval tv{2, 0};
+      if (select(0, &rd, nullptr, nullptr, &tv) <= 0) break;
+      const int n = recv(c, buf + got, static_cast<int>(sizeof(buf)) - 1 - got, 0);
+      if (n <= 0) break;
+      got += n;
+      buf[got] = 0;
+      if (strstr(buf, "\r\n\r\n") != nullptr) break;
+    }
+    const std::string body = BuildPacScript(g_pac_socks_port.load());
+    const std::string head =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/x-ns-proxy-autoconfig\r\n"
+        "Cache-Control: no-store\r\n"
+        "Connection: close\r\n"
+        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+    const std::string all = head + body;
+    SendAll(c, all.data(), static_cast<int>(all.size()));
+    shutdown(c, SD_SEND);
+    closesocket(c);
+  }
+}
+
+// -------------------------------------------------------- relay ----------
+
+std::mutex g_relay_mutex;
+SOCKET g_relay_listen = INVALID_SOCKET;
+int g_relay_port = 0;
+std::set<SOCKET> g_relay_live;  // every open client/upstream socket
+
+void TrackSocket(SOCKET s) {
+  std::lock_guard<std::mutex> lock(g_relay_mutex);
+  g_relay_live.insert(s);
+}
+
+// Closes `s` unless BypassRelayStop already did (a closed handle value can
+// be reused by the OS — closing it twice could hit an unrelated socket).
+void CloseTracked(SOCKET s) {
+  bool mine = false;
+  {
+    std::lock_guard<std::mutex> lock(g_relay_mutex);
+    mine = g_relay_live.erase(s) > 0;
+  }
+  if (mine) closesocket(s);
+}
+
+// Connects with a timeout to `to`, pinned to the physical uplink.
+SOCKET DialPinned(const sockaddr* to, int tolen, std::string* why) {
+  const int family = to->sa_family;
+  const NET_IFINDEX index =
+      BestPhysicalIndex(static_cast<ADDRESS_FAMILY>(family));
+  if (index == 0) {
+    *why = "no physical default route for this address family";
+    return INVALID_SOCKET;
+  }
+  SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) {
+    *why = "socket() failed";
+    return INVALID_SOCKET;
+  }
+  if (!PinToInterface(s, family, index)) {
+    *why = "IP_UNICAST_IF refused (" + std::to_string(WSAGetLastError()) + ")";
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  u_long nb = 1;
+  ioctlsocket(s, static_cast<long>(FIONBIO), &nb);
+  int rc = connect(s, to, tolen);
+  if (rc != 0 && WSAGetLastError() == WSAEWOULDBLOCK) {
+    fd_set wr, ex;
+    FD_ZERO(&wr);
+    FD_ZERO(&ex);
+    FD_SET(s, &wr);
+    FD_SET(s, &ex);
+    timeval tv{12, 0};
+    rc = select(0, nullptr, &wr, &ex, &tv);
+    if (rc > 0 && FD_ISSET(s, &wr)) {
+      rc = 0;
+    } else {
+      rc = -1;
+    }
+  }
+  if (rc != 0) {
+    *why = "connect failed or timed out";
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  nb = 0;
+  ioctlsocket(s, static_cast<long>(FIONBIO), &nb);
+  BOOL nodelay = TRUE;
+  setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
+             reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+  return s;
+}
+
+void Pump(SOCKET a, SOCKET b) {
+  std::vector<char> buf(64 * 1024);
+  for (;;) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(a, &rd);
+    FD_SET(b, &rd);
+    timeval tv{300, 0};  // idle ceiling: 5 minutes without a byte
+    const int ready = select(0, &rd, nullptr, nullptr, &tv);
+    if (ready <= 0) return;
+    for (int side = 0; side < 2; ++side) {
+      SOCKET from = side == 0 ? a : b;
+      SOCKET to = side == 0 ? b : a;
+      if (!FD_ISSET(from, &rd)) continue;
+      const int n = recv(from, buf.data(), static_cast<int>(buf.size()), 0);
+      if (n <= 0) return;
+      if (!SendAll(to, buf.data(), n)) return;
+    }
+  }
+}
+
+// One SOCKS5 client: no-auth greeting, CONNECT only (the cores' upstream
+// dials are TCP: arti's channel proxy and psiphon's UpstreamProxyURL).
+void RelayClient(SOCKET c) {
+  unsigned char hdr[2];
+  SOCKET up = INVALID_SOCKET;
+  do {
+    if (!RecvExact(c, reinterpret_cast<char*>(hdr), 2, 10000) || hdr[0] != 5) break;
+    unsigned char methods[255];
+    if (hdr[1] == 0 ||
+        !RecvExact(c, reinterpret_cast<char*>(methods), hdr[1], 10000)) {
+      break;
+    }
+    bool no_auth = false;
+    for (int i = 0; i < hdr[1]; ++i) no_auth = no_auth || methods[i] == 0;
+    const char pick[2] = {5, static_cast<char>(no_auth ? 0x00 : 0xFF)};
+    if (!SendAll(c, pick, 2) || !no_auth) break;
+    unsigned char req[4];
+    if (!RecvExact(c, reinterpret_cast<char*>(req), 4, 10000) || req[0] != 5) break;
+    auto reply = [&](unsigned char code) {
+      const char r[10] = {5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
+      SendAll(c, r, 10);
+    };
+    if (req[1] != 1) {  // CONNECT only
+      reply(0x07);
+      break;
+    }
+    sockaddr_storage target{};
+    int tlen = 0;
+    std::string host;
+    unsigned char port_raw[2];
+    if (req[3] == 1) {
+      auto* v4 = reinterpret_cast<sockaddr_in*>(&target);
+      v4->sin_family = AF_INET;
+      if (!RecvExact(c, reinterpret_cast<char*>(&v4->sin_addr), 4, 10000)) break;
+      tlen = sizeof(sockaddr_in);
+    } else if (req[3] == 4) {
+      auto* v6 = reinterpret_cast<sockaddr_in6*>(&target);
+      v6->sin6_family = AF_INET6;
+      if (!RecvExact(c, reinterpret_cast<char*>(&v6->sin6_addr), 16, 10000)) break;
+      tlen = sizeof(sockaddr_in6);
+    } else if (req[3] == 3) {
+      unsigned char nlen = 0;
+      if (!RecvExact(c, reinterpret_cast<char*>(&nlen), 1, 10000) || nlen == 0) break;
+      char name[256];
+      if (!RecvExact(c, name, nlen, 10000)) break;
+      host.assign(name, nlen);
+    } else {
+      reply(0x08);
+      break;
+    }
+    if (!RecvExact(c, reinterpret_cast<char*>(port_raw), 2, 10000)) break;
+    const u_short port_n =
+        static_cast<u_short>((port_raw[0] << 8) | port_raw[1]);
+    std::string why;
+    if (!host.empty()) {
+      // A literal in name form first (some clients always send names).
+      in_addr lit{};
+      std::vector<in_addr> addrs;
+      if (inet_pton(AF_INET, host.c_str(), &lit) == 1) {
+        addrs.push_back(lit);
+      } else {
+        const NET_IFINDEX idx = BestPhysicalIndex(AF_INET);
+        if (idx == 0 || !ResolvePhysical(host, idx, &addrs)) {
+          Log("bypass-relay: cannot resolve " + host +
+              " over the physical interface");
+          reply(0x04);
+          break;
+        }
+      }
+      for (const in_addr& a : addrs) {
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_addr = a;
+        to.sin_port = htons(port_n);
+        up = DialPinned(reinterpret_cast<sockaddr*>(&to), sizeof(to), &why);
+        if (up != INVALID_SOCKET) break;
+      }
+    } else {
+      if (target.ss_family == AF_INET) {
+        reinterpret_cast<sockaddr_in*>(&target)->sin_port = htons(port_n);
+      } else {
+        reinterpret_cast<sockaddr_in6*>(&target)->sin6_port = htons(port_n);
+      }
+      up = DialPinned(reinterpret_cast<sockaddr*>(&target), tlen, &why);
+    }
+    if (up == INVALID_SOCKET) {
+      reply(0x05);
+      break;
+    }
+    TrackSocket(up);
+    reply(0x00);
+    Pump(c, up);
+  } while (false);
+  if (up != INVALID_SOCKET) CloseTracked(up);
+  CloseTracked(c);
+}
+
+void RelayServe(SOCKET listener) {
+  for (;;) {
+    SOCKET c = accept(listener, nullptr, nullptr);
+    if (c == INVALID_SOCKET) return;  // closed by BypassRelayStop
+    TrackSocket(c);
+    std::thread(RelayClient, c).detach();
+  }
+}
+
+}  // namespace
+
+// ------------------------------------------------------------- public ----
+
+std::string BuildPacScript(int socksPort) {
+  const std::string p = std::to_string(socksPort);
+  // Loopback, plain host names and the private ranges stay DIRECT (local
+  // services, printers, the router page); everything else rides the core's
+  // SOCKS5 listener with REMOTE name resolution. DIRECT after the proxy is
+  // the resilience fallback — in tunnel mode it still goes through the TUN.
+  return "function FindProxyForURL(url, host) {\n"
+         "  if (isPlainHostName(host) || host == \"localhost\" ||\n"
+         "      shExpMatch(host, \"127.*\") || host == \"::1\" ||\n"
+         "      host == \"[::1]\" || shExpMatch(host, \"10.*\") ||\n"
+         "      shExpMatch(host, \"192.168.*\") ||\n"
+         "      shExpMatch(host, \"169.254.*\") ||\n"
+         "      /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(host) ||\n"
+         "      shExpMatch(host, \"*.local\")) {\n"
+         "    return \"DIRECT\";\n"
+         "  }\n"
+         "  return \"SOCKS5 127.0.0.1:" + p + "; DIRECT\";\n"
+         "}\n";
+}
+
+int PacServerStart(int socksPort, std::string* err) {
+  g_pac_socks_port.store(socksPort);
+  std::lock_guard<std::mutex> lock(g_pac_mutex);
+  if (g_pac_listen != INVALID_SOCKET) return g_pac_port;  // re-targeted
+  if (!EnsureWinsock()) {
+    *err = "WSAStartup failed";
+    return 0;
+  }
+  int port = 0;
+  SOCKET s = ListenLoopback(&port);
+  if (s == INVALID_SOCKET) {
+    *err = "cannot listen for the PAC server on 127.0.0.1";
+    return 0;
+  }
+  g_pac_listen = s;
+  g_pac_port = port;
+  // Detached: a joinable std::thread left at process exit would call
+  // std::terminate; closing the listener ends the loop instead.
+  std::thread(PacServe, s).detach();
+  return port;
+}
+
+void PacServerStop() {
+  std::lock_guard<std::mutex> lock(g_pac_mutex);
+  if (g_pac_listen == INVALID_SOCKET) return;
+  closesocket(g_pac_listen);  // accept() fails -> the serving thread exits
+  g_pac_listen = INVALID_SOCKET;
+  g_pac_port = 0;
+}
+
+int BypassRelayStart(std::string* err) {
+  std::lock_guard<std::mutex> lock(g_relay_mutex);
+  if (g_relay_listen != INVALID_SOCKET) return g_relay_port;
+  if (!EnsureWinsock()) {
+    *err = "WSAStartup failed";
+    return 0;
+  }
+  int port = 0;
+  SOCKET s = ListenLoopback(&port);
+  if (s == INVALID_SOCKET) {
+    *err = "cannot listen for the bypass relay on 127.0.0.1";
+    return 0;
+  }
+  g_relay_listen = s;
+  g_relay_port = port;
+  std::thread(RelayServe, s).detach();
+  const NET_IFINDEX v4 = BestPhysicalIndex(AF_INET);
+  Log("bypass-relay: socks5://127.0.0.1:" + std::to_string(port) +
+      " -> physical interface " + std::to_string(v4) +
+      " (IP_UNICAST_IF; the core's direct leg skips the TUN)");
+  return port;
+}
+
+void BypassRelayStop() {
+  {
+    std::lock_guard<std::mutex> lock(g_relay_mutex);
+    if (g_relay_listen == INVALID_SOCKET) return;
+    closesocket(g_relay_listen);  // accept() fails -> the loop exits
+    g_relay_listen = INVALID_SOCKET;
+    g_relay_port = 0;
+    // Close every live leg: their Pump()/RecvExact() return and the
+    // detached client threads finish on their own.
+    for (SOCKET s : g_relay_live) closesocket(s);
+    g_relay_live.clear();
+  }
+  Log("bypass-relay: stopped");
+}
+
+int BypassRelayPort() {
+  std::lock_guard<std::mutex> lock(g_relay_mutex);
+  return g_relay_port;
+}
+
+std::string SetTunInterfaceMetric() {
+  NET_LUID luid{};
+  if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) {
+    return "the TUN adapter is not present";
+  }
+  std::string err;
+  for (const ADDRESS_FAMILY family : {static_cast<ADDRESS_FAMILY>(AF_INET),
+                                      static_cast<ADDRESS_FAMILY>(AF_INET6)}) {
+    MIB_IPINTERFACE_ROW row;
+    InitializeIpInterfaceEntry(&row);
+    row.Family = family;
+    row.InterfaceLuid = luid;
+    if (GetIpInterfaceEntry(&row) != NO_ERROR) continue;  // family absent
+    row.UseAutomaticMetric = FALSE;
+    row.Metric = 1;
+    if (family == AF_INET) row.SitePrefixLength = 0;  // required by Set
+    const DWORD rc = SetIpInterfaceEntry(&row);
+    if (rc != NO_ERROR && family == AF_INET) {
+      err = "SetIpInterfaceEntry failed (" + std::to_string(rc) + ")";
+    }
+  }
+  return err;
+}
+
+}  // namespace winnet
+}  // namespace aethone

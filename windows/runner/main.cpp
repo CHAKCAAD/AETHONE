@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <shellapi.h>  // r31 — CommandLineToArgvW
 #include <tlhelp32.h>  // v4.40 — the crash log's module walk
 
 #include <cstdio>
@@ -75,8 +76,20 @@ LONG WINAPI CrashLogFilter(EXCEPTION_POINTERS* ep) {
     uintptr_t off = 0;
     const std::string module = ModuleAt(addr, &off);
     FILE* f = nullptr;
+    // r31 — the W entry point: filesDir is UTF-8 and lives under the user's
+    // profile, which carries a non-ASCII name on many machines (a Persian
+    // user name): fopen_s (ANSI) silently missed the file there.
     const std::string log = aethone::Paths().filesDir + "/logs/crash-log.txt";
-    fopen_s(&f, log.c_str(), "a");
+    std::wstring wide_log;
+    {
+      const int need = MultiByteToWideChar(CP_UTF8, 0, log.c_str(), -1,
+                                           nullptr, 0);
+      if (need > 0) {
+        wide_log.resize(static_cast<size_t>(need));
+        MultiByteToWideChar(CP_UTF8, 0, log.c_str(), -1, &wide_log[0], need);
+      }
+    }
+    if (!wide_log.empty()) _wfopen_s(&f, wide_log.c_str(), L"a");
     if (f != nullptr) {
       SYSTEMTIME st{};
       GetLocalTime(&st);
@@ -91,10 +104,52 @@ LONG WINAPI CrashLogFilter(EXCEPTION_POINTERS* ep) {
   }
   return EXCEPTION_CONTINUE_SEARCH;  // WER still shows its own dialog
 }
+// r31 — the process-wide single-instance mutex (also named in the
+// installer's AppMutex, so setup/uninstall ask to close a running app).
+constexpr wchar_t kInstanceMutex[] = L"AETHONE_SingleInstance_Mutex";
+
+bool HasFlag(const wchar_t* flag) {
+  int argc = 0;
+  LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+  if (argv == nullptr) return false;
+  bool found = false;
+  for (int i = 1; i < argc && !found; ++i) {
+    found = wcscmp(argv[i], flag) == 0;
+  }
+  ::LocalFree(argv);
+  return found;
+}
+
+// Surfaces the already-running instance (it may be hidden in the tray).
+void SurfaceRunningInstance() {
+  HWND other = ::FindWindowW(L"AETHONE_MAIN_WINDOW", nullptr);
+  if (other == nullptr) return;
+  DWORD pid = 0;
+  ::GetWindowThreadProcessId(other, &pid);
+  if (pid != 0) ::AllowSetForegroundWindow(pid);
+  ::PostMessageW(other, FlutterWindow::ShowInstanceMessage(), 0, 0);
+}
 }  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // r31 — `aethone.exe --cleanup`: the uninstaller's hook (restore a
+  // left-over OS proxy, delete the logon task, remove the Wintun driver).
+  // No window, no engine, no single-instance check.
+  if (HasFlag(L"--cleanup")) {
+    return aethone::RunUninstallCleanup();
+  }
+
+  // r31 — one instance per session: a second launch surfaces the first
+  // (two instances would fight over the Wintun adapter, the core ports and
+  // the OS proxy) and exits.
+  HANDLE instance_mutex = ::CreateMutexW(nullptr, TRUE, kInstanceMutex);
+  if (instance_mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    SurfaceRunningInstance();
+    ::CloseHandle(instance_mutex);
+    return EXIT_SUCCESS;
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -159,6 +214,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
+  // r31 — the logon task passes --autostart: start in the tray.
+  window.SetStartHidden(HasFlag(L"--autostart"));
   Win32Window::Point origin(10, 10);
   // v4.36 — the design package's own phone frame (402x874, the
   // reference-screen CSS "iPhone 17 - 22"): the desktop window opens at the
@@ -166,7 +223,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Win32Window::Create scales logical to physical px per-monitor and
   // (v4.40) clamps to the monitor's work area — small screens get the whole
   // window on-screen, centred.
-  Win32Window::Size size(402, 874);
+  // r31 — the owner: the window was too tall (it always took the whole
+  // work-area height). The default outer box is now 420x820 logical,
+  // capped at 88 % of the work area; Create() fits the CLIENT to the
+  // design aspect (402:874) inside it — ~375x820 at 100 % — and centres it.
+  // WM_GETMINMAXINFO keeps it above the verified minimum (300x560 client).
+  Win32Window::Size size(420, 820);
   if (!window.Create(L"AETHONE", origin, size)) {
     return EXIT_FAILURE;
   }
@@ -182,6 +244,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // r31 — whatever ended the loop, the tunnel, the OS proxy and the relay
+  // go down before the process does (idempotent after window.quit).
+  aethone::ShutdownCleanup();
   ::CoUninitialize();
+  if (instance_mutex != nullptr) ::CloseHandle(instance_mutex);
   return EXIT_SUCCESS;
 }

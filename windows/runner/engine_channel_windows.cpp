@@ -71,6 +71,36 @@ void SetBool(flutter::EncodableMap& m, const char* key, bool value) {
   m[flutter::EncodableValue(key)] = flutter::EncodableValue(value);
 }
 
+// r31 — string args arrive as UTF-8 std::string; the tray draws UTF-16.
+std::string ArgString(const flutter::EncodableMap& args, const char* key) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !std::holds_alternative<std::string>(*v)) return "";
+  return std::get<std::string>(*v);
+}
+
+std::wstring Widen(const std::string& s) {
+  if (s.empty()) return std::wstring();
+  const int need = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                       static_cast<int>(s.size()), nullptr, 0);
+  if (need <= 0) return std::wstring();
+  std::wstring w(static_cast<size_t>(need), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0],
+                      need);
+  return w;
+}
+
+// 0xAARRGGBB (Dart Color.toARGB32) -> COLORREF (0x00BBGGRR).
+COLORREF ArgColor(const flutter::EncodableMap& args, const char* key,
+                  COLORREF fallback) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !(std::holds_alternative<int32_t>(*v) ||
+                        std::holds_alternative<int64_t>(*v))) {
+    return fallback;
+  }
+  const uint32_t argb = static_cast<uint32_t>(v->LongValue());
+  return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
+}
+
 // Emits one tunnel event (the EngineBridge.emit twin). All handlers run on
 // the Win32 message loop thread — the same single-thread discipline.
 void Emit(const char* event, int port, const char* reason, int session) {
@@ -256,8 +286,46 @@ void HandleMethodCall(
   if (name == "window.quit") {
     // The real quit: tray icon away + DestroyWindow → the message loop
     // ends → the process exits (the kill-on-close job object reaps every
-    // child core).
+    // child core). r31 — the tunnel, the OS proxy and the relay go down
+    // FIRST, so nothing points at a dead listener after the exit.
+    aethone::ShutdownCleanup();
     aethone::TrayController::Instance()->QuitFromTray();
+    result->Success();
+    return;
+  }
+  // ---- r31: the tray menu look (theme, labels, direction, state) ----
+  if (name == "tray.configure") {
+    aethone::TrayLook look;
+    look.dark = ArgBool(args, "dark", true);
+    look.rtl = ArgBool(args, "rtl", false);
+    look.connected = ArgBool(args, "connected", false);
+    look.show = Widen(ArgString(args, "show"));
+    look.toggle = Widen(ArgString(args, "toggle"));
+    look.quit = Widen(ArgString(args, "quit"));
+    look.tip = Widen(ArgString(args, "tip"));
+    look.background = ArgColor(args, "background", look.background);
+    look.text = ArgColor(args, "text", look.text);
+    look.accent = ArgColor(args, "accent", look.accent);
+    look.separator = ArgColor(args, "separator", look.separator);
+    aethone::TrayController::Instance()->Configure(look);
+    result->Success();
+    return;
+  }
+  // ---- r31: the bypass relay (the tor-only / psiphon-only tunnel leg) ----
+  if (name == "startBypassRelay") {
+    std::string err;
+    const int port = aethone::StartBypassRelay(&err);
+    if (port <= 0) {
+      result->Error("bypassRelayFailed", err);
+      return;
+    }
+    flutter::EncodableMap out;
+    SetInt(out, "port", port);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "stopBypassRelay") {
+    aethone::StopBypassRelay();
     result->Success();
     return;
   }

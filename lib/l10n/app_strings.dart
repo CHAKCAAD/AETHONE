@@ -382,6 +382,12 @@ class AppStrings {
   String get closeDialogFullClose => _v['closeDialogFullClose']!;
   String get closeDialogRemember => _v['closeDialogRemember']!;
   String get closeDialogCancel => _v['closeDialogCancel']!;
+  String get trayTipDisconnected => _v['trayTipDisconnected']!;
+  String get trayTipConnected => _v['trayTipConnected']!;
+  String get trayQuit => _v['trayQuit']!;
+  String get trayDisconnect => _v['trayDisconnect']!;
+  String get trayConnect => _v['trayConnect']!;
+  String get trayShow => _v['trayShow']!;
 
   // v4.40 — the login auto-start (general settings)
   String get secAutoStart => _v['secAutoStart']!;
@@ -1106,6 +1112,12 @@ class AppStrings {
       'protoStyleButton': 'دکمه',
       'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
       'protocolCurrent': 'پروتکل فعلی: {name}',
+      'trayShow': 'نمایش AETHONE',
+      'trayConnect': 'اتصال',
+      'trayDisconnect': 'قطع اتصال',
+      'trayQuit': 'خروج کامل',
+      'trayTipConnected': 'AETHONE — متصل',
+      'trayTipDisconnected': 'AETHONE — قطع',
     },
     'en': {
       ..._shieldEn,
@@ -1539,6 +1551,12 @@ class AppStrings {
       'protoStyleButton': 'Button',
       'protocolCycleHint': 'Tap to switch to the next protocol',
       'protocolCurrent': 'Current protocol: {name}',
+      'trayShow': 'Show AETHONE',
+      'trayConnect': 'Connect',
+      'trayDisconnect': 'Disconnect',
+      'trayQuit': 'Quit AETHONE',
+      'trayTipConnected': 'AETHONE — connected',
+      'trayTipDisconnected': 'AETHONE — disconnected',
     },
     'ru': {
       ..._shieldRu,
@@ -1968,6 +1986,12 @@ class AppStrings {
       'protoStyleButton': 'Кнопка',
       'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
       'protocolCurrent': 'Текущий протокол: {name}',
+      'trayShow': 'Показать AETHONE',
+      'trayConnect': 'Подключить',
+      'trayDisconnect': 'Отключить',
+      'trayQuit': 'Выйти из AETHONE',
+      'trayTipConnected': 'AETHONE — подключено',
+      'trayTipDisconnected': 'AETHONE — отключено',
     },
     'zh': {
       ..._shieldZh,
@@ -2397,6 +2421,12 @@ class AppStrings {
       'protoStyleButton': '按钮',
       'protocolCycleHint': '轻点切换到下一个协议',
       'protocolCurrent': '当前协议：{name}',
+      'trayShow': '显示 AETHONE',
+      'trayConnect': '连接',
+      'trayDisconnect': '断开连接',
+      'trayQuit': '退出 AETHONE',
+      'trayTipConnected': 'AETHONE — 已连接',
+      'trayTipDisconnected': 'AETHONE — 未连接',
     },
 
     // v4.41 (owner round 17, item 5): the COMPLETE Turkmen table —
@@ -2836,6 +2866,12 @@ class AppStrings {
       'protoStyleButton': 'Düwme',
       'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
       'protocolCurrent': 'Häzirki protokol: {name}',
+      'trayShow': 'AETHONE-ni görkez',
+      'trayConnect': 'Birikdir',
+      'trayDisconnect': 'Baglanyşygy kes',
+      'trayQuit': 'AETHONE-den çyk',
+      'trayTipConnected': 'AETHONE — birikdirildi',
+      'trayTipDisconnected': 'AETHONE — aýryldy',
     },  };
 
   /// Resolves strings for the ambient locale; `fa` is the design language

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -47,6 +48,10 @@ extern char** environ;
 #endif
 
 #include <zeptun.h>  // the frozen pin's own header (native/zeptun/include)
+
+#ifdef _WIN32
+#include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
+#endif
 
 namespace aethone {
 namespace {
@@ -818,6 +823,20 @@ const char* kWarpExcludeWindows[] = {
 };
 #endif  // _WIN32
 
+#ifdef _WIN32
+// r31 — a TOML basic string (double-quoted, backslash and quote escaped):
+// the Windows paths carry backslashes and may carry quotes or non-ASCII.
+std::string TomlString(const std::string& raw) {
+  std::string out = "\"";
+  for (const char c : raw) {
+    if (c == '\\' || c == '"') out += '\\';
+    out += c;
+  }
+  out += "\"";
+  return out;
+}
+#endif  // _WIN32
+
 std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
   std::string doc;
   doc.reserve(900);
@@ -855,9 +874,31 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
   }
   doc += "\n[dns]\n";
   doc += "fake_ip = true\n";
+#ifdef _WIN32
+  // r31 — the browser fix, DNS half (owner: Aether tunnel up, Telegram
+  // works, browsers get nothing). zeptun puts the fake-ip resolver on the
+  // adapter, but Windows' multi-homed resolver ALSO asks the physical
+  // adapter's (on-link, never tunneled) DNS server and takes whichever
+  // answers first — poisoned answers for blocked names won. hijack = true
+  // answers EVERY port-53 query that enters the TUN from the fake-ip table,
+  // and with strict (below) zeptun's WFP sublayer blocks port 53 on every
+  // other interface (aethone.exe itself stays permitted).
+  doc += "hijack = true\n";
+#endif
   doc += "\n[route]\n";
   doc += "auto_route = true\n";
 #ifdef _WIN32
+  // r31 — strict route: zeptun's WFP filters (dynamic session — they die
+  // with the process) permit aethone.exe and the two child cores, permit
+  // the TUN, block port-53 leaks (hijack above) and, because the TUN has no
+  // IPv6 address, block IPv6 connects that would bypass the IPv4-only TUN
+  // (the IPv6 leak; apps fall back to IPv4 at once).
+  doc += "strict = true\n";
+  {
+    const DesktopPaths& p = Paths();
+    doc += "allow_app = [" + TomlString(p.psiphonBin) + ", " +
+           TomlString(p.lyrebirdBin) + "]\n";
+  }
   doc += "exclude = [";
   for (size_t i = 0; i < sizeof(kWarpExcludeWindows) / sizeof(kWarpExcludeWindows[0]);
        ++i) {
@@ -1133,7 +1174,9 @@ std::string ReadCoreLogTail(int tailBytes, int64_t* totalBytesOut) {
   std::string out;
   out.reserve(static_cast<size_t>(tail));
   if (fromPrev > 0) {
-    FILE* f = fopen(g_log_prev.c_str(), "rb");
+    // r31 — FileOpen (the W entry point on Windows): the plain fopen here
+    // missed the previous rotation under a non-ASCII profile path.
+    FILE* f = FileOpen(g_log_prev, "rb");
     if (f) {
 #ifdef _WIN32
       _fseeki64(f, prevLen - fromPrev, SEEK_SET);
@@ -1264,6 +1307,15 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
     g_tunnel.tcpOnly = tcpOnly;
     g_tunnel.session = session;
     if (session > g_tunnel.liveSession) g_tunnel.liveSession = session;
+#ifdef _WIN32
+    // r31 — interface metric 1 on the Wintun adapter: Windows then ranks
+    // the TUN first for name resolution and source selection.
+    {
+      const std::string metric_err = winnet::SetTunInterfaceMetric();
+      fprintf(stderr, "tun: interface metric 1 %s\n",
+              metric_err.empty() ? "applied" : ("not applied: " + metric_err).c_str());
+    }
+#endif
     // v4.40 — the system-proxy companion (owner round 14): while the
     // whole-device tunnel is up, the OS proxy points at the same local
     // SOCKS5 listener so proxy-only apps (browsers first) ride the tunnel
@@ -1495,7 +1547,10 @@ int StopTunnel() {
   // v4.40 — the system-proxy companion goes down with the tunnel: the
   // user's own pre-session OS proxy state is restored (the backup file was
   // written at set time; SystemProxyHygiene covers a crashed session).
-  {
+  // r31 — only when a backup exists, i.e. only when THIS app set the proxy:
+  // a stop without a set (quit while disconnected, a straggler stop) used
+  // to run the "nothing saved" branch and switch the user's own proxy off.
+  if (SystemProxyBackupExists()) {
     const std::string proxy_err = ClearSystemProxy();
     if (!proxy_err.empty()) {
       fprintf(stderr, "system-proxy: restore failed (err=\"%s\")\n",
@@ -1818,33 +1873,136 @@ void NotifyWininetSettingsChanged() {
   InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
 }
 
-// The one-line backup format (parsed by the restore, written once):
-//   enable=<0|1>\nserver=<raw ProxyServer value>\n
-bool WinProxySaveBackup(HKEY key) {
-  DWORD enable = 0;
-  RegReadDword(key, L"ProxyEnable", &enable);
-  std::string server;
-  RegReadString(key, L"ProxyServer", &server);
-  return ProxyFileWrite(ProxyBackupPath(),
-                        "enable=" + std::to_string(enable) + "\n" +
-                            "server=" + server + "\n");
-}
-
-bool WinProxyApplySaved(HKEY key, const std::string& saved) {
+// v4.40 v1 backup format (still restored — a v1 file may survive an
+// upgrade):  enable=<0|1>\nserver=<raw ProxyServer value>\n
+bool WinProxyApplySavedV1(HKEY key, const std::string& saved) {
   DWORD enable = 0;
   std::string server;
   size_t e = saved.find("enable="), s = saved.find("server=");
   if (e == std::string::npos || s == std::string::npos) return false;
   enable = static_cast<DWORD>(atoi(saved.c_str() + e + 7));
   server = saved.substr(s + 7);
-  while (!server.empty() && (server.back() == '\n' || server.back() == '\r'))
-    server.pop_back();
+  const size_t nl = server.find('\n');
+  if (nl != std::string::npos) server.resize(nl);
+  while (!server.empty() && server.back() == '\r') server.pop_back();
   const bool ok = RegWriteDword(key, L"ProxyEnable", enable) &&
                   (server.empty() ? true
                                   : RegWriteString(key, L"ProxyServer", server));
   NotifyWininetSettingsChanged();
   return ok;
 }
+
+// ---- r31: the PAC-based companion (see windows_net.h for WHY) ----------
+//
+// WinInet keeps the live proxy configuration in the per-connection blob
+// (Connections\DefaultConnectionSettings) that Chromium and WinHTTP read;
+// the v4.40 code wrote only the ProxyEnable/ProxyServer registry values,
+// which Firefox reads but the per-connection readers may not. The r31
+// companion goes through INTERNET_OPTION_PER_CONNECTION_OPTION (the
+// documented API, which updates both) AND mirrors the registry values.
+
+struct WinProxyState {
+  DWORD flags = PROXY_TYPE_DIRECT;
+  std::string server;
+  std::string bypass;
+  std::string autoconfig;
+};
+
+std::string TakeGlobalWide(LPWSTR p) {
+  if (p == nullptr) return std::string();
+  const std::string out = WideToUtf8(p, wcslen(p));
+  GlobalFree(p);
+  return out;
+}
+
+bool WinProxyQuery(WinProxyState* st) {
+  INTERNET_PER_CONN_OPTIONW opts[4] = {};
+  opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
+  opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
+  opts[2].dwOption = INTERNET_PER_CONN_PROXY_BYPASS;
+  opts[3].dwOption = INTERNET_PER_CONN_AUTOCONFIG_URL;
+  INTERNET_PER_CONN_OPTION_LISTW list = {};
+  list.dwSize = sizeof(list);
+  list.pszConnection = nullptr;  // the LAN connection
+  list.dwOptionCount = 4;
+  list.pOptions = opts;
+  DWORD size = sizeof(list);
+  if (!InternetQueryOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION,
+                            &list, &size)) {
+    return false;
+  }
+  st->flags = opts[0].Value.dwValue;
+  st->server = TakeGlobalWide(opts[1].Value.pszValue);
+  st->bypass = TakeGlobalWide(opts[2].Value.pszValue);
+  st->autoconfig = TakeGlobalWide(opts[3].Value.pszValue);
+  return true;
+}
+
+bool WinProxyApply(const WinProxyState& st) {
+  std::wstring server = Utf8ToWide(st.server);
+  std::wstring bypass = Utf8ToWide(st.bypass);
+  std::wstring autoconfig = Utf8ToWide(st.autoconfig);
+  INTERNET_PER_CONN_OPTIONW opts[4] = {};
+  opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
+  opts[0].Value.dwValue = st.flags;
+  opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
+  opts[1].Value.pszValue = &server[0];
+  opts[2].dwOption = INTERNET_PER_CONN_PROXY_BYPASS;
+  opts[2].Value.pszValue = &bypass[0];
+  opts[3].dwOption = INTERNET_PER_CONN_AUTOCONFIG_URL;
+  opts[3].Value.pszValue = &autoconfig[0];
+  INTERNET_PER_CONN_OPTION_LISTW list = {};
+  list.dwSize = sizeof(list);
+  list.pszConnection = nullptr;
+  list.dwOptionCount = 4;
+  list.pOptions = opts;
+  const bool ok = InternetSetOptionW(nullptr,
+                                     INTERNET_OPTION_PER_CONNECTION_OPTION,
+                                     &list, sizeof(list)) != FALSE;
+  NotifyWininetSettingsChanged();
+  return ok;
+}
+
+std::string BackupField(const std::string& saved, const std::string& name) {
+  const std::string tag = "\n" + name + "=";
+  const std::string text = "\n" + saved;
+  const size_t at = text.find(tag);
+  if (at == std::string::npos) return std::string();
+  const size_t from = at + tag.size();
+  size_t to = text.find('\n', from);
+  if (to == std::string::npos) to = text.size();
+  std::string v = text.substr(from, to - from);
+  while (!v.empty() && v.back() == '\r') v.pop_back();
+  return v;
+}
+
+// Writes the v2 backup ONCE per session: a second set (a port change
+// restart) must never overwrite the user's own state with ours.
+bool WinProxySaveBackupV2(HKEY key) {
+  std::string existing;
+  if (ProxyFileRead(ProxyBackupPath(), &existing)) return true;
+  WinProxyState st;
+  if (!WinProxyQuery(&st)) {
+    st = WinProxyState();
+  }
+  DWORD enable = 0;
+  RegReadDword(key, L"ProxyEnable", &enable);
+  std::string reg_server, reg_autoconfig;
+  RegReadString(key, L"ProxyServer", &reg_server);
+  RegReadString(key, L"AutoConfigURL", &reg_autoconfig);
+  return ProxyFileWrite(
+      ProxyBackupPath(),
+      "format=2\nflags=" + std::to_string(st.flags) + "\nserver=" + st.server +
+          "\nbypass=" + st.bypass + "\nautoconfig=" + st.autoconfig +
+          "\nenable=" + std::to_string(enable) + "\nregserver=" + reg_server +
+          "\nregautoconfig=" + reg_autoconfig + "\n");
+}
+
+bool IsOurAutoConfig(const std::string& url) {
+  return url.find("127.0.0.1") != std::string::npos &&
+         url.find("/aethone.pac") != std::string::npos;
+}
+
 
 #else  // !_WIN32 — the multi-backend system proxy (v1.0.1)
 
@@ -2070,19 +2228,34 @@ std::string SetSystemProxy(int port) {
   }
   std::string err;
   do {
-    if (!WinProxySaveBackup(key)) {
+    if (!WinProxySaveBackupV2(key)) {
       err = "cannot write the proxy backup file";
       break;
     }
-    // "socks=host:port" — the WinInet form every system-proxy follower reads;
-    // browsers resolve it as the SOCKS endpoint for all protocols.
-    if (!RegWriteDword(key, L"ProxyEnable", 1) ||
-        !RegWriteString(key, L"ProxyServer",
-                        "socks=127.0.0.1:" + std::to_string(port))) {
-      err = "cannot write the proxy registry values";
+    std::string pac_err;
+    const int pac_port = winnet::PacServerStart(port, &pac_err);
+    if (pac_port <= 0) {
+      err = "the PAC server did not start: " + pac_err;
       break;
     }
+    // r31 — an auto-config URL, never `socks=` (Chromium reads that as
+    // SOCKS4). The query string changes with the core port so every PAC
+    // cache (Chromium keeps one per URL) re-fetches after a port change.
+    const std::string url = "http://127.0.0.1:" + std::to_string(pac_port) +
+                            "/aethone.pac?socks=" + std::to_string(port);
+    WinProxyState st;
+    WinProxyQuery(&st);  // keep the user's manual server/bypass text intact
+    st.flags = PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL;
+    st.autoconfig = url;
+    const bool api_ok = WinProxyApply(st);
+    // Mirror into the registry values Firefox's system-proxy reader uses.
+    const bool reg_ok = RegWriteString(key, L"AutoConfigURL", url) &&
+                        RegWriteDword(key, L"ProxyEnable", 0);
     NotifyWininetSettingsChanged();
+    if (!api_ok && !reg_ok) {
+      err = "cannot write the proxy settings";
+      break;
+    }
   } while (false);
   RegCloseKey(key);
   return err;
@@ -2160,17 +2333,60 @@ std::string ClearSystemProxy() {
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, kInetSettingsKey, 0, KEY_READ | KEY_WRITE,
                     &key) != ERROR_SUCCESS) {
+    winnet::PacServerStop();
     return "cannot open the Internet Settings registry key";
   }
   std::string err;
-  if (had) {
-    if (!WinProxyApplySaved(key, saved)) err = "cannot restore the saved proxy values";
+  if (had && BackupField(saved, "format") == "2") {
+    WinProxyState st;
+    st.flags = static_cast<DWORD>(
+        strtoul(BackupField(saved, "flags").c_str(), nullptr, 10));
+    if (st.flags == 0) st.flags = PROXY_TYPE_DIRECT;
+    st.server = BackupField(saved, "server");
+    st.bypass = BackupField(saved, "bypass");
+    st.autoconfig = BackupField(saved, "autoconfig");
+    if (IsOurAutoConfig(st.autoconfig)) {
+      // A crashed earlier session's value can never be the user's own.
+      st.autoconfig.clear();
+      st.flags &= ~static_cast<DWORD>(PROXY_TYPE_AUTO_PROXY_URL);
+    }
+    if (!WinProxyApply(st)) err = "cannot restore the saved proxy options";
+    RegWriteDword(key, L"ProxyEnable",
+                  static_cast<DWORD>(atoi(BackupField(saved, "enable").c_str())));
+    const std::string reg_server = BackupField(saved, "regserver");
+    if (!reg_server.empty()) RegWriteString(key, L"ProxyServer", reg_server);
+    const std::string reg_auto = BackupField(saved, "regautoconfig");
+    if (reg_auto.empty() || IsOurAutoConfig(reg_auto)) {
+      RegDeleteValueW(key, L"AutoConfigURL");
+    } else {
+      RegWriteString(key, L"AutoConfigURL", reg_auto);
+    }
+  } else if (had) {
+    // A v4.40 (v1) backup: restore it, and drop any auto-config URL of ours.
+    if (!WinProxyApplySavedV1(key, saved)) err = "cannot restore the saved proxy values";
+    std::string current;
+    if (RegReadString(key, L"AutoConfigURL", &current) && IsOurAutoConfig(current)) {
+      RegDeleteValueW(key, L"AutoConfigURL");
+    }
   } else {
-    if (!RegWriteDword(key, L"ProxyEnable", 0)) err = "cannot disable the system proxy";
-    NotifyWininetSettingsChanged();
+    // Nothing saved: only undo what is visibly OURS — never touch a proxy
+    // the user configured (the v4.40 code disabled ProxyEnable here).
+    WinProxyState st;
+    if (WinProxyQuery(&st) && IsOurAutoConfig(st.autoconfig)) {
+      st.autoconfig.clear();
+      st.flags &= ~static_cast<DWORD>(PROXY_TYPE_AUTO_PROXY_URL);
+      st.flags |= PROXY_TYPE_DIRECT;
+      WinProxyApply(st);
+    }
+    std::string current;
+    if (RegReadString(key, L"AutoConfigURL", &current) && IsOurAutoConfig(current)) {
+      RegDeleteValueW(key, L"AutoConfigURL");
+    }
   }
+  NotifyWininetSettingsChanged();
   RegCloseKey(key);
   FileRemove(ProxyBackupPath());
+  winnet::PacServerStop();
   return err;
 #else
   std::string saved;
@@ -2228,6 +2444,11 @@ std::string ClearSystemProxy() {
 #endif
 }
 
+bool SystemProxyBackupExists() {
+  std::string saved;
+  return ProxyFileRead(ProxyBackupPath(), &saved);
+}
+
 std::string SystemProxyHygiene() {
   std::string saved;
   if (!ProxyFileRead(ProxyBackupPath(), &saved)) return std::string();
@@ -2245,43 +2466,140 @@ std::string SystemProxyHygiene() {
 
 #ifdef _WIN32
 
-bool AutoStartSet(bool enabled) {
-  HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
-                    KEY_READ | KEY_WRITE,
-                    &key) != ERROR_SUCCESS) {
-    return false;
+// r31 — the login auto-start moved from the HKCU Run key to a SCHEDULED
+// TASK. aethone.exe carries requireAdministrator (Wintun + WFP), and
+// Windows silently skips elevation-requiring Run-key entries at logon
+// (no UAC prompt is ever shown for them) — the v4.40 toggle could never
+// work. A logon task with RunLevel=HighestAvailable starts the app
+// elevated without a prompt. The task XML also clears the battery
+// conditions schtasks.exe would otherwise default to (no start on battery)
+// and the 72-hour execution limit, and runs at normal priority.
+constexpr wchar_t kAutoStartTask[] = L"AETHONE";
+constexpr wchar_t kRunKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+// Runs `cmdline` hidden and waits (bounded); returns the exit code or -1.
+int RunHidden(const std::wstring& cmdline, DWORD timeout_ms = 20000) {
+  std::wstring mutable_cmd = cmdline;
+  STARTUPINFOW si = {};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION pi = {};
+  if (!CreateProcessW(nullptr, &mutable_cmd[0], nullptr, nullptr, FALSE,
+                      CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    return -1;
   }
-  bool ok;
-  if (enabled) {
-    char self[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, self, MAX_PATH);
-    ok = RegWriteString(key, L"AETHONE", self);
+  DWORD code = static_cast<DWORD>(-1);
+  if (WaitForSingleObject(pi.hProcess, timeout_ms) == WAIT_OBJECT_0) {
+    GetExitCodeProcess(pi.hProcess, &code);
   } else {
-    ok = RegDeleteValueW(key, L"AETHONE") == ERROR_SUCCESS ||
-         GetLastError() == ERROR_FILE_NOT_FOUND;
+    TerminateProcess(pi.hProcess, 1);
   }
-  RegCloseKey(key);
-  return ok;
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+}
+
+std::wstring SystemTool(const wchar_t* exe) {
+  wchar_t dir[MAX_PATH] = {};
+  const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+  std::wstring out = n > 0 ? std::wstring(dir, n) : std::wstring(L"C:\\Windows\\System32");
+  return L"\"" + out + L"\\" + exe + L"\"";
+}
+
+std::wstring XmlEscape(const std::wstring& raw) {
+  std::wstring out;
+  for (const wchar_t c : raw) {
+    switch (c) {
+      case L'&': out += L"&amp;"; break;
+      case L'<': out += L"&lt;"; break;
+      case L'>': out += L"&gt;"; break;
+      case L'"': out += L"&quot;"; break;
+      case L'\'': out += L"&apos;"; break;
+      default: out += c;
+    }
+  }
+  return out;
+}
+
+std::wstring EnvW(const wchar_t* name) {
+  wchar_t buf[512] = {};
+  const DWORD n = GetEnvironmentVariableW(name, buf, 512);
+  return (n > 0 && n < 512) ? std::wstring(buf, n) : std::wstring();
+}
+
+void RemoveLegacyRunEntry() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) ==
+      ERROR_SUCCESS) {
+    RegDeleteValueW(key, L"AETHONE");
+    RegCloseKey(key);
+  }
 }
 
 bool AutoStartIsEnabled() {
-  HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
-                    KEY_READ, &key) != ERROR_SUCCESS) {
-    return false;
-  }
-  std::string v;
-  const bool present = RegReadString(key, L"AETHONE", &v);
-  RegCloseKey(key);
-  return present;
+  return RunHidden(SystemTool(L"schtasks.exe") + L" /Query /TN \"" +
+                   kAutoStartTask + L"\"") == 0;
 }
 
 std::string SetAutoStart(bool enabled) {
-  return AutoStartSet(enabled) ? std::string()
-                               : "cannot write the HKCU Run entry";
+  RemoveLegacyRunEntry();  // the v4.40 entry never worked elevated
+  if (!enabled) {
+    const int rc = RunHidden(SystemTool(L"schtasks.exe") + L" /Delete /TN \"" +
+                             kAutoStartTask + L"\" /F");
+    return (rc == 0 || !AutoStartIsEnabled())
+               ? std::string()
+               : "cannot delete the logon task (schtasks rc=" +
+                     std::to_string(rc) + ")";
+  }
+  wchar_t self[32768] = {};
+  const DWORD len = GetModuleFileNameW(nullptr, self, 32767);
+  if (len == 0) return "cannot resolve the executable path";
+  const std::wstring exe(self, len);
+  const std::wstring dir = exe.substr(0, exe.find_last_of(L"\\/"));
+  std::wstring user = EnvW(L"USERNAME");
+  const std::wstring domain = EnvW(L"USERDOMAIN");
+  if (!domain.empty() && !user.empty()) user = domain + L"\\" + user;
+  if (user.empty()) return "cannot resolve the current user name";
+  const std::wstring xml =
+      L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+      L"<Task version=\"1.2\" "
+      L"xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+      L"  <RegistrationInfo><Description>AETHONE login start</Description>"
+      L"</RegistrationInfo>\r\n"
+      L"  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" +
+      XmlEscape(user) +
+      L"</UserId><Delay>PT10S</Delay></LogonTrigger></Triggers>\r\n"
+      L"  <Principals><Principal id=\"Author\"><UserId>" + XmlEscape(user) +
+      L"</UserId><LogonType>InteractiveToken</LogonType>"
+      L"<RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n"
+      L"  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"
+      L"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+      L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+      L"<AllowHardTerminate>true</AllowHardTerminate>"
+      L"<StartWhenAvailable>false</StartWhenAvailable>"
+      L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"
+      L"<Priority>5</Priority></Settings>\r\n"
+      L"  <Actions Context=\"Author\"><Exec><Command>" + XmlEscape(exe) +
+      L"</Command><Arguments>--autostart</Arguments><WorkingDirectory>" +
+      XmlEscape(dir) + L"</WorkingDirectory></Exec></Actions>\r\n"
+      L"</Task>\r\n";
+  wchar_t tmp_dir[MAX_PATH] = {};
+  if (GetTempPathW(MAX_PATH, tmp_dir) == 0) return "no temp directory";
+  const std::wstring xml_path = std::wstring(tmp_dir) + L"aethone-logon-task.xml";
+  FILE* f = _wfopen(xml_path.c_str(), L"wb");
+  if (f == nullptr) return "cannot write the task definition";
+  const unsigned char bom[2] = {0xFF, 0xFE};  // UTF-16LE, as declared
+  fwrite(bom, 1, 2, f);
+  fwrite(xml.data(), sizeof(wchar_t), xml.size(), f);
+  fclose(f);
+  const int rc = RunHidden(SystemTool(L"schtasks.exe") + L" /Create /F /TN \"" +
+                           kAutoStartTask + L"\" /XML \"" + xml_path + L"\"");
+  DeleteFileW(xml_path.c_str());
+  return rc == 0 ? std::string()
+                 : "cannot register the logon task (schtasks rc=" +
+                       std::to_string(rc) + ")";
 }
 
 #else  // Linux: the freedesktop autostart .desktop
@@ -2340,5 +2658,56 @@ std::string SetAutoStart(bool enabled) {
 }
 
 #endif  // !_WIN32
+
+// ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
+
+void ShutdownCleanup() {
+  // The tunnel (routes, the adapter's DNS, the WFP filters) and the OS proxy
+  // go down BEFORE the process does: a quit while connected used to leave
+  // the proxy pointing at a dead listener until the next launch.
+  StopTunnel();
+  if (SystemProxyBackupExists()) ClearSystemProxy();
+#ifdef _WIN32
+  winnet::BypassRelayStop();
+  winnet::PacServerStop();
+#endif
+}
+
+int StartBypassRelay(std::string* err) {
+#ifdef _WIN32
+  return winnet::BypassRelayStart(err);
+#else
+  *err = "the bypass relay is Windows-only (Linux exempts the app uid)";
+  return 0;
+#endif
+}
+
+void StopBypassRelay() {
+#ifdef _WIN32
+  winnet::BypassRelayStop();
+#endif
+}
+
+#ifdef _WIN32
+int RunUninstallCleanup() {
+  // 1. the OS proxy, if a session died with it set;
+  SystemProxyHygiene();
+  // 2. the logon task (and the legacy Run entry);
+  SetAutoStart(false);
+  // 3. the Wintun driver, when no adapter uses it any more (wintun.dll's
+  //    own WintunDeleteDriver; absent on old wintun builds — skipped).
+  const std::wstring wintun = Utf8ToWide(Paths().exeDir + "\\wintun.dll");
+  HMODULE lib = LoadLibraryExW(wintun.c_str(), nullptr,
+                               LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (lib != nullptr) {
+    using DeleteDriverFn = BOOL(WINAPI*)();
+    auto del = reinterpret_cast<DeleteDriverFn>(
+        reinterpret_cast<void*>(GetProcAddress(lib, "WintunDeleteDriver")));
+    if (del != nullptr) del();
+    FreeLibrary(lib);
+  }
+  return 0;
+}
+#endif  // _WIN32
 
 }  // namespace aethone

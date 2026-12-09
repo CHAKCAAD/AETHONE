@@ -11,6 +11,7 @@ import 'core/accent.dart';
 import 'core/app_theme.dart';
 import 'core/palette_scope.dart';
 import 'core/design_tokens.dart';
+import 'core/desktop_frame.dart';
 import 'core/fx/theme_reveal.dart';
 import 'core/motion.dart';
 import 'features/home/home_screen.dart';
@@ -282,10 +283,15 @@ class _AethoneAppState extends State<AethoneApp>
           // OLD frame away in a growing circle while the palette lerps
           // underneath. No host on cold start cost — the boundary itself is
           // free; the capture only runs on an actual tap.
-          builder: (context, child) => AethPaletteRebuildScope(
-            child: ThemeRevealHost(
-              styleOf: () => widget.store.effectiveMotionStyle(context),
-              child: child ?? const SizedBox.shrink(),
+          // r31 — the desktop phone frame: any window size the user drags
+          // to is letterboxed to the design aspect (no page overflows);
+          // inert on Android, on the test hosts and at the default window.
+          builder: (context, child) => DesktopFrame(
+            child: AethPaletteRebuildScope(
+              child: ThemeRevealHost(
+                styleOf: () => widget.store.effectiveMotionStyle(context),
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
           localizationsDelegates: const [

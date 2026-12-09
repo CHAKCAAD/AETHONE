@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME} WIN32
   "engine_channel_windows.cpp"
   "tray_icon_windows.cpp"
   "../../desktop_shared/desktop_engine.cpp"
+  "../../desktop_shared/windows_net.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -56,6 +57,10 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # (InternetSetOptionW notifies WinInet consumers after the registry write;
 # see desktop_shared/desktop_engine.cpp SetSystemProxy).
 target_link_libraries(${BINARY_NAME} PRIVATE "wininet.lib")
+# r31 — the network companions (desktop_shared/windows_net.cpp): Winsock for
+# the loopback PAC server + bypass relay, IP Helper for the physical-route
+# lookup / adapter DNS servers / the TUN interface metric.
+target_link_libraries(${BINARY_NAME} PRIVATE "ws2_32.lib" "iphlpapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
@@ -76,7 +81,8 @@ target_include_directories(${BINARY_NAME} PRIVATE
 # the same calls the linux leg compiles clean). MSVC flags fopen as C4996
 # (deprecation, "consider fopen_s"), and the template's /WX turns it fatal.
 # Silence it for THIS file only — /W4 /WX stay fully armed everywhere else.
-set_source_files_properties("../../desktop_shared/desktop_engine.cpp" PROPERTIES
+set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
+  "../../desktop_shared/windows_net.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same
