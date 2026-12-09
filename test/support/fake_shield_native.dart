@@ -15,7 +15,15 @@ class FakeShieldNative {
   int Function()? now;
   int get _now => now?.call() ?? DateTime.now().millisecondsSinceEpoch;
 
+  /// the stored secret (a numeric PIN or a pattern dot sequence) and its kind
   String? pin;
+  String kind = 'pin';
+  bool biometric = false;
+  String biometricAvailability = 'ok';
+  bool biometricInvalidated = false;
+
+  /// the next bioUnlock / bioEnable answer (the system prompt's outcome)
+  String bioOutcome = 'ok';
   String recoveryCode = 'ABCD-EFGH-JKLM-NPQR';
   bool recoveryUsed = false;
   int fails = 0;
@@ -63,6 +71,36 @@ class FakeShieldNative {
     if (p.split('').toSet().length == 1) return 'repeated';
     if ('01234567890123'.contains(p) || '98765432109876'.contains(p)) return 'sequence';
     if (const {'123123', '121212', '112233', '696969', '131313', '123321', '654321'}.contains(p)) return 'common';
+    return null;
+  }
+
+  String? _weakPattern(String p) {
+    if (p.isEmpty || !RegExp(r'^[1-9]+$').hasMatch(p)) return 'dots-only';
+    if (p.length < 4 || p.length > 9) return 'too-short';
+    if (p.split('').toSet().length != p.length) return 'repeated';
+    final seen = <int>{};
+    int? prev;
+    for (final ch in p.split('')) {
+      final d = int.parse(ch);
+      if (prev != null) {
+        final ar = (prev - 1) ~/ 3, ac = (prev - 1) % 3, br = (d - 1) ~/ 3, bc = (d - 1) % 3;
+        if ((ar + br).isEven && (ac + bc).isEven) {
+          final m = ((ar + br) ~/ 2) * 3 + (ac + bc) ~/ 2 + 1;
+          if (m != prev && m != d && !seen.contains(m)) return 'skips-dot';
+        }
+      }
+      seen.add(d);
+      prev = d;
+    }
+    return null;
+  }
+
+  /// (kind, secret) from pin / pattern args like ShieldAdmin.credential
+  (String, String)? _cred(Map<Object?, Object?> a, String pinKey, String patternKey) {
+    final p = a[patternKey] as String?;
+    final n = a[pinKey] as String?;
+    if (p != null && p.isNotEmpty) return ('pattern', p);
+    if (n != null && n.isNotEmpty) return ('pin', n);
     return null;
   }
 
@@ -136,28 +174,51 @@ class FakeShieldNative {
         return {
           'ok': true,
           'set': pin != null,
-          'biometric': false,
+          'kind': pin == null ? null : kind,
+          'biometric': biometric,
+          'biometricAvailability': biometricAvailability,
+          'biometricInvalidated': biometricInvalidated,
           'lockedUntil': lockedUntil,
           'recoveryAvailable': pin != null && !recoveryUsed,
         };
       case 'pinSetup':
         if (pin != null) return _err('pin-already-set');
-        final w = _weak(a['pin'] as String);
-        if (w != null) return _err('weak-pin:$w');
-        pin = a['pin'] as String;
+        final c = _cred(a, 'pin', 'pattern')!;
+        final w = c.$1 == 'pattern' ? _weakPattern(c.$2) : _weak(c.$2);
+        if (w != null) return _err(c.$1 == 'pattern' ? 'weak-pattern:$w' : 'weak-pin:$w');
+        pin = c.$2;
+        kind = c.$1;
         return {'ok': true, 'recoveryCode': recoveryCode};
       case 'pinVerify':
-        return _attempt(a['pin'] == pin);
+        final v = _cred(a, 'pin', 'pattern');
+        return _attempt(v != null && v.$1 == kind && v.$2 == pin);
       case 'pinRecover':
         final code = (a['code'] as String).toUpperCase().replaceAll('-', '');
         return _attempt(!recoveryUsed && code == recoveryCode.replaceAll('-', ''), recovery: true);
       case 'pinChange':
-        final w = _weak(a['newPin'] as String);
-        if (w != null) return _err('weak-pin:$w');
-        pin = a['newPin'] as String;
+        final c = _cred(a, 'newPin', 'newPattern')!;
+        final w = c.$1 == 'pattern' ? _weakPattern(c.$2) : _weak(c.$2);
+        if (w != null) return _err(c.$1 == 'pattern' ? 'weak-pattern:$w' : 'weak-pin:$w');
+        pin = c.$2;
+        kind = c.$1;
         recoveryCode = 'WXYZ-2345-6789-ABCD';
         recoveryUsed = false;
-        return {'ok': true, 'recoveryCode': recoveryCode};
+        sessions.clear(); // native ends every session on a change
+        return {'ok': true, 'recoveryCode': recoveryCode, 'kind': kind};
+      case 'setBiometric':
+        if (a['on'] == true) return _err('biometric-prompt-required');
+        biometric = false;
+        return {'ok': true};
+      case 'bioEnable':
+        if (!sessions.containsKey(a['token'])) return _err('session-required');
+        if (bioOutcome != 'ok') return _err(bioOutcome);
+        biometric = true;
+        return {'ok': true, 'biometric': true};
+      case 'bioUnlock':
+        if (!biometric) return _err('biometric-off');
+        if (lockedUntil > _now) return _err('locked', {'lockedUntil': lockedUntil});
+        if (bioOutcome != 'ok') return _err(bioOutcome);
+        return _issue();
       case 'endSession':
         sessions.clear();
         return {'ok': true};

@@ -775,6 +775,7 @@ class _CategoryList extends StatelessWidget {
         // hook); the entry is hidden on desktop.
         if (ShieldClient().supported)
           _ListRow(
+            heroIcon: true,
             keyId: 'settings-cat-shield',
             icon: AppAssets.iconShieldStar,
             title: t.fsTitle,

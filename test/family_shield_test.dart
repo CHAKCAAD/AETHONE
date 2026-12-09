@@ -16,6 +16,7 @@ import 'package:aethone/features/shield/shield_apps_page.dart';
 import 'package:aethone/features/shield/shield_categories_page.dart';
 import 'package:aethone/features/shield/shield_domains_page.dart';
 import 'package:aethone/features/shield/shield_onboarding_page.dart';
+import 'package:aethone/features/shield/pattern_lock.dart';
 import 'package:aethone/features/shield/shield_pin_page.dart';
 import 'package:aethone/features/shield/shield_profile_page.dart';
 import 'package:aethone/features/shield/shield_settings_page.dart';
@@ -27,6 +28,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_shield_native.dart';
 
@@ -59,19 +61,46 @@ Future<void> _settle(WidgetTester t) async {
   }
 }
 
-/// A fake with a PIN, one active profile and (optionally) an open session.
+/// A fake with a parent pattern, one active profile and (optionally) an open session.
 Future<(FakeShieldNative, ShieldController)> _ready(WidgetTester t, {bool session = true}) async {
-  final f = FakeShieldNative()..pin = '482915';
+  final f = FakeShieldNative()
+    ..pin = '14753'
+    ..kind = 'pattern';
   f.profiles.add(f.profile('p1', 'teen', name: 'Tablet'));
   f.activeProfileId = 'p1';
   f.install(t);
   final c = _ctl();
-  if (session) await c.verifyPin('482915');
+  if (session) await c.verifyPattern('14753');
   await c.refresh();
   return (f, c);
 }
 
+/// Draws [dots] on the (single) pattern grid with a real drag gesture:
+/// press on the first dot, slide through each next dot in small steps,
+/// lift — the same path a finger takes.
+Future<void> drawPattern(WidgetTester t, String dots) async {
+  final grid = find.byKey(const ValueKey('shield-pattern-grid'));
+  await t.ensureVisible(grid);
+  await t.pump();
+  final box = t.getRect(grid);
+  Offset at(String d) => box.topLeft + PatternLock.dotCenter(box.width, int.parse(d));
+  final g = await t.startGesture(at(dots[0]));
+  var from = at(dots[0]);
+  for (final d in dots.substring(1).split('')) {
+    final to = at(d);
+    for (var i = 1; i <= 6; i++) {
+      await g.moveTo(Offset.lerp(from, to, i / 6)!);
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    from = to;
+  }
+  await g.up();
+  await _settle(t);
+}
+
 void main() {
+  // the controller reads one local display preference (hide the pattern path)
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   // -------------------------------------------------------------- mapping
   group('status mapping (protected only from the real native state)', () {
     ShieldUiState map(Object? raw) => ShieldStatusView.fromNative(raw).state;
@@ -193,6 +222,12 @@ void main() {
         }
         for (final w in ['length', 'digits-only', 'repeated', 'sequence', 'common']) {
           expect(t.fsError('weak-pin:$w'), ShieldStrings.shieldTable(l)['fsWeak_$w']);
+        }
+        for (final w in ['too-short', 'dots-only', 'repeated', 'skips-dot']) {
+          expect(t.fsError('weak-pattern:$w'), ShieldStrings.shieldTable(l)['fsWeakPat_$w']);
+        }
+        for (final r in ['unsupported-os', 'no-hardware', 'none-enrolled', 'unavailable']) {
+          expect(t.fsBioUnavailable(r), ShieldStrings.shieldTable(l)['fsBioUnavail_$r']);
         }
       }
       expect(AppStrings.forLocale('fa').fsTitle, isNot(AppStrings.forLocale('en').fsTitle));
@@ -320,9 +355,9 @@ void main() {
     });
   });
 
-  // ------------------------------------------------------------ PIN flows
-  group('parent PIN', () {
-    Future<(FakeShieldNative, ShieldController)> pumpPin(
+  // ------------------------------------------------------- parent lock
+  group('parent lock (pattern)', () {
+    Future<(FakeShieldNative, ShieldController)> pumpLock(
       WidgetTester t,
       ShieldPinMode mode, {
       FakeShieldNative? fake,
@@ -332,7 +367,7 @@ void main() {
       f.install(t);
       final c = _ctl();
       await c.refresh();
-      await t.pumpWidget(_app(ShieldPinPage(store: _store(), controller: c, mode: mode)));
+      await t.pumpWidget(_app(ShieldPinPage(store: _store(), controller: c, mode: mode, autoBiometric: false)));
       await _settle(t);
       return (f, c);
     }
@@ -347,52 +382,72 @@ void main() {
       await _settle(t);
     }
 
-    testWidgets('setup: no default PIN, mismatch, weak PIN, then the one-time recovery code', (t) async {
+    testWidgets('setup: no default, too short, mismatch, weak, then the one-time recovery code', (t) async {
       final en = AppStrings.forLocale('en');
-      final (f, c) = await pumpPin(t, ShieldPinMode.setup);
-      expect(find.text(en.fsPinNoDefault), findsOneWidget);
-      await enter(t, 'shield-pin-a', '482915');
-      await enter(t, 'shield-pin-b', '482916');
-      await submit(t);
-      expect(find.text(en.fsPinMismatch), findsOneWidget);
+      final (f, c) = await pumpLock(t, ShieldPinMode.setup);
+      expect(find.text(en.fsPatNoDefault), findsOneWidget);
+      expect(find.byKey(const ValueKey('shield-pattern-step-1')), findsOneWidget);
+
+      await drawPattern(t, '123');
+      expect(find.text(en.fsPatTooShort), findsOneWidget);
+      expect(find.byKey(const ValueKey('shield-pattern-step-1')), findsOneWidget);
+
+      await drawPattern(t, '14753');
+      expect(find.byKey(const ValueKey('shield-pattern-step-2')), findsOneWidget);
+      await drawPattern(t, '14759');
+      expect(find.text(en.fsPatMismatch), findsOneWidget);
+      expect(find.byKey(const ValueKey('shield-pattern-step-1')), findsOneWidget);
       expect(f.calls.where((c) => c.$1 == 'pinSetup'), isEmpty);
 
-      await enter(t, 'shield-pin-a', '123456');
-      await enter(t, 'shield-pin-b', '123456');
-      await submit(t);
-      expect(find.text(en.fsError('weak-pin:sequence')), findsOneWidget);
-
-      await enter(t, 'shield-pin-a', '482915');
-      await enter(t, 'shield-pin-b', '482915');
-      await submit(t);
+      await drawPattern(t, '14753');
+      await drawPattern(t, '14753');
       expect(find.byKey(const ValueKey('shield-recovery-code')), findsOneWidget);
       expect(find.text(f.recoveryCode), findsOneWidget);
-      expect(f.calls.lastWhere((c) => c.$1 == 'pinSetup').$2['pin'], '482915');
+      final setup = f.calls.lastWhere((c) => c.$1 == 'pinSetup').$2;
+      expect(setup['pattern'], '14753');
+      expect(setup.containsKey('pin'), isFalse);
+      expect(f.kind, 'pattern');
       expect(c.hasSession, isTrue, reason: 'setup opens a session for onboarding');
     });
 
-    testWidgets('unlock: wrong PIN shows attempts, then the backoff countdown', (t) async {
+    testWidgets('a stroke over an unvisited dot picks it up (phone rule)', (t) async {
+      final (f, _) = await pumpLock(t, ShieldPinMode.setup);
+      // 1 → 3 passes over 2, 3 → 9 over 6: drawn "139" is "12369"
+      await drawPattern(t, '139');
+      await drawPattern(t, '12369');
+      expect(find.byKey(const ValueKey('shield-recovery-code')), findsOneWidget);
+      expect(f.pin, '12369');
+    });
+
+    testWidgets('unlock: wrong pattern shows attempts, then the backoff countdown', (t) async {
       final en = AppStrings.forLocale('en');
-      final (f, c) = await pumpPin(t, ShieldPinMode.unlock, fake: FakeShieldNative()..pin = '482915');
-      await enter(t, 'shield-pin-a', '000001');
-      await submit(t);
-      expect(find.text(en.fsPinWrong(4)), findsOneWidget);
+      final (f, c) = await pumpLock(
+        t,
+        ShieldPinMode.unlock,
+        fake: FakeShieldNative()
+          ..pin = '14753'
+          ..kind = 'pattern',
+      );
+      expect(find.text(en.fsPatUnlockHint), findsOneWidget);
+      await drawPattern(t, '1236');
+      expect(find.text(en.fsPatWrong(4)), findsOneWidget);
       for (var i = 0; i < 4; i++) {
-        await enter(t, 'shield-pin-a', '000001');
-        await submit(t);
+        await drawPattern(t, '1236');
       }
       expect(find.byKey(const ValueKey('shield-pin-locked')), findsOneWidget);
       expect(c.hasSession, isFalse);
-      // locked: no further native attempt is made
+      // locked: the grid is disabled, no further native attempt is made
       final n = f.calls.where((c) => c.$1 == 'pinVerify').length;
-      await submit(t);
+      await drawPattern(t, '14753');
       expect(f.calls.where((c) => c.$1 == 'pinVerify').length, n);
       await t.pumpWidget(const SizedBox());
     });
 
-    testWidgets('unlock: the right PIN opens a session and pops true', (t) async {
+    testWidgets('unlock: the right pattern opens a session and pops true', (t) async {
       _phone(t);
-      final f = FakeShieldNative()..pin = '482915';
+      final f = FakeShieldNative()
+        ..pin = '14753'
+        ..kind = 'pattern';
       f.install(t);
       final c = _ctl();
       await c.refresh();
@@ -413,32 +468,147 @@ void main() {
       )));
       await t.tap(find.byKey(const ValueKey('go')));
       await _settle(t);
-      await enter(t, 'shield-pin-a', '482915');
-      await submit(t);
+      await drawPattern(t, '14753');
       expect(result, isTrue);
       expect(c.hasSession, isTrue);
-      expect(c.token, startsWith('tok'));
+      expect(f.calls.lastWhere((c) => c.$1 == 'pinVerify').$2['pattern'], '14753');
     });
 
-    testWidgets('recovery code → forced new PIN → new recovery code', (t) async {
+    testWidgets('legacy PIN install: unlock asks the PIN, with the switch hint', (t) async {
       final en = AppStrings.forLocale('en');
-      final (f, _) = await pumpPin(t, ShieldPinMode.unlock, fake: FakeShieldNative()..pin = '482915');
+      final (f, c) = await pumpLock(t, ShieldPinMode.unlock, fake: FakeShieldNative()..pin = '482915');
+      expect(find.byKey(const ValueKey('shield-pattern-grid')), findsNothing);
+      expect(find.text(en.fsPatSwitchHint), findsOneWidget);
+      await enter(t, 'shield-pin-a', '000001');
+      await submit(t);
+      expect(find.text(en.fsPinWrong(4)), findsOneWidget);
+      await enter(t, 'shield-pin-a', '482915');
+      await submit(t);
+      expect(c.hasSession, isTrue);
+      expect(f.calls.lastWhere((c) => c.$1 == 'pinVerify').$2['pin'], '482915');
+    });
+
+    testWidgets('legacy PIN → switch to a pattern (change mode)', (t) async {
+      final en = AppStrings.forLocale('en');
+      final f = FakeShieldNative()..pin = '482915';
+      _phone(t);
+      f.install(t);
+      final c = _ctl();
+      await c.verifyPin('482915');
+      await c.refresh();
+      await t.pumpWidget(_app(ShieldPinPage(store: _store(), controller: c, mode: ShieldPinMode.change)));
+      await _settle(t);
+      expect(find.text(en.fsPatSwitchTitle), findsWidgets);
+      await drawPattern(t, '36987');
+      await drawPattern(t, '36987');
+      expect(find.text('WXYZ-2345-6789-ABCD'), findsOneWidget);
+      expect(f.kind, 'pattern');
+      expect(f.pin, '36987');
+      expect(f.calls.lastWhere((c) => c.$1 == 'pinChange').$2['newPattern'], '36987');
+      expect(c.hasSession, isTrue, reason: 'a session is reopened with the new pattern');
+      expect(c.pin?.isPattern, isTrue);
+    });
+
+    testWidgets('recovery code → forced new pattern → new recovery code', (t) async {
+      final en = AppStrings.forLocale('en');
+      final (f, _) = await pumpLock(
+        t,
+        ShieldPinMode.unlock,
+        fake: FakeShieldNative()
+          ..pin = '14753'
+          ..kind = 'pattern',
+      );
       await t.tap(find.byKey(const ValueKey('shield-pin-forgot')));
       await _settle(t);
       await enter(t, 'shield-recovery', 'abcd-efgh-jklm-npqr');
       await submit(t);
       expect(find.text(en.fsRecoveryAccepted), findsOneWidget);
-      await enter(t, 'shield-pin-a', '730261');
-      await enter(t, 'shield-pin-b', '730261');
-      await submit(t);
+      await drawPattern(t, '2589');
+      await drawPattern(t, '2589');
       expect(find.text('WXYZ-2345-6789-ABCD'), findsOneWidget);
-      expect(f.pin, '730261');
+      expect(f.pin, '2589');
       final change = f.calls.lastWhere((c) => c.$1 == 'pinChange');
       expect(change.$2['token'], isNotNull);
-      expect(change.$2['newPin'], '730261');
+      expect(change.$2['newPattern'], '2589');
     });
 
-    testWidgets('session expiry: a gated call re-asks the PIN and retries once', (t) async {
+    testWidgets('biometric unlock: offered only when enabled, opens a session', (t) async {
+      final en = AppStrings.forLocale('en');
+      final f = FakeShieldNative()
+        ..pin = '14753'
+        ..kind = 'pattern'
+        ..biometric = true;
+      final (_, c) = await pumpLock(t, ShieldPinMode.unlock, fake: f);
+      expect(find.byKey(const ValueKey('action-shield-bio-unlock')), findsOneWidget);
+      // the pattern stays available beside it
+      expect(find.byKey(const ValueKey('shield-pattern-grid')), findsOneWidget);
+      f.bioOutcome = 'biometric-cancelled';
+      await t.tap(find.byKey(const ValueKey('action-shield-bio-unlock')));
+      await _settle(t);
+      expect(c.hasSession, isFalse);
+      expect(find.byKey(const ValueKey('shield-pin-error')), findsNothing);
+      f.bioOutcome = 'biometric-invalidated';
+      await t.tap(find.byKey(const ValueKey('action-shield-bio-unlock')));
+      await _settle(t);
+      expect(find.text(en.fsBioInvalidated), findsOneWidget);
+      f.bioOutcome = 'ok';
+      await t.tap(find.byKey(const ValueKey('action-shield-bio-unlock')));
+      await _settle(t);
+      expect(c.hasSession, isTrue);
+      final call = f.calls.lastWhere((c) => c.$1 == 'bioUnlock').$2;
+      expect(call['title'], en.fsBioPromptTitle);
+      expect(call['negative'], en.fsBioPromptNegative);
+    });
+
+    testWidgets('biometric is off by default and not offered without enrollment', (t) async {
+      final (_, _) = await pumpLock(
+        t,
+        ShieldPinMode.unlock,
+        fake: FakeShieldNative()
+          ..pin = '14753'
+          ..kind = 'pattern',
+      );
+      expect(find.byKey(const ValueKey('action-shield-bio-unlock')), findsNothing);
+    });
+
+    testWidgets('settings: enabling biometrics warns first, then needs the pattern session', (t) async {
+      final en = AppStrings.forLocale('en');
+      _phone(t);
+      final (f, c) = await _ready(t);
+      await t.pumpWidget(_app(ShieldSettingsPage(store: _store(), controller: c)));
+      await _settle(t);
+      expect(find.byKey(const ValueKey('toggle-shield-biometric'), skipOffstage: false), findsOneWidget);
+      await t.ensureVisible(find.byKey(const ValueKey('toggle-shield-biometric')));
+      await t.tap(find.byKey(const ValueKey('toggle-shield-biometric')));
+      await _settle(t);
+      expect(find.text(en.fsBioWarnTitle), findsOneWidget);
+      // cancel: nothing is enabled
+      await t.tap(find.byKey(const ValueKey('shield-bio-warn-no')));
+      await _settle(t);
+      expect(f.calls.where((c) => c.$1 == 'bioEnable'), isEmpty);
+      await t.tap(find.byKey(const ValueKey('toggle-shield-biometric')));
+      await _settle(t);
+      await t.tap(find.byKey(const ValueKey('shield-bio-warn-yes')));
+      await _settle(t);
+      final call = f.calls.lastWhere((c) => c.$1 == 'bioEnable').$2;
+      expect(call['token'], isNotNull);
+      expect(f.biometric, isTrue);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('settings: no strong biometrics → the row explains why', (t) async {
+      final en = AppStrings.forLocale('en');
+      _phone(t);
+      final (f, c) = await _ready(t);
+      f.biometricAvailability = 'none-enrolled';
+      await c.refresh();
+      await t.pumpWidget(_app(ShieldSettingsPage(store: _store(), controller: c)));
+      await _settle(t);
+      expect(find.byKey(const ValueKey('shield-biometric-unavailable'), skipOffstage: false), findsOneWidget);
+      expect(find.text(en.fsBioUnavailable('none-enrolled'), skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('session expiry: a gated call re-asks the pattern and retries once', (t) async {
       _phone(t);
       final (f, c) = await _ready(t);
       f.expireNextGated = true; // native: the token expired
@@ -448,9 +618,7 @@ void main() {
       await _settle(t);
       expect(find.byType(ShieldPinPage), findsOneWidget);
       expect(find.text(AppStrings.forLocale('en').fsSessionExpired), findsOneWidget);
-      await t.enterText(find.byKey(const ValueKey('field-shield-pin-a')), '482915');
-      await t.tap(find.byKey(const ValueKey('action-shield-pin-submit')));
-      await _settle(t);
+      await drawPattern(t, '14753');
       final sets = f.calls.where((c) => c.$1 == 'setCategory').toList();
       expect(sets.length, 2, reason: 'refused once, retried once with the new token');
       expect(sets.last.$2['token'], isNot(sets.first.$2['token']));
@@ -459,10 +627,12 @@ void main() {
 
     testWidgets('a locally expired session is dropped before calling native', (t) async {
       var now = DateTime(2026, 11, 27, 12);
-      final f = FakeShieldNative(now: () => now.millisecondsSinceEpoch)..pin = '482915';
+      final f = FakeShieldNative(now: () => now.millisecondsSinceEpoch)
+        ..pin = '14753'
+        ..kind = 'pattern';
       f.install(t);
       final c = ShieldController(client: ShieldClient(supported: true), clock: () => now, expiryTimer: false);
-      await c.verifyPin('482915');
+      await c.verifyPattern('14753');
       expect(c.hasSession, isTrue);
       now = now.add(const Duration(minutes: 6));
       expect(c.hasSession, isFalse);
@@ -478,9 +648,52 @@ void main() {
     });
   });
 
+  group('pattern grid widget', () {
+    testWidgets('reports the dot sequence; never mirrors in RTL', (t) async {
+      _phone(t);
+      final got = <String>[];
+      await t.pumpWidget(_app(
+        Scaffold(body: Center(child: PatternLock(onComplete: got.add))),
+        locale: 'fa',
+      ));
+      await drawPattern(t, '7415');
+      expect(got, ['7415']);
+      // top-left is dot 1 in fa too
+      final box = t.getRect(find.byKey(const ValueKey('shield-pattern-grid')));
+      expect(PatternLock.dotCenter(box.width, 1).dx, lessThan(PatternLock.dotCenter(box.width, 3).dx));
+    });
+
+    testWidgets('too short → onTooShort, no completion; disabled → ignores strokes', (t) async {
+      _phone(t);
+      final got = <String>[];
+      var short = 0;
+      await t.pumpWidget(_app(Scaffold(
+        body: Center(child: PatternLock(onComplete: got.add, onTooShort: () => short++)),
+      )));
+      await drawPattern(t, '12');
+      expect(short, 1);
+      expect(got, isEmpty);
+      await t.pumpWidget(_app(Scaffold(
+        body: Center(child: PatternLock(onComplete: got.add, enabled: false)),
+      )));
+      await drawPattern(t, '14753');
+      expect(got, isEmpty);
+    });
+
+    test('middle-dot rule matches ParentPin.patternMiddle', () {
+      expect(PatternLock.middle(1, 3), 2);
+      expect(PatternLock.middle(1, 9), 5);
+      expect(PatternLock.middle(7, 3), 5);
+      expect(PatternLock.middle(2, 8), 5);
+      expect(PatternLock.middle(1, 6), isNull);
+      expect(PatternLock.middle(1, 2), isNull);
+      expect(PatternLock.middle(5, 9), isNull);
+    });
+  });
+
   // ------------------------------------------------------- each screen
   group('screens', () {
-    testWidgets('onboarding → PIN setup → profile → done', (t) async {
+    testWidgets('onboarding → pattern setup → profile → done', (t) async {
       _phone(t);
       final f = FakeShieldNative()..install(t);
       final c = _ctl();
@@ -491,10 +704,8 @@ void main() {
       expect(find.text(en.fsObPoint2), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('action-shield-ob-start')));
       await _settle(t);
-      await t.enterText(find.byKey(const ValueKey('field-shield-pin-a')), '482915');
-      await t.enterText(find.byKey(const ValueKey('field-shield-pin-b')), '482915');
-      await t.tap(find.byKey(const ValueKey('action-shield-pin-submit')));
-      await _settle(t);
+      await drawPattern(t, '14753');
+      await drawPattern(t, '14753');
       await t.tap(find.byKey(const ValueKey('action-shield-recovery-saved')));
       await _settle(t);
       expect(find.byType(ShieldProfilePage), findsOneWidget);

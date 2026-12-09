@@ -17,6 +17,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'shield_client.dart';
 import 'shield_models.dart';
@@ -47,6 +48,12 @@ class ShieldController extends ChangeNotifier {
   Set<String> restrictedApps = const {};
   bool loaded = false;
   bool loading = false;
+
+  /// Draw the parent pattern without a visible line (a display preference
+  /// of this phone, kept in the app's local preferences; not a secret).
+  bool hidePatternPath = false;
+
+  static const hidePatternPathKey = 'aethone.shield.hidePatternPath';
 
   /// the last refresh's channel error (null = every read answered)
   String? loadError;
@@ -123,6 +130,7 @@ class ShieldController extends ChangeNotifier {
     status = ShieldStatusView.fromNative(await client.statusRaw());
     final ps = await client.pinState();
     pin = PinStateView.fromMap(ps.data);
+    await _loadLocalPrefs();
     if (!ps.ok) err ??= ps.error;
     final cfg = await client.config();
     if (cfg.ok) {
@@ -187,6 +195,24 @@ class ShieldController extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> _loadLocalPrefs() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      hidePatternPath = p.getBool(hidePatternPathKey) ?? false;
+    } catch (_) {
+      // no preferences plugin (bare test harness): keep the default
+    }
+  }
+
+  Future<void> setHidePatternPath(bool on) async {
+    hidePatternPath = on;
+    _notify();
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(hidePatternPathKey, on);
+    } catch (_) {}
+  }
+
   // ------------------------------------------------------------------ PIN
 
   Future<ShieldAnswer> verifyPin(String pinCode) async {
@@ -203,12 +229,27 @@ class ShieldController extends ChangeNotifier {
     return a;
   }
 
-  /// First-time setup; answers the one-time recovery code. A session is
-  /// opened right after (pinVerify with the same PIN) so onboarding can go
-  /// on without asking again.
+  Future<ShieldAnswer> verifyPattern(String pattern) async {
+    final a = await client.patternVerify(pattern);
+    if (a.ok) _openSession(a);
+    await _reloadPin();
+    return a;
+  }
+
+  /// First-time setup (legacy PIN); answers the one-time recovery code. A
+  /// session is opened right after so onboarding can go on without asking
+  /// again.
   Future<ShieldAnswer> setupPin(String pinCode) async {
     final a = await client.pinSetup(pinCode);
     if (a.ok) await verifyPin(pinCode);
+    await _reloadPin();
+    return a;
+  }
+
+  /// First-time setup with the parent PATTERN (every new install).
+  Future<ShieldAnswer> setupPattern(String pattern) async {
+    final a = await client.patternSetup(pattern);
+    if (a.ok) await verifyPattern(pattern);
     await _reloadPin();
     return a;
   }
@@ -218,6 +259,47 @@ class ShieldController extends ChangeNotifier {
     if (t == null) return ShieldAnswer.error(ShieldErrors.sessionRequired);
     final a = await client.pinChange(t, newPin);
     if (a.sessionRequired) dropSession();
+    if (a.ok) await verifyPin(newPin); // native ended every session on change
+    return a;
+  }
+
+  /// Sets a new pattern (also the PIN → pattern switch). Native ends every
+  /// session on a change; one is reopened with the new pattern.
+  Future<ShieldAnswer> changePattern(String newPattern) async {
+    final t = token;
+    if (t == null) return ShieldAnswer.error(ShieldErrors.sessionRequired);
+    final a = await client.patternChange(t, newPattern);
+    if (a.sessionRequired) dropSession();
+    if (a.ok) await verifyPattern(newPattern);
+    await _reloadPin();
+    return a;
+  }
+
+  // ------------------------------------------------------------ biometric
+
+  /// Opens a session through the system prompt (pattern stays the fallback).
+  Future<ShieldAnswer> unlockBiometric({required String title, required String subtitle, required String negative}) async {
+    final a = await client.bioUnlock(title: title, subtitle: subtitle, negative: negative);
+    if (a.ok) _openSession(a);
+    await _reloadPin();
+    return a;
+  }
+
+  /// Enrolls biometric unlock (gated: the pattern first, then the prompt).
+  Future<ShieldAnswer> enableBiometric(
+    ShieldUnlock u, {
+    required String title,
+    required String subtitle,
+    required String negative,
+  }) async {
+    final a = await gated(u, (t) => client.bioEnable(t, title: title, subtitle: subtitle, negative: negative));
+    await _reloadPin();
+    return a;
+  }
+
+  Future<ShieldAnswer> disableBiometric(ShieldUnlock u) async {
+    final a = await gated(u, (t) => client.setBiometric(t, false));
+    await _reloadPin();
     return a;
   }
 

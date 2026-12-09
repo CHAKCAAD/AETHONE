@@ -40,19 +40,48 @@ restrictions › 4 age categories › 5 parent allowlist (overrides categories
 only) › 6 unknown-domain policy. Shown on the dashboard, highlighted on the
 categories (4), apps (3) and domain-rules (2) pages.
 
-## Parent session
+## Design (synced with the default branch's settings redesign)
 
-* No default PIN: until `pinSetup`, the dashboard shows the setup entry and
+The shield pages are built only from the default branch's settings design
+system (`ci-bootstrap/v4.4`, the blue-identity / r25–r30 settings redesign):
+`SubPageFrame` (login-style header with the hero icon box flying from the
+settings row), `SubSectionHeading` (accent-container chip + title + one-line
+subtitle), `SubSectionCard` (elevated card tier + hairline, no shadow),
+`SettingRowLayout` / `SettingsMetrics` rows, `AethSwitch`, `SettingSegmented`
+pills, `SettingActionButton`, the reset dialog's look (`shieldConfirm`) and the
+accent tokens (`accentContainer`, `accentInk`, `accentBorder`, `onAccent`) —
+so light / night, the user's accent colour, RTL / LTR and the motion style all
+follow the rest of the settings automatically.
+
+## Parent lock and session
+
+* The parent lock is a **pattern** (`pattern_lock.dart`): a 3×3 grid drawn
+  like the phone's lock (dots 1..9 row-major, never mirrored in RTL; a stroke
+  over an unvisited dot picks it up). Created by drawing it twice (step pills
+  «1 of 2 / 2 of 2», «Start over»); a wrong drawing paints the path red,
+  shakes the grid (the motion recipe's `shakeAmpRef`; none when animations
+  are off) and gives the failure haptic. «Hide the pattern while drawing» is
+  an option in Shield settings.
+* No default: until `pinSetup`, the dashboard shows the setup entry and
   every gated call is refused natively (`pin-not-set` / `session-required`).
-* `pinVerify` / `pinRecover` open a 5-minute native session; the token is
-  passed on every gated call (ShieldAdmin.GATED, mirrored verbatim and
-  checked by a test against the Kotlin source).
+* `pinVerify` (pattern, or a legacy PIN) / `pinRecover` / `bioUnlock` open a
+  5-minute native session; the token is passed on every gated call
+  (ShieldAdmin.GATED, mirrored verbatim and checked by a test against the
+  Kotlin source).
+* Legacy installs (a numeric PIN set before the pattern lock): unlock asks
+  that PIN, with a hint; Shield settings offers «Switch to a pattern lock».
 * Session expiry: a locally expired token or a native `session-required`
-  drops the session, shows «session expired» on the PIN page, and the call is
-  retried once after unlock.
+  drops the session, shows «session expired» on the lock page, and the call
+  is retried once after unlock.
 * Backoff: `wrong-pin` → attempts left; `locked` / `lockedUntil` → countdown,
-  field disabled, no further native attempts.
-* Recovery code shown once after setup / change; recovery → forced new PIN.
+  grid / field disabled, no further native attempts.
+* Recovery code shown once after setup / change; recovery → forced new
+  pattern.
+* Biometric unlock: optional, OFF by default, only on Android 11+ with a
+  class-3 sensor; enabling shows the child-phone warning, then needs the
+  pattern and the system prompt. The unlock page offers «Use fingerprint or
+  face» next to the grid (the prompt opens by itself once). See
+  family-shield-security.md §2.1.
 
 ## Activity report
 
@@ -62,8 +91,6 @@ no session → locked note. No sample data in lib/.
 
 ## Not in this phase
 
-* Biometric unlock: ParentPin.biometricSession exists natively but there is
-  no channel method / BiometricPrompt yet (FlutterFragmentActivity needed).
 * Profile change history (`history`) is wired in the client but has no
   screen.
 * The channel is exercised on CI through widget tests against a Dart fake of

@@ -13,19 +13,54 @@ hidden behind a green badge.
 
 Not inspected, by design: TLS content, SNI, ECH, URLs (no interception). Filtering is per name / address.
 
-## 2. Parent PIN (`ParentPin.kt`, `ShieldStore.kt`)
+## 2. Parent lock — pattern (default) or legacy PIN (`ParentPin.kt`, `ShieldStore.kt`)
+
+Every new setup uses a **pattern lock** (3×3 grid, drawn like the phone's own lock). Installs that set a
+numeric PIN before the pattern lock keep it (`pin_state.kind = 'pin'`) until the parent switches
+(Shield settings → «Switch to a pattern lock», the same gated `pinChange` with `newPattern`).
 
 | Property | Implementation |
 |---|---|
-| KDF | PBKDF2-HMAC-SHA256 (RFC 8018), 16-byte `SecureRandom` salt, **600 000 iterations** (OWASP Password Storage Cheat Sheet, PBKDF2-HMAC-SHA256 — checked 2026-11-26; the phase-0 figure of 210 000 was wrong). Implemented on `Mac("HmacSHA256")`, so API 24/25 behave like 26+; unit-tested against the RFC 7914 vector and the JDK's `PBKDF2WithHmacSHA256`. Iterations are stored per state (upgradable). |
-| Pepper | Post-hash: stored = HMAC-SHA256(Keystore key, PBKDF2(pin, salt)). The key is generated inside the Android Keystore (`KEY_ALGORITHM_HMAC_SHA256`, StrongBox when available, fallback otherwise) and never leaves it. A copied database is useless off the device — important because a 6-digit PIN has only 10⁶ values. |
-| PIN rules | 6–12 digits; refused: one repeated digit, ascending/descending runs (`123456`, `987654`), a few well-known PINs. |
-| No default PIN | Until `setup` runs, every admin operation is refused (`NotSet`). |
-| Backoff | 5 free attempts, then 30 s, doubling per failure, cap 1 h. Counter + lock are persisted **before** answering (killing the app does not reset them). Recovery-code attempts share the counter. |
-| Recovery | One-time 16-character code (Crockford-like alphabet, grouped 4-4-4-4) shown once at setup / PIN change; only its peppered hash is stored; consumed on use. Lost PIN and code → only "clear app data" (which also removes the shield — documented, not hidden). |
-| Session | 5-minute random token (192 bits) after a successful PIN / recovery / biometric unlock; admin operations take it; `endSessions()` drops all. |
-| Biometric | Core supports a biometric session only when the parent enabled it and the PIN is not locked out. The prompt itself is **not implemented in phase 1** (see §6). |
+| Pattern encoding | The ordered dot sequence, dots `1`..`9` row-major (top-left = 1) in every locale (the grid never mirrors in RTL), e.g. `14753`. Fed to the KDF as `"aethone-pattern-v1:" + dots` — domain separation, so a pattern never derives the same input as a PIN of the same digits. |
+| Pattern rules | 4–9 distinct dots; a stroke may not jump over a dot that was not visited yet (the grid picks that dot up itself, exactly like Android's lock; `ParentPin.patternMiddle` / Dart `PatternLock.middle`). Refused with `weak-pattern:<too-short|dots-only|repeated|skips-dot>`. The keyspace is small (≈389 000 valid patterns) — which is why the pepper and the backoff below matter. |
+| Kind is not caller-chosen | `verify(secret, kind)` derives `encode(kind, secret)` and compares with the stored hash; a secret sent as the wrong kind simply fails and **counts as a wrong attempt** — no downgrade to a weaker kind. |
+| KDF | PBKDF2-HMAC-SHA256 (RFC 8018), 16-byte `SecureRandom` salt, **600 000 iterations** (OWASP Password Storage Cheat Sheet, PBKDF2-HMAC-SHA256 — checked 2026-11-26; the phase-0 figure of 210 000 was wrong). Implemented on `Mac("HmacSHA256")`, so API 24/25 behave like 26+; unit-tested against the RFC 7914 vector and the JDK's `PBKDF2WithHmacSHA256`. Iterations are stored per state (upgradable). Same KDF for patterns, PINs and recovery codes. |
+| Pepper | Post-hash: stored = HMAC-SHA256(Keystore key, PBKDF2(secret, salt)). The key is generated inside the Android Keystore (`KEY_ALGORITHM_HMAC_SHA256`, StrongBox when available, fallback otherwise) and never leaves it. A copied database is useless off the device — important because both a pattern and a 6-digit PIN have well under 10⁶ values. |
+| Legacy PIN rules | 6–12 digits; refused: one repeated digit, ascending/descending runs (`123456`, `987654`), a few well-known PINs. |
+| No default | Until `setup` runs, every admin operation is refused (`NotSet`). |
+| Backoff | 5 free attempts, then 30 s, doubling per failure, cap 1 h. Counter + lock are persisted **before** answering (killing the app does not reset them). Pattern, PIN and recovery-code attempts share the counter. |
+| Recovery | One-time 16-character code (Crockford-like alphabet, grouped 4-4-4-4) shown once at setup / change; only its peppered hash is stored; consumed on use. A recovery always leads to a **new pattern**. Lost pattern and code → only "clear app data" (which also removes the shield — documented, not hidden). |
+| Session | 5-minute random token (192 bits) after a successful pattern / PIN / recovery / biometric unlock; admin operations take it; a credential change ends every session (the UI reopens one with the new pattern); `endSessions()` drops all. |
 | Constant time | Hash comparisons use `MessageDigest.isEqual`. |
+| Migration | `ShieldStore` schema v2: `pin_state.kind TEXT NOT NULL DEFAULT 'pin'` (existing rows = legacy PIN), plus `bio_ct`, `bio_iv`, `bio_check`. The v1 `bio` flag had no key behind it and is reset to 0. |
+| Display option | «Hide the pattern while drawing» (local preference `aethone.shield.hidePatternPath`, not a secret): no line, no highlighted dots, only a haptic tick per dot. |
+
+### 2.1 Biometric unlock (`ShieldBiometric.kt`) — optional, OFF by default
+
+On a **child's** phone the fingerprints / faces enrolled on the device may be the child's. So:
+
+* **Off by default.** Turning it on needs a live parent session (the pattern first) **and** a successful
+  system prompt; the UI shows a warning dialog before that («Only if these biometrics are yours»). The
+  admin channel can only switch it **off** (`setBiometric on=true` → `biometric-prompt-required`).
+* **Class 3 only, never the device credential.** The framework `BiometricPrompt` is built with
+  `setAllowedAuthenticators(BIOMETRIC_STRONG)`; the Keystore key with
+  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)` (per operation). `DEVICE_CREDENTIAL` is never
+  allowed anywhere: the phone's own screen-lock PIN / pattern is usually known to the child who uses the
+  phone, so it must never open the parent lock.
+* **Cryptographic, not a flag.** Enrollment encrypts a random 32-byte secret with an AES-256-GCM key in
+  the Android Keystore that can only be used inside a successful prompt (`CryptoObject`). `ParentPin` keeps
+  the ciphertext, the IV and `HMAC(pepper, "aethone-bio-v1:" + secret)`. An unlock must decrypt the secret
+  inside the prompt; `ParentPin.biometricUnlock(secret)` compares in constant time. No channel call can
+  open a session without a real prompt (the old flag-only `biometricSession()` is gone).
+* **New enrollment ⇒ off.** The key is created with `setInvalidatedByBiometricEnrollment(true)`. After a
+  new fingerprint / face is added, `Cipher.init` throws `KeyPermanentlyInvalidatedException`; biometric
+  unlock is switched off (`disableBiometricInvalidated`, ungated because it only removes an unlock path)
+  and the key deleted. `pinState` checks this proactively (`biometricInvalidated`), the UI says so.
+* **Backoff wins.** A biometric success is refused while the lock is in a backoff window and never resets
+  the failure counter.
+* **The pattern always works** beside the biometric button (the prompt's negative button is «Use pattern»).
+* **Android 11+ (API 30)** only — below that `BIOMETRIC_STRONG` can not be requested from the framework
+  prompt; the option is hidden with the reason (`biometricAvailability`).
 
 ## 3. Storage and backup
 
@@ -57,20 +92,17 @@ Not inspected, by design: TLS content, SNI, ECH, URLs (no interception). Filteri
 | Cached fake IPs | Closed | Flow-time re-check of the fake-IP name. |
 | UDP to a second peer on an allowed socket | Closed | Per-datagram check when the destination differs from the session's. |
 
-## 6. BiometricPrompt and `FlutterFragmentActivity` — evaluated, not switched
+## 6. BiometricPrompt without `FlutterFragmentActivity`
 
-`BiometricPrompt` (androidx.biometric) needs a `FragmentActivity`; `MainActivity` is a `FlutterActivity`.
-Switching to `FlutterFragmentActivity` was evaluated and **not done in phase 1**:
-
-* `MainActivity` uses `startActivityForResult` with `REQUEST_TRAFFIC_EXPORT = 4712` and the VPN consent
-  request, handled in `onActivityResult`; `FragmentActivity` routes results through the fragment
-  manager and validates request codes — behaviour that has to be re-tested on a device for the VPN
-  consent flow and the export picker.
-* It adds `androidx.biometric` (+ `androidx.fragment`) to a build that is not device tested in this phase.
-* Phase 1 has no screen that would show a prompt.
-
-Decision: keep `FlutterActivity`; do the switch together with the phase-2 PIN screen and verify consent
-+ export on a device in the same round. The PIN core already exposes `biometricSession()`.
+`androidx.biometric` (and `local_auth`) need a `FragmentActivity`; `MainActivity` is a `FlutterActivity`
+with `startActivityForResult` flows (VPN consent, the export / import pickers) that a switch to
+`FlutterFragmentActivity` would have to re-verify on devices. The parent lock therefore uses the
+**framework** `android.hardware.biometrics.BiometricPrompt` (API 28+, used here from API 30 for the
+explicit `BIOMETRIC_STRONG` authenticator), which takes a plain `Activity` / `Context`: no new
+dependency, no change to `MainActivity`'s base class. `ShieldChannel` keeps a weak reference to the
+activity it was registered with and runs `bioEnable` / `bioUnlock` on the main thread; exactly one channel
+answer is sent per prompt (negative button, error and success are guarded). Permission:
+`android.permission.USE_BIOMETRIC` (normal).
 
 ## 7. Package visibility
 

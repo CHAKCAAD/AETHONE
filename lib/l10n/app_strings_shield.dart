@@ -162,6 +162,55 @@ extension ShieldStrings on AppStrings {
 
   String _clean(String s) => s.replaceAll(' ()', '').replaceAll('（）', '').replaceAll('()', '');
 
+  // ---- parent pattern lock + biometric unlock
+  String get fsPatSetupTitle => _fs('fsPatSetupTitle');
+  String get fsPatDraw => _fs('fsPatDraw');
+  String get fsPatConfirm => _fs('fsPatConfirm');
+  String fsPatStep(Object n) => _fill(_fs('fsPatStep'), n: n);
+  String get fsPatMismatch => _fs('fsPatMismatch');
+  String get fsPatTooShort => _fs('fsPatTooShort');
+  String get fsPatRedraw => _fs('fsPatRedraw');
+  String get fsPatRules => _fs('fsPatRules');
+  String get fsPatNoDefault => _fs('fsPatNoDefault');
+  String get fsPatUnlockTitle => _fs('fsPatUnlockTitle');
+  String get fsPatUnlockHint => _fs('fsPatUnlockHint');
+  String fsPatWrong(Object n) => _fill(_fs('fsPatWrong'), n: n);
+  String fsPatLocked(Object t) => _fill(_fs('fsPatLocked'), t: t);
+  String get fsPatChangeTitle => _fs('fsPatChangeTitle');
+  String get fsPatChangeDesc => _fs('fsPatChangeDesc');
+  String get fsPatChanged => _fs('fsPatChanged');
+  String get fsPatSwitchTitle => _fs('fsPatSwitchTitle');
+  String get fsPatSwitchDesc => _fs('fsPatSwitchDesc');
+  String get fsPatSwitchHint => _fs('fsPatSwitchHint');
+  String get fsPatForgot => _fs('fsPatForgot');
+  String get fsPatHidePath => _fs('fsPatHidePath');
+  String get fsPatHidePathDesc => _fs('fsPatHidePathDesc');
+  String get fsPatIsSet => _fs('fsPatIsSet');
+  String get fsPatIsSetBio => _fs('fsPatIsSetBio');
+  String get fsPatNotSet => _fs('fsPatNotSet');
+  String get fsPatLegacyPin => _fs('fsPatLegacyPin');
+  String get fsNavLock => _fs('fsNavLock');
+  String get fsSecuritySub => _fs('fsSecuritySub');
+  String get fsCountersSub => _fs('fsCountersSub');
+  String get fsManageSub => _fs('fsManageSub');
+  String get fsPrioritySub => _fs('fsPrioritySub');
+  String get fsCancel => _fs('fsCancel');
+  String get fsBioTitle => _fs('fsBioTitle');
+  String get fsBioDesc => _fs('fsBioDesc');
+  String get fsBioWarnTitle => _fs('fsBioWarnTitle');
+  String get fsBioWarnBody => _fs('fsBioWarnBody');
+  String get fsBioWarnConfirm => _fs('fsBioWarnConfirm');
+  String get fsBioUse => _fs('fsBioUse');
+  String get fsBioPromptTitle => _fs('fsBioPromptTitle');
+  String get fsBioPromptSub => _fs('fsBioPromptSub');
+  String get fsBioPromptNegative => _fs('fsBioPromptNegative');
+  String get fsBioPromptNegativePin => _fs('fsBioPromptNegativePin');
+  String get fsBioEnabled => _fs('fsBioEnabled');
+  String get fsBioDisabled => _fs('fsBioDisabled');
+  String get fsBioInvalidated => _fs('fsBioInvalidated');
+  String fsBioUnavailable(String reason) =>
+      _has('fsBioUnavail_$reason') ? _fs('fsBioUnavail_$reason') : _fs('fsBioUnavail_unavailable');
+
   /// A native / client status reason code → its localized line.
   String fsReason(String key, String? detail) {
     final k = 'fsR_$key';
@@ -178,6 +227,10 @@ extension ShieldStrings on AppStrings {
   /// `weak-pin:<problem>` and the other ShieldAdmin error codes.
   String fsError(String? code, [String? detail]) {
     final c = code ?? 'generic';
+    if (c.startsWith('weak-pattern:')) {
+      final p = c.substring('weak-pattern:'.length);
+      return _has('fsWeakPat_$p') ? _fs('fsWeakPat_$p') : _fs('fsPatRules');
+    }
     if (c.startsWith('weak-pin:')) {
       final p = c.substring('weak-pin:'.length);
       return _has('fsWeak_$p') ? _fs('fsWeak_$p') : _fs('fsPinRules');

@@ -21,11 +21,13 @@ resetToPreset, addRule, removeRule, restrictApp, setLogging, events, history, pi
 |---|---|---|
 | `status` | — | `state` (`protected` / `degraded` / `inactive` / `validation_failed`), `reasons[]`, `enabled`, `tunnelUp`, `engineHook`, `profile`, `generation`, counters `dnsBlocked flowBlocked flowsKilled snapshotSwaps snapshotRejected ipv6Packets` (64-bit wrap-safe totals), `ipv6Route`, `listeners[] {port, listening, guarded}`, `exclusions {mode, othersExcluded, apps[] {package, state}}` |
 | `exclusionAudit` | — | per-app exclusion states (see security doc §5 C) |
-| `pinState` | — | `set`, `biometric`, `lockedUntil`, `recoveryAvailable` |
-| `pinSetup` | `pin` | `recoveryCode` (show once) · `pin-already-set`, `weak-pin:<why>` |
-| `pinVerify` / `pinRecover` | `pin` / `code` | `token`, `expiresAt` · `wrong-pin` (+`attemptsBeforeLock`, `lockedUntil`), `locked`, `pin-not-set` |
-| `pinChange` | `token, newPin` | new `recoveryCode` |
-| `setBiometric` | `token, on` | (prompt UI is phase 3) |
+| `pinState` | — | `set`, `kind` (`pattern` \| `pin` = a legacy numeric PIN), `biometric`, `lockedUntil`, `failCount`, `recoveryAvailable`, `biometricAvailability` (`ok` / `unsupported-os` / `no-hardware` / `none-enrolled` / `unavailable`), `biometricInvalidated` (a new fingerprint / face switched it off) |
+| `pinSetup` | `pattern` (dot sequence `1`..`9`, row-major, e.g. `14753`) **or** legacy `pin` | `recoveryCode` (show once), `kind` · `pin-already-set`, `weak-pattern:<too-short\|dots-only\|repeated\|skips-dot>`, `weak-pin:<why>` |
+| `pinVerify` / `pinRecover` | `pattern` or `pin` / `code` | `token`, `expiresAt` · `wrong-pin` (+`attemptsBeforeLock`, `lockedUntil`; also for a wrong pattern), `locked`, `pin-not-set` |
+| `pinChange` | `token, newPattern` (or legacy `newPin`) | new `recoveryCode`, `kind`; ends every session (the PIN → pattern switch is this call) |
+| `setBiometric` | `token, on=false` | switches biometric unlock off; `on=true` → `biometric-prompt-required` |
+| `bioEnable` | `token, title, subtitle, negative` (localized prompt texts) | system prompt (class 3 only) → `biometric: true` · `session-required`, `biometric-cancelled`, `biometric-unavailable` (+`detail`), `biometric-lockout`, `biometric-error` |
+| `bioUnlock` | `title, subtitle, negative` | system prompt → `token`, `expiresAt` · `biometric-off`, `biometric-invalidated`, `locked`, `biometric-cancelled`, `biometric-lockout`, `biometric-error` |
 | `endSession` | — | drops all sessions |
 | `config` | — | `enabled, activeProfileId, logDomains, retentionDays, generation` |
 | `setEnabled` | `token, enabled` | `restartRequired: true` (enabling needs a reconnect: IPv6 capture + DNS hijack are TUN-level; status says `reconnect-required` meanwhile). Refuses `pin-not-set`, `no-active-profile`. Disabling clears the engine snapshot live. |

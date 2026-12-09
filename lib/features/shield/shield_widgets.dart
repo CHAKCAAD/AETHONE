@@ -1,6 +1,7 @@
-/// Family Shield (phase 3) — the shared pieces of the shield pages, drawn
-/// with the settings sub-page vocabulary (SubPageFrame, SubSectionCard,
-/// SettingToggleRow …) and only the app's own linear icon set.
+/// Family Shield — the shared pieces of the shield pages, drawn with the
+/// default branch's settings design system (SubPageFrame, SubSectionCard,
+/// SettingRowLayout / SettingsMetrics, the accent-container chips, AethSwitch,
+/// the settings dialog) and only the app's own linear icon set.
 library;
 
 import 'package:flutter/material.dart';
@@ -24,8 +25,9 @@ Future<T?> shieldPush<T>(BuildContext context, ConnectionStore store, Widget pag
   );
 }
 
-/// The unlock hook every gated call gets: pushes the PIN page in unlock
-/// mode and answers whether a session opened.
+/// The unlock hook every gated call gets: pushes the parent-lock page in
+/// unlock mode (pattern, a legacy PIN, or biometrics when enabled) and
+/// answers whether a session opened.
 ShieldUnlock shieldUnlocker(BuildContext context, ShieldController c, ConnectionStore store) {
   return () async {
     if (!context.mounted) return false;
@@ -84,7 +86,17 @@ void shieldToast(BuildContext context, String text) {
   };
 }
 
-/// The status card: state glyph + title + description + every reason.
+/// The soft container behind a state's glyph (accent / amber / red / quiet).
+Color shieldStateContainer(ShieldUiState st) => switch (st) {
+      ShieldUiState.protected => AethColors.accentContainer,
+      ShieldUiState.degraded => AethColors.autoShieldAmber.withValues(alpha: 0.16),
+      ShieldUiState.validationFailed => AethColors.statusDisconnected.withValues(alpha: 0.14),
+      ShieldUiState.inactive => AethColors.sheetDescCard,
+    };
+
+/// The status card (settings redesign language): the state glyph in the
+/// login's rounded icon box on its state container, the title + a state
+/// chip, the description, and every reason on a hairline-separated list.
 class ShieldStatusCard extends StatelessWidget {
   const ShieldStatusCard({super.key, required this.status});
 
@@ -95,9 +107,12 @@ class ShieldStatusCard extends StatelessWidget {
     final t = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final look = shieldStateLook(t, status.state);
+    final glyphInk = status.state == ShieldUiState.protected ? AethColors.accentInk : look.color;
     final titleInk = status.state == ShieldUiState.inactive ? AethColors.textPrimary : look.color;
+    final recipe = MotionScope.of(context).recipe;
     return SubSectionCard(
       key: ValueKey('shield-status-${status.state.name}'),
+      padding: EdgeInsets.all(SettingsMetrics.lg * s),
       child: Directionality(
         textDirection: appContentDirection(context),
         child: Column(
@@ -105,8 +120,22 @@ class ShieldStatusCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                SettingsIconBox(asset: look.icon, size: 48 * s, glyph: 26 * s, glyphColor: look.color),
-                SizedBox(width: 12 * s),
+                AnimatedContainer(
+                  duration: Duration(milliseconds: recipe.controlMs),
+                  curve: ClampedCurve(recipe.controlCurve),
+                  decoration: BoxDecoration(
+                    color: shieldStateContainer(status.state),
+                    borderRadius: BorderRadius.circular(17 * s),
+                  ),
+                  child: SettingsIconBox(
+                    asset: look.icon,
+                    size: 56 * s,
+                    glyph: 28 * s,
+                    color: const Color(0x00000000),
+                    glyphColor: glyphInk,
+                  ),
+                ),
+                SizedBox(width: SettingsMetrics.md * s),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -117,21 +146,13 @@ class ShieldStatusCard extends StatelessWidget {
                         style: TextStyle(
                           fontFamily: 'IRANYekanX',
                           fontWeight: FontWeight.w700,
-                          fontSize: 15 * s,
+                          fontSize: 16 * s,
+                          height: 1.35,
                           color: titleInk,
                         ),
                       ),
-                      SizedBox(height: 4 * s),
-                      Text(
-                        look.desc,
-                        style: TextStyle(
-                          fontFamily: 'IRANYekanX',
-                          fontWeight: FontWeight.w400,
-                          fontSize: 11 * s,
-                          height: 1.6,
-                          color: AethColors.textSecondary,
-                        ),
-                      ),
+                      SizedBox(height: 3 * s),
+                      Text(look.desc, style: settingsDescStyle(s)),
                     ],
                   ),
                 ),
@@ -139,38 +160,29 @@ class ShieldStatusCard extends StatelessWidget {
             ),
             if (status.reasons.isNotEmpty) ...[
               const SubSectionDivider(),
-              Text(
-                t.fsReasonsTitle,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12 * s,
-                  color: AethColors.textPrimary,
-                ),
-              ),
-              SizedBox(height: 2 * s),
+              Text(t.fsReasonsTitle, style: settingsTitleStyle(s).copyWith(fontSize: 12 * s)),
               for (final r in status.reasons)
                 Padding(
                   key: ValueKey('shield-reason-${r.key}'),
-                  padding: EdgeInsets.only(top: 6 * s),
+                  padding: EdgeInsets.only(top: SettingsMetrics.sm * s),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Padding(
-                        padding: EdgeInsets.only(top: 2 * s),
-                        child: SvgGlyph(asset: AppAssets.iconWarning, size: 14 * s, color: look.color),
+                      Container(
+                        width: 22 * s,
+                        height: 22 * s,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: shieldStateContainer(status.state),
+                          borderRadius: BorderRadius.circular(7 * s),
+                        ),
+                        child: SvgGlyph(asset: AppAssets.iconWarning, size: 12 * s, color: look.color),
                       ),
-                      SizedBox(width: 8 * s),
+                      SizedBox(width: SettingsMetrics.sm * s),
                       Expanded(
                         child: Text(
                           t.fsReason(r.key, r.detail),
-                          style: TextStyle(
-                            fontFamily: 'IRANYekanX',
-                            fontWeight: FontWeight.w400,
-                            fontSize: 11.5 * s,
-                            height: 1.6,
-                            color: AethColors.textPrimary,
-                          ),
+                          style: settingsDescStyle(s).copyWith(color: AethColors.textPrimary, fontSize: 11.5 * s),
                         ),
                       ),
                     ],
@@ -184,7 +196,8 @@ class ShieldStatusCard extends StatelessWidget {
   }
 }
 
-/// The 1–6 rule priority, optionally highlighting one level.
+/// The 1–6 rule priority, optionally highlighting one level — numbered
+/// chips in the heading's accent-container vocabulary.
 class ShieldPriorityCard extends StatelessWidget {
   const ShieldPriorityCard({super.key, this.highlight});
 
@@ -202,45 +215,47 @@ class ShieldPriorityCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (var i = 0; i < lines.length; i++)
+            for (var i = 0; i < lines.length; i++) ...[
+              if (i > 0) SizedBox(height: SettingsMetrics.xs * s),
               Padding(
                 key: ValueKey('shield-priority-${i + 1}'),
-                padding: EdgeInsets.symmetric(vertical: 4 * s),
+                padding: EdgeInsets.symmetric(vertical: 3 * s),
                 child: Row(
                   children: [
                     Container(
-                      width: 22 * s,
-                      height: 22 * s,
+                      width: 26 * s,
+                      height: 26 * s,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: highlight == i + 1 ? AethColors.accentConnected : AethColors.sheetDescCard,
-                        borderRadius: BorderRadius.circular(8 * s),
+                        color: highlight == i + 1 ? AethColors.accentConnected : AethColors.accentContainer,
+                        borderRadius: BorderRadius.circular(26 * s * 0.30),
                       ),
                       child: Text(
                         '${i + 1}',
                         style: TextStyle(
                           fontFamily: 'IRANYekanX',
                           fontWeight: FontWeight.w700,
-                          fontSize: 11 * s,
-                          color: highlight == i + 1 ? AethColors.onCoreDark : AethColors.textPrimary,
+                          fontSize: 12 * s,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: highlight == i + 1 ? AethColors.onAccent : AethColors.accentInk,
                         ),
                       ),
                     ),
-                    SizedBox(width: 10 * s),
+                    SizedBox(width: SettingsMetrics.md * s),
                     Expanded(
                       child: Text(
                         lines[i],
-                        style: TextStyle(
-                          fontFamily: 'IRANYekanX',
-                          fontWeight: highlight == i + 1 ? FontWeight.w700 : FontWeight.w400,
-                          fontSize: 11.5 * s,
+                        style: settingsDescStyle(s).copyWith(
+                          fontSize: 12 * s,
                           color: AethColors.textPrimary,
+                          fontWeight: highlight == i + 1 ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -248,12 +263,15 @@ class ShieldPriorityCard extends StatelessWidget {
   }
 }
 
-/// A note line (info glyph + text).
+/// A note line (info glyph chip + text), the section-heading chip look.
 class ShieldNote extends StatelessWidget {
-  const ShieldNote(this.text, {super.key, this.icon});
+  const ShieldNote(this.text, {super.key, this.icon, this.tone});
 
   final String text;
   final String? icon;
+
+  /// glyph ink (default: the accent ink on the accent container)
+  final Color? tone;
 
   @override
   Widget build(BuildContext context) {
@@ -261,20 +279,24 @@ class ShieldNote extends StatelessWidget {
     return Directionality(
       textDirection: appContentDirection(context),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 4 * s),
+        padding: EdgeInsetsDirectional.only(start: 4 * s, end: 4 * s),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: EdgeInsets.only(top: 2 * s),
-              child: SvgGlyph(
-                asset: icon ?? AppAssets.iconInformationCircle,
-                size: 15 * s,
-                color: AethColors.textSecondary,
+            SettingsIconBox(
+              asset: icon ?? AppAssets.iconInformationCircle,
+              size: 24 * s,
+              glyph: 13 * s,
+              color: tone == null ? AethColors.accentContainer : tone!.withValues(alpha: 0.14),
+              glyphColor: tone ?? AethColors.accentInk,
+            ),
+            SizedBox(width: SettingsMetrics.sm * s),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(top: 2 * s),
+                child: SettingInfoText(text),
               ),
             ),
-            SizedBox(width: 8 * s),
-            Expanded(child: SettingInfoText(text)),
           ],
         ),
       ),
@@ -282,7 +304,8 @@ class ShieldNote extends StatelessWidget {
   }
 }
 
-/// The parent-session strip: locked / open-until + lock / unlock action.
+/// The parent-session strip: locked / open-until + lock / unlock action,
+/// on the shared row metrics.
 class ShieldSessionStrip extends StatelessWidget {
   const ShieldSessionStrip({super.key, required this.controller, required this.onUnlock});
 
@@ -292,7 +315,6 @@ class ShieldSessionStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final open = controller.hasSession;
     String hhmm(int ms) {
       final d = DateTime.fromMillisecondsSinceEpoch(ms);
@@ -302,86 +324,103 @@ class ShieldSessionStrip extends StatelessWidget {
 
     return SubSectionCard(
       key: ValueKey('shield-session-${open ? 'open' : 'locked'}'),
-      padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
       child: Directionality(
         textDirection: appContentDirection(context),
-        child: Row(
-          children: [
-            SvgGlyph(
-              asset: open ? AppAssets.iconUnlock1 : AppAssets.iconLock1,
-              size: 18 * s,
-              color: open ? AethColors.accentConnected : AethColors.textSecondary,
-            ),
-            SizedBox(width: 10 * s),
-            Expanded(
-              child: Text(
-                open ? t.fsSessionOpen(hhmm(controller.sessionExpiresAt)) : t.fsSessionLocked,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w500,
-                  fontSize: 11.5 * s,
-                  color: AethColors.textPrimary,
-                ),
-              ),
-            ),
-            ShieldSmallButton(
-              key: ValueKey('shield-session-${open ? 'lock' : 'unlock'}'),
-              label: open ? t.fsLockNow : t.fsUnlock,
-              onTap: open ? () => controller.lock() : onUnlock,
-            ),
-          ],
+        child: SettingRowLayout(
+          icon: open ? AppAssets.iconUnlock1 : AppAssets.iconLock1,
+          iconColor: open ? AethColors.accentConnected : AethColors.textSecondary,
+          title: open ? t.fsSessionOpen(hhmm(controller.sessionExpiresAt)) : t.fsSessionLocked,
+          trailing: ShieldSmallButton(
+            key: ValueKey('shield-session-${open ? 'lock' : 'unlock'}'),
+            label: open ? t.fsLockNow : t.fsUnlock,
+            icon: open ? AppAssets.iconLock1 : AppAssets.iconUnlock1,
+            accent: !open,
+            onTap: open ? () => controller.lock() : onUnlock,
+          ),
         ),
       ),
     );
   }
 }
 
-/// A small secondary button (the pills' look) for in-card actions.
+/// A small secondary button for in-card actions — the stepper buttons'
+/// surface (inset fill + hairline); [accent] = the accent-container
+/// variant, [danger] = red ink.
 class ShieldSmallButton extends StatelessWidget {
-  const ShieldSmallButton({super.key, required this.label, required this.onTap, this.icon, this.danger = false});
+  const ShieldSmallButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.danger = false,
+    this.accent = false,
+  });
 
   final String label;
   final VoidCallback? onTap;
   final String? icon;
   final bool danger;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final ink = danger ? AethColors.statusDisconnected : AethColors.textPrimary;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 7 * s),
-        decoration: BoxDecoration(
-          color: AethColors.sheetDescCard,
-          borderRadius: BorderRadius.circular(12 * s),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              SvgGlyph(asset: icon!, size: 14 * s, color: ink),
-              SizedBox(width: 6 * s),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w600,
-                fontSize: 11.5 * s,
-                color: ink,
-              ),
+    final ink = danger
+        ? AethColors.statusDisconnected
+        : accent
+            ? AethColors.accentInk
+            : AethColors.textPrimary;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap == null
+            ? null
+            : () {
+                AethHaptics.tap();
+                onTap!();
+              },
+        child: Container(
+          constraints: BoxConstraints(minHeight: 36 * s),
+          padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 7 * s),
+          decoration: BoxDecoration(
+            color: accent ? AethColors.accentContainer : AethColors.sheetDescCard,
+            borderRadius: BorderRadius.circular(SettingsMetrics.iconRadius * s),
+            border: Border.all(
+              color: danger
+                  ? AethColors.statusDisconnected.withValues(alpha: 0.35)
+                  : accent
+                      ? AethColors.accentBorder
+                      : AethColors.hairline,
             ),
-          ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                SvgGlyph(asset: icon!, size: 14 * s, color: ink),
+                SizedBox(width: 6 * s),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12 * s,
+                  color: ink,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Plain body text inside a card.
+/// Plain body text inside a card (the shared title / description styles).
 class ShieldText extends StatelessWidget {
   const ShieldText(this.text, {super.key, this.bold = false, this.secondary = false, this.size = 12});
 
@@ -405,4 +444,133 @@ class ShieldText extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The text-field decoration of the settings sub-pages (SettingField):
+/// inset fill, no underline, the accent ring on focus.
+InputDecoration shieldFieldDecoration(double s, {String? hint}) {
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12 * s),
+    borderSide: BorderSide(color: AethColors.hairline),
+  );
+  return InputDecoration(
+    hintText: hint,
+    hintStyle: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, color: AethColors.textSecondary),
+    filled: true,
+    fillColor: AethColors.sheetDescCard,
+    contentPadding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 11 * s),
+    border: border,
+    enabledBorder: border,
+    disabledBorder: border,
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12 * s),
+      borderSide: BorderSide(color: AethColors.accentConnected, width: 1.2),
+    ),
+  );
+}
+
+/// The settings dialog (general page's reset dialog): a card-surface panel,
+/// a centred title, the body, a primary and a quiet secondary button.
+Future<bool> shieldConfirm(
+  BuildContext context,
+  ConnectionStore store, {
+  required String title,
+  required String body,
+  required String confirm,
+  required String cancel,
+  String? icon,
+  bool danger = false,
+  String keyPrefix = 'shield-confirm',
+}) async {
+  final ok = await showAethDialog<bool>(
+    context: context,
+    style: store.effectiveMotionStyle(context),
+    builder: (ctx) {
+      final s = MediaQuery.sizeOf(ctx).width / AethGeometry.refWidth;
+      Widget button(String key, String label, bool primary, VoidCallback onTap) => GestureDetector(
+            key: ValueKey(key),
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              height: 44 * s,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: primary
+                    ? (danger ? AethColors.statusDisconnected : AethColors.accentConnected)
+                    : AethColors.sheetDescCard,
+                borderRadius: BorderRadius.circular(14 * s),
+                border: primary ? null : Border.all(color: AethColors.hairline),
+              ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13 * s,
+                  color: primary
+                      ? (danger ? AethColors.onPillDisconnected : AethColors.onAccent)
+                      : AethColors.textPrimary,
+                ),
+              ),
+            ),
+          );
+      return Directionality(
+        textDirection: appContentDirection(ctx),
+        child: Dialog(
+          backgroundColor: const Color(0x00000000),
+          child: Container(
+            width: 326 * s,
+            padding: EdgeInsets.all(20 * s),
+            decoration: BoxDecoration(
+              color: AethColors.cardDark,
+              borderRadius: BorderRadius.circular(21 * s),
+              border: Border.all(color: AethColors.hairline),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (icon != null) ...[
+                  Center(
+                    child: SettingsIconBox(
+                      asset: icon,
+                      size: 48 * s,
+                      glyph: 24 * s,
+                      color: danger
+                          ? AethColors.autoShieldAmber.withValues(alpha: 0.16)
+                          : AethColors.accentContainer,
+                      glyphColor: danger ? AethColors.autoShieldAmber : AethColors.accentInk,
+                    ),
+                  ),
+                  SizedBox(height: 12 * s),
+                ],
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'IRANYekanX',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16 * s,
+                    color: AethColors.textPrimary,
+                  ),
+                ),
+                SizedBox(height: 8 * s),
+                Text(
+                  body,
+                  textAlign: TextAlign.start,
+                  style: settingsDescStyle(s).copyWith(fontSize: 12 * s, height: 1.7),
+                ),
+                SizedBox(height: 18 * s),
+                button('$keyPrefix-yes', confirm, true, () => Navigator.of(ctx).pop(true)),
+                SizedBox(height: 10 * s),
+                button('$keyPrefix-no', cancel, false, () => Navigator.of(ctx).pop(false)),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+  return ok == true;
 }

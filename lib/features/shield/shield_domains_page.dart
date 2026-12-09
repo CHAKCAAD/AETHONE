@@ -132,10 +132,6 @@ class _RuleSectionState extends State<_RuleSection> {
       for (final r in widget.controller.rules)
         if (r.action == widget.action) r,
     ];
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12 * s),
-      borderSide: BorderSide.none,
-    );
     return SubSectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -150,19 +146,7 @@ class _RuleSectionState extends State<_RuleSection> {
             autocorrect: false,
             onSubmitted: (_) => _add(),
             style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12.5 * s, color: AethColors.textPrimary),
-            decoration: InputDecoration(
-              hintText: t.fsDomHint,
-              hintStyle: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, color: AethColors.textSecondary),
-              filled: true,
-              fillColor: AethColors.sheetDescCard,
-              contentPadding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 10 * s),
-              border: border,
-              enabledBorder: border,
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12 * s),
-                borderSide: const BorderSide(color: AethColors.accentConnected),
-              ),
-            ),
+            decoration: shieldFieldDecoration(s, hint: t.fsDomHint),
           ),
           SizedBox(height: 10 * s),
           SettingPills<String>(

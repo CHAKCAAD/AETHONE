@@ -352,21 +352,55 @@ class ShieldEventView {
   final int? last;
 }
 
+/// The parent lock's credential kind (ParentPin.CredentialKind).
+enum ShieldLockKind {
+  /// the 3x3 pattern lock — every new setup
+  pattern,
+
+  /// a numeric PIN set before the pattern lock existed (kept working until
+  /// the parent switches; the UI offers the switch)
+  pin,
+}
+
 class PinStateView {
-  const PinStateView({required this.set, this.biometric = false, this.lockedUntil = 0, this.recoveryAvailable = false});
+  const PinStateView({
+    required this.set,
+    this.kind = ShieldLockKind.pattern,
+    this.biometric = false,
+    this.lockedUntil = 0,
+    this.recoveryAvailable = false,
+    this.biometricAvailability = 'unavailable',
+    this.biometricInvalidated = false,
+  });
 
   static PinStateView? fromMap(Object? m) {
     if (m is! Map || m['ok'] != true) return null;
     return PinStateView(
       set: m['set'] == true,
+      // a set lock without a kind is a pre-pattern (v1) answer: a PIN
+      kind: m['kind'] == 'pattern' || (m['set'] != true) ? ShieldLockKind.pattern : ShieldLockKind.pin,
       biometric: m['biometric'] == true,
       lockedUntil: _int(m['lockedUntil']) ?? 0,
       recoveryAvailable: m['recoveryAvailable'] == true,
+      biometricAvailability: m['biometricAvailability'] as String? ?? 'unavailable',
+      biometricInvalidated: m['biometricInvalidated'] == true,
     );
   }
 
   final bool set;
+  final ShieldLockKind kind;
+
+  /// biometric unlock is enrolled (prompt-bound Keystore key)
   final bool biometric;
   final int lockedUntil;
   final bool recoveryAvailable;
+
+  /// ok | unsupported-os | no-hardware | none-enrolled | unavailable
+  final String biometricAvailability;
+
+  /// a new fingerprint / face was enrolled, so biometric unlock was switched off
+  final bool biometricInvalidated;
+
+  bool get isPattern => kind == ShieldLockKind.pattern;
+  bool get biometricOffered => biometricAvailability == 'ok';
 }
