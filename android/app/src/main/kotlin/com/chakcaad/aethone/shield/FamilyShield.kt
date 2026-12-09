@@ -74,6 +74,9 @@ object FamilyShield {
     private val flowUids = ConcurrentHashMap<String, Long>() // key → (uid shl 32) | (minute stamp)
     private var flusher: ScheduledExecutorService? = null
 
+    /// The category lists (phase 2): loaded from the on-device caches by
+    /// [ShieldLists] before the first snapshot, replaced by its updater
+    /// (through [applyLive]). Empty ("none") until then.
     @Volatile var categoryDb: ShieldCompiler.CategoryDatabase = ShieldCompiler.CategoryDatabase()
 
     val appBlockingSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -130,6 +133,9 @@ object FamilyShield {
         }
         val profile = cfg.activeProfileId?.let { repo.profile(it) }
             ?: return failStart("no-active-profile")
+        // phase 2: the cached category lists must be in memory before the
+        // first snapshot is compiled (bounded wait; a late load applies live)
+        ShieldLists.awaitLoaded(context)
         return try {
             privateDnsStrict = profile.strict.enabled && profile.strict.blockDot && privateDnsStrictMode(context)
             val compiled = ShieldCompiler.compile(profile, repo.rules(profile.id), categoryDb, cfg.generation, suppressDot = privateDnsStrict)
@@ -141,7 +147,7 @@ object FamilyShield {
             runtime = Runtime(profile.id, pkgs, appIds(context, pkgs), cfg.generation)
             lastError = null
             startFlusher()
-            Log.i(TAG, "shield armed: profile=${profile.preset.key} gen=${cfg.generation} domains=${compiled.domains} cidrs=${compiled.cidrs} apps=${pkgs.size}")
+            Log.i(TAG, "shield armed: profile=${profile.preset.key} gen=${cfg.generation} domains=${compiled.domains} cidrs=${compiled.cidrs} apps=${pkgs.size} lists=${categoryDb.version}")
             StartPlan(active = true, captureIpv6 = true, hijackDns = true)
         } catch (t: Throwable) {
             Log.e(TAG, "shield compile failed", t)
@@ -188,7 +194,9 @@ object FamilyShield {
     /// Live rule change (admin op, PIN session checked by the caller): a new
     /// snapshot is validated and swapped; on refusal the previous one stays.
     /// Then every open flow is re-checked.
-    fun applyLive(context: Context): String? {
+    /// [event]: the activity-log kind recorded on success (null = none, e.g.
+    /// a category-list update, which is not a settings change).
+    fun applyLive(context: Context, event: String? = "config_change"): String? {
         val repo = repo(context)
         val cfg = repo.config()
         val running = runtime != null && tunnelUp
@@ -213,13 +221,28 @@ object FamilyShield {
             val pkgs = repo.appRestrictions(profile.id).map { it.packageName }.toSet()
             runtime = Runtime(profile.id, pkgs, appIds(context, pkgs), cfg.generation)
             events.logDomains = cfg.logDomains
-            events.record("config_change")
+            if (event != null) events.record(event)
             Zeptun.nativeRevalidateFlows()
             null
         } catch (t: Throwable) {
             Log.e(TAG, "live shield update failed", t)
             "compile-failed:${t.javaClass.simpleName}"
         }
+    }
+
+    /// A category database must compile into a valid snapshot before it is
+    /// kept (ContentSources.Versions rule) — checked against the active
+    /// profile, or against every category when there is none yet.
+    fun compileCheck(context: Context, db: ShieldCompiler.CategoryDatabase): String? = try {
+        val repo = repo(context)
+        val cfg = repo.config()
+        val profile = cfg.activeProfileId?.let { repo.profile(it) }
+            ?: AgePresets.build("lists-check", "lists-check", AgePreset.TODDLER, 0)
+        ShieldCompiler.compile(profile, emptyList(), db, cfg.generation)
+        null
+    } catch (t: Throwable) {
+        Log.e(TAG, "category database does not compile", t)
+        "compile-failed:${t.javaClass.simpleName}"
     }
 
     private fun appIds(context: Context, pkgs: Set<String>): Set<Int> {
@@ -451,6 +474,7 @@ object FamilyShield {
                 "apps" to audit.entries.map { mapOf("package" to it.packageName, "state" to it.state.wire) },
             ),
             "pendingEvents" to events.pendingCount(),
+            "lists" to ShieldLists.status(context),
         )
     }
 }

@@ -133,6 +133,13 @@ class ShieldTestReceiver : BroadcastReceiver() {
                 result("restrict-uid", mapOf("uid" to uid, "on" to i.getBooleanExtra("on", true), "revalidate" to rv))
             }
             "status" -> result("status", FamilyShield.status(app) + mapOf("pid" to android.os.Process.myPid()))
+            // phase 2 lists: run an update now (through the running tunnel), report the manifest
+            "lists-update" -> {
+                val r = ShieldLists.updateNow(app)
+                result("lists-update", mapOf("error" to r.error, "version" to r.version, "entries" to r.entries,
+                    "sources" to r.perSource.values.map { mapOf("id" to it.id, "entries" to it.entries, "inDb" to it.inDb, "status" to it.status) }))
+            }
+            "lists-status" -> result("lists-status", ShieldLists.status(app))
             "own-connect" -> {
                 // an in-process client of the guarded listener (must be admitted)
                 val port = i.getIntExtra("port", 1819)

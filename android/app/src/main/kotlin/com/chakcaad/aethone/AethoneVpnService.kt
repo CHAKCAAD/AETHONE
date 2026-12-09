@@ -233,6 +233,9 @@ class AethoneVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Family Shield phase 2: start reading the cached category lists now,
+        // so the first armed snapshot does not wait for them.
+        runCatching { com.chakcaad.aethone.shield.ShieldLists.preload(this) }
         // v2.1.0 — the control-center surfaces: the tile/widget read
         // this instance's existence as their LIVE state; announce it.
         runCatching { AethoneWidgetProvider.pushUpdate(this) }
@@ -649,6 +652,9 @@ class AethoneVpnService : VpnService() {
         liveShield = shieldPlan.active
         liveGateKey = gateKey
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = true
+        // Family Shield phase 2: the list updater fetches through this
+        // tunnel's SOCKS listener (the app's own uid is outside the VPN).
+        com.chakcaad.aethone.shield.ShieldLists.onTunnelUp(this, port)
         if (shieldPlan.active) {
             // Family Shield phase 2: the engine must report the snapshot
             // active before the tunnel counts as up — otherwise refuse
@@ -693,6 +699,7 @@ class AethoneVpnService : VpnService() {
         meteredLive = false
         liveRoutingKey = ""
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = false
+        com.chakcaad.aethone.shield.ShieldLists.onTunnelDown()
         if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
         liveShield = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)

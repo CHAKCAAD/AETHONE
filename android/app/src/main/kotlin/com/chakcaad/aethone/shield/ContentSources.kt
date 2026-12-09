@@ -4,10 +4,11 @@ import java.security.MessageDigest
 
 /// Family Shield — category database pipeline (pure JVM): source registry
 /// with licence + attribution, parsers, dedupe, validation, versioning and
-/// rollback. Phase 1 ships the pipeline only: NO list is downloaded into the
-/// APK (docs/family-shield-content-sources.md). On the device the lists are
-/// fetched by a later phase (through the user's own tunnel), parsed here and
-/// compiled into the binary snapshot; the raw files are discarded.
+/// rollback. NO list is bundled into the APK (docs/family-shield-content-
+/// sources.md). On the device the lists are fetched by [ShieldListUpdater]
+/// (phase 2, through the user's own tunnel), parsed here (streamed, line by
+/// line) and compiled into the binary snapshot; the raw files are discarded,
+/// only the normalized names are cached.
 ///
 /// Licences (checked on the projects' own pages, see the doc):
 ///   HaGeZi DNS blocklists — GPL-3.0     OISD — GPL-3.0
@@ -55,6 +56,17 @@ object ContentSources {
     val all: List<Source> = listOf(
         Source("hagezi-tif", "HaGeZi Threat Intelligence Feeds", HAGEZI + "tif-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
             "HaGeZi DNS Blocklists (GPL-3.0) — https://github.com/hagezi/dns-blocklists", Format.DOMAINS_ROOT, ShieldCategory.MALWARE, true, 10_000),
+        // Compact HaGeZi variants (same project, licence and format; HaGeZi's
+        // own "mini"/"medium" cuts for memory-limited devices). The on-device
+        // updater prefers them: the full TIF (~825k) and gambling (~695k)
+        // lists alone would exceed the snapshot memory budget of a typical
+        // phone (ShieldListUpdater.budgetFor). Sizes checked 2026-12-09.
+        Source("hagezi-tif-mini", "HaGeZi Threat Intelligence Feeds (mini)", HAGEZI + "tif.mini-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
+            "HaGeZi DNS Blocklists (GPL-3.0) — https://github.com/hagezi/dns-blocklists", Format.DOMAINS_ROOT, ShieldCategory.MALWARE, true, 10_000),
+        Source("hagezi-tif-medium", "HaGeZi Threat Intelligence Feeds (medium)", HAGEZI + "tif.medium-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
+            "HaGeZi DNS Blocklists (GPL-3.0) — https://github.com/hagezi/dns-blocklists", Format.DOMAINS_ROOT, ShieldCategory.MALWARE, true, 10_000),
+        Source("hagezi-gambling-mini", "HaGeZi Gambling (mini)", HAGEZI + "gambling.mini-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
+            "HaGeZi DNS Blocklists (GPL-3.0)", Format.DOMAINS_ROOT, ShieldCategory.GAMBLING, true, 1_000),
         Source("hagezi-gambling", "HaGeZi Gambling", HAGEZI + "gambling-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
             "HaGeZi DNS Blocklists (GPL-3.0)", Format.DOMAINS_ROOT, ShieldCategory.GAMBLING, true, 1_000),
         Source("hagezi-nsfw", "HaGeZi NSFW", HAGEZI + "nsfw-onlydomains.txt", "GPL-3.0", HAGEZI_LIC,
@@ -78,6 +90,10 @@ object ContentSources {
             "MIT", "https://github.com/Phishing-Database/Phishing.Database/blob/master/LICENSE",
             "Phishing.Database (MIT) — https://github.com/Phishing-Database/Phishing.Database", Format.HOSTS_EXACT, ShieldCategory.PHISHING, true, 1_000),
         // UT1 — ShareAlike: built on the device, never shipped as part of the APK.
+        // NOTE 2026-12-09: the mirror split adult/ into domains.0/.1/.2 (several
+        // million names) — the URL below answers 404 and the list would not fit
+        // the memory budget anyway; the updater does not fetch it (HaGeZi NSFW,
+        // StevenBlack porn and, on large heaps, OISD nsfw cover "adult").
         Source("ut1-adult", "UT1 adult", UT1 + "adult/domains", "CC BY-SA 4.0", UT1_LIC, UT1_ATTR, Format.DOMAINS_ROOT, ShieldCategory.ADULT, false, 1_000),
         Source("ut1-gambling", "UT1 gambling", UT1 + "gambling/domains", "CC BY-SA 4.0", UT1_LIC, UT1_ATTR, Format.DOMAINS_ROOT, ShieldCategory.GAMBLING, false, 100),
         Source("ut1-dating", "UT1 dating", UT1 + "dating/domains", "CC BY-SA 4.0", UT1_LIC, UT1_ATTR, Format.DOMAINS_ROOT, ShieldCategory.DATING, false, 100),
@@ -104,32 +120,57 @@ object ContentSources {
 
     data class Parsed(val names: Set<String>, val skipped: Int)
 
+    /// [parseLine] result for a line that is not a comment but does not
+    /// yield a usable name (counted as skipped).
+    const val SKIPPED = "\u0000"
+
+    private val WS = Regex("\\s+")
+
+    /// Parses one line: the normalized name, null for a comment / blank /
+    /// ignored (localhost, broadcast) line, or [SKIPPED] for a line that does
+    /// not normalize. The streaming core of [parse] and of the on-device
+    /// updater (lists are never held in memory as one string there).
+    fun parseLine(format: Format, raw: String): String? {
+        var line = raw.substringBefore('#').trim()
+        if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) return null
+        line = when (format) {
+            Format.HOSTS_EXACT -> {
+                val parts = line.split(WS)
+                if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::" || parts[0] == "::1")) parts[1]
+                else if (parts.size == 1) parts[0] else return SKIPPED
+            }
+            Format.ADBLOCK_ROOT -> {
+                if (!line.startsWith("||")) return SKIPPED
+                line.removePrefix("||").substringBefore('^').substringBefore('$')
+            }
+            Format.DOMAINS_ROOT -> line.removePrefix("*.").split(WS).first()
+        }
+        if (line in IGNORED) return null
+        val n = DomainNames.normalize(line)
+        if (n == null || !n.contains('.')) return SKIPPED
+        return n
+    }
+
     /// Parses one list. Comments (#, !), blank lines, localhost/broadcast
     /// entries and anything that does not normalize are skipped.
-    fun parse(format: Format, text: String): Parsed {
+    fun parse(format: Format, text: String): Parsed = parse(format, text.lineSequence())
+
+    fun parse(format: Format, lines: Sequence<String>): Parsed {
         val out = HashSet<String>()
         var skipped = 0
-        for (raw in text.lineSequence()) {
-            var line = raw.substringBefore('#').trim()
-            if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) continue
-            line = when (format) {
-                Format.HOSTS_EXACT -> {
-                    val parts = line.split(Regex("\\s+"))
-                    if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::" || parts[0] == "::1")) parts[1]
-                    else if (parts.size == 1) parts[0] else { skipped++; continue }
-                }
-                Format.ADBLOCK_ROOT -> {
-                    if (!line.startsWith("||")) { skipped++; continue }
-                    line.removePrefix("||").substringBefore('^').substringBefore('$')
-                }
-                Format.DOMAINS_ROOT -> line.removePrefix("*.").split(Regex("\\s+")).first()
-            }
-            if (line in IGNORED) continue
-            val n = DomainNames.normalize(line)
-            if (n == null || !n.contains('.')) { skipped++; continue }
-            out += n
+        for (raw in lines) {
+            val n = parseLine(format, raw) ?: continue
+            if (n == SKIPPED) skipped++ else out += n
         }
         return Parsed(out, skipped)
+    }
+
+    /// Validation of one fetched list ([entries] usable names): null when it
+    /// is accepted, else the reason it is refused (its previous version stays).
+    fun rejectReason(source: Source, entries: Int, previous: Int?): String? {
+        if (entries < source.minEntries) return "too-few-entries:$entries<${source.minEntries}"
+        if (previous != null && previous > 0 && entries < previous / 2) return "shrunk:$previous->$entries"
+        return null
     }
 
     private val IGNORED = setOf("localhost", "localhost.localdomain", "local", "broadcasthost", "0.0.0.0", "ip6-localhost", "ip6-loopback")
@@ -158,13 +199,9 @@ object ContentSources {
         for (r in results) {
             val p = parse(r.source.format, r.text)
             val n = p.names.size
-            if (n < r.source.minEntries) {
-                rejected += r.source.id to "too-few-entries:$n<${r.source.minEntries}"
-                continue
-            }
-            val prev = previousCounts[r.source.id]
-            if (prev != null && prev > 0 && n < prev / 2) {
-                rejected += r.source.id to "shrunk:$prev->$n"
+            val why = rejectReason(r.source, n, previousCounts[r.source.id])
+            if (why != null) {
+                rejected += r.source.id to why
                 continue
             }
             val target = if (r.source.format == Format.HOSTS_EXACT) exact else root
@@ -175,18 +212,28 @@ object ContentSources {
                 r.source.licence, r.source.attribution,
             )
         }
-        // an exact entry already covered by a root entry of the same
-        // categories adds nothing: dedupe it away
+        dedupeExact(root, exact)
+        val version = versionOf(manifest)
+        return DbBuild(ShieldCompiler.CategoryDatabase(root, emptyMap(), version, exact), manifest, rejected, version)
+    }
+
+    /// An exact entry already covered by a root entry of the same categories
+    /// adds nothing: dedupe it away (in place). Returns how many were dropped.
+    fun dedupeExact(root: Map<String, Long>, exact: MutableMap<String, Long>): Int {
+        var dropped = 0
         val it = exact.entries.iterator()
         while (it.hasNext()) {
             val (name, mask) = it.next()
             var covered = 0L
             for (s in DomainNames.suffixes(name)) covered = covered or (root[s] ?: 0L)
-            if (mask and covered.inv() == 0L) it.remove()
+            if (mask and covered.inv() == 0L) { it.remove(); dropped++ }
         }
-        val version = sha256Hex(manifest.sortedBy { it.id }.joinToString("\n") { "${it.id}:${it.sha256}" }.toByteArray()).take(16)
-        return DbBuild(ShieldCompiler.CategoryDatabase(root, emptyMap(), version, exact), manifest, rejected, version)
+        return dropped
     }
+
+    /// DB version: first 16 hex of SHA-256 over the sorted per-source digests.
+    fun versionOf(manifest: List<SourceManifest>): String =
+        sha256Hex(manifest.sortedBy { it.id }.joinToString("\n") { "${it.id}:${it.sha256}" }.toByteArray()).take(16)
 
     fun sha256Hex(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
@@ -210,6 +257,12 @@ object ContentSources {
             active = p
             previous = null
             return true
+        }
+
+        /// Restores persisted slots (the updater's manifest).
+        fun restore(active: String?, previous: String?) {
+            this.active = active
+            this.previous = previous
         }
     }
 }
