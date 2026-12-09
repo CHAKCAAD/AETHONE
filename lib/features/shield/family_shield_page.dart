@@ -140,11 +140,11 @@ class _FamilyShieldPageState extends State<FamilyShieldPage> {
         ShieldSessionStrip(controller: _c, onUnlock: () => _unlock()),
       ],
       const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconShieldCross, title: t.fsCounters),
+      SubSectionHeading(icon: AppAssets.iconShieldCross, title: t.fsCounters, subtitle: t.fsCountersSub),
       const SubSectionGap.headingToCard(),
       _Counters(status: st),
       const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconCategory, title: t.fsManage),
+      SubSectionHeading(icon: AppAssets.iconCategory, title: t.fsManage, subtitle: t.fsManageSub),
       const SubSectionGap.headingToCard(),
       SubSectionCard(
         child: Column(
@@ -193,9 +193,13 @@ class _FamilyShieldPageState extends State<FamilyShieldPage> {
             const SubSectionDivider(),
             SettingNavRow(
               keyId: 'shield-nav-pin',
-              icon: AppAssets.iconLock1,
-              title: t.fsNavPin,
-              description: pinSet ? t.fsPinIsSet : t.fsPinNotSet,
+              icon: _c.pin?.isPattern == false && pinSet ? AppAssets.iconPassword1 : AppAssets.iconCategory,
+              title: t.fsNavLock,
+              description: !pinSet
+                  ? t.fsPatNotSet
+                  : (_c.pin?.isPattern == false
+                      ? t.fsPatLegacyPin
+                      : (_c.pin?.biometric == true ? t.fsPatIsSetBio : t.fsPatIsSet)),
               onTap: () => pinSet
                   ? _open(ShieldSettingsPage(store: widget.store, controller: _c))
                   : _open(ShieldPinPage(store: widget.store, controller: _c, mode: ShieldPinMode.setup)),
@@ -204,7 +208,7 @@ class _FamilyShieldPageState extends State<FamilyShieldPage> {
         ),
       ),
       const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconFilter5, title: t.fsPriorityTitle),
+      SubSectionHeading(icon: AppAssets.iconFilter5, title: t.fsPriorityTitle, subtitle: t.fsPrioritySub),
       const SubSectionGap.headingToCard(),
       const ShieldPriorityCard(),
     ];
@@ -234,38 +238,48 @@ class _Counters extends StatelessWidget {
     }
     return SubSectionCard(
       key: const ValueKey('shield-counters'),
+      padding: EdgeInsets.symmetric(horizontal: 10 * s, vertical: 14 * s),
       child: Directionality(
         textDirection: appContentDirection(context),
-        child: Row(
-          children: [
-            for (final (label, v) in values)
-              Expanded(
-                child: Column(
-                  children: [
-                    Text(
-                      v == null ? '-' : '$v',
-                      style: TextStyle(
-                        fontFamily: 'IRANYekanX',
-                        fontWeight: FontWeight.w700,
-                        fontSize: 18 * s,
-                        color: AethColors.textPrimary,
+        child: IntrinsicHeight(
+          child: Row(
+            children: [
+              for (var i = 0; i < values.length; i++) ...[
+                if (i > 0) VerticalDivider(width: 12 * s, thickness: 0.8, color: AethColors.hairline),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Container(
+                        constraints: BoxConstraints(minWidth: 52 * s),
+                        padding: EdgeInsets.symmetric(horizontal: 10 * s, vertical: 6 * s),
+                        decoration: BoxDecoration(
+                          color: AethColors.accentContainer,
+                          borderRadius: BorderRadius.circular(12 * s),
+                        ),
+                        child: Text(
+                          values[i].$2 == null ? '-' : '${values[i].$2}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'IRANYekanX',
+                            fontWeight: FontWeight.w700,
+                            fontSize: 18 * s,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: AethColors.accentInk,
+                          ),
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 4 * s),
-                    Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: 'IRANYekanX',
-                        fontWeight: FontWeight.w400,
-                        fontSize: 10.5 * s,
-                        color: AethColors.textSecondary,
+                      SizedBox(height: 8 * s),
+                      Text(
+                        values[i].$1,
+                        textAlign: TextAlign.center,
+                        style: settingsDescStyle(s).copyWith(fontSize: 10.5 * s),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );

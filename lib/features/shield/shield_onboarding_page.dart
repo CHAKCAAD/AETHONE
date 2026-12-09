@@ -97,7 +97,13 @@ class _ShieldOnboardingPageState extends State<ShieldOnboardingPage> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SettingsIconBox(asset: icon, size: 30 * s, glyph: 16 * s),
+                    SettingsIconBox(
+                      asset: icon,
+                      size: 32 * s,
+                      glyph: 16 * s,
+                      color: AethColors.accentContainer,
+                      glyphColor: AethColors.accentInk,
+                    ),
                     SizedBox(width: 10 * s),
                     Expanded(child: ShieldText(text, secondary: true, size: 11.5)),
                   ],

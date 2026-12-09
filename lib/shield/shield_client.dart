@@ -113,13 +113,33 @@ class ShieldClient {
   // ------------------------------------------------------------------- PIN
 
   Future<ShieldAnswer> pinState() => call('pinState');
-  Future<ShieldAnswer> pinSetup(String pin, {bool biometric = false}) =>
-      call('pinSetup', {'pin': pin, 'biometric': biometric});
+
+  /// Parent PATTERN lock: [pattern] is the ordered dot sequence ("1".."9",
+  /// row-major, e.g. "14753"), validated and hashed natively.
+  Future<ShieldAnswer> patternSetup(String pattern) => call('pinSetup', {'pattern': pattern});
+  Future<ShieldAnswer> patternVerify(String pattern) => call('pinVerify', {'pattern': pattern});
+  Future<ShieldAnswer> patternChange(String token, String newPattern) =>
+      call('pinChange', {'token': token, 'newPattern': newPattern});
+
+  /// Legacy numeric PIN (installs set up before the pattern lock).
+  Future<ShieldAnswer> pinSetup(String pin) => call('pinSetup', {'pin': pin});
   Future<ShieldAnswer> pinVerify(String pin) => call('pinVerify', {'pin': pin});
   Future<ShieldAnswer> pinRecover(String code) => call('pinRecover', {'code': code});
   Future<ShieldAnswer> pinChange(String token, String newPin) =>
       call('pinChange', {'token': token, 'newPin': newPin});
+
+  /// Biometric unlock can only be switched OFF here; ON is [bioEnable].
   Future<ShieldAnswer> setBiometric(String token, bool on) => call('setBiometric', {'token': token, 'on': on});
+
+  /// Enrolls biometric unlock through the system prompt (class-3 only,
+  /// never the device credential). Needs a live session [token]. The
+  /// localized prompt texts travel with the call.
+  Future<ShieldAnswer> bioEnable(String token, {required String title, required String subtitle, required String negative}) =>
+      call('bioEnable', {'token': token, 'title': title, 'subtitle': subtitle, 'negative': negative});
+
+  /// Opens a parent session through the system biometric prompt.
+  Future<ShieldAnswer> bioUnlock({required String title, required String subtitle, required String negative}) =>
+      call('bioUnlock', {'title': title, 'subtitle': subtitle, 'negative': negative});
   Future<ShieldAnswer> endSession() => call('endSession');
 
   // --------------------------------------------------------------- config

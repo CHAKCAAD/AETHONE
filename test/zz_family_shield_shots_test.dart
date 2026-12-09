@@ -12,6 +12,7 @@ import 'package:aethone/features/shield/shield_apps_page.dart';
 import 'package:aethone/features/shield/shield_categories_page.dart';
 import 'package:aethone/features/shield/shield_domains_page.dart';
 import 'package:aethone/features/shield/shield_onboarding_page.dart';
+import 'package:aethone/features/shield/pattern_lock.dart';
 import 'package:aethone/features/shield/shield_pin_page.dart';
 import 'package:aethone/features/shield/shield_profile_page.dart';
 import 'package:aethone/features/shield/shield_settings_page.dart';
@@ -22,6 +23,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_shield_native.dart';
 
@@ -53,6 +55,8 @@ Widget _booth(Widget child, String locale) => MaterialApp(
     );
 
 void main() {
+  // the controller reads one local display preference (hide the pattern path)
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   final dir = Platform.environment['FS_SHOTS_DIR'] ?? '/tmp/fs_shots';
   Directory(dir).createSync(recursive: true);
 
@@ -81,6 +85,30 @@ void main() {
       print('SAVED $name');
     }
 
+    /// Drags through [dots]; [lift] false leaves the finger down (a
+    /// mid-drawing shot).
+    Future<TestGesture> draw(String dots, {bool lift = true}) async {
+      final box = t.getRect(find.byKey(const ValueKey('shield-pattern-grid')));
+      Offset at(String d) => box.topLeft + PatternLock.dotCenter(box.width, int.parse(d));
+      final g = await t.startGesture(at(dots[0]));
+      var from = at(dots[0]);
+      for (final d in dots.substring(1).split('')) {
+        final to = at(d);
+        for (var i = 1; i <= 6; i++) {
+          await g.moveTo(Offset.lerp(from, to, i / 6)!);
+          await t.pump(const Duration(milliseconds: 16));
+        }
+        from = to;
+      }
+      if (lift) {
+        await g.up();
+        for (var i = 0; i < 20; i++) {
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+      return g;
+    }
+
     for (final locale in ['fa', 'en']) {
       for (final light in [false, true]) {
         AethThemeSync.palette = light ? AethPal.light : AethPal.night;
@@ -91,7 +119,10 @@ void main() {
 
         Future<(FakeShieldNative, ShieldController)> ready({bool session = true, bool pin = true, bool profile = true}) async {
           final f = FakeShieldNative();
-          if (pin) f.pin = '482915';
+          if (pin) {
+            f.pin = '14753';
+            f.kind = 'pattern';
+          }
           if (profile) {
             f.profiles.add(f.profile('p1', 'teen', name: locale == 'fa' ? 'تبلت' : 'Tablet'));
             f.activeProfileId = 'p1';
@@ -102,7 +133,7 @@ void main() {
           }
           f.install(t);
           final c = ShieldController(client: ShieldClient(supported: true), expiryTimer: false);
-          if (session && pin) await c.verifyPin('482915');
+          if (session && pin) await c.verifyPattern('14753');
           await c.refresh();
           return (f, c);
         }
@@ -157,10 +188,14 @@ void main() {
           final (_, c) = await ready(pin: false, profile: false);
           await t.pumpWidget(_booth(ShieldPinPage(store: store, controller: c, mode: ShieldPinMode.setup), locale));
           await t.pump(const Duration(milliseconds: 300));
-          await t.enterText(find.byKey(const ValueKey('field-shield-pin-a')), '482915');
-          await t.enterText(find.byKey(const ValueKey('field-shield-pin-b')), '482915');
-          await t.tap(find.byKey(const ValueKey('action-shield-pin-submit')));
-          FocusManager.instance.primaryFocus?.unfocus();
+          await draw('14753');
+          // step 2 with the second drawing in progress (finger still down)
+          final g = await draw('14753', lift: false);
+          await save('pattern_confirm_drawing_$sfx');
+          await g.up();
+          for (var i = 0; i < 20; i++) {
+            await t.pump(const Duration(milliseconds: 50));
+          }
           await save('pin_recovery_code_$sfx');
           await t.pumpWidget(const SizedBox());
           await t.pump(const Duration(milliseconds: 500));
@@ -171,6 +206,26 @@ void main() {
           f.lockedUntil = DateTime.now().millisecondsSinceEpoch + 60000;
           await c.refresh();
           await shot('pin_unlock_locked', ShieldPinPage(store: store, controller: c, mode: ShieldPinMode.unlock));
+        }
+        {
+          final (f, c) = await ready(session: false);
+          f.biometric = true;
+          await c.refresh();
+          await t.pumpWidget(
+            _booth(ShieldPinPage(store: store, controller: c, mode: ShieldPinMode.unlock, autoBiometric: false), locale),
+          );
+          await t.pump(const Duration(milliseconds: 300));
+          await draw('1236');
+          await save('pattern_unlock_wrong_bio_$sfx');
+          await t.pumpWidget(const SizedBox());
+          await t.pump(const Duration(milliseconds: 500));
+        }
+        {
+          final f = FakeShieldNative()..pin = '482915';
+          f.install(t);
+          final c = ShieldController(client: ShieldClient(supported: true), expiryTimer: false);
+          await c.refresh();
+          await shot('legacy_pin_unlock', ShieldPinPage(store: store, controller: c, mode: ShieldPinMode.unlock));
         }
         {
           final (_, c) = await ready();
