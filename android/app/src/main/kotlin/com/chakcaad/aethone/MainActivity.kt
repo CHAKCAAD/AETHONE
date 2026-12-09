@@ -491,7 +491,9 @@ class MainActivity : FlutterActivity() {
                 // feature/lantern-core — the Lantern sidecar (LanternSidecar).
                 // Family Shield 2.1 — arm (tunnel mode + shield enabled) or
                 // disarm the loopback gate for the session about to start.
-                // Called by the connect walk BEFORE any core starts; the
+                // Called by the connect walk BEFORE startVpn (zeptun reads
+                // LoopbackSession.current() when it starts) and before any
+                // core starts, exactly once per session; the
                 // answer carries the secret file the core flags point at and
                 // the credentials the app's own SOCKS probes use.
                 "loopbackGate" -> {
