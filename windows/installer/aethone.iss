@@ -1,4 +1,4 @@
-; AETHONE — the Windows installer (r31, Inno Setup 6).
+﻿; AETHONE — the Windows installer (r31, Inno Setup 6).
 ;
 ; The owner's report: the CI produced a portable folder/zip, and the app
 ; died with missing-DLL errors unless the user installed the Visual C++
@@ -69,13 +69,61 @@ AppMutex=AETHONE_SingleInstance_Mutex
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
+; Round 32 — the setup UI speaks every app language. The OS UI language
+; picks the default (LanguageDetectionMethod=uilanguage matches each .isl's
+; LanguageID: fa $0429, en $0409, ru $0419, zh-Hans $0804, tk $0442) and
+; the language dialog is always shown so the user can override it.
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 
 [Languages]
+; English and Russian ship with every Inno Setup 6 install ("compiler:").
+; Farsi and Chinese Simplified are Inno's user-contributed translations,
+; vendored VERBATIM from jrsoftware/issrc tag is-6_7_1 (the runner's ISCC
+; is 6.7.1) with their own headers; Turkmen has no Inno translation and is
+; written for this project from Default.isl. Licence:
+; licenses/inno-setup-isl-LICENSE.txt.
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "persian"; MessagesFile: "languages\Farsi.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
+Name: "turkmen"; MessagesFile: "languages\Turkmen.isl"
+
+[CustomMessages]
+; The project's own installer strings, in all five app languages.
+english.VCRedistStatus=Installing the Microsoft Visual C++ runtime...
+persian.VCRedistStatus=در حال نصب Microsoft Visual C++ Runtime...
+russian.VCRedistStatus=Установка среды выполнения Microsoft Visual C++...
+chinesesimplified.VCRedistStatus=正在安装 Microsoft Visual C++ 运行库...
+turkmen.VCRedistStatus=Microsoft Visual C++ runtime gurnalýar...
+english.CleanupStatus=Restoring network settings and removing the AETHONE network driver...
+persian.CleanupStatus=در حال بازگردانی تنظیمات شبکه و حذف درایور شبکه AETHONE...
+russian.CleanupStatus=Восстановление сетевых настроек и удаление сетевого драйвера AETHONE...
+chinesesimplified.CleanupStatus=正在恢复网络设置并移除 AETHONE 网络驱动程序...
+turkmen.CleanupStatus=Tor sazlamalary dikeldilýär we AETHONE tor drýweri aýrylýar...
+english.DesktopShortcutGroup=Shortcuts:
+persian.DesktopShortcutGroup=میان‌برها:
+russian.DesktopShortcutGroup=Ярлыки:
+chinesesimplified.DesktopShortcutGroup=快捷方式：
+turkmen.DesktopShortcutGroup=Gysga ýollar:
+english.DesktopShortcut=Create a &desktop shortcut for AETHONE
+persian.DesktopShortcut=ایجاد میان‌بر AETHONE روی &دسکتاپ
+russian.DesktopShortcut=Создать &ярлык AETHONE на рабочем столе
+chinesesimplified.DesktopShortcut=创建 AETHONE 桌面快捷方式(&D)
+turkmen.DesktopShortcut=AETHONE üçin &iş stolunda gysga ýol döret
+english.LaunchAethone=Launch AETHONE now
+persian.LaunchAethone=اجرای AETHONE
+russian.LaunchAethone=Запустить AETHONE
+chinesesimplified.LaunchAethone=立即启动 AETHONE
+turkmen.LaunchAethone=AETHONE-ni häzir işlet
+english.UninstallAethone=Uninstall AETHONE
+persian.UninstallAethone=حذف AETHONE
+russian.UninstallAethone=Удалить AETHONE
+chinesesimplified.UninstallAethone=卸载 AETHONE
+turkmen.UninstallAethone=AETHONE-ni aýyr
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; GroupDescription: "{cm:DesktopShortcutGroup}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -85,17 +133,30 @@ Source: "{#RedistFile}"; DestDir: "{tmp}"; DestName: "vc_redist.x64.exe"; Flags:
 
 [Icons]
 Name: "{group}\AETHONE"; Filename: "{app}\aethone.exe"; WorkingDir: "{app}"
-Name: "{group}\{cm:UninstallProgram,AETHONE}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallAethone}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AETHONE"; Filename: "{app}\aethone.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 #if RedistFile != ""
-Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated; Check: VCRedistNeeded
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "{cm:VCRedistStatus}"; Flags: waituntilterminated; Check: VCRedistNeeded
 #endif
-Filename: "{app}\aethone.exe"; Description: "{cm:LaunchProgram,AETHONE}"; Flags: nowait postinstall skipifsilent
+; Round 32 — the owner's real install ended with "Unable to execute file
+; ... CreateProcess failed; code 740. The requested operation requires
+; elevation". A postinstall entry runs as the ORIGINAL (non-elevated) user
+; by default, and a plain CreateProcess can never start a
+; requireAdministrator exe from a non-elevated token (ERROR_ELEVATION_
+; REQUIRED = 740). `shellexec` launches it through ShellExecuteEx, which
+; honours the manifest and shows the UAC consent, still as the original
+; user (not the installing admin account, so HKCU and the tray land in the
+; right profile).
+Filename: "{app}\aethone.exe"; Description: "{cm:LaunchAethone}"; WorkingDir: "{app}"; Flags: shellexec nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{app}\aethone.exe"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "AethoneCleanup"
+; The uninstaller is elevated (PrivilegesRequired=admin), so CreateProcess
+; would already work here; `shellexec` keeps it correct even if that ever
+; changes (ShellExecuteEx elevates a requireAdministrator target instead of
+; failing with 740). runhidden + waituntilterminated work with shellexec.
+Filename: "{app}\aethone.exe"; Parameters: "--cleanup"; WorkingDir: "{app}"; Flags: shellexec runhidden waituntilterminated; RunOnceId: "AethoneCleanup"
 
 [Code]
 // The system-wide VC++ 2015-2022 x64 runtime is registered here by every
@@ -108,4 +169,13 @@ begin
   Result := True;
   if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) then
     Result := Installed <> 1;
+end;
+
+// Round 32 — the uninstall progress label names the cleanup step in the
+// user's setup language while `aethone.exe --cleanup` runs ([UninstallRun]
+// has no StatusMsg). No Exec/CreateProcess of aethone.exe lives in [Code].
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    UninstallProgressForm.StatusLabel.Caption := CustomMessage('CleanupStatus');
 end;
