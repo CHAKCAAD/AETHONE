@@ -227,9 +227,16 @@ for p in aether-routes-reload.patch aether-psiphon-routing.patch; do
   [ -f "$SCRIPT_DIR/$p" ] || die "aether patch not found: $SCRIPT_DIR/$p"
 done
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs
-git -C "$AETHER_SRC" apply --whitespace=nowarn "$SCRIPT_DIR/aether-routes-reload.patch" \
+# On the Windows runner actions/checkout leaves autocrlf=true, so the committed
+# .patch files land with CRLF while the pinned clone is raw LF (clone_pin):
+# git apply then rejects every hunk. Feed LF-normalised copies instead.
+AETHER_PATCH_TMP="$(mktemp -d)"
+for p in aether-routes-reload.patch aether-psiphon-routing.patch; do
+  tr -d '\r' < "$SCRIPT_DIR/$p" > "$AETHER_PATCH_TMP/$p"
+done
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-routes-reload.patch" \
   || die "aether routes patch does not apply to $AETHER_SHA"
-git -C "$AETHER_SRC" apply --whitespace=nowarn "$SCRIPT_DIR/aether-psiphon-routing.patch" \
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-psiphon-routing.patch" \
   || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
 echo "[aether] routes-reload + psiphon-routing patches applied"
 (
