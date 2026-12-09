@@ -30,7 +30,25 @@ class ShieldTestReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION = "com.chakcaad.aethone.SHIELD_TEST"
         private const val TAG = "AethoneShieldTest"
+        /// Legacy numeric test PIN: only for installs whose parent lock was
+        /// set before the pattern lock (kind = pin). New setups use
+        /// [TEST_PATTERN].
         const val TEST_PIN = "583920"
+        /// The test parent PATTERN: dots 1→4→7→5→3 (down the left column,
+        /// then up the diagonal through the centre) on the 1..9 row-major grid.
+        const val TEST_PATTERN = "14753"
+
+        /// The verify / setup arguments matching the stored kind (an older
+        /// device that still holds the test PIN keeps working; trying the
+        /// wrong kind would only count a failed attempt).
+        fun testCredential(kind: CredentialKind?): Map<String, Any?> =
+            if (kind == CredentialKind.PIN) mapOf("pin" to TEST_PIN) else mapOf("pattern" to TEST_PATTERN)
+
+        /// True when an export carries the test credential in clear (it never
+        /// should: only a peppered hash exists, and it is never exported).
+        fun leaksTestCredential(text: String): Boolean =
+            text.contains(TEST_PIN) || text.contains(ParentPin.PATTERN_PREFIX + TEST_PATTERN) ||
+                text.contains("\"" + TEST_PATTERN + "\"")
         @Volatile private var token: String? = null
         @Volatile private var stub: LoopbackGuard.GuardedListener? = null
         /// phase 2.1: the REAL Aether core job started by core-start
@@ -70,11 +88,11 @@ class ShieldTestReceiver : BroadcastReceiver() {
     }
 
     /// The process may be restarted between commands (state lives in the
-    /// SQLite store): the session is re-opened with the test PIN on demand.
+    /// SQLite store): the session is re-opened with the test pattern (or a legacy test PIN) on demand.
     private fun session(app: Context): String? {
         val pin = FamilyShield.pin(app)
         if (!pin.checkToken(token) && pin.isSet) {
-            token = (ShieldChannel.handle(app, "pinVerify", mapOf("pin" to TEST_PIN)) as Map<*, *>)["token"] as? String
+            token = (ShieldChannel.handle(app, "pinVerify", testCredential(pin.kind)) as Map<*, *>)["token"] as? String
         }
         return token
     }
@@ -91,7 +109,7 @@ class ShieldTestReceiver : BroadcastReceiver() {
     private fun run(app: Context, cmd: String, i: Intent) {
         when (cmd) {
             "setup" -> {
-                if (!FamilyShield.pin(app).isSet) ShieldChannel.handle(app, "pinSetup", mapOf("pin" to TEST_PIN))
+                if (!FamilyShield.pin(app).isSet) ShieldChannel.handle(app, "pinSetup", mapOf("pattern" to TEST_PATTERN))
                 session(app)
                 val profileIds = HashMap<String, String?>()
                 for (k in listOf("a", "b")) {
@@ -232,7 +250,7 @@ class ShieldTestReceiver : BroadcastReceiver() {
                 val text = ShieldChannel.exportText(app)
                 val parsed = SettingsBackup.parse(text)
                 result("export", mapOf("bytes" to text.length, "prefs" to parsed.prefs.size,
-                    "profiles" to parsed.shield?.profiles?.size, "containsPin" to text.contains(TEST_PIN)))
+                    "profiles" to parsed.shield?.profiles?.size, "containsPin" to leaksTestCredential(text)))
             }
             else -> result("unknown", mapOf("cmd" to cmd))
         }

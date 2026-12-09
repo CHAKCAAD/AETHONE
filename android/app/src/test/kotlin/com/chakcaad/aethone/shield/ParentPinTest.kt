@@ -88,10 +88,11 @@ class ParentPinTest {
         pin.setup("482915")
         try { pin.change("nope", "730164"); throw AssertionError() } catch (_: IllegalStateException) {}
         try { pin.setup("730164"); throw AssertionError() } catch (_: IllegalStateException) {}
-        assertTrue(pin.biometricSession() is ParentPin.Result.Wrong) // biometric not enabled
+        assertTrue(pin.biometricUnlock(ByteArray(32)) is ParentPin.Result.Wrong) // biometric not enabled
         val t = (pin.verify("482915") as ParentPin.Result.Ok).token
-        pin.setBiometric(t, true)
-        assertTrue(pin.biometricSession() is ParentPin.Result.Ok)
+        // biometric unlock is prompt-bound: no flag can switch it on
+        try { pin.setBiometric(t, true); throw AssertionError() } catch (_: IllegalArgumentException) {}
+        try { pin.enableBiometric("nope", ByteArray(32), byteArrayOf(1), byteArrayOf(2)); throw AssertionError() } catch (_: IllegalStateException) {}
         pin.endSessions()
         assertFalse(pin.checkToken(t))
     }

@@ -35,6 +35,15 @@ class ShieldAdmin(
         )
         const val MAX_RULES_PER_PROFILE = 5000
         const val MAX_PROFILES = 16
+
+        /// The channel answer of a lock attempt (pattern / PIN / recovery /
+        /// biometric).
+        fun pinAnswer(r: ParentPin.Result): Map<String, Any?> = when (r) {
+            is ParentPin.Result.Ok -> mapOf("ok" to true, "token" to r.token, "expiresAt" to r.expiresAt)
+            is ParentPin.Result.Wrong -> mapOf("ok" to false, "error" to "wrong-pin", "attemptsBeforeLock" to r.attemptsBeforeLock, "lockedUntil" to r.lockedUntil)
+            is ParentPin.Result.Locked -> mapOf("ok" to false, "error" to "locked", "lockedUntil" to r.until)
+            ParentPin.Result.NotSet -> mapOf("ok" to false, "error" to "pin-not-set")
+        }
     }
 
     fun handle(method: String, args: Map<String, Any?>): Map<String, Any?> = try {
@@ -67,26 +76,39 @@ class ShieldAdmin(
             val s = repo.pinState()
             ok(
                 "set" to (s != null),
+                // pin = a legacy numeric PIN (pre-pattern installs; the UI
+                // offers the switch), pattern = the 3x3 pattern lock
+                "kind" to s?.kind?.wire,
                 "biometric" to (s?.biometricEnabled ?: false),
                 "lockedUntil" to (s?.lockedUntil ?: 0L),
+                "failCount" to (s?.failCount ?: 0),
                 "recoveryAvailable" to (s != null && !s.recoveryUsed),
             )
         }
         "pinSetup" -> {
             if (pin.isSet) throw AdminError("pin-already-set")
-            val p = str(a, "pin")
-            ParentPin.pinProblem(p)?.let { throw AdminError("weak-pin:$it") }
-            val code = pin.setup(p, a["biometric"] as? Boolean ?: false)
-            ok("recoveryCode" to code)
+            val (kind, secret) = credential(a, "pin", "pattern")
+            weak(kind, secret)
+            // biometric unlock is never enabled at setup (prompt-bound, later)
+            ok("recoveryCode" to pin.setup(secret, kind), "kind" to kind.wire)
         }
-        "pinVerify" -> pinResult(pin.verify(str(a, "pin")))
+        "pinVerify" -> {
+            val (kind, secret) = credential(a, "pin", "pattern")
+            pinResult(pin.verify(secret, kind))
+        }
         "pinRecover" -> pinResult(pin.recover(str(a, "code")))
         "pinChange" -> {
-            val p = str(a, "newPin")
-            ParentPin.pinProblem(p)?.let { throw AdminError("weak-pin:$it") }
-            ok("recoveryCode" to pin.change(str(a, "token"), p))
+            val (kind, secret) = credential(a, "newPin", "newPattern")
+            weak(kind, secret)
+            ok("recoveryCode" to pin.change(str(a, "token"), secret, kind), "kind" to kind.wire)
         }
-        "setBiometric" -> { pin.setBiometric(str(a, "token"), bool(a, "on")); ok() }
+        // only OFF goes through here; ON is the prompt-bound enrollment in
+        // ShieldChannel (bioEnable → ShieldBiometric → ParentPin.enableBiometric)
+        "setBiometric" -> {
+            if (bool(a, "on")) throw AdminError("biometric-prompt-required")
+            pin.setBiometric(str(a, "token"), false)
+            ok()
+        }
         "endSession" -> { pin.endSessions(); ok() }
 
         // ---- shield on/off ----
@@ -178,12 +200,26 @@ class ShieldAdmin(
         else -> throw AdminError("unknown-method")
     }
 
-    private fun pinResult(r: ParentPin.Result): Map<String, Any?> = when (r) {
-        is ParentPin.Result.Ok -> ok("token" to r.token, "expiresAt" to r.expiresAt)
-        is ParentPin.Result.Wrong -> mapOf("ok" to false, "error" to "wrong-pin", "attemptsBeforeLock" to r.attemptsBeforeLock, "lockedUntil" to r.lockedUntil)
-        is ParentPin.Result.Locked -> mapOf("ok" to false, "error" to "locked", "lockedUntil" to r.until)
-        ParentPin.Result.NotSet -> mapOf("ok" to false, "error" to "pin-not-set")
+    /// Exactly one of [pinKey] (legacy numeric PIN) / [patternKey] (dot
+    /// sequence) must be given.
+    private fun credential(a: Map<String, Any?>, pinKey: String, patternKey: String): Pair<CredentialKind, String> {
+        val p = (a[patternKey] as? String)?.takeIf { it.isNotEmpty() }
+        val n = (a[pinKey] as? String)?.takeIf { it.isNotEmpty() }
+        return when {
+            p != null && n != null -> throw IllegalArgumentException("both $pinKey and $patternKey")
+            p != null -> CredentialKind.PATTERN to p
+            n != null -> CredentialKind.PIN to n
+            else -> throw IllegalArgumentException("missing $patternKey")
+        }
     }
+
+    private fun weak(kind: CredentialKind, secret: String) {
+        ParentPin.problem(kind, secret)?.let {
+            throw AdminError(if (kind == CredentialKind.PATTERN) "weak-pattern:$it" else "weak-pin:$it")
+        }
+    }
+
+    private fun pinResult(r: ParentPin.Result): Map<String, Any?> = pinAnswer(r)
 
     /// Batched rows → per (kind, level, category, app[, domain]) totals for
     /// the requested window; the minute buckets stay in the store.

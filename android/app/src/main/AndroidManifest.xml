@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Family Shield: optional class-3 biometric unlock of the parent lock
+         (ShieldBiometric.kt; off by default, never the device credential). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Family Shield (phase 1): backup rules only EXCLUDE the shield store and
          PIN state (res/xml/backup_rules.xml, data_extraction_rules.xml); all
          other app data keeps its existing backup behaviour. -->

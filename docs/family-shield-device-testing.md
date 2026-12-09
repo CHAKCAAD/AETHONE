@@ -48,7 +48,7 @@ can't be tested with it. The DA build carries a debug-only adb test hook, descri
   an ordinary app can only get it through adb. (2) the property `debug.aethone.shieldtest=1`, which
   `hooks.sh on` sets and `hooks.sh off` or a reboot clears. (3) it exists only in the DA build.
 * It calls the same admin API the method channel uses (`ShieldChannel.handle`, parent-session gated),
-  and the same export/import code as the picker. It uses the fixed **test PIN `583920`** (the CI PIN).
+  and the same export/import code as the picker. It uses the fixed **test pattern `14753`** (dots 1→4→7→5→3 on the row-major 1..9 grid; the CI pattern). A device whose parent lock was set before the pattern lock keeps the legacy **test PIN `583920`** (`pin-try`).
   The DA build is for testing only.
 * The release build keeps the existing CI-only `ShieldTestReceiver`. It is **not exported**, needs root
   to reach, and is inert without the property, so a non-rooted phone can't reach it. No hook was added
@@ -192,8 +192,8 @@ The parent PIN is PBKDF2-HMAC-SHA256 (600 000 iterations), peppered with an HMAC
 | ID | Test | Build | Steps | Pass criteria | Evidence |
 |---|---|---|---|---|---|
 | DT-KEY-01 | PIN setup on device hardware | DA | Fresh DA install (or clear its data). `shield.sh setup`. | `setup` answers `ok:true` and returns a `recoveryCode` (write it down for DT-KEY-04). No Keystore exception in `logcat-filtered.txt`. | `shield-calls.log`, `collect.sh DT-KEY-01` |
-| DT-KEY-02 | PIN verifies after force-stop and after reboot | DA | `adb shell am force-stop com.chakcaad.aethone.da`; `shield.sh pin-try 583920`. Reboot, `hooks.sh on`, `shield.sh pin-try 583920`. | Both answer with a `token`. | `shield-calls.log` |
-| DT-KEY-03 | Backoff survives app kill | DA | `shield.sh pin-try 111222` ×6; `adb shell am force-stop com.chakcaad.aethone.da`; `shield.sh pin-state`; `shield.sh pin-try 583920`. | Attempts 1–5 `wrong-pin` with `attemptsBeforeLock` counting down; the 6th → locked with `lockedUntil` ≈ now+30 s; after force-stop `pin-state` still shows `lockedUntil`; the correct PIN before it expires → `locked`; after it expires → token. | `shield-calls.log` |
+| DT-KEY-02 | Parent pattern verifies after force-stop and after reboot | DA | `adb shell am force-stop com.chakcaad.aethone.da`; `shield.sh pattern-try 14753`. Reboot, `hooks.sh on`, `shield.sh pattern-try 14753`. | Both answer with a `token`. | `shield-calls.log` |
+| DT-KEY-03 | Backoff survives app kill | DA | `shield.sh pattern-try 1236` ×6; `adb shell am force-stop com.chakcaad.aethone.da`; `shield.sh pin-state`; `shield.sh pattern-try 14753`. | Attempts 1–5 `wrong-pin` with `attemptsBeforeLock` counting down; the 6th → locked with `lockedUntil` ≈ now+30 s; after force-stop `pin-state` still shows `lockedUntil`; the correct pattern before it expires → `locked`; after it expires → token. | `shield-calls.log` |
 | DT-KEY-04 | Recovery code works once | DA | `shield.sh recover <code from DT-KEY-01>` twice. | First → token; second → refused. | `shield-calls.log` |
 | DT-KEY-05 | Clear data removes PIN and key | DA | `adb shell pm clear com.chakcaad.aethone.da`; `hooks.sh on`; `shield.sh pin-state`. | `set:false`. A new `shield.sh setup` works (new Keystore key). | `shield-calls.log` |
 | DT-KEY-06 | StrongBox vs TEE | DA | Read `strongbox_feature` in DT-ENV-01. | N/A for pass/fail: the app does not log which backing it got, and it can't be read without root. Record the feature flag only. | `device.txt` |

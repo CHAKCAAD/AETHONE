@@ -55,7 +55,7 @@ object SettingsBackup {
         root["version"] = VERSION
         root["createdAt"] = now
         root["appVersion"] = appVersion
-        root["note"] = "No PIN, recovery code, keys or event logs are included. Set a new parent PIN after import."
+        root["note"] = "No parent lock (pattern / PIN), recovery code, keys or event logs are included. Set a new parent lock after import."
         root["app"] = mapOf("prefs" to p)
         if (repo != null) {
             val cfg = repo.config()
