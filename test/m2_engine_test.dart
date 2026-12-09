@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aethone/connection/aether_env.dart';
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/aether_ffi.dart';
 import 'package:aethone/connection/connection_state.dart';
@@ -690,6 +691,84 @@ void main() {
       } finally {
         await bad.dispose();
       }
+    });
+  });
+
+  group('r32 item 15 — a Psiphon session never poisons the next protocol', () {
+    test(
+      'psiphon core leaves AETHER_* behind and fails; the next masque '
+      'connect starts with a clean environment and connects', () async {
+      mockChannel();
+      final psiListener = await _FakeSocks5Server().startOn(1821);
+      final masqueListener = await _FakeSocks5Server().startOn(1819);
+      try {
+        // Session 1: psiphon. The real core's cli.rs/lib.rs set_var calls
+        // are simulated by the fake (upstream at the dead relay, the mode
+        // select, the timeout); then the job dies (the Windows report).
+        final psi = _EnvPlantingCore({
+          'AETHER_PSIPHON': 'only',
+          'AETHER_UPSTREAM': 'socks5://127.0.0.1:59999',
+          'AETHER_MASQUE_HTTP2': '1',
+          'AETHER_PSIPHON_READY_SECS': '30',
+        })..pollState = 'error';
+        final a1 = PlatformEngineAdapter(coreFactory: () => psi);
+        final e1 = <EngineEvent>[];
+        a1.events.listen(e1.add);
+        a1.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.psiphonOnly,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        await a1.connect();
+        await pumpEventQueue();
+        await a1.disconnect();
+        await pumpEventQueue();
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNotNull,
+            reason: 'the leftover the old Windows build never cleared');
+
+        // Session 2: a different protocol in the same process.
+        final masque = _EnvPlantingCore(const {});
+        final a2 = PlatformEngineAdapter(coreFactory: () => masque);
+        final e2 = <EngineEvent>[];
+        a2.events.listen(e2.add);
+        a2.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        await a2.connect();
+        await pumpEventQueue();
+        for (final v in [
+          'AETHER_PSIPHON',
+          'AETHER_UPSTREAM',
+          'AETHER_MASQUE_HTTP2',
+          'AETHER_PSIPHON_READY_SECS',
+        ]) {
+          expect(masque.envAtStart[v], isNull, reason: '$v leaked');
+        }
+        expect(statesOf(e2).last, VpnState.connected);
+        await a2.disconnect();
+        await pumpEventQueue();
+        expect(statesOf(e2).last, VpnState.disconnected);
+      } finally {
+        clearAetherEnvironment();
+        await psiListener.dispose();
+        await masqueListener.dispose();
+      }
+    });
+
+    test('the Windows env backend is kernel32, never libc', () {
+      expect(aetherEnvBackendFor(isWindows: true), AetherEnvBackend.win32);
+      expect(aetherEnvBackendFor(isWindows: false), AetherEnvBackend.posix);
+      // On this (Linux) host kernel32 does not exist: the win32 path must
+      // fail honestly instead of silently writing the libc copy.
+      debugAetherEnvBackend = AetherEnvBackend.win32;
+      try {
+        expect(setAetherEnvVar('AETHER_TOR', 'x'), isFalse);
+        expect(aetherEnvVar('AETHER_TOR'), isNull);
+        expect(clearAetherEnvironment(), 0);
+      } finally {
+        debugAetherEnvBackend = null;
+      }
+      expect(aetherEnvVar('AETHER_TOR'), isNull);
     });
   });
 
@@ -2156,6 +2235,23 @@ class _FakeSocks5Server {
 }
 
 /// Fake embedded core: records the arguments, plays a job state.
+/// r32 — a fake core that plants `AETHER_*` variables the way the real
+/// in-process core's set_var does, and records the env it started under.
+class _EnvPlantingCore extends _FakeCore {
+  _EnvPlantingCore(this.plant);
+  final Map<String, String> plant;
+  final Map<String, String?> envAtStart = {};
+
+  @override
+  int coreStart(List<String> args) {
+    for (final v in aetherEnvVars) {
+      envAtStart[v] = aetherEnvVar(v);
+    }
+    plant.forEach(setAetherEnvVar);
+    return super.coreStart(args);
+  }
+}
+
 class _FakeCore implements AetherCoreApi {
   List<List<String>> startedArgs = [];
   String pollState = 'running';
