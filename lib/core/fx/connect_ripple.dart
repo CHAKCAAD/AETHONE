@@ -136,9 +136,12 @@ class _ConnectRippleState extends State<ConnectRipple>
 
 /// The walk's accent — the red family (the engine is NOT connected yet;
 /// the honest ink, the same mapping the halo/pill/button share).
-Color connectRippleInk(VpnState state) => state == VpnState.connected
-    ? AethColors.accentConnected
-    : AethColors.statusDisconnected;
+/// Round 32: the idle GREY while not connected, red only for a failure.
+Color connectRippleInk(VpnState state) => switch (state) {
+      VpnState.connected => AethColors.accentConnected,
+      VpnState.failed => AethColors.statusDisconnected,
+      _ => AethColors.statusIdle,
+    };
 
 /// One ring's inward breath (the flutterfx `repeat(reverse: true)` easeInOut
 /// pair, staggered): the SHARED clock's phase [t] is offset by the ring's

@@ -74,12 +74,12 @@ class HeroLogo extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [
               Color.lerp(
-                AethColors.redStops[0],
+                AethColors.idleStops[0],
                 AethColors.accentStops[0],
                 t,
               )!,
               Color.lerp(
-                AethColors.redStops[1],
+                AethColors.idleStops[1],
                 AethColors.accentStops[1],
                 t,
               )!,

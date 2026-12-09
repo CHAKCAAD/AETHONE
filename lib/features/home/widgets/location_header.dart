@@ -64,6 +64,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/country_names.dart';
 import '../../../core/design_tokens.dart';
+import '../../../core/desktop_scroll.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import '../../../connection/transport_modes.dart' show LocationWheelPolicy;
@@ -598,7 +599,14 @@ class _LocationHeaderState extends State<LocationHeader> {
         ? (widget.pingMs != null ? strings.pingMs(widget.pingMs!) : '')
         : strings.offline;
 
-    Widget slot({required Alignment alignment, required EdgeInsets pad, required String text, required TextStyle style, TextDirection? dir, bool gradientInk = false}) {
+    Widget slot({
+      required Alignment alignment,
+      required EdgeInsets pad,
+      required String text,
+      required TextStyle style,
+      TextDirection? dir,
+      bool gradientInk = false,
+    }) {
       // v8a (owner round 18: «روی متن قسمت نام کشور و قسمت نمایش پینگ هم
       // Hyper Text رو اعمال کن») — the flutterfx fx_10_hyper_text decode,
       // native. The RESTING render is byte-identical to the old Text
@@ -630,10 +638,7 @@ class _LocationHeaderState extends State<LocationHeader> {
       return Expanded(
         child: Align(
           alignment: alignment,
-          child: Padding(
-            padding: pad,
-            child: content,
-          ),
+          child: Padding(padding: pad, child: content),
         ),
       );
     }
@@ -674,9 +679,7 @@ class _LocationHeaderState extends State<LocationHeader> {
       fontFamily: 'IRANYekanX',
       fontWeight: FontWeight.w400,
       fontSize: 15 * s,
-      color: pingMeasured
-          ? AethColors.accentConnected
-          : AethColors.textPrimary,
+      color: pingMeasured ? AethColors.accentConnected : AethColors.textPrimary,
     );
 
     // The chevron: «Hicon / Linear / Down 2» rotated −180° → pointing UP
@@ -688,10 +691,7 @@ class _LocationHeaderState extends State<LocationHeader> {
         AppAssets.iconDown2,
         width: 24 * s,
         height: 24 * s,
-        colorFilter: ColorFilter.mode(
-          AethColors.textPrimary,
-          BlendMode.srcIn,
-        ),
+        colorFilter: ColorFilter.mode(AethColors.textPrimary, BlendMode.srcIn),
       ),
     );
 
@@ -703,10 +703,7 @@ class _LocationHeaderState extends State<LocationHeader> {
         key: const ValueKey('location-map-icon'),
         width: 24 * s,
         height: 24 * s,
-        colorFilter: ColorFilter.mode(
-          AethColors.textPrimary,
-          BlendMode.srcIn,
-        ),
+        colorFilter: ColorFilter.mode(AethColors.textPrimary, BlendMode.srcIn),
       ),
     );
 
@@ -743,7 +740,10 @@ class _LocationHeaderState extends State<LocationHeader> {
                       text: nameText,
                       style: nameStyle,
                     ),
-                    SizedBox(width: 24 * s, child: Center(child: mapIcon)),
+                    SizedBox(
+                      width: 24 * s,
+                      child: Center(child: mapIcon),
+                    ),
                     slot(
                       alignment: Alignment.centerLeft,
                       pad: EdgeInsets.only(
@@ -812,7 +812,9 @@ class _LocationHeaderState extends State<LocationHeader> {
               unawaited(
                 _spinToPage(
                   page,
-                  duration: const Duration(milliseconds: MotionDurations.wheelTap),
+                  duration: const Duration(
+                    milliseconds: MotionDurations.wheelTap,
+                  ),
                   roulette: false,
                 ),
               );
@@ -907,7 +909,11 @@ class _LocationHeaderState extends State<LocationHeader> {
 /// NEVER changes shape — swapping it in/out would rebuild the PageView
 /// subtree and kill an in-flight roulette (the v4.15.1 lesson).
 class FlagSaturation extends StatelessWidget {
-  const FlagSaturation({super.key, required this.grayscale, required this.child});
+  const FlagSaturation({
+    super.key,
+    required this.grayscale,
+    required this.child,
+  });
 
   /// The TARGET saturation state (the semantic bit tests can read); the
   /// 420 ms tween is presentation only.
@@ -1140,10 +1146,9 @@ class _FlagsWheelState extends State<_FlagsWheel>
     if (c.isAnimating) {
       // Keep rendering while it sags home.
       _pops[key] = c;
-      c
-          .animateWith(
-              SpringSimulation(_collapseSpring, c.value, 0, -1))
-          .then((_) {
+      c.animateWith(SpringSimulation(_collapseSpring, c.value, 0, -1)).then((
+        _,
+      ) {
         if (!mounted) {
           c.dispose();
           return;
@@ -1187,8 +1192,7 @@ class _FlagsWheelState extends State<_FlagsWheel>
     if (existing != null) {
       // Re-centered mid-release (a bounce back / a re-tap): re-pop from
       // wherever it is now.
-      existing.animateWith(
-          SpringSimulation(_popSpring, existing.value, 1, 1));
+      existing.animateWith(SpringSimulation(_popSpring, existing.value, 1, 1));
       return;
     }
     final c = AnimationController.unbounded(vsync: this);
@@ -1238,123 +1242,134 @@ class _FlagsWheelState extends State<_FlagsWheel>
           // resting geometry is untouched: the flags still centre on the
           // same line and the committed frames keep their sizes.
           height: (AethGeometry.flagRingSize + 2 * ringHeadroom) * s,
-          child: PageView.builder(
+          // Round 32 — the mouse drives the wheel on Windows: a click-drag
+          // pans it and each wheel notch steps one flag (see
+          // [DesktopHorizontalScroll]); inert on Android and while locked.
+          child: DesktopHorizontalScroll(
             controller: controller,
-            physics: widget.locked ? const NeverScrollableScrollPhysics() : null,
-            onPageChanged: widget.onPageChanged,
-            // Unbounded both directions — except a short set, which shows
-            // each flag ONCE instead of repeating it across the strip.
-            itemCount: widget.bounded ? n : null,
-            itemBuilder: (context, page) {
-              final code = codes[page % n];
-              // The flutterfx reading: a neighbour's displacement is driven
-              // by the SELECTED circle's controller, never its own — every
-              // visible item therefore listens to the centre mark's pop as
-              // well as its own (the departing sag).
-              final ownPop = _pops[page % n];
-              final centerKey =
-                  _centerPage == null ? null : _centerPage! % n;
-              final centerPop =
-                  centerKey == null ? null : _pops[centerKey];
-              final listen = <Listenable>[
-                controller,
-                ?ownPop,
-                if (centerPop != null && centerPop != ownPop) centerPop,
-              ];
-              return AnimatedBuilder(
-                animation: listen.length == 1
-                    ? controller
-                    : Listenable.merge(listen),
-                builder: (context, _) {
-                  // Safe read: never touch controller.page during a
-                  // multi-position rebuild window. v6 — an unsafe window
-                  // falls back to the LAST SAFE page memo (never the
-                  // item's own index — that rendered every flag
-                  // full-size), so the falloff survives any rebind.
-                  final safe = controller.hasClients &&
-                      controller.positions.length == 1 &&
-                      controller.positions.first.haveDimensions;
-                  final live = safe ? controller.page : null;
-                  if (safe && live != null) _lastSafePage = live;
-                  final pos = live ?? _lastSafePage ?? page.toDouble();
-                  final (size, opacity) = _lookFor((pos - page).abs());
-                  var sz = size;
-                  var dx = 0.0;
-                  if (ownPop != null || centerPop != null) {
-                    // The circles-selector arrival mapped onto the wheel.
-                    // The GROW rides the flag's OWN pop (only the flag
-                    // under the centre mark — or the one sagging off it —
-                    // owns one); the SHOVE rides the CENTRE's pop (the
-                    // demo's selected circle displacing its neighbours).
-                    final own = ownPop?.value ?? 0.0;
-                    final v = (centerPop?.value ?? own).clamp(0.0, 1.35);
-                    final d = pos - page; // signed offset from the centre
-                    final u = d.abs();
-                    // Grow: only the flag under the centre mark blends up
-                    // to the selected size (gone by one slot out).
-                    final growGate =
-                        (1.0 - (u - 0.35) / 0.5).clamp(0.0, 1.0);
-                    final blend = own.clamp(0.0, 1.0) * growGate;
-                    final target = size +
-                        (AethGeometry.flagSizeSelected - size) * blend;
-                    // The flourish: the spring's past-1 swing (and its
-                    // below-0 sag on release) rides the same gate, clamped
-                    // so the overshoot stays inside the strip's headroom.
-                    final wobble = own > 1
-                        ? (own - 1).clamp(0.0, 0.35)
-                        : own < 0
-                            ? own.clamp(-0.35, 0.0)
-                            : 0.0;
-                    sz = target * (1 + _overshootAmp * wobble * growGate);
-                    // Shove: the demo's radial neighbour displacement —
-                    // an ODD ramp of the signed offset (zero at the
-                    // centre, full at ±1, gone by ±3).
-                    final mag = u <= 1
-                        ? u
-                        : (1.0 - (u - 1) / 2).clamp(0.0, 1.0);
-                    final ramp = d < 0 ? -mag : mag;
-                    dx = -_pushMax * v * ramp;
-                  }
-                  // Round 29 — the selection ring belongs to THIS flag: its
-                  // presence follows the flag's own distance from the
-                  // centre (scroll-driven, so it moves with the finger and
-                  // cross-fades onto the next flag as that one arrives),
-                  // and its size tracks the flag's live size — concentric
-                  // through the falloff, the shove and the arrival pop.
-                  final ringT =
-                      FlagRingMotion.presenceAt(pos, page, widget.style);
-                  return Center(
-                    child: Transform.translate(
-                      offset: Offset(dx * s, 0),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        clipBehavior: Clip.none,
-                        children: [
-                          if (ringT > 0)
-                            _FlagRing(
-                              key: ValueKey<String>('flag-ring-$page'),
-                              flagSize: sz * s,
-                              scale: s,
-                              presence: ringT,
+            enabled: !widget.locked,
+            animate: widget.style != MotionStyle.off,
+            child: PageView.builder(
+              controller: controller,
+              physics: widget.locked
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              onPageChanged: widget.onPageChanged,
+              // Unbounded both directions — except a short set, which shows
+              // each flag ONCE instead of repeating it across the strip.
+              itemCount: widget.bounded ? n : null,
+              itemBuilder: (context, page) {
+                final code = codes[page % n];
+                // The flutterfx reading: a neighbour's displacement is driven
+                // by the SELECTED circle's controller, never its own — every
+                // visible item therefore listens to the centre mark's pop as
+                // well as its own (the departing sag).
+                final ownPop = _pops[page % n];
+                final centerKey = _centerPage == null ? null : _centerPage! % n;
+                final centerPop = centerKey == null ? null : _pops[centerKey];
+                final listen = <Listenable>[
+                  controller,
+                  ?ownPop,
+                  if (centerPop != null && centerPop != ownPop) centerPop,
+                ];
+                return AnimatedBuilder(
+                  animation: listen.length == 1
+                      ? controller
+                      : Listenable.merge(listen),
+                  builder: (context, _) {
+                    // Safe read: never touch controller.page during a
+                    // multi-position rebuild window. v6 — an unsafe window
+                    // falls back to the LAST SAFE page memo (never the
+                    // item's own index — that rendered every flag
+                    // full-size), so the falloff survives any rebind.
+                    final safe =
+                        controller.hasClients &&
+                        controller.positions.length == 1 &&
+                        controller.positions.first.haveDimensions;
+                    final live = safe ? controller.page : null;
+                    if (safe && live != null) _lastSafePage = live;
+                    final pos = live ?? _lastSafePage ?? page.toDouble();
+                    final (size, opacity) = _lookFor((pos - page).abs());
+                    var sz = size;
+                    var dx = 0.0;
+                    if (ownPop != null || centerPop != null) {
+                      // The circles-selector arrival mapped onto the wheel.
+                      // The GROW rides the flag's OWN pop (only the flag
+                      // under the centre mark — or the one sagging off it —
+                      // owns one); the SHOVE rides the CENTRE's pop (the
+                      // demo's selected circle displacing its neighbours).
+                      final own = ownPop?.value ?? 0.0;
+                      final v = (centerPop?.value ?? own).clamp(0.0, 1.35);
+                      final d = pos - page; // signed offset from the centre
+                      final u = d.abs();
+                      // Grow: only the flag under the centre mark blends up
+                      // to the selected size (gone by one slot out).
+                      final growGate = (1.0 - (u - 0.35) / 0.5).clamp(0.0, 1.0);
+                      final blend = own.clamp(0.0, 1.0) * growGate;
+                      final target =
+                          size + (AethGeometry.flagSizeSelected - size) * blend;
+                      // The flourish: the spring's past-1 swing (and its
+                      // below-0 sag on release) rides the same gate, clamped
+                      // so the overshoot stays inside the strip's headroom.
+                      final wobble = own > 1
+                          ? (own - 1).clamp(0.0, 0.35)
+                          : own < 0
+                          ? own.clamp(-0.35, 0.0)
+                          : 0.0;
+                      sz = target * (1 + _overshootAmp * wobble * growGate);
+                      // Shove: the demo's radial neighbour displacement —
+                      // an ODD ramp of the signed offset (zero at the
+                      // centre, full at ±1, gone by ±3).
+                      final mag = u <= 1
+                          ? u
+                          : (1.0 - (u - 1) / 2).clamp(0.0, 1.0);
+                      final ramp = d < 0 ? -mag : mag;
+                      dx = -_pushMax * v * ramp;
+                    }
+                    // Round 29 — the selection ring belongs to THIS flag: its
+                    // presence follows the flag's own distance from the
+                    // centre (scroll-driven, so it moves with the finger and
+                    // cross-fades onto the next flag as that one arrives),
+                    // and its size tracks the flag's live size — concentric
+                    // through the falloff, the shove and the arrival pop.
+                    final ringT = FlagRingMotion.presenceAt(
+                      pos,
+                      page,
+                      widget.style,
+                    );
+                    return Center(
+                      child: Transform.translate(
+                        offset: Offset(dx * s, 0),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          clipBehavior: Clip.none,
+                          children: [
+                            if (ringT > 0)
+                              _FlagRing(
+                                key: ValueKey<String>('flag-ring-$page'),
+                                flagSize: sz * s,
+                                scale: s,
+                                presence: ringT,
+                              ),
+                            Opacity(
+                              opacity: opacity,
+                              child: _FlagItem(
+                                key: ValueKey<int>(page),
+                                asset: AppAssets.flag(code),
+                                size: sz * s,
+                                onTap: widget.onTapFlag == null
+                                    ? null
+                                    : () => widget.onTapFlag!(page),
+                              ),
                             ),
-                          Opacity(
-                            opacity: opacity,
-                            child: _FlagItem(
-                              key: ValueKey<int>(page),
-                              asset: AppAssets.flag(code),
-                              size: sz * s,
-                              onTap: widget.onTapFlag == null
-                                  ? null
-                                  : () => widget.onTapFlag!(page),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              );
-            },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -1408,11 +1423,13 @@ class _FlagRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gap = (AethGeometry.flagRingSize - AethGeometry.flagSizeSelected) * scale;
+    final gap =
+        (AethGeometry.flagRingSize - AethGeometry.flagSizeSelected) * scale;
     final side = flagSize + gap;
     // At the selected size this is exactly flagRingRadius·s; off-size it
     // stays concentric with the flag's own (size × radius factor) corner.
-    final radius = AethGeometry.flagRingRadius * scale +
+    final radius =
+        AethGeometry.flagRingRadius * scale +
         (flagSize - AethGeometry.flagSizeSelected * scale) *
             AethGeometry.flagRadiusFactor;
     final base = AethColors.flagRing;

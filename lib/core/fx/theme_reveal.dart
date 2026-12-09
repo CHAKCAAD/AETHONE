@@ -41,6 +41,13 @@ import 'package:flutter/rendering.dart';
 import '../motion.dart';
 import 'circular_reveal.dart';
 
+/// Round 32 — maps the tile's GLOBAL tap point into the host boundary's
+/// own space (the Windows letterbox offsets the host by its gutter).
+/// Detached → unchanged.
+@visibleForTesting
+Offset themeRevealLocalOrigin(RenderBox boundary, Offset global) =>
+    boundary.attached ? boundary.globalToLocal(global) : global;
+
 /// The process-wide request slot every theme tile talks to (the
 /// [AethThemeSync] idiom). No host mounted (bare test harnesses) → the
 /// toggle runs plainly, nothing is lost.
@@ -137,13 +144,32 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
     }
 
     // 1) Capture the OLD frame — must fully complete before the flip.
+    //
+    // Round 32 (owner: «انیمیشن تغییر حالت روز و شب در ویندوز اجرا
+    // نمیشه») — the capture is SYNCHRONOUS first ([RenderRepaintBoundary.
+    // toImageSync]: a GPU-resident snapshot, no read-back, no raster-thread
+    // round trip). Flutter 3.47 made Impeller the default renderer on
+    // Windows, where the async `toImage` is a full-window GPU read-back
+    // through Vulkan or the ANGLE/GLES fallback: slow, and on the GLES
+    // fallback able to fail or come back blank — the flip then happened
+    // with no (or an empty) overlay, i.e. no reveal at all. The sync
+    // capture is the path Impeller is built for and also keeps the wipe
+    // in lockstep with the palette lerp (no async gap before `apply`).
+    // The async capture stays as the fallback.
     _capturing = true;
     ui.Image? before;
+    final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
     try {
-      final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-      before = await boundary.toImage(pixelRatio: ratio);
+      before = boundary.toImageSync(pixelRatio: ratio);
     } catch (_) {
-      before = null; // capture failed → the plain lerp, never a broken flip
+      before = null;
+    }
+    if (before == null) {
+      try {
+        before = await boundary.toImage(pixelRatio: ratio);
+      } catch (_) {
+        before = null; // capture failed → the plain lerp, never a broken flip
+      }
     }
     _capturing = false;
     if (!mounted) {
@@ -166,9 +192,13 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
     //    motion personality (the owner: the transition must not follow
     //    the animation styles). The circle completes exactly as the
     //    palette settles; no card ever lingers in the previous mode.
+    // Round 32 — the tile reports GLOBAL (window) coordinates; inside the
+    // Windows letterbox ([DesktopFrame]) the host is offset by the gutter,
+    // so the circle is centred in the host's OWN space.
+    final local = themeRevealLocalOrigin(boundary, origin);
     setState(() {
       _before = before;
-      _origin = origin;
+      _origin = local;
       _size = boundary.size;
       _curve = Curves.easeInOut;
     });
