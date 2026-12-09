@@ -129,6 +129,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Ensure unzip for flutter-action (fail-closed)
+        # Some windows runner images no longer ship unzip in Git Bash; flutter-action's setup.sh needs it.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+            echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          unzip -v | head -1
+
       - name: Install Flutter (exact pin)
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
         with:
