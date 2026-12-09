@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'connection/connection_state.dart';
 import 'connection/connection_store.dart';
+import 'connection/desktop_tray.dart';
 import 'connection/desktop_window.dart';
 import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
@@ -63,6 +64,9 @@ Future<void> main() async {
   // button's ask-dialog, the remembered pick, and the tray menu's toggle
   // entry. No-op on Android.
   DesktopWindowBridge(store).bind();
+  // r31 — the Windows tray menu follows the app's palette, language and
+  // connection state (owner: the tray colours were wrong). No-op elsewhere.
+  DesktopTraySync(store).bind();
 
   // v4.41 (owner round 17, item 12) — the Android connection notifications'
   // «قطع اتصال» action: the SAME full user disconnect the in-app button

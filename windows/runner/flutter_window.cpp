@@ -7,10 +7,17 @@
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
 
+#include "desktop_shared/desktop_engine.h"
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
+
+UINT FlutterWindow::ShowInstanceMessage() {
+  static const UINT message = RegisterWindowMessageW(L"AETHONE_SHOW_INSTANCE");
+  return message;
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -41,6 +48,13 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
+    // r31 — a logon-task start goes straight to the tray (the app is
+    // running, the window is not in the user's face); without a tray the
+    // window shows as usual.
+    if (start_hidden_ &&
+        aethone::TrayController::Instance()->HideToTray(GetHandle())) {
+      return;
+    }
     this->Show();
   });
 
@@ -74,7 +88,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (message == ShowInstanceMessage() && message != 0) {
+    // r31 — a second launch (Start menu, desktop shortcut) surfaces this
+    // instance instead of starting another one (two instances would fight
+    // over the Wintun adapter, the core ports and the OS proxy).
+    aethone::TrayController::Instance()->ShowMain();
+    return 0;
+  }
+
   switch (message) {
+    case WM_ENDSESSION:
+      // r31 — log-off / shutdown / restart: the process is about to be
+      // killed without WM_DESTROY — take the tunnel and the OS proxy down
+      // while we still can (the next boot would otherwise inherit a proxy
+      // pointing at a dead PAC server until the app starts again).
+      if (wparam != FALSE) aethone::ShutdownCleanup();
+      return 0;
     case WM_CLOSE:
       // v4.40 — the owner's round-15 decree: the close button never quits
       // directly anymore. The decision moved to the DART layer, which shows

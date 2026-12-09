@@ -22,7 +22,31 @@
 
 #include <shellapi.h>  // NOTIFYICONDATAW / Shell_NotifyIconW
 
+#include <string>
+
 namespace aethone {
+
+// r31 — the tray menu's look, pushed by the Dart layer (`tray.configure`)
+// whenever the theme, the language or the connection state changes. The
+// v4.40 menu was a stock Win32 popup: always the classic light face (even
+// in dark mode, with the app's dark palette) and Persian-only labels in an
+// LTR layout. The r31 menu is owner-drawn in the app's own palette (the
+// card surface, the text tone, the accent as the hover wash), localized,
+// right-aligned under RTL locales, and asks the shell for the matching
+// dark/light menu frame.
+struct TrayLook {
+  bool dark = true;
+  bool rtl = true;
+  std::wstring show;
+  std::wstring toggle;
+  std::wstring quit;
+  std::wstring tip;
+  COLORREF background = RGB(0x1C, 0x1F, 0x26);
+  COLORREF text = RGB(0xF2, 0xF4, 0xF7);
+  COLORREF accent = RGB(0x3D, 0x8B, 0xFF);
+  COLORREF separator = RGB(0x33, 0x37, 0x40);
+  bool connected = false;
+};
 
 // The tray-side callbacks the engine channel registers (main thread).
 // toggle_connection: the «قطع و وصل اتصال» menu entry — the DART side owns
@@ -55,6 +79,13 @@ class TrayController {
 
   bool added() const { return icon_added_; }
 
+  // r31 — the Dart-driven look (labels, palette, direction, tooltip).
+  void Configure(const TrayLook& look);
+
+  // r31 — show + focus the main window (the single-instance hand-off and
+  // the tray's own Show entry).
+  void ShowMain() { RestoreMain(); }
+
  private:
   TrayController() = default;
 
@@ -62,8 +93,10 @@ class TrayController {
   void Remove();
   void RestoreMain();
   void ShowMenu();
-  void HandleSinkMessage(HWND sink, UINT message, WPARAM wparam,
-                         LPARAM lparam);
+  // Returns true when the message was handled (owner-draw measure/draw).
+  bool HandleSinkMessage(HWND sink, UINT message, WPARAM wparam,
+                         LPARAM lparam, LRESULT* out);
+  void ApplyShellTheme();
 
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
                                   LPARAM lparam);
@@ -74,6 +107,8 @@ class TrayController {
   bool icon_added_ = false;
   TrayToggleConnectionCallback toggle_cb_ = nullptr;
   NOTIFYICONDATAW nid_ = {};
+  TrayLook look_;
+  bool look_from_app_ = false;
 };
 
 }  // namespace aethone

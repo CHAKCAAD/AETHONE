@@ -193,8 +193,10 @@ class _CloseAskDialogState extends State<_CloseAskDialog> {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    // r31 — the dialog follows the app's reading direction (it was pinned
+    // to RTL, so en/ru/zh/tk read it mirrored).
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: Directionality.of(context),
       child: Dialog(
         backgroundColor: Colors.transparent,
         child: Container(

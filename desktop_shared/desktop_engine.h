@@ -235,6 +235,9 @@ void EnsureDesktopIntegration();
 std::string SetSystemProxy(int port);
 std::string ClearSystemProxy();
 std::string SystemProxyHygiene();
+// r31 — true while a pre-session backup exists, i.e. only while THIS app
+// owns the OS proxy (StopTunnel restores only then).
+bool SystemProxyBackupExists();
 
 // ---- v4.40: the login auto-start (general settings, desktop only) ---------
 // Registers/unregisters this bundle in the OS's login-start list (Windows:
@@ -244,5 +247,25 @@ std::string SystemProxyHygiene();
 // the OS's own truth (the settings toggle reads it at open).
 std::string SetAutoStart(bool enabled);
 bool AutoStartIsEnabled();
+
+// ---- r31: lifecycle hygiene ----------------------------------------------
+// Stops the tunnel and restores the OS proxy (only if this app set it) and,
+// on Windows, the PAC server and the bypass relay. Called on quit, on
+// WM_ENDSESSION and when the message loop ends.
+void ShutdownCleanup();
+
+// ---- r31: the Windows routing exemption for the `-only` families --------
+// A loopback SOCKS5 relay whose outbound sockets are pinned to the physical
+// uplink (see desktop_shared/windows_net.h). Returns its port, or 0 with
+// *err set (always 0 off Windows). Idempotent.
+int StartBypassRelay(std::string* err);
+void StopBypassRelay();
+
+#ifdef _WIN32
+// ---- r31: `aethone.exe --cleanup` (run by the uninstaller) ---------------
+// Restores a left-over OS proxy, removes the logon task and asks wintun.dll
+// to delete its driver. Returns the process exit code.
+int RunUninstallCleanup();
+#endif
 
 }  // namespace aethone
