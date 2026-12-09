@@ -396,8 +396,10 @@ class AethoneVpnService : VpnService() {
         apps: List<String>,
         routing: com.chakcaad.aethone.routing.HybridRouter.Config? = null,
     ): String? {
-        // Family Shield 2.1 — the loopback gate session (armed by the app
-        // before the cores started): zeptun authenticates with its secret
+        // Family Shield 2.1 — the loopback gate session (armed by the Dart
+        // walk BEFORE startVpn — step 1a; arming after this point rotated the
+        // secret under a running zeptun, which then failed RFC 1929 on every
+        // Psiphon / Lantern flow): zeptun authenticates with its secret
         // (Psiphon's and Lantern's listeners demand it; Aether admits zeptun
         // as its own process either way). Lantern under the gate is TCP-only:
         // sing-box's SOCKS UDP relay re-latches to any sender on loopback.

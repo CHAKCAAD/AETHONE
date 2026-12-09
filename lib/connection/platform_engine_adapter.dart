@@ -1298,6 +1298,22 @@ class PlatformEngineAdapter implements EngineAdapter {
         ? null
         : DateTime.now().add(attemptWindow);
 
+    // --- 1a. Family Shield 2.1 — arm (or disarm) the loopback gate ONCE for
+    // this session, BEFORE the VpnService starts. zeptun's SOCKS5 client
+    // reads its RFC 1929 credentials (LoopbackSession.current) when startVpn
+    // builds its TOML, and the cores (Psiphon's LocalProxyPassword, the
+    // Lantern sidecar's --socks-auth-file) read the secret FILE when they
+    // start. Arming after startVpn (the old order: 1b, then the arm in 2L /
+    // the core section) rotated the secret UNDER a running zeptun: it kept
+    // presenting the PREVIOUS session's secret (or none on the first
+    // connect), Psiphon and Lantern answered every flow's auth with failure
+    // and no traffic passed, while Aether/Tor listeners — which admit zeptun
+    // as their own process whatever it presents — kept working. Device log
+    // 0ee47b644975: «zeptun up … loopback-gate=armed» always preceded
+    // «AethoneGate: loopback gate armed (session secret rotated)».
+    final gateFile = await _armLoopbackGate(tunnel);
+    if (_stale(gen)) return false;
+
     // --- 1b. v4.20 (tunnel mode): the VpnService comes up FIRST, before the
     // core work. A foreground-service start is only legal while the app is
     // visible — the old order (core → up-to-120 s listener wait → startVpn)
@@ -1430,8 +1446,9 @@ class PlatformEngineAdapter implements EngineAdapter {
       _emitState(VpnState.connecting);
       final paths = await _paths();
       if (_stale(gen)) return false;
-      await _armLoopbackGate(tunnel);
-      if (_stale(gen)) return false;
+      // the loopback gate was armed for this session in step 1a (before
+      // startVpn): the sidecar reads the same secret file zeptun's
+      // credentials came from — never rotate it here.
       final started = await _startLantern(paths.filesDir);
       if (_stale(gen)) {
         await _stopLantern();
@@ -1512,9 +1529,10 @@ class PlatformEngineAdapter implements EngineAdapter {
       final core = _core =
           _coreFactory == null ? AetherCore.open() : _coreFactory();
       final paths = await _paths();
-      // Family Shield 2.1 — arm (or disarm) the loopback gate BEFORE the core
-      // starts; the synchronous section below reads the answer.
-      final gateFile = await _armLoopbackGate(tunnel);
+      // Family Shield 2.1 — the loopback gate was armed (or disarmed) for
+      // this session in step 1a, before startVpn handed its credentials to
+      // zeptun; [gateFile] is that answer. Never re-arm here: a rotation now
+      // would leave zeptun on a stale secret.
       // v4.41 (owner round 17, item 3) — the routing-area profile reaches the
       // engine at last: the selected country's rules file is (re)written into
       // the engine dir and planted as AETHER_ROUTES_FILE; the pinned core's
