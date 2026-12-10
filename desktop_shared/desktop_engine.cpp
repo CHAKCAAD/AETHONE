@@ -50,6 +50,8 @@ extern char** environ;
 #include <zeptun.h>  // the frozen pin's own header (native/zeptun/include)
 
 #ifdef _WIN32
+#include <tlhelp32.h>     // r32 — the orphaned child-core reaper
+#include "proxy_text.h"   // r32 — PAC/bypass text, routes-file parsing
 #include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
 #endif
 
@@ -824,6 +826,23 @@ const char* kWarpExcludeWindows[] = {
 #endif  // _WIN32
 
 #ifdef _WIN32
+// r32 — the routing area on Windows (item 13). Dart hands the composed
+// routes text (the country profile + the user's own [direct] list) over
+// with startVpn / setDirectRoutes; its IPv4 CIDRs are EXCLUDED from the TUN
+// (Windows has no per-process route: the core's own direct dials to those
+// ranges must take the physical path instead of looping back into the TUN
+// — and every other app's traffic to them goes direct too, the Android
+// semantics of a [direct] range), and its domain suffixes stay DIRECT in
+// the PAC / the manual bypass list.
+std::mutex g_direct_mutex;
+std::vector<std::string> g_direct_cidrs;
+// zeptun installs one route per exclude: the largest profile (ru, ~11k
+// ranges) is capped so the bring-up stays fast; the core's own router still
+// sends every [direct] target direct.
+const size_t kMaxDirectExcludes = 4096;
+#endif  // _WIN32
+
+#ifdef _WIN32
 // r31 — a TOML basic string (double-quoted, backslash and quote escaped):
 // the Windows paths carry backslashes and may carry quotes or non-ASCII.
 std::string TomlString(const std::string& raw) {
@@ -906,6 +925,14 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
     doc += "\"";
     doc += kWarpExcludeWindows[i];
     doc += "\"";
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_direct_mutex);
+    size_t n = 0;
+    for (const std::string& cidr : g_direct_cidrs) {
+      if (n++ >= kMaxDirectExcludes) break;
+      doc += ", \"" + cidr + "\"";
+    }
   }
   doc += "]\n";
 #else
@@ -1572,6 +1599,19 @@ TunnelCounters ReadTunnelCounters() {
     // 3 tx_bytes — TUN rx = upload, TUN tx = download (the Kotlin mapping).
     out.rxBytes = static_cast<int64_t>(stats.rx_bytes);
     out.txBytes = static_cast<int64_t>(stats.tx_bytes);
+#ifdef _WIN32
+    // r32 (item 10) — the system-proxy FRONT's bytes: browsers / Telegram
+    // reach the core over loopback (never through the TUN), so the TUN
+    // counters alone missed them. The two paths are disjoint (a proxied
+    // flow never enters the TUN; a tunneled flow never touches the front),
+    // so the sum never double counts. Front up = upload (TUN rx side),
+    // front down = download (TUN tx side); both reset per session.
+    int64_t front_up = 0;
+    int64_t front_down = 0;
+    winnet::ProxyFrontCounters(&front_up, &front_down);
+    out.rxBytes += front_up;
+    out.txBytes += front_down;
+#endif
   }
   return out;
 }
@@ -1987,21 +2027,40 @@ bool WinProxySaveBackupV2(HKEY key) {
   }
   DWORD enable = 0;
   RegReadDword(key, L"ProxyEnable", &enable);
-  std::string reg_server, reg_autoconfig;
+  std::string reg_server, reg_autoconfig, reg_override;
   RegReadString(key, L"ProxyServer", &reg_server);
   RegReadString(key, L"AutoConfigURL", &reg_autoconfig);
+  RegReadString(key, L"ProxyOverride", &reg_override);
   return ProxyFileWrite(
       ProxyBackupPath(),
       "format=2\nflags=" + std::to_string(st.flags) + "\nserver=" + st.server +
           "\nbypass=" + st.bypass + "\nautoconfig=" + st.autoconfig +
           "\nenable=" + std::to_string(enable) + "\nregserver=" + reg_server +
-          "\nregautoconfig=" + reg_autoconfig + "\n");
+          "\nregautoconfig=" + reg_autoconfig + "\nregoverride=" +
+          reg_override + "\nhasoverride=" + (reg_override.empty() ? "0" : "1") +
+          "\n");
 }
 
 bool IsOurAutoConfig(const std::string& url) {
   return url.find("127.0.0.1") != std::string::npos &&
          url.find("/aethone.pac") != std::string::npos;
 }
+
+// r32 — the manual server string the front publishes (http + https on the
+// front; WinINet/WinHTTP readers that never run a PAC use it).
+std::string FrontServerString(int front) {
+  const std::string f = "127.0.0.1:" + std::to_string(front);
+  return "http=" + f + ";https=" + f;
+}
+
+bool IsOurServerString(const std::string& v) {
+  return v.rfind("http=127.0.0.1:", 0) == 0 &&
+         v.find(";https=127.0.0.1:") != std::string::npos;
+}
+
+// The PAC URL's cache-buster: bumped on every (re)apply so a routing change
+// while connected is re-fetched by every PAC engine at once.
+std::atomic<int> g_pac_version{0};
 
 
 #else  // !_WIN32 — the multi-backend system proxy (v1.0.1)
@@ -2232,25 +2291,44 @@ std::string SetSystemProxy(int port) {
       err = "cannot write the proxy backup file";
       break;
     }
+    // r32 (items 10 + 12) — the OS proxy points at the FRONT, not at the
+    // core's SOCKS5 listener: WinHTTP (and every Qt app on it — Telegram
+    // Desktop's "system proxy") has no SOCKS at all, so the r31 PAC's lone
+    // `SOCKS5` entry left them unproxied. The front speaks HTTP CONNECT /
+    // absolute-form AND SOCKS5, and counts what it carries.
+    std::string front_err;
+    const int front = winnet::ProxyFrontStart(port, &front_err);
+    if (front <= 0) {
+      err = "the system-proxy front did not start: " + front_err;
+      break;
+    }
     std::string pac_err;
-    const int pac_port = winnet::PacServerStart(port, &pac_err);
+    const int pac_port = winnet::PacServerStart(front, &pac_err);
     if (pac_port <= 0) {
       err = "the PAC server did not start: " + pac_err;
       break;
     }
-    // r31 — an auto-config URL, never `socks=` (Chromium reads that as
-    // SOCKS4). The query string changes with the core port so every PAC
-    // cache (Chromium keeps one per URL) re-fetches after a port change.
+    // r31 — an auto-config URL (Chromium reads a manual `socks=` as SOCKS4).
+    // The query string changes with the port AND with every re-apply so
+    // every PAC cache (Chromium keeps one per URL) re-fetches.
     const std::string url = "http://127.0.0.1:" + std::to_string(pac_port) +
-                            "/aethone.pac?socks=" + std::to_string(port);
+                            "/aethone.pac?front=" + std::to_string(front) +
+                            "&v=" + std::to_string(++g_pac_version);
+    const std::vector<std::string> direct = winnet::PacDirectSuffixes();
     WinProxyState st;
-    WinProxyQuery(&st);  // keep the user's manual server/bypass text intact
-    st.flags = PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL;
+    st.flags = PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY | PROXY_TYPE_AUTO_PROXY_URL;
     st.autoconfig = url;
+    // r32 — the manual entries too (the PAC wins wherever it is read;
+    // apps that only read ProxyServer get the front's HTTP side), with the
+    // local ranges + the [direct] suffixes bypassed.
+    st.server = FrontServerString(front);
+    st.bypass = BuildProxyBypassList(direct, 256);
     const bool api_ok = WinProxyApply(st);
-    // Mirror into the registry values Firefox's system-proxy reader uses.
+    // Mirror into the registry values Firefox's / the manual readers use.
     const bool reg_ok = RegWriteString(key, L"AutoConfigURL", url) &&
-                        RegWriteDword(key, L"ProxyEnable", 0);
+                        RegWriteString(key, L"ProxyServer", st.server) &&
+                        RegWriteString(key, L"ProxyOverride", st.bypass) &&
+                        RegWriteDword(key, L"ProxyEnable", 1);
     NotifyWininetSettingsChanged();
     if (!api_ok && !reg_ok) {
       err = "cannot write the proxy settings";
@@ -2334,6 +2412,7 @@ std::string ClearSystemProxy() {
   if (RegOpenKeyExW(HKEY_CURRENT_USER, kInetSettingsKey, 0, KEY_READ | KEY_WRITE,
                     &key) != ERROR_SUCCESS) {
     winnet::PacServerStop();
+    winnet::ProxyFrontStop();
     return "cannot open the Internet Settings registry key";
   }
   std::string err;
@@ -2354,7 +2433,20 @@ std::string ClearSystemProxy() {
     RegWriteDword(key, L"ProxyEnable",
                   static_cast<DWORD>(atoi(BackupField(saved, "enable").c_str())));
     const std::string reg_server = BackupField(saved, "regserver");
-    if (!reg_server.empty()) RegWriteString(key, L"ProxyServer", reg_server);
+    if (!reg_server.empty()) {
+      RegWriteString(key, L"ProxyServer", reg_server);
+    } else {
+      // r32 — the user had none: drop the front's manual entry.
+      std::string cur;
+      if (RegReadString(key, L"ProxyServer", &cur) && IsOurServerString(cur)) {
+        RegDeleteValueW(key, L"ProxyServer");
+      }
+    }
+    if (BackupField(saved, "hasoverride") == "1") {
+      RegWriteString(key, L"ProxyOverride", BackupField(saved, "regoverride"));
+    } else if (BackupField(saved, "hasoverride") == "0") {
+      RegDeleteValueW(key, L"ProxyOverride");
+    }
     const std::string reg_auto = BackupField(saved, "regautoconfig");
     if (reg_auto.empty() || IsOurAutoConfig(reg_auto)) {
       RegDeleteValueW(key, L"AutoConfigURL");
@@ -2385,8 +2477,24 @@ std::string ClearSystemProxy() {
   }
   NotifyWininetSettingsChanged();
   RegCloseKey(key);
+  // A stale manual entry of ours (an older/crashed session) never survives.
+  {
+    WinProxyState now;
+    if (WinProxyQuery(&now) && IsOurServerString(now.server)) {
+      now.server.clear();
+      now.flags &= ~static_cast<DWORD>(PROXY_TYPE_PROXY);
+      now.flags |= PROXY_TYPE_DIRECT;
+      WinProxyApply(now);
+    }
+    std::string cur;
+    if (RegReadString(key, L"ProxyServer", &cur) && IsOurServerString(cur)) {
+      RegDeleteValueW(key, L"ProxyServer");
+      RegWriteDword(key, L"ProxyEnable", 0);
+    }
+  }
   FileRemove(ProxyBackupPath());
   winnet::PacServerStop();
+  winnet::ProxyFrontStop();
   return err;
 #else
   std::string saved;
@@ -2450,6 +2558,12 @@ bool SystemProxyBackupExists() {
 }
 
 std::string SystemProxyHygiene() {
+#ifdef _WIN32
+  // r32 (item 15) — runs at EVERY process start: an orphaned child core of
+  // a crashed/killed earlier instance must not hold the Psiphon/Tor ports
+  // and data directory hostage.
+  ReapChildCores();
+#endif
   std::string saved;
   if (!ProxyFileRead(ProxyBackupPath(), &saved)) return std::string();
   // A backup file at boot = a previous session died with the proxy set —
@@ -2670,8 +2784,100 @@ void ShutdownCleanup() {
 #ifdef _WIN32
   winnet::BypassRelayStop();
   winnet::PacServerStop();
+  winnet::ProxyFrontStop();
+  ReapChildCores();
 #endif
 }
+
+void SetDirectRoutes(const std::string& routesText) {
+#ifdef _WIN32
+  const std::vector<std::string> cidrs = ParseRouteCidrs(routesText);
+  const std::vector<std::string> suffixes = ParseRouteDirectSuffixes(routesText);
+  {
+    std::lock_guard<std::mutex> lock(g_direct_mutex);
+    g_direct_cidrs = cidrs;
+  }
+  winnet::SetPacDirectSuffixes(suffixes);
+  fprintf(stderr,
+          "routing: %zu direct CIDRs (TUN excludes, max %zu), %zu direct "
+          "domain suffixes (PAC/bypass)\n",
+          cidrs.size(), kMaxDirectExcludes, suffixes.size());
+#else
+  (void)routesText;  // Linux: the app uid is excluded; the core routes.
+#endif
+}
+
+std::string ApplyDirectRoutesLive() {
+#ifdef _WIN32
+  // The PAC is served live (the next fetch sees the new suffixes); the URL
+  // and the manual bypass list are re-published so every reader re-reads
+  // now. The TUN excludes follow at the next tunnel start.
+  if (!SystemProxyBackupExists() || winnet::ProxyFrontPort() <= 0) {
+    return std::string();
+  }
+  int port = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_tunnel_mutex);
+    port = g_tunnel.port;
+  }
+  if (port <= 0) return std::string();
+  return SetSystemProxy(port);
+#else
+  return std::string();
+#endif
+}
+
+#ifdef _WIN32
+int ReapChildCores() {
+  // r32 (item 15) — a child core (psiphon.exe / lyrebird.exe beside
+  // aethone.exe) that outlived its session — a core stop that timed out, a
+  // crashed earlier instance whose job object did not exist or did not
+  // nest — keeps its SOCKS/HTTP ports bound and its data directory locked,
+  // and the next Psiphon/Tor start then fails, whatever protocol follows.
+  // Only processes whose IMAGE PATH is one of OUR bundled binaries are
+  // touched (never a user's own psiphon/tor install).
+  const DesktopPaths& p = Paths();
+  const std::wstring ours[2] = {Utf8ToWide(p.psiphonBin),
+                                Utf8ToWide(p.lyrebirdBin)};
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return 0;
+  int killed = 0;
+  PROCESSENTRY32W pe;
+  pe.dwSize = sizeof(pe);
+  const DWORD self = GetCurrentProcessId();
+  for (BOOL more = Process32FirstW(snap, &pe); more;
+       more = Process32NextW(snap, &pe)) {
+    if (pe.th32ProcessID == self || pe.th32ProcessID == 0) continue;
+    const std::wstring exe = pe.szExeFile;
+    if (_wcsicmp(exe.c_str(), L"psiphon.exe") != 0 &&
+        _wcsicmp(exe.c_str(), L"lyrebird.exe") != 0) {
+      continue;
+    }
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE |
+                               SYNCHRONIZE,
+                           FALSE, pe.th32ProcessID);
+    if (h == nullptr) continue;
+    wchar_t path[MAX_PATH * 2] = {};
+    DWORD len = static_cast<DWORD>(sizeof(path) / sizeof(path[0]));
+    bool mine = false;
+    if (QueryFullProcessImageNameW(h, 0, path, &len)) {
+      for (const std::wstring& o : ours) {
+        if (!o.empty() && _wcsicmp(path, o.c_str()) == 0) mine = true;
+      }
+    }
+    if (mine && TerminateProcess(h, 1)) {
+      WaitForSingleObject(h, 3000);
+      ++killed;
+    }
+    CloseHandle(h);
+  }
+  CloseHandle(snap);
+  if (killed > 0) {
+    fprintf(stderr, "lifecycle: reaped %d orphaned child core(s)\n", killed);
+  }
+  return killed;
+}
+#endif  // _WIN32
 
 int StartBypassRelay(std::string* err) {
 #ifdef _WIN32

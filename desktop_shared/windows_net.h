@@ -37,6 +37,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace aethone {
 namespace winnet {
@@ -45,13 +46,27 @@ namespace winnet {
 extern const char kTunGuidText[];
 
 // ---- PAC ----
-// The proxy auto-config script for the SOCKS5 listener at `socksPort`
-// (pure; exposed for the build-time self-check).
-std::string BuildPacScript(int socksPort);
-// Starts (or re-targets) the loopback PAC server. Returns the HTTP port, or
-// 0 with *err set.
-int PacServerStart(int socksPort, std::string* err);
+// Starts (or re-targets) the loopback PAC server; its script
+// (proxy_text.h BuildPacScript) sends traffic to the system-proxy FRONT at
+// `frontPort`. Returns the HTTP port, or 0 with *err set.
+int PacServerStart(int frontPort, std::string* err);
 void PacServerStop();
+// r32 — the routing area's [direct] domain suffixes the PAC keeps DIRECT
+// (served live: the next PAC fetch sees a change).
+void SetPacDirectSuffixes(const std::vector<std::string>& suffixes);
+std::vector<std::string> PacDirectSuffixes();
+
+// ---- r32: the system-proxy FRONT ----
+// One loopback port speaking HTTP proxy (CONNECT + absolute-form, for
+// WinHTTP/Qt apps such as Telegram Desktop) AND SOCKS5 (sniffed per
+// connection), forwarding every request to the core's SOCKS5 listener at
+// `corePort` with the client's own target (names stay names). Idempotent;
+// a second start re-targets. Resets its byte counters on a fresh start.
+int ProxyFrontStart(int corePort, std::string* err);
+void ProxyFrontStop();
+int ProxyFrontPort();
+// Bytes carried since the front's start: up = client -> core, down = back.
+void ProxyFrontCounters(int64_t* up, int64_t* down);
 
 // ---- bypass relay ----
 // Starts the loopback SOCKS5 relay (idempotent). Returns its port, or 0 with

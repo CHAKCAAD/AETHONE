@@ -1,0 +1,57 @@
+// proxy_text.h — r32: the PURE text helpers of the Windows system-proxy
+// path (portable C++17, no OS headers), kept apart from windows_net.cpp so
+// they compile and are unit-tested on any host (desktop_shared/tests).
+//
+//  * ParseProxyRequestHead — one HTTP proxy request head (CONNECT or an
+//    absolute-form request) into its target + the head to forward upstream;
+//  * BuildPacScript        — the auto-config script the OS proxy points at;
+//  * BuildProxyBypassList  — the WinINet/WinHTTP manual bypass list;
+//  * ParseRouteCidrs       — the IPv4 CIDRs of a routes file's [direct]
+//                            section (the country profile + the user's list),
+//                            for the TUN exclusions.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace aethone {
+
+struct ProxyRequest {
+  bool ok = false;
+  bool connect = false;  // CONNECT host:port (a tunnel)
+  std::string host;      // a name or an IP literal (IPv6 without brackets)
+  int port = 0;
+  // Absolute-form only: the head to send upstream — origin-form request
+  // line, hop-by-hop / proxy headers dropped, `Connection: close` added
+  // (one request per upstream connection), ending with the blank line.
+  std::string forward;
+};
+
+// `head` = the request line + headers, each line ending in CRLF, WITHOUT
+// the final blank line.
+ProxyRequest ParseProxyRequestHead(const std::string& head);
+
+// The PAC script: loopback, plain names, private ranges and the [direct]
+// domain-suffix rules stay DIRECT; everything else goes to the front's HTTP
+// side first (`PROXY`, understood by every PAC engine including WinHTTP,
+// which has no SOCKS) and to its SOCKS5 side second, then DIRECT.
+std::string BuildPacScript(int frontPort,
+                           const std::vector<std::string>& directSuffixes);
+
+// The manual-proxy bypass list (`ProxyOverride` / per-connection bypass).
+std::string BuildProxyBypassList();
+// The same list plus `<d>;*.<d>` for each [direct] suffix (at most
+// `maxSuffixes` of them — the manual-proxy readers that cannot run a PAC).
+std::string BuildProxyBypassList(const std::vector<std::string>& directSuffixes,
+                                 size_t maxSuffixes);
+
+// The domain-suffix rules of a routes file's [direct] section (bare names,
+// lower-cased, no wildcards, `private` and CIDRs skipped).
+std::vector<std::string> ParseRouteDirectSuffixes(const std::string& text);
+
+// The IPv4 CIDRs ("a.b.c.d/n", n in 1..32; a bare address becomes /32) of a
+// routes file's [direct] section. Private/loopback ranges are skipped (they
+// never enter the TUN anyway).
+std::vector<std::string> ParseRouteCidrs(const std::string& text);
+
+}  // namespace aethone

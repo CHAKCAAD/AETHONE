@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "tray_icon_windows.cpp"
   "../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/windows_net.cpp"
+  "../../desktop_shared/proxy_text.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"

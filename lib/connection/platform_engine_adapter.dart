@@ -1353,8 +1353,15 @@ class PlatformEngineAdapter implements EngineAdapter {
       _tunnelAlive = false;
       _tunnelSession++; // v4.21 — events from older sessions are dropped
       _tornDownTunnelSession = null; // v4.26 — this session is live
+      // r32 (item 13) — Windows: the routing area reaches the native side
+      // (TUN excludes for the [direct] ranges, PAC/bypass for its names).
+      final directRoutes = _windowsRouting
+          ? await composeDirectRoutes(config)
+          : null;
+      if (_stale(gen)) return false;
       try {
         await _channel.invokeMethod<void>('startVpn', {
+          'directRoutes': ?directRoutes,
           'port': _activePort,
           'session': _tunnelSession,
           // v4.31 — the mode's UDP capability: every tor/psiphon family
@@ -2483,6 +2490,66 @@ class PlatformEngineAdapter implements EngineAdapter {
     // Lantern: the sidecar is a separate process — stop it on every
     // cleanup road (idempotent on the platform side).
     await _stopLantern();
+    // r32 (item 15) — Windows: a child core (psiphon.exe / lyrebird.exe)
+    // that outlived the cancel grace keeps its ports and data dir locked;
+    // reap it so the NEXT connect — any protocol — starts clean.
+    if (_windowsRouting) {
+      try {
+        await _channel.invokeMethod<Object?>('reapChildCores');
+      } on PlatformException {
+        // best effort
+      } on MissingPluginException {
+        // no platform (tests)
+      }
+    }
+  }
+
+  /// r32 — the Windows-only native extras (routing text, child reaper).
+  /// Test seam: [debugWindowsRouting] forces the answer.
+  @visibleForTesting
+  static bool? debugWindowsRouting;
+  static bool get _windowsRouting => debugWindowsRouting ?? Platform.isWindows;
+
+  /// r32 (item 13) — the routing area as ONE routes text: the selected
+  /// country profile ([direct]/[block] verbatim) plus the user's own
+  /// expert [direct] list — the same two inputs the core combines.
+  static Future<String> composeDirectRoutes(
+    EngineConfigSource config, {
+    Future<String> Function(String asset)? loadAsset,
+  }) async {
+    final region = config.routingRegion;
+    final asset = region == null ? null : countryRouteAssets[region];
+    String? profile;
+    if (asset != null) {
+      try {
+        profile = await (loadAsset ?? rootBundle.loadString)(asset);
+      } catch (_) {
+        profile = null;
+      }
+    }
+    return composeLanternRoutes(
+          countryProfile: profile,
+          routeDirect: config.coreSettings.routeDirect,
+        ) ??
+        '';
+  }
+
+  /// r32 (item 13) — a routing change while a Windows tunnel is up: the
+  /// PAC / manual bypass list follow at once (the core's rules file and
+  /// the TUN excludes follow at the next connect, the Android semantics).
+  Future<void> applyDirectRoutesLive() async {
+    final config = _config;
+    if (!_windowsRouting || config == null) return;
+    if (_activeMode != ConnectionMode.tunnel) return;
+    try {
+      await _channel.invokeMethod<void>('setDirectRoutes', {
+        'directRoutes': await composeDirectRoutes(config),
+      });
+    } on PlatformException {
+      // the proxy companion is best effort
+    } on MissingPluginException {
+      // no platform (tests)
+    }
   }
 
   // ---- Lantern sidecar (feature/lantern-core) ------------------------------

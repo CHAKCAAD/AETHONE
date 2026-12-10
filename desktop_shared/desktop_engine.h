@@ -258,6 +258,14 @@ void ShutdownCleanup();
 // A loopback SOCKS5 relay whose outbound sockets are pinned to the physical
 // uplink (see desktop_shared/windows_net.h). Returns its port, or 0 with
 // *err set (always 0 off Windows). Idempotent.
+// r32 (item 13) — the routing area's composed routes text ([direct] CIDRs
+// excluded from the TUN at the next start, [direct] suffixes kept DIRECT in
+// the PAC / bypass list). Windows only; a no-op elsewhere.
+void SetDirectRoutes(const std::string& routesText);
+// Re-publishes the system proxy with the current routes while connected
+// ("" = done or nothing to do).
+std::string ApplyDirectRoutesLive();
+
 int StartBypassRelay(std::string* err);
 void StopBypassRelay();
 
@@ -266,6 +274,9 @@ void StopBypassRelay();
 // Restores a left-over OS proxy, removes the logon task and asks wintun.dll
 // to delete its driver. Returns the process exit code.
 int RunUninstallCleanup();
+// r32 (item 15) — kills psiphon.exe / lyrebird.exe processes running OUR
+// bundled binaries (orphans of an earlier session). Returns how many.
+int ReapChildCores();
 #endif
 
 }  // namespace aethone

@@ -175,6 +175,9 @@ void HandleMethodCall(
     // probe passed (the round-13 addendum defect). Same key as the Linux
     // runner and AethoneVpnService.kt.
     const bool socksStrict = ArgBool(args, "socksStrict", false);
+    // r32 (item 13) — the routing area's composed routes text: its [direct]
+    // CIDRs become TUN excludes, its suffixes stay DIRECT in the PAC.
+    aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -321,6 +324,23 @@ void HandleMethodCall(
     }
     flutter::EncodableMap out;
     SetInt(out, "port", port);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- r32: the routing area while connected + the child-core reaper ----
+  if (name == "setDirectRoutes") {
+    aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+    const std::string err = aethone::ApplyDirectRoutesLive();
+    if (!err.empty()) {
+      result->Error("systemProxyFailed", err);
+    } else {
+      result->Success();
+    }
+    return;
+  }
+  if (name == "reapChildCores") {
+    flutter::EncodableMap out;
+    SetInt(out, "killed", aethone::ReapChildCores());
     result->Success(flutter::EncodableValue(out));
     return;
   }

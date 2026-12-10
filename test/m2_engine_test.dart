@@ -1002,6 +1002,83 @@ void main() {
       );
     });
 
+    test(
+      'r32 Windows: startVpn carries the routing text; teardown reaps '
+      'orphaned child cores', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      final calls = <String>[];
+      mockChannel(onStartVpnArgs: startArgs.add, onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(routeDirect: '5.1.0.0/16\nexample.ir'),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final routes = startArgs.single['directRoutes'] as String;
+        expect(routes, contains('[direct]'));
+        expect(routes, contains('5.1.0.0/16'));
+        expect(routes, contains('example.ir'));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, contains('reapChildCores'));
+        // Reaped after the tunnel stop (and before any next start).
+        expect(calls.lastIndexOf('reapChildCores'),
+            greaterThan(calls.lastIndexOf('stopVpn')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('r32 Android/Linux: no routing text, no reaper call', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      final calls = <String>[];
+      mockChannel(onStartVpnArgs: startArgs.add, onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = false;
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(startArgs.single.containsKey('directRoutes'), isFalse);
+        expect(calls, isNot(contains('reapChildCores')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('r32 composeDirectRoutes: country profile + the user list', () async {
+      final text = await PlatformEngineAdapter.composeDirectRoutes(
+        _RegionConfig('ir', CoreSettings(routeDirect: '1.2.3.0/24')),
+        loadAsset: (asset) async {
+          expect(asset, 'assets/routing/direct-ir.txt');
+          return '[direct]\nir\n2.144.0.0/14';
+        },
+      );
+      expect(text, contains('2.144.0.0/14'));
+      expect(text, contains('1.2.3.0/24'));
+      final none = await PlatformEngineAdapter.composeDirectRoutes(
+        _RegionConfig(null, CoreSettings()),
+        loadAsset: (_) async => fail('no region, no asset'),
+      );
+      expect(none, isEmpty);
+    });
+
     test('tunnel mode: permission → VpnService → zeptun counters in stats', () async {
       var stopped = false;
       final startedPorts = <int>[];
@@ -2291,6 +2368,15 @@ class _FakeCore implements AetherCoreApi {
     freed.add(id);
     return true;
   }
+}
+
+/// r32 — a config with a routing area.
+class _RegionConfig extends _FixedConfig {
+  _RegionConfig(this._region, CoreSettings settings)
+      : super(coreSettings: settings);
+  final String? _region;
+  @override
+  String? get routingRegion => _region;
 }
 
 /// A config source with fixed user choices (interface getter names).
