@@ -6,6 +6,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "window_chrome_windows.h"
 
 namespace {
 
@@ -23,18 +24,10 @@ namespace {
 // every Flutter app on the machine).
 constexpr const wchar_t kWindowClassName[] = L"AETHONE_MAIN_WINDOW";
 
-// r31 — the design frame's aspect (402x874, AethGeometry.refWidth/Height):
-// the CLIENT area opens at exactly this aspect so the Flutter layout fills
-// it with no letterbox; any other size the user drags to is letterboxed by
-// the Dart DesktopFrame instead of overflowing.
-constexpr double kDesignAspect = 402.0 / 874.0;
-// The share of the monitor work area the window may take by default (the
-// owner: the v4.40 window opened at the FULL work-area height).
-constexpr double kMaxWorkShare = 0.88;
-// The smallest client area (logical px) the layout is verified at
-// (test/round31_windows_test.dart) — WM_GETMINMAXINFO enforces it.
-constexpr int kMinClientHeight = 560;
-constexpr int kMinClientWidth = 300;
+// r31 — the design aspect, the 88 % work-area cap and the 300x560 minimum
+// live in window_chrome_windows.cpp since r32: the window has no native
+// caption anymore, so the default and minimum sizes are CONTENT + the Dart
+// caption bar (aethone::chrome::DefaultWindowRect / MinimumWindowSize).
 
 /// Registry key for app theme preference.
 ///
@@ -48,12 +41,6 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
-
-// Scale helper to convert logical scaler values to physical using passed in
-// scale factor
-int Scale(int source, double scale_factor) {
-  return static_cast<int>(source * scale_factor);
-}
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
@@ -149,62 +136,30 @@ bool Win32Window::Create(const std::wstring& title,
   const POINT target_point = {static_cast<LONG>(origin.x),
                               static_cast<LONG>(origin.y)};
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
 
   // v4.40 — the small-monitor fit (owner round 15: «قصد دارم در آینده سایز و
   // ضاهر نسخه ویندوز و لینوکس رو بهینه کنم … توی مانیتور های کوچیک هم
-  // زیبا نمایش داده بشه»).
-  // r31 — the owner's next report: the window opened at the FULL screen
-  // height (402x874 logical is 1311 px at 150 % — always clamped to the
-  // whole work area). Now `size` is the DEFAULT OUTER box (logical px):
-  // its height is capped at kMaxWorkShare of the work area, the client is
-  // fitted to the design aspect inside it, and the window is centred.
+  // زیبا نمایش داده بشه»). r31 — `size` is the DEFAULT OUTER box (logical
+  // px), its height capped at 88 % of the work area, the content fitted to
+  // the design aspect and the window centred.
+  // r32 — frameless (owner: the native title bar is replaced by the app's
+  // own bar): WS_OVERLAPPEDWINDOW stays (snap, taskbar, Alt+F4, Alt+Space,
+  // resize), WM_NCCALCSIZE hands the whole window to the client, so the
+  // outer rect IS the client: design-aspect content + the Dart caption.
   const DWORD style = WS_OVERLAPPEDWINDOW;
-  RECT nc = {0, 0, 0, 0};
-  AdjustWindowRectExForDpi(&nc, style, FALSE, 0, dpi);
-  const int nc_w = nc.right - nc.left;
-  const int nc_h = nc.bottom - nc.top;
-  int px = Scale(origin.x, scale_factor);
-  int py = Scale(origin.y, scale_factor);
-  int ph = Scale(size.height, scale_factor);
-  int pw = Scale(size.width, scale_factor);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(mi);
-  RECT work = {0, 0, pw, ph};
-  if (GetMonitorInfoW(monitor, &mi)) work = mi.rcWork;
-  const int work_w = work.right - work.left;
-  const int work_h = work.bottom - work.top;
-  const int max_h = static_cast<int>(work_h * kMaxWorkShare);
-  if (ph > max_h) ph = max_h;
-  int client_h = ph - nc_h;
-  int client_w = static_cast<int>(client_h * kDesignAspect + 0.5);
-  // The width follows the design aspect (`size.width` is only the box the
-  // caller allows; the aspect always wins inside it).
-  pw = std::min(pw, client_w + nc_w);
-  if (pw < client_w + nc_w) {
-    client_w = pw - nc_w;
-    client_h = static_cast<int>(client_w / kDesignAspect + 0.5);
-    ph = client_h + nc_h;
-  }
-  if (pw > work_w) {  // a very narrow work area: fit the width instead
-    pw = work_w;
-    client_w = pw - nc_w;
-    client_h = static_cast<int>(client_w / kDesignAspect + 0.5);
-    ph = client_h + nc_h;
-  }
-  px = work.left + (work_w - pw) / 2;
-  py = work.top + (work_h - ph) / 2;
+  const RECT r = aethone::chrome::DefaultWindowRect(
+      monitor, static_cast<int>(size.width), static_cast<int>(size.height));
 
   HWND window = CreateWindow(
       window_class, title.c_str(), style,
-      px, py, pw, ph,
+      r.left, r.top, r.right - r.left, r.bottom - r.top,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
     return false;
   }
 
+  aethone::chrome::OnWindowCreated(window);
   UpdateTheme(window);
 
   return OnCreate();
@@ -239,6 +194,13 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  // r32 — the frameless chrome (client = window, the edge/caption hit
+  // test, the caption double-click, the Windows 10 rounded region).
+  LRESULT chrome_result = 0;
+  if (aethone::chrome::HandleFrameMessage(hwnd, message, wparam, lparam,
+                                          &chrome_result)) {
+    return chrome_result;
+  }
   switch (message) {
     case WM_DESTROY:
       window_handle_ = nullptr;
@@ -253,12 +215,11 @@ Win32Window::MessageHandler(HWND hwnd,
       // monitor's work area (tiny screens still get a usable window).
       auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
       const UINT dpi = GetDpiForWindow(hwnd);
-      RECT nc = {0, 0, 0, 0};
-      AdjustWindowRectExForDpi(&nc, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
-      LONG min_w = MulDiv(kMinClientWidth, static_cast<int>(dpi), 96) +
-                   (nc.right - nc.left);
-      LONG min_h = MulDiv(kMinClientHeight, static_cast<int>(dpi), 96) +
-                   (nc.bottom - nc.top);
+      // r32 — no native frame: the minimum is the verified content floor
+      // (300x560 logical) plus the app's own caption bar.
+      const SIZE min_size = aethone::chrome::MinimumWindowSize(dpi);
+      LONG min_w = min_size.cx;
+      LONG min_h = min_size.cy;
       MONITORINFO info{};
       info.cbSize = sizeof(info);
       if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
@@ -331,6 +292,8 @@ void Win32Window::SetChildContent(HWND content) {
              frame.bottom - frame.top, true);
 
   SetFocus(child_content_);
+  // r32 — resize edges and the caption hit-test through the Flutter view.
+  aethone::chrome::AttachContent(window_handle_, content);
 }
 
 RECT Win32Window::GetClientArea() {
@@ -357,6 +320,16 @@ void Win32Window::OnDestroy() {
 }
 
 void Win32Window::UpdateTheme(HWND const window) {
+  // r32 — once the app told us its own theme (the Dart bar's setDark), the
+  // DWM frame (Windows 11 border, system menu) follows the APP, not the
+  // system setting.
+  const int app_dark = aethone::chrome::AppDarkOverride();
+  if (app_dark >= 0) {
+    BOOL enable_dark_mode = app_dark == 1;
+    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                          &enable_dark_mode, sizeof(enable_dark_mode));
+    return;
+  }
   DWORD light_mode;
   DWORD light_mode_size = sizeof(light_mode);
   LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,

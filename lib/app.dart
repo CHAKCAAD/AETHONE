@@ -287,6 +287,9 @@ class _AethoneAppState extends State<AethoneApp>
           // to is letterboxed to the design aspect (no page overflows);
           // inert on Android, on the test hosts and at the default window.
           builder: (context, child) => DesktopFrame(
+            // r32 — the Windows title bar's hover washes follow the
+            // animations-off switch (and the platform reduce-motion).
+            motionStyleOf: () => widget.store.effectiveMotionStyle(context),
             child: AethPaletteRebuildScope(
               child: ThemeRevealHost(
                 styleOf: () => widget.store.effectiveMotionStyle(context),
