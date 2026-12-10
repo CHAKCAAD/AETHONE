@@ -1160,6 +1160,27 @@ void InstallCoreLogCapture() {
   _dup2(write_fd, 1);
   _dup2(write_fd, 2);
   _close(write_fd);  // the reader keeps fds[0]; the write end lives as 1 & 2
+  // r32 (Tor round) — the Win32 standard handles too. The UCRT's _dup2 only
+  // calls SetStdHandle for fds 0-2 in a CONSOLE app
+  // (__acrt_lowio_set_os_handle checks _query_app_type()); aethone.exe is a
+  // /SUBSYSTEM:WINDOWS app, so STD_ERROR_HANDLE stayed NULL. The embedded
+  // aether core is Rust: its env_logger and arti's tracing write through
+  // std::io::stderr → GetStdHandle(STD_ERROR_HANDLE), which a NULL handle
+  // turns into a silent sink (and aether.dll links its own static CRT, so
+  // the runner's fd table is not even visible to it). Every core and Tor
+  // line ("[*] tor …: …", the bootstrap percentages, the core's own exit
+  // reason) was therefore thrown away on Windows, while Android's
+  // Os.dup2 capture shows them — the in-app core log carried only the
+  // runner's and zeptun's lines, which is why a Windows Tor failure left
+  // no evidence. Pointing the Win32 handles at the same pipe fixes that;
+  // child processes started with inherited stdio (arti's lyrebird PT)
+  // land in the same capture, as on Android.
+  {
+    const intptr_t out_h = _get_osfhandle(1);
+    const intptr_t err_h = _get_osfhandle(2);
+    if (out_h != -1) ::SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(out_h));
+    if (err_h != -1) ::SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(err_h));
+  }
 #else
   dup2(write_fd, 1);
   dup2(write_fd, 2);

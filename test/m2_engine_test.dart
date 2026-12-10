@@ -1041,6 +1041,57 @@ void main() {
       }
     });
 
+    test(
+      'r32 Tor: Windows tunnel torReverse/psiphonReverse dial through the '
+      'bypass relay (one --upstream), torChain does not; relay stopped on '
+      'teardown', () async {
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        for (final mode in [
+          ProtocolId.torReverse,
+          ProtocolId.psiphonReverse,
+          ProtocolId.torChain,
+        ]) {
+          final calls = <String>[];
+          mockChannel(
+            onCall: calls.add,
+            onOther: (call) => call.method == 'startBypassRelay'
+                ? <String, Object?>{'port': 50123}
+                : null,
+          );
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          adapter.bind(_FixedConfig(
+            selectedProtocol: mode,
+            connectionMode: ConnectionMode.tunnel,
+          ));
+          unawaited(adapter.connect());
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await pumpEventQueue();
+          final args = core.startedArgs.single;
+          if (mode == ProtocolId.torChain) {
+            expect(calls, isNot(contains('startBypassRelay')), reason: '$mode');
+            expect(args, isNot(contains('--upstream')), reason: '$mode');
+          } else {
+            expect(calls, contains('startBypassRelay'), reason: '$mode');
+            // started BEFORE the core
+            expect(calls.indexOf('startBypassRelay'),
+                lessThan(calls.indexOf('setCoreJob')), reason: '$mode');
+            expect(args.where((a) => a == '--upstream').length, 1,
+                reason: '$mode');
+            expect(args[args.indexOf('--upstream') + 1],
+                'socks5://127.0.0.1:50123');
+          }
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls.contains('stopBypassRelay'), mode != ProtocolId.torChain,
+              reason: '$mode');
+        }
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
     test('r32 Android/Linux: no routing text, no reaper call', () async {
       final startArgs = <Map<Object?, Object?>>[];
       final calls = <String>[];
