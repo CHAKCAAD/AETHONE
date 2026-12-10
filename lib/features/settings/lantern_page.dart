@@ -19,12 +19,11 @@
 /// would change nothing on the wire.
 library;
 
-import 'dart:io' show Platform;
-
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/lantern_platform.dart';
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
@@ -171,9 +170,10 @@ class LanternSettingsPage extends StatelessWidget {
         ),
         SizedBox(height: 16 * s),
         SettingInfoText(
-          Platform.isAndroid
+          // r32 — Android and Windows carry the sidecar.
+          LanternPlatform.supported
               ? strings.appliesNextConnect
-              : strings.lanternAndroidOnly,
+              : strings.lanternPlatformNote,
         ),
       ],
     );

@@ -14,6 +14,8 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/windows_net.cpp"
   "../../desktop_shared/proxy_text.cpp"
+  "../../desktop_shared/lantern_text.cpp"
+  "../../desktop_shared/lantern_windows.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -62,6 +64,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE "wininet.lib")
 # the loopback PAC server + bypass relay, IP Helper for the physical-route
 # lookup / adapter DNS servers / the TUN interface metric.
 target_link_libraries(${BINARY_NAME} PRIVATE "ws2_32.lib" "iphlpapi.lib")
+# r32 Lantern — BCryptGenRandom for the sidecar's control-socket token
+# (desktop_shared/lantern_windows.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "bcrypt.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

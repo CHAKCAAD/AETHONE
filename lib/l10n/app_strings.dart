@@ -143,7 +143,7 @@ class AppStrings {
   String get scanThoroughDesc => _v['scanThoroughDesc']!;
   String get scanVerifiedDesc => _v['scanVerifiedDesc']!;
   String get scanIroncladDesc => _v['scanIroncladDesc']!;
-  String get lanternAndroidOnly => _v['lanternAndroidOnly']!;
+  String get lanternPlatformNote => _v['lanternPlatformNote']!;
   String get settingsPillSub => _v['settingsPillSub']!;
   String get settingsAdvancedStatus => _v['settingsAdvancedStatus']!;
   String get settingsRoutingArea => _v['settingsRoutingArea']!;
@@ -778,7 +778,7 @@ class AppStrings {
       'scanThoroughDesc': 'اسکن گسترده‌تر برای شبکه‌های سخت؛ زمان اتصال بیشتر می‌شود',
       'scanVerifiedDesc': 'اسکن عمیق‌تر و کم‌ردتر (حالت stealth هسته)؛ کندتر از کامل',
       'scanIroncladDesc': 'عمیق‌ترین و کندترین اسکن: هر آی‌پی با یک درخواست HTTP واقعی آزموده می‌شود',
-      'lanternAndroidOnly': 'لنترن در این نسخه فقط روی اندروید در دسترس است',
+      'lanternPlatformNote': 'لنترن در این نسخه فقط روی اندروید و ویندوز در دسترس است',
       'settingsPillSub': 'انتخاب لوکیشن و ...',
       'settingsAdvancedStatus': 'وضعیت پیکربندی',
       'settingsRoutingArea': 'منطقهٔ مسیریابی',
@@ -1217,7 +1217,7 @@ class AppStrings {
       'scanThoroughDesc': 'A wider scan for hard networks; connecting takes longer',
       'scanVerifiedDesc': 'A deeper, quieter scan (the core’s stealth mode); slower than thorough',
       'scanIroncladDesc': 'The deepest, slowest scan: every IP is tested with a real HTTP request',
-      'lanternAndroidOnly': 'Lantern is only available on Android in this version',
+      'lanternPlatformNote': 'Lantern is available on Android and Windows only in this version',
       'settingsPillSub': 'Location & more …',
       'settingsAdvancedStatus': 'Configuration status',
       'settingsRoutingArea': 'Routing region',
@@ -1654,7 +1654,7 @@ class AppStrings {
       'scanThoroughDesc': 'Широкое сканирование для сложных сетей; подключение дольше',
       'scanVerifiedDesc': 'Более глубокое и незаметное сканирование (режим stealth ядра)',
       'scanIroncladDesc': 'Самое глубокое и медленное: каждый IP проверяется реальным HTTP-запросом',
-      'lanternAndroidOnly': 'В этой версии Lantern доступен только на Android',
+      'lanternPlatformNote': 'В этой версии Lantern доступен только на Android и Windows',
       'settingsPillSub': 'Локация и другое …',
       'settingsAdvancedStatus': 'Статус конфигурации',
       'settingsRoutingArea': 'Регион маршрутизации',
@@ -2089,7 +2089,7 @@ class AppStrings {
       'scanThoroughDesc': '针对困难网络的更广扫描；连接时间更长',
       'scanVerifiedDesc': '更深入、更隐蔽的扫描（内核的 stealth 模式）',
       'scanIroncladDesc': '最深入也最慢：每个 IP 都用真实 HTTP 请求测试',
-      'lanternAndroidOnly': '此版本中 Lantern 仅在 Android 上可用',
+      'lanternPlatformNote': '此版本中 Lantern 仅在 Android 和 Windows 上可用',
       'settingsPillSub': '位置等 …',
       'settingsAdvancedStatus': '配置状态',
       'settingsRoutingArea': '路由区域',
@@ -2530,7 +2530,7 @@ class AppStrings {
       'scanThoroughDesc': 'Kyn torlar üçin giň gözleg; birikmek uzaga çekýär',
       'scanVerifiedDesc': 'Has çuň we ýaşyryn gözleg (ýadronyň stealth tertibi)',
       'scanIroncladDesc': 'Iň çuň we haýal: her IP hakyky HTTP haýyşy bilen barlanýar',
-      'lanternAndroidOnly': 'Bu wersiýada Lantern diňe Android-da elýeterli',
+      'lanternPlatformNote': 'Bu wersiýada Lantern diňe Android-da we Windows-da elýeterli',
       'settingsPillSub': 'Ýerleşýän ýer we başgalar …',
       'settingsAdvancedStatus': 'Konfigurasiýa ýagdaýy',
       'settingsRoutingArea': 'Marşrutizasiýa sebiti',

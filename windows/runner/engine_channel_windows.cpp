@@ -19,12 +19,16 @@
 #include <flutter/standard_method_codec.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <variant>
 
 #include "desktop_shared/desktop_engine.h"
+#include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
 
@@ -133,6 +137,60 @@ HWND g_main_window = nullptr;
 
 void EmitTrayToggle() { EmitWindowEvent("onTrayToggleConnection"); }
 
+// ---- r32 Lantern: blocking work off the platform thread ------------------
+// The Lantern sidecar's start/stop/control block for seconds (a graceful
+// stop waits up to 5 s, /ping up to ~60 s). They run on a worker thread;
+// the reply hops back to the platform thread through a message-only window
+// (the runner's message loop dispatches it), because a MethodResult must
+// be answered on the platform thread — the Kotlin runOnUiThread twin.
+constexpr UINT kRunOnPlatformThread = WM_APP + 0x4C;
+HWND g_dispatch_window = nullptr;
+
+LRESULT CALLBACK DispatchWndProc(HWND hwnd, UINT msg, WPARAM wparam,
+                                 LPARAM lparam) {
+  if (msg == kRunOnPlatformThread) {
+    std::unique_ptr<std::function<void()>> task(
+        reinterpret_cast<std::function<void()>*>(lparam));
+    if (task && *task) (*task)();
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void EnsureDispatchWindow() {
+  if (g_dispatch_window != nullptr) return;
+  WNDCLASSEXW wc = {};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = DispatchWndProc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"AethoneEngineDispatch";
+  RegisterClassExW(&wc);  // a second registration fails harmlessly
+  g_dispatch_window =
+      CreateWindowExW(0, L"AethoneEngineDispatch", L"", 0, 0, 0, 0, 0,
+                      HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+}
+
+using SharedResult =
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+// Runs `work` on a worker thread; `work` returns the function that answers
+// on the platform thread. Without a dispatch window (never expected) the
+// work runs inline so the call is still answered.
+void RunOffPlatformThread(std::function<std::function<void()>()> work) {
+  if (g_dispatch_window == nullptr) {
+    work()();
+    return;
+  }
+  const HWND target = g_dispatch_window;
+  std::thread([target, work = std::move(work)]() {
+    auto* answer = new std::function<void()>(work());
+    if (!PostMessageW(target, kRunOnPlatformThread, 0,
+                      reinterpret_cast<LPARAM>(answer))) {
+      delete answer;  // the window is gone: the process is exiting
+    }
+  }).detach();
+}
+
 void HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -154,7 +212,77 @@ void HandleMethodCall(
     SetStr(out, "nativeLibraryDir", p.exeDir);
     SetStr(out, "lyrebirdPath", p.lyrebirdBin);
     SetStr(out, "psiphonPath", p.psiphonBin);
+    SetStr(out, "lanternPath", p.lanternBin);
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- r32: the Lantern sidecar (MainActivity.kt "lantern*" twins) ----
+  if (name == "lanternStart") {
+    aethone::lantern::WinStartOptions o;
+    o.port = ArgInt(args, "port", 1822);
+    o.dataDir = ArgString(args, "dataDir");
+    o.locale = ArgString(args, "locale");
+    o.connectTimeout = ArgInt(args, "connectTimeout", 180);
+    o.location = ArgString(args, "location");
+    o.routesFile = ArgString(args, "routesFile");
+    o.socksAuthFile = ArgString(args, "socksAuthFile");
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([o, shared]() -> std::function<void()> {
+      const std::string err = aethone::lantern::Start(o);
+      return [err, shared]() {
+        if (err.empty()) {
+          shared->Success();
+        } else {
+          shared->Error("lanternStartFailed", err);
+        }
+      };
+    });
+    return;
+  }
+  if (name == "lanternStop") {
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      aethone::lantern::Stop();
+      return [shared]() { shared->Success(); };
+    });
+    return;
+  }
+  if (name == "lanternStatus") {
+    const aethone::lantern::WinStatus st = aethone::lantern::GetStatus();
+    flutter::EncodableMap out;
+    SetBool(out, "running", st.running);
+    if (!st.running && st.hasExitCode) {
+      SetInt(out, "exitCode", st.exitCode);
+    } else {
+      out[flutter::EncodableValue("exitCode")] = flutter::EncodableValue();
+    }
+    SetStr(out, "state", st.state);
+    // The walk prints it with the exit code (the sidecar's own reason).
+    SetStr(out, "lastLine", st.error.empty() ? st.lastLine : st.error);
+    if (st.running) SetInt(out, "port", st.port);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "lanternControl") {
+    std::string method = ArgString(args, "method");
+    std::string path = ArgString(args, "path");
+    const std::string body = ArgString(args, "body");
+    if (method.empty()) method = "GET";
+    if (path.empty()) path = "/status";
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread(
+        [method, path, body, shared]() -> std::function<void()> {
+          std::string reply, err;
+          const bool ok =
+              aethone::lantern::Control(method, path, body, &reply, &err);
+          return [ok, reply, err, shared]() {
+            if (ok) {
+              shared->Success(flutter::EncodableValue(reply));
+            } else {
+              shared->Error("lanternControlFailed", err);
+            }
+          };
+        });
     return;
   }
   if (name == "prepareVpn") {
@@ -412,6 +540,8 @@ void RegisterEngineChannel(FlutterDesktopPluginRegistrarRef registrar) {
         HandleMethodCall(call, std::move(result));
       });
   g_channel = parked.get();
+  // r32 Lantern — the platform-thread hop for the blocking sidecar calls.
+  EnsureDispatchWindow();
   // v4.40 — the tray menu's «قطع و وصل اتصال» entry forwards into Dart
   // (the connection state machine lives there).
   TrayController::Instance()->SetToggleConnectionCallback(&EmitTrayToggle);

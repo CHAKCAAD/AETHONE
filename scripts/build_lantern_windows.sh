@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Round 32 — builds the Lantern sidecar for WINDOWS x64 (lantern.exe),
+# from the SAME pinned sources as the Android liblantern.so
+# (scripts/build_lantern.sh): native/lanternbridge go.mod/go.sum (Radiance
+# v0.0.0-20261121161923-0c920c73b969, `go mod verify`), the SAME
+# scripts/radiance-socks-auth.patch applied to a verified copy through an
+# alternate go.mod (-modfile), the SAME build tags. Pure Go (CGO off), so it
+# cross-compiles from any host; windows-installer.yml runs it on ubuntu.
+#
+#   bash scripts/build_lantern_windows.sh --out out/lantern-windows
+#
+# Output: $OUT/lantern.exe + $OUT/manifest.json.
+#
+# Pins:
+#   * Go 1.26.10 (lanternbridge go.mod `go 1.26.10`; GOTOOLCHAIN=local)
+#   * GOAMD64=v1 + the math.archExp FMA floor (the build_native_desktop.sh
+#     rule for every shipped Go engine; the installer's PE audit checks it)
+#   * tags: novpn (SOCKS inbound, no TUN of its own) + the sing-box set
+set -euo pipefail
+
+OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) OUT="$2"; shift 2 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$OUT" ] || { echo "usage: $0 --out <dir>" >&2; exit 2; }
+
+die() { echo "FATAL: $*" >&2; exit 1; }
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BRIDGE="$ROOT/native/lanternbridge"
+
+export GOTOOLCHAIN=local
+GOV="$(go env GOVERSION)"
+[ "$GOV" = "go1.26.10" ] || die "Go $GOV != pinned go1.26.10 (lanternbridge go.mod)"
+
+# The pre-FMA floor (identical to build_native_desktop.sh): Go's amd64
+# assembly math.Exp has a runtime-dispatched FMA path; disable it.
+patch_go_math_exp_floor() {
+  local exp_asm
+  exp_asm="$(go env GOROOT)/src/math/exp_asm.go"
+  [ -f "$exp_asm" ] || die "math FMA floor: $exp_asm not found"
+  if grep -q '^const haveArchExp = true$' "$exp_asm"; then
+    sed -i 's/^const haveArchExp = true$/const haveArchExp = false/' "$exp_asm" 2>/dev/null \
+      || { chmod u+w "$exp_asm" && sed -i 's/^const haveArchExp = true$/const haveArchExp = false/' "$exp_asm"; }
+    echo "[fma-floor] math.archExp disabled: $exp_asm"
+  elif grep -q '^const haveArchExp = false$' "$exp_asm"; then
+    echo "[fma-floor] math.archExp already disabled: $exp_asm"
+  else
+    die "math FMA floor: unexpected $exp_asm layout"
+  fi
+}
+patch_go_math_exp_floor
+
+TAGS="novpn,with_gvisor,with_quic,with_wireguard,with_utls,with_grpc"
+LDFLAGS="-s -w -checklinkname=0"
+
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+cd "$BRIDGE"
+go mod download
+go mod verify
+echo "Radiance pin:"; grep '^github.com/getlantern/radiance ' go.sum | head -2
+
+# Family Shield 2.1 — the SAME socks-auth patch as Android (build_lantern.sh).
+RAD_PATCH="$ROOT/scripts/radiance-socks-auth.patch"
+[ -f "$RAD_PATCH" ] || die "radiance patch not found: $RAD_PATCH"
+RAD_SRC="$(go list -m -f '{{.Dir}}' github.com/getlantern/radiance)"
+[ -d "$RAD_SRC" ] || die "radiance module dir not found"
+SHIELD_MOD="$(mktemp -d)"
+trap 'rm -rf "$SHIELD_MOD"' EXIT
+cp -r "$RAD_SRC" "$SHIELD_MOD/radiance"
+chmod -R u+w "$SHIELD_MOD/radiance"
+patch -p1 --forward -d "$SHIELD_MOD/radiance" < "$RAD_PATCH" || die "radiance patch does not apply"
+grep -q 'AETHONE_SOCKS_PASSWORD' "$SHIELD_MOD/radiance/vpn/boxoptions_novpn.go" || die "radiance patch not in effect"
+cp go.mod "$SHIELD_MOD/go.shield.mod"
+cp go.sum "$SHIELD_MOD/go.shield.sum"
+go mod edit -modfile="$SHIELD_MOD/go.shield.mod" -replace "github.com/getlantern/radiance=$SHIELD_MOD/radiance"
+MODFILE="-modfile=$SHIELD_MOD/go.shield.mod"
+echo "[radiance] socks-auth patch applied ($(sha256sum "$RAD_PATCH" | cut -c1-16))"
+
+# Host unit tests of the sidecar (incl. the round-32 bypass proxy) — never
+# contact Lantern servers.
+go test "$MODFILE" -tags="$TAGS" ./cmd/lanternsidecar
+# The Windows-only files must at least vet for the target.
+env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet "$MODFILE" -tags="$TAGS" ./cmd/lanternsidecar
+
+echo "== building lantern.exe (windows/amd64, GOAMD64=v1, CGO off)"
+env GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 \
+  go build "$MODFILE" -trimpath -tags="$TAGS" -ldflags="$LDFLAGS" \
+    -o "$OUT/lantern.exe" ./cmd/lanternsidecar
+[ -s "$OUT/lantern.exe" ] || die "lantern.exe missing after go build"
+head -c 2 "$OUT/lantern.exe" | grep -q 'MZ' || die "lantern.exe is not a PE image"
+
+sha=$(sha256sum "$OUT/lantern.exe" | cut -d' ' -f1)
+cat > "$OUT/manifest.json" <<EOF
+{
+  "os": "windows",
+  "arch": "amd64",
+  "component": "lantern-sidecar",
+  "radiance": "$(sed -n 's/^\trequire github.com\/getlantern\/radiance //p; s/^require github.com\/getlantern\/radiance //p' go.mod | head -1)",
+  "radiance_patch_sha256": "$(sha256sum "$RAD_PATCH" | cut -d' ' -f1)",
+  "go": "$GOV",
+  "tags": "$TAGS",
+  "artifact": {"path": "lantern.exe", "sha256": "$sha", "bytes": $(wc -c <"$OUT/lantern.exe")}
+}
+EOF
+cat "$OUT/manifest.json"

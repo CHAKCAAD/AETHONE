@@ -368,8 +368,11 @@ func (f *routeFront) checkCredentials(user, pass []byte) bool {
 }
 
 func newRouteFront(rules *routeSet, upstream string) *routeFront {
-	d := &net.Dialer{Timeout: frontDialTimeout, KeepAlive: 30 * time.Second}
-	return &routeFront{rules: rules, upstream: upstream, dial: d.DialContext}
+	// Round 32 — directDial: plain everywhere, pinned to the physical
+	// interface on Windows with --bypass-physical (loopback stays plain).
+	return &routeFront{rules: rules, upstream: upstream, dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return directDial(ctx, network, address)
+	}}
 }
 
 // freeLoopbackAddress asks the system for a free loopback port for
