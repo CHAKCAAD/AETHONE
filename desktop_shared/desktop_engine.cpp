@@ -837,10 +837,20 @@ const char* kWarpExcludeWindows[] = {
 // the PAC / the manual bypass list.
 std::mutex g_direct_mutex;
 std::vector<std::string> g_direct_cidrs;
-// zeptun installs one route per exclude: the largest profile (ru, ~11k
-// ranges) is capped so the bring-up stays fast; the core's own router still
-// sends every [direct] target direct.
-const size_t kMaxDirectExcludes = 4096;
+// Round 32 routing (Iran profile): zeptun at the pin (08a1ab05) keeps at
+// most 32 excludes in its fixed list (config.zig max_prefixes) and its
+// Windows route code installs ONLY that list (route/windows.zig applyRoutes
+// walks cfg.route.exclude; the overflow lands in exclude_extra, which only
+// the Linux backend reads). The old 4096 cap therefore installed the WARP
+// pool + the first 12 Iranian /24s and silently dropped ~1960 ranges. The
+// slots left after the WARP pool now go to the private ranges and the
+// WIDEST [direct] ranges (SelectTunExcludes); every other [direct] target
+// of a proxied app is dialled by the front over the physical uplink.
+const size_t kZeptunExcludeSlots = 32;
+size_t DirectExcludeBudget() {
+  const size_t warp = sizeof(kWarpExcludeWindows) / sizeof(kWarpExcludeWindows[0]);
+  return warp >= kZeptunExcludeSlots ? 0 : kZeptunExcludeSlots - warp;
+}
 #endif  // _WIN32
 
 #ifdef _WIN32
@@ -935,7 +945,7 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
     std::lock_guard<std::mutex> lock(g_direct_mutex);
     size_t n = 0;
     for (const std::string& cidr : g_direct_cidrs) {
-      if (n++ >= kMaxDirectExcludes) break;
+      if (n++ >= DirectExcludeBudget()) break;
       doc += ", \"" + cidr + "\"";
     }
   }
@@ -2801,17 +2811,29 @@ void ShutdownCleanup() {
 
 void SetDirectRoutes(const std::string& routesText) {
 #ifdef _WIN32
+  // Round 32 routing (Iran profile). The [direct] decision for proxied
+  // apps moves into the FRONT, which dials those targets over the physical
+  // uplink. The PAC / manual bypass list no longer return DIRECT for the
+  // [direct] suffixes: a browser's own DIRECT resolves through the system
+  // resolver, i.e. zeptun's fake-ip table, so its "direct" connection went
+  // into Wintun and on to the core (the reported Firefox reset), never to
+  // the physical network.
   const std::vector<std::string> cidrs = ParseRouteCidrs(routesText);
-  const std::vector<std::string> suffixes = ParseRouteDirectSuffixes(routesText);
+  const RouteRules rules = ParseRouteRules(routesText);
+  const std::vector<std::string> excludes =
+      SelectTunExcludes(cidrs, DirectExcludeBudget(), rules.direct.privateRanges);
   {
     std::lock_guard<std::mutex> lock(g_direct_mutex);
-    g_direct_cidrs = cidrs;
+    g_direct_cidrs = excludes;
   }
-  winnet::SetPacDirectSuffixes(suffixes);
+  winnet::SetPacDirectSuffixes(std::vector<std::string>());
+  winnet::SetFrontDirectRoutes(routesText);
   fprintf(stderr,
-          "routing: %zu direct CIDRs (TUN excludes, max %zu), %zu direct "
-          "domain suffixes (PAC/bypass)\n",
-          cidrs.size(), kMaxDirectExcludes, suffixes.size());
+          "routing: %zu direct ranges (%zu TUN excludes, zeptun slots left "
+          "%zu), %zu name rules -> front dials them over the physical uplink\n",
+          cidrs.size(), excludes.size(), DirectExcludeBudget(),
+          rules.direct.suffixes.size() + rules.direct.fulls.size() +
+              rules.direct.keywords.size());
 #else
   (void)routesText;  // Linux: the app uid is excluded; the core routes.
 #endif

@@ -69,10 +69,12 @@ bool SplitAuthority(const std::string& auth, int default_port, std::string* host
 // Section-aware walk over a routes file: calls `each` for every entry of the
 // [direct] section (entries split on newline, ',' and ';' like the core).
 template <typename F>
-void ForEachDirectEntry(const std::string& text, F each) {
+void ForEachSectionEntry(const std::string& text, const char* section, F each) {
+  const std::string want = std::string("[") + section + "]";
   bool direct = false;
   bool sectioned = text.find('[') != std::string::npos;
-  if (!sectioned) direct = true;  // a bare list (the user's own field)
+  // A bare list (the user's own field) is all [direct].
+  if (!sectioned) direct = want == "[direct]";
   size_t pos = 0;
   while (pos <= text.size()) {
     size_t nl = text.find('\n', pos);
@@ -81,7 +83,7 @@ void ForEachDirectEntry(const std::string& text, F each) {
     pos = nl + 1;
     if (line.empty() || line[0] == '#') continue;
     const std::string low = Lower(line);
-    if (low == "[direct]") {
+    if (low == want) {
       direct = true;
       continue;
     }
@@ -100,6 +102,11 @@ void ForEachDirectEntry(const std::string& text, F each) {
     }
     if (nl == text.size()) break;
   }
+}
+
+template <typename F>
+void ForEachDirectEntry(const std::string& text, F each) {
+  ForEachSectionEntry(text, "direct", each);
 }
 
 // "kind:value" when kind has no '.' or '/' (the core's Matcher::parse).
@@ -332,6 +339,221 @@ std::vector<std::string> ParseRouteCidrs(const std::string& text) {
                   std::to_string((addr >> 8) & 0xFF) + "." +
                   std::to_string(addr & 0xFF) + "/" + std::to_string(bits));
   });
+  return out;
+}
+
+
+// ---- Round 32 routing (Iran profile): the front's own route decision ----
+
+namespace {
+
+// "a.b.c.d[/n]" -> network + prefix length (a bare address is /32).
+bool ParseCidrV4(const std::string& value, unsigned* addr, int* bits) {
+  const size_t slash = value.find('/');
+  if (!ParseV4(slash == std::string::npos ? value : value.substr(0, slash), addr)) {
+    return false;
+  }
+  *bits = 32;
+  if (slash != std::string::npos) {
+    const std::string b = value.substr(slash + 1);
+    if (b.empty() || b.size() > 2) return false;
+    int n = 0;
+    for (const char c : b) {
+      if (c < '0' || c > '9') return false;
+      n = n * 10 + (c - '0');
+    }
+    if (n < 0 || n > 32) return false;
+    *bits = n;
+  }
+  return true;
+}
+
+unsigned MaskOf(int bits) {
+  return bits <= 0 ? 0u : (bits >= 32 ? 0xFFFFFFFFu : ~(0xFFFFFFFFu >> bits));
+}
+
+bool ParsePortRange(const std::string& value, int* lo, int* hi) {
+  const size_t dash = value.find('-');
+  int a = 0;
+  int b = 0;
+  if (dash == std::string::npos) {
+    if (!ParsePort(Trim(value), &a)) return false;
+    b = a;
+  } else {
+    if (!ParsePort(Trim(value.substr(0, dash)), &a) ||
+        !ParsePort(Trim(value.substr(dash + 1)), &b)) {
+      return false;
+    }
+  }
+  *lo = a < b ? a : b;
+  *hi = a < b ? b : a;
+  return true;
+}
+
+void AddRule(RouteRuleSet* set, const std::string& e) {
+  std::string kind, value;
+  SplitKind(e, &kind, &value);
+  if (kind == "domain" || kind == "suffix") {
+    const std::string d = NormalizeDomain(value);
+    if (!d.empty()) set->suffixes.push_back(d);
+    return;
+  }
+  if (kind == "full" || kind == "exact") {
+    const std::string d = NormalizeDomain(value);
+    if (!d.empty()) set->fulls.push_back(d);
+    return;
+  }
+  if (kind == "keyword") {
+    if (!value.empty()) set->keywords.push_back(value);
+    return;
+  }
+  if (kind == "ip" || kind == "cidr") {
+    unsigned a = 0;
+    int bits = 0;
+    if (ParseCidrV4(value, &a, &bits)) {
+      set->nets.push_back({a & MaskOf(bits), MaskOf(bits)});
+    } else {
+      ++set->unsupported;  // IPv6 ranges: the core still routes those
+    }
+    return;
+  }
+  if (kind == "port") {
+    int lo = 0;
+    int hi = 0;
+    if (ParsePortRange(value, &lo, &hi)) set->ports.push_back({lo, hi});
+    return;
+  }
+  if (kind == "geoip" || kind == "geosite") {
+    if (value == "private") set->privateRanges = true;
+    return;
+  }
+  if (!kind.empty()) {
+    ++set->unsupported;  // regexp:/regex: and unknown kinds
+    return;
+  }
+  if (value == "private") {
+    set->privateRanges = true;
+    return;
+  }
+  unsigned a = 0;
+  int bits = 0;
+  if (ParseCidrV4(value, &a, &bits)) {
+    set->nets.push_back({a & MaskOf(bits), MaskOf(bits)});
+    return;
+  }
+  if (value.find(':') != std::string::npos) {
+    ++set->unsupported;  // an IPv6 literal / range
+    return;
+  }
+  const std::string d = NormalizeDomain(value);
+  if (!d.empty()) set->suffixes.push_back(d);
+}
+
+bool IsPrivateV4Strict(unsigned v) {
+  // The core's routing::is_private for IPv4: RFC 1918, loopback, link-local,
+  // broadcast, documentation, unspecified and CGNAT 100.64/10.
+  const unsigned a = v >> 24;
+  const unsigned b = (v >> 16) & 0xFF;
+  const unsigned c = (v >> 8) & 0xFF;
+  return a == 10 || a == 127 || (a == 169 && b == 254) ||
+         (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+         v == 0xFFFFFFFFu || v == 0 ||
+         (a == 192 && b == 0 && c == 2) || (a == 198 && b == 51 && c == 100) ||
+         (a == 203 && b == 0 && c == 113) || (a == 100 && b >= 64 && b <= 127);
+}
+
+}  // namespace
+
+bool RouteRuleSet::empty() const {
+  return suffixes.empty() && fulls.empty() && keywords.empty() && nets.empty() &&
+         ports.empty() && !privateRanges;
+}
+
+RouteRules ParseRouteRules(const std::string& text) {
+  RouteRules out;
+  ForEachSectionEntry(text, "direct",
+                      [&](const std::string& e) { AddRule(&out.direct, e); });
+  ForEachSectionEntry(text, "block",
+                      [&](const std::string& e) { AddRule(&out.block, e); });
+  return out;
+}
+
+bool RouteRuleSetMatches(const RouteRuleSet& set, const std::string& rawHost,
+                         int port) {
+  for (const auto& range : set.ports) {
+    if (port >= range.first && port <= range.second) return true;
+  }
+  std::string host = Lower(Trim(rawHost));
+  while (!host.empty() && host.back() == '.') host.pop_back();
+  if (host.size() >= 2 && host.front() == '[' && host.back() == ']') {
+    host = host.substr(1, host.size() - 2);
+  }
+  if (host.empty()) return false;
+  unsigned v4 = 0;
+  if (ParseV4(host, &v4)) {
+    if (set.privateRanges && IsPrivateV4Strict(v4)) return true;
+    for (const auto& net : set.nets) {
+      if ((v4 & net.mask) == net.addr) return true;
+    }
+    return false;
+  }
+  if (host.find(':') != std::string::npos) {
+    // IPv6 literal: only `private` (loopback, ULA fc00::/7, link-local).
+    if (!set.privateRanges) return false;
+    return host == "::1" || host.rfind("fc", 0) == 0 || host.rfind("fd", 0) == 0 ||
+           host.rfind("fe8", 0) == 0 || host.rfind("fe9", 0) == 0 ||
+           host.rfind("fea", 0) == 0 || host.rfind("feb", 0) == 0;
+  }
+  if (set.privateRanges && host == "localhost") return true;
+  for (const std::string& full : set.fulls) {
+    if (host == full) return true;
+  }
+  for (const std::string& suffix : set.suffixes) {
+    if (host == suffix) return true;
+    if (host.size() > suffix.size() &&
+        host.compare(host.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        host[host.size() - suffix.size() - 1] == '.') {
+      return true;
+    }
+  }
+  for (const std::string& needle : set.keywords) {
+    if (host.find(needle) != std::string::npos) return true;
+  }
+  return false;
+}
+
+bool FrontDialsDirect(const RouteRules& rules, const std::string& host, int port) {
+  // Block wins over direct, exactly like the core: a blocked target is left
+  // to the core, which refuses it.
+  if (!RouteRuleSetMatches(rules.direct, host, port)) return false;
+  return !RouteRuleSetMatches(rules.block, host, port);
+}
+
+std::vector<std::string> SelectTunExcludes(const std::vector<std::string>& cidrs,
+                                           size_t budget, bool withPrivate) {
+  std::vector<std::string> out;
+  if (withPrivate) {
+    for (const char* p : {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                          "100.64.0.0/10"}) {
+      if (out.size() >= budget) return out;
+      out.push_back(p);
+    }
+  }
+  // The widest ranges first (most addresses per zeptun slot); ties keep the
+  // file order. Duplicates are dropped.
+  for (int bits = 1; bits <= 32 && out.size() < budget; ++bits) {
+    const std::string tail = "/" + std::to_string(bits);
+    for (const std::string& c : cidrs) {
+      if (out.size() >= budget) break;
+      if (c.size() <= tail.size() ||
+          c.compare(c.size() - tail.size(), tail.size(), tail) != 0) {
+        continue;
+      }
+      bool dup = false;
+      for (const std::string& have : out) dup = dup || have == c;
+      if (!dup) out.push_back(c);
+    }
+  }
   return out;
 }
 
