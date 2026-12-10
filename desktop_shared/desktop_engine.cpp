@@ -53,6 +53,7 @@ extern char** environ;
 #include <tlhelp32.h>     // r32 — the orphaned child-core reaper
 #include "proxy_text.h"   // r32 — PAC/bypass text, routes-file parsing
 #include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
+#include "lantern_windows.h"  // r32 — the Lantern sidecar (ShutdownCleanup)
 #endif
 
 namespace aethone {
@@ -915,8 +916,12 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
   doc += "strict = true\n";
   {
     const DesktopPaths& p = Paths();
+    // r32 Lantern — lantern.exe dials its own servers (pinned to the
+    // physical interface, lanternsidecar --bypass-physical), so the strict
+    // filters must permit it like the two child cores.
     doc += "allow_app = [" + TomlString(p.psiphonBin) + ", " +
-           TomlString(p.lyrebirdBin) + "]\n";
+           TomlString(p.lyrebirdBin) + ", " + TomlString(p.lanternBin) +
+           "]\n";
   }
   doc += "exclude = [";
   for (size_t i = 0; i < sizeof(kWarpExcludeWindows) / sizeof(kWarpExcludeWindows[0]);
@@ -1068,6 +1073,7 @@ const DesktopPaths& Paths() {
     cached.zeptunLib = cached.exeDir + "\\zeptun.dll";
     cached.lyrebirdBin = cached.exeDir + "\\lyrebird.exe";
     cached.psiphonBin = cached.exeDir + "\\psiphon.exe";
+    cached.lanternBin = cached.exeDir + "\\lantern.exe";
     // The privilege helper is a Linux concept (Polkit); Windows keeps its
     // own requireAdministrator manifest model — both stay empty here.
 #else
@@ -1077,6 +1083,7 @@ const DesktopPaths& Paths() {
     cached.zeptunLib = cached.exeDir + "/lib/libzeptun.so";
     cached.lyrebirdBin = cached.exeDir + "/lyrebird";
     cached.psiphonBin = cached.exeDir + "/psiphon";
+    cached.lanternBin = cached.exeDir + "/lantern";  // not shipped on Linux
     // v4.37 — the bundled privilege helper + its Polkit action, shipped in
     // the bundle root by linux/CMakeLists.txt (installed system-wide on the
     // first tunnel connect; see EnsureHelperInstalled).
@@ -2785,6 +2792,9 @@ void ShutdownCleanup() {
   winnet::BypassRelayStop();
   winnet::PacServerStop();
   winnet::ProxyFrontStop();
+  // r32 Lantern — the sidecar goes down cleanly (control /shutdown, then
+  // TerminateProcess) before the reaper sweeps.
+  lantern::Stop();
   ReapChildCores();
 #endif
 }
@@ -2837,8 +2847,9 @@ int ReapChildCores() {
   // Only processes whose IMAGE PATH is one of OUR bundled binaries are
   // touched (never a user's own psiphon/tor install).
   const DesktopPaths& p = Paths();
-  const std::wstring ours[2] = {Utf8ToWide(p.psiphonBin),
-                                Utf8ToWide(p.lyrebirdBin)};
+  const std::wstring ours[3] = {Utf8ToWide(p.psiphonBin),
+                                Utf8ToWide(p.lyrebirdBin),
+                                Utf8ToWide(p.lanternBin)};
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return 0;
   int killed = 0;
@@ -2850,7 +2861,8 @@ int ReapChildCores() {
     if (pe.th32ProcessID == self || pe.th32ProcessID == 0) continue;
     const std::wstring exe = pe.szExeFile;
     if (_wcsicmp(exe.c_str(), L"psiphon.exe") != 0 &&
-        _wcsicmp(exe.c_str(), L"lyrebird.exe") != 0) {
+        _wcsicmp(exe.c_str(), L"lyrebird.exe") != 0 &&
+        _wcsicmp(exe.c_str(), L"lantern.exe") != 0) {
       continue;
     }
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE |

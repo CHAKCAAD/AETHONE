@@ -32,6 +32,8 @@ struct DesktopPaths {
   std::string zeptunLib;    // zeptun shared  (Linux lib/libzeptun.so | zeptun.dll)
   std::string lyrebirdBin;  // child cores, beside the executable
   std::string psiphonBin;   // (lyrebird / lyrebird.exe, psiphon / psiphon.exe)
+  std::string lanternBin;   // r32: the Lantern sidecar (lantern.exe; Windows
+                            // only ships it — Android has liblantern.so)
   std::string helperBin;    // Linux: the bundled privilege helper ("" elsewhere)
   std::string helperPolicy; // Linux: its Polkit action file ("" elsewhere)
 };
@@ -274,8 +276,9 @@ void StopBypassRelay();
 // Restores a left-over OS proxy, removes the logon task and asks wintun.dll
 // to delete its driver. Returns the process exit code.
 int RunUninstallCleanup();
-// r32 (item 15) — kills psiphon.exe / lyrebird.exe processes running OUR
-// bundled binaries (orphans of an earlier session). Returns how many.
+// r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
+// lantern.exe) processes running OUR bundled binaries (orphans of an
+// earlier session). Returns how many.
 int ReapChildCores();
 #endif
 

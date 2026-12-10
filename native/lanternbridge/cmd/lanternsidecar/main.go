@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -74,6 +75,10 @@ func run() error {
 	// rule, Radiance's inbound moves to a private loopback port and the
 	// routed front (routefront.go) serves --socks-address.
 	routesFile := flag.String("routes-file", "", "routing rules ([block]/[direct] sections, aether syntax); empty = route everything through Lantern")
+	// AETHONE round 32 — Windows: the sidecar's own dials skip AETHONE's TUN
+	// (bypassproxy.go / physical_windows.go). Windows has no per-process
+	// route; Android/Linux exclude the uid instead and refuse the flag.
+	bypassPhysical := flag.Bool("bypass-physical", false, "Windows: serve radiance/bypass on 127.0.0.1:14985 and pin the sidecar's own sockets to the physical interface")
 	flag.Parse()
 	// Family Shield 2.1 x round 28: the routed front (routefront.go) serves
 	// --socks-address when a routes file holds rules, so it must demand the
@@ -153,6 +158,14 @@ func run() error {
 		}
 	}
 
+	// Round 32 — the bypass proxy comes up BEFORE Radiance's first config
+	// fetch (kindling starts inside lanternbridge.Init).
+	if *bypassPhysical {
+		if bp := enableBypass(signalCtx); bp != nil {
+			defer bp.close()
+		}
+	}
+
 	serverErr := make(chan error, 1)
 	go func() {
 		serverErr <- serveControl(listener, *controlToken)
@@ -219,6 +232,10 @@ func run() error {
 	select {
 	case <-signalCtx.Done():
 		log.Printf("shutdown signal received")
+	case <-shutdownRequested:
+		// Round 32 — Windows has no SIGTERM for a console-less child: the
+		// app asks for the clean shutdown on the control socket instead.
+		log.Printf("shutdown requested on the control socket")
 	case err := <-connectErr:
 		// Autoconnect failed: exit non-zero so the app follows the core and
 		// fails the walk with this error instead of waiting for a listener
@@ -244,6 +261,14 @@ func run() error {
 	lanternbridge.Shutdown()
 	return nil
 }
+
+// shutdownRequested closes once POST /shutdown arrives (round 32).
+var (
+	shutdownRequested = make(chan struct{})
+	shutdownOnce      sync.Once
+)
+
+func requestShutdown() { shutdownOnce.Do(func() { close(shutdownRequested) }) }
 
 func serveControl(listener net.Listener, token string) error {
 	for {
@@ -302,6 +327,10 @@ func handleControl(conn net.Conn, token string) {
 			return
 		}
 		_ = writeControl(conn, controlResponse{OK: true, Status: lanternbridge.Status()})
+
+	case request.Method == "POST" && request.Path == "/shutdown":
+		_ = writeControl(conn, controlResponse{OK: true, Status: "stopping"})
+		requestShutdown()
 
 	case request.Method == "POST" && request.Path == "/cancel":
 		lanternbridge.CancelConnect()
@@ -434,4 +463,3 @@ func readSocksAuth(path string) (string, string, error) {
 	}
 	return socksAuthUser, secret, nil
 }
-

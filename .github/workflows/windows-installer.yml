@@ -12,6 +12,9 @@
 #     scripts/build_native_desktop.sh as native-ci.yml's desktop-native
 #     windows leg (aether.dll, zeptun.dll + the pinned wintun.dll,
 #     lyrebird.exe, psiphon-tunnel-core.exe).
+#   * lantern-windows (r32): lantern.exe — the Lantern sidecar from the
+#     same pinned Radiance + socks-auth patch as Android, cross-built on
+#     ubuntu (scripts/build_lantern_windows.sh).
 #   * installer: flutter build windows --release, the engines staged beside
 #     aethone.exe, the MSVC CRT staged APP-LOCAL from the build's own Visual
 #     Studio redist, a FAIL-CLOSED import audit (every DLL any bundled PE
@@ -50,6 +53,9 @@ env:
   ZIG_VERSION:  "0.16.0"
   ZIG_SHA256_X86_64_WINDOWS: 68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e
   FLUTTER_VERSION: "3.47.9"
+  # r32 Lantern — the sidecar's own pin (native/lanternbridge go.mod
+  # `go 1.26.10`), identical to native-ci.yml / android-release-arm64.yml.
+  LANTERN_GO_VERSION: "1.26.10"
 
 jobs:
   native-windows:
@@ -118,9 +124,50 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # r32 — Lantern on Windows: lantern.exe from the SAME pinned Radiance
+  # (native/lanternbridge go.mod/go.sum, go mod verify) and the SAME
+  # scripts/radiance-socks-auth.patch as the Android liblantern.so, pure Go
+  # (CGO off) cross-built on ubuntu by scripts/build_lantern_windows.sh.
+  lantern-windows:
+    name: "Lantern sidecar (windows-x86_64)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain (Lantern pin)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+
+      - name: Build lantern.exe (socks-auth patch, windows/amd64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_lantern_windows.sh --out out/lantern-windows
+
+      - name: Go FMA gate (report — the floor is applied by the build)
+        shell: bash
+        run: |
+          n=$(objdump -d --no-show-raw-insn out/lantern-windows/lantern.exe 2>/dev/null | grep -cE 'vfmadd|vfmsub' || true)
+          echo "[fma-gate] lantern.exe: ${n:-0} vfmadd/vfmsub sites"
+
+      - name: Upload Lantern artifact (windows-x86_64)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lantern-windows-x86_64
+          path: out/lantern-windows
+          retention-days: 3
+          if-no-files-found: error
+
   installer:
     name: "Windows installer (x64)"
-    needs: [native-windows]
+    needs: [native-windows, lantern-windows]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -165,6 +212,12 @@ jobs:
           name: native-windows-x86_64
           path: native-out
 
+      - name: Download the Lantern sidecar
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lantern-windows-x86_64
+          path: lantern-out
+
       - name: Build the Windows bundle + stage the engines
         shell: bash
         run: |
@@ -182,6 +235,11 @@ jobs:
           cp "$SRC/zeptun/wintun-LICENSE.txt"         "$B/wintun-LICENSE.txt"
           cp "$SRC/aether/pt/lyrebird.exe"            "$B/lyrebird.exe"
           cp "$SRC/aether/pt/psiphon-tunnel-core.exe" "$B/psiphon.exe"
+          # r32 — the Lantern sidecar, beside aethone.exe (short ASCII name:
+          # Paths().lanternBin = <exeDir>\lantern.exe).
+          [ -f lantern-out/lantern.exe ] || { echo "::error::lantern.exe missing from the lantern artifact"; exit 1; }
+          cp lantern-out/lantern.exe "$B/lantern.exe"
+          cat lantern-out/manifest.json
           cp LICENSE "$B/LICENSE.txt"
           cp THIRD_PARTY_NOTICES.md "$B/THIRD_PARTY_NOTICES.md"
 
@@ -303,9 +361,10 @@ jobs:
           audit "wintun.dll"                     report
           audit "lyrebird.exe"                   nofma
           audit "psiphon.exe"                    nofma
+          audit "lantern.exe"                    nofma
           while IFS= read -r f; do
             case "$f" in
-              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|data/app.so) ;;
+              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|lantern.exe|data/app.so) ;;
               *.dll)
                 # The app-local MSVC runtime (staged above) — report only.
                 case "$(basename "$f" | tr 'A-Z' 'a-z')" in
@@ -402,7 +461,7 @@ jobs:
           $dir = "C:\AethoneSmoke"
           $p = Start-Process $env:SETUP_EXE -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; Write-Host "::error::setup exit code $($p.ExitCode)"; exit 1 }
-          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
+          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
             if (-not (Test-Path "$dir\$f")) { Write-Host "::error::installed file missing: $f"; exit 1 }
           }
           $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AETHONE\AETHONE.lnk"
@@ -445,7 +504,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $dir = "C:\AethoneSmoke"
-          Get-Process aethone -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process aethone, lantern -ErrorAction SilentlyContinue | Stop-Process -Force
           $p = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Host "::error::uninstall exit code $($p.ExitCode)"; exit 1 }
           Start-Sleep -Seconds 3

@@ -68,6 +68,7 @@ import 'core_settings.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
 import 'hybrid_routing.dart';
+import 'lantern_platform.dart';
 import 'smart_scorecard.dart';
 import 'tunnel_probe.dart';
 import 'transport_modes.dart';
@@ -1279,12 +1280,14 @@ class PlatformEngineAdapter implements EngineAdapter {
       overlay: overlay,
     );
 
-    // Lantern ships as an Android sidecar only (liblantern.so in jniLibs);
-    // the desktop runners have no Lantern build yet — fail honestly.
-    if (lantern && !Platform.isAndroid) {
+    // Lantern ships as the Android sidecar (liblantern.so in jniLibs) and,
+    // since round 32, as lantern.exe beside aethone.exe on Windows (the
+    // runner's lanternStart/Stop/Status/Control). Linux has no Lantern
+    // build yet — fail honestly there.
+    if (lantern && !LanternPlatform.supported) {
       fail(
         'platformLimit',
-        'Lantern is only built for Android in this version',
+        'Lantern is built for Android and Windows only in this version',
       );
       return false;
     }
@@ -1475,7 +1478,10 @@ class PlatformEngineAdapter implements EngineAdapter {
       // the loopback gate was armed for this session in step 1a (before
       // startVpn): the sidecar reads the same secret file zeptun's
       // credentials came from — never rotate it here.
-      final started = await _startLantern(paths.filesDir);
+      final started = await _startLantern(
+        paths.filesDir,
+        socksAuthFile: gateFile,
+      );
       if (_stale(gen)) {
         await _stopLantern();
         return false;
@@ -2596,7 +2602,10 @@ class PlatformEngineAdapter implements EngineAdapter {
     }
   }
 
-  Future<String?> _startLantern(String filesDir) async {
+  Future<String?> _startLantern(
+    String filesDir, {
+    String? socksAuthFile,
+  }) async {
     _lanternFailure = null;
     // Round 28 — the routing area reaches Lantern: the session's rules file
     // (country profile + the user's own block/direct lists) rides the start
@@ -2624,6 +2633,10 @@ class PlatformEngineAdapter implements EngineAdapter {
         // v1.0.2 — country-first connect: the sidecar starts ON the pick
         // (never AUTO first, then a switch). Empty = automatic.
         'location': _lanternPickArg(),
+        // r32 — the loopback gate's secret FILE when the walk armed one
+        // (Windows reads it here; Android reads LoopbackSession itself and
+        // ignores the key). Empty = no session auth.
+        'socksAuthFile': socksAuthFile ?? '',
       });
     } on PlatformException catch (e) {
       return '${e.code}: ${e.message}';

@@ -22,6 +22,7 @@ import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
+import 'package:aethone/connection/lantern_platform.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
@@ -1062,6 +1063,215 @@ void main() {
       }
     });
 
+    // ---- r32: Lantern on Windows -------------------------------------
+    group('r32 Lantern sidecar walk (Windows gate lifted)', () {
+      tearDown(() {
+        LanternPlatform.debugSupported = null;
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      });
+
+      /// A fake sidecar: lanternStart brings the SOCKS listener up on the
+      /// requested port (1822), lanternStatus reports it alive until
+      /// lanternStop, lanternControl answers /servers.
+      Future<void> Function() fakeSidecar({
+        required List<String> calls,
+        required List<Map<Object?, Object?>> startArgs,
+        bool dies = false,
+      }) {
+        _FakeSocks5Server? server;
+        var running = false;
+        mockChannel(
+          onCall: calls.add,
+          onOther: (call) async {
+            switch (call.method) {
+              case 'lanternStart':
+                final args = ((call.arguments as Map?) ?? const {})
+                    .cast<Object?, Object?>();
+                startArgs.add(args);
+                if (!dies) {
+                  server = await _FakeSocks5Server()
+                      .startOn(args['port'] as int);
+                  running = true;
+                }
+                return null;
+              case 'lanternStatus':
+                return running
+                    ? <String, Object?>{'running': true, 'exitCode': null}
+                    : <String, Object?>{
+                        'running': false,
+                        'exitCode': dies ? 1 : 0,
+                        'lastLine': dies ? 'autoconnect: no servers' : '',
+                      };
+              case 'lanternControl':
+                return jsonEncode({
+                  'ok': true,
+                  'status': 'connected',
+                  'data': {
+                    'servers': [
+                      {'tag': 'a', 'country_code': 'DE'},
+                    ],
+                    'current': 'a',
+                  },
+                });
+              case 'lanternStop':
+                running = false;
+                await server?.dispose();
+                server = null;
+                return null;
+            }
+            return null;
+          },
+        );
+        return () async => server?.dispose();
+      }
+
+      test('the gate: Linux (unsupported) fails platformLimit and never '
+          'starts the sidecar', () async {
+        LanternPlatform.debugSupported = false;
+        final calls = <String>[];
+        mockChannel(onCall: calls.add);
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+        await adapter.connect();
+        await pumpEventQueue();
+        final failed = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failed.errorCode, 'platformLimit');
+        expect(failed.message, contains('Windows'));
+        expect(calls, isNot(contains('lanternStart')));
+      });
+
+      test('Windows proxy mode: lanternStart → listener on 1822 → probe → '
+          'connected; disconnect stops the sidecar, then reaps', () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final cleanup = fakeSidecar(calls: calls, startArgs: startArgs);
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.connected)) break;
+          }
+          expect(statesOf(events).last, VpnState.connected);
+          expect(core.startedArgs, isEmpty,
+              reason: 'Lantern runs no Aether core');
+          final a = startArgs.single;
+          expect(a['port'], 1822);
+          expect(a['dataDir'], '/data/test/files/lantern');
+          expect(a['socksAuthFile'], '',
+              reason: 'no loopback gate on Windows: no session auth');
+          expect(a['connectTimeout'], 180);
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls, contains('lanternStop'));
+          expect(calls.lastIndexOf('reapChildCores'),
+              greaterThan(calls.lastIndexOf('lanternStop')),
+              reason: 'the reaper runs after the graceful stop');
+          expect(statesOf(events).last, VpnState.disconnected);
+        } finally {
+          await cleanup();
+        }
+      });
+
+      test('Windows tunnel mode: the TUN comes up first, then the sidecar; '
+          'Lantern\'s UDP/strict switches ride startVpn', () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final vpnArgs = <Map<Object?, Object?>>[];
+        _FakeSocks5Server? server;
+        var running = false;
+        mockChannel(
+          onCall: calls.add,
+          onStartVpnArgs: vpnArgs.add,
+          onOther: (call) async {
+            switch (call.method) {
+              case 'lanternStart':
+                startArgs.add((call.arguments as Map).cast<Object?, Object?>());
+                server = await _FakeSocks5Server().startOn(1822);
+                running = true;
+                return null;
+              case 'lanternStatus':
+                return <String, Object?>{'running': running};
+              case 'lanternStop':
+                running = false;
+                await server?.dispose();
+                server = null;
+                return null;
+            }
+            return null;
+          },
+        );
+        try {
+          final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(
+            selectedProtocol: ProtocolId.lantern,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(lanternUdp: false),
+          ));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.connected)) break;
+          }
+          expect(statesOf(events).last, VpnState.connected);
+          expect(calls.indexOf('startVpn'),
+              lessThan(calls.indexOf('lanternStart')));
+          expect(vpnArgs.single['port'], 1822);
+          expect(vpnArgs.single['tcpOnly'], isTrue);
+          expect(vpnArgs.single['socksStrict'], isTrue);
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls, containsAllInOrder(['lanternStop', 'reapChildCores']));
+          expect(calls, contains('stopVpn'));
+        } finally {
+          await server?.dispose();
+        }
+      });
+
+      test('a sidecar that exits fails the walk with its own exit status',
+          () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final cleanup =
+            fakeSidecar(calls: calls, startArgs: startArgs, dies: true);
+        try {
+          final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 60; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.failed)) break;
+          }
+          final failed = events
+              .whereType<EngineStateChanged>()
+              .lastWhere((e) => e.state == VpnState.failed);
+          expect(failed.message, contains('exited (code: 1)'));
+          expect(failed.message, contains('autoconnect: no servers'));
+          expect(calls, contains('lanternStop'));
+        } finally {
+          await cleanup();
+        }
+      });
+    });
+
     test('r32 composeDirectRoutes: country profile + the user list', () async {
       final text = await PlatformEngineAdapter.composeDirectRoutes(
         _RegionConfig('ir', CoreSettings(routeDirect: '1.2.3.0/24')),
@@ -2065,6 +2275,9 @@ void mockChannel({
   // the platform's answer to `loopbackGate` (null = gate disarmed).
   void Function(String method)? onCall,
   Map<Object?, Object?>? Function(bool tunnel)? loopbackGate,
+  // r32 Lantern — every method the switch below does not know (lanternStart
+  // / lanternStatus / lanternControl / lanternStop, reapChildCores, ...).
+  FutureOr<Object?> Function(MethodCall call)? onOther,
 }) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel(_channelName), (call) async {
@@ -2118,7 +2331,7 @@ void mockChannel({
             return counters?.call() ??
                 <String, Object?>{'rxBytes': 111, 'txBytes': 222};
         }
-        return null;
+        return onOther?.call(call);
       });
 }
 

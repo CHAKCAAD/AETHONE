@@ -5,3 +5,6 @@ cd "$(dirname "$0")/../desktop_shared/tests"
 CXX="${CXX:-c++}"
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. proxy_text_test.cpp ../proxy_text.cpp -o /tmp/aethone_proxy_text_test
 /tmp/aethone_proxy_text_test
+# r32 Lantern — the pure half of the Windows sidecar port (lantern_text.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. lantern_text_test.cpp ../lantern_text.cpp -o /tmp/aethone_lantern_text_test
+/tmp/aethone_lantern_text_test
