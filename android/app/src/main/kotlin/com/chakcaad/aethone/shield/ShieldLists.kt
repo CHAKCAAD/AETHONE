@@ -37,6 +37,9 @@ object ShieldLists {
     private const val MAX_AGE_MS = 24 * 3_600_000L
     private const val CHECK_EVERY_MS = 6 * 3_600_000L
     private const val FIRST_CHECK_MS = 20_000L
+    /// Quick retries after a run that reached no list host: 2, 10, 30 min,
+    /// then the normal 6 h cadence takes over.
+    private val RETRY_MS = longArrayOf(2 * 60_000L, 10 * 60_000L, 30 * 60_000L)
 
     @Volatile private var updater: ShieldListUpdater? = null
     @Volatile private var tunnelPort: Int = 0
@@ -46,6 +49,10 @@ object ShieldLists {
         Thread(r, "aethone-shield-lists").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
     }
     private var periodic: ScheduledFuture<*>? = null
+    private var retry: ScheduledFuture<*>? = null
+    /// Index into [RETRY_MS] for the next quick retry after a run in which no
+    /// list host answered (dead path through this tunnel); reset per tunnel.
+    private var retryStep = 0
 
     fun dir(context: Context): File = File(context.applicationContext.filesDir, DIR)
 
@@ -127,6 +134,9 @@ object ShieldLists {
         preload(app)
         synchronized(this) {
             periodic?.cancel(false)
+            retry?.cancel(false)
+            retry = null
+            retryStep = 0
             periodic = exec.scheduleWithFixedDelay({ maybeUpdate(app, "schedule") }, FIRST_CHECK_MS, CHECK_EVERY_MS, TimeUnit.MILLISECONDS)
         }
     }
@@ -136,6 +146,24 @@ object ShieldLists {
         synchronized(this) {
             periodic?.cancel(false)
             periodic = null
+            retry?.cancel(false)
+            retry = null
+            retryStep = 0
+        }
+    }
+
+    /// After a run that reached no list host: retry on the CURRENT tunnel —
+    /// at once (after the first-check delay) when the tunnel changed during
+    /// the run, else on the 2 / 10 / 30 min ladder.
+    private fun scheduleRetry(app: Context, startedOn: Int) {
+        synchronized(this) {
+            if (tunnelPort == 0) return
+            val switched = tunnelPort != startedOn
+            if (!switched && retryStep >= RETRY_MS.size) return
+            val delay = if (switched) FIRST_CHECK_MS else RETRY_MS[retryStep++]
+            retry?.cancel(false)
+            retry = exec.schedule({ maybeUpdate(app, if (switched) "retry-new-tunnel" else "retry") }, delay, TimeUnit.MILLISECONDS)
+            Log.i(TAG, "list update reached no host via 127.0.0.1:$startedOn — retry in ${delay / 1000} s on 127.0.0.1:$tunnelPort")
         }
     }
 
@@ -173,9 +201,12 @@ object ShieldLists {
             val db = FamilyShield.categoryDb
             val empty = db.domains.isEmpty() && db.exactDomains.isEmpty()
             if (!force && !empty && !u.stale(MAX_AGE_MS)) return
-            Log.i(TAG, "list update starting ($why) via socks 127.0.0.1:$tunnelPort")
+            val startedOn = tunnelPort
+            Log.i(TAG, "list update starting ($why) via socks 127.0.0.1:$startedOn")
             val r = u.update(installer(app))
-            Log.i(TAG, "list update done: error=${r.error} version=${r.version} entries=${r.entries} changed=${r.changed}")
+            Log.i(TAG, "list update done: error=${r.error} version=${r.version} entries=${r.entries} changed=${r.changed} reachedNone=${r.nothingReached}")
+            if (r.nothingReached) scheduleRetry(app, startedOn)
+            else synchronized(this) { retryStep = 0 }
         } catch (t: Throwable) {
             Log.e(TAG, "list update failed — cached lists stay", t)
         }

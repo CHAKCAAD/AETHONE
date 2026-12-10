@@ -109,6 +109,30 @@ class ShieldListUpdaterTest {
         assertTrue(logs.any { it.startsWith("lists updated:") && it.contains("hagezi-social=150/150:ok") })
     }
 
+    @Test fun aRunThatReachesNoHostIsNotASuccessAndStaysStale() {
+        val good = FakeNet(mutableMapOf("hagezi-social" to social(120), "stevenblack-social" to hosts(*(0 until 12).map { "h$it.example" }.toTypedArray()), "ut1-weapons" to "guns.example\n"))
+        val live = Live()
+        assertFalse(updater(good).update(live).nothingReached)
+        val okAt = updater(good).manifest().updatedAt
+        assertEquals(now, okAt)
+        // a day later, through a dead tunnel: every fetch fails
+        now += 25 * 3_600_000L
+        val dead = FakeNet(mutableMapOf())
+        val r = updater(dead).update(live)
+        assertTrue(r.nothingReached)
+        // the last REAL success stays the reference: still stale, retried soon
+        assertEquals(okAt, updater(dead).manifest().updatedAt)
+        assertTrue(updater(dead).stale(24 * 3_600_000L))
+        // the cached lists stay installed
+        assertEquals(121, live.db.domains.size)
+        // a 304 counts as reaching the host
+        good.notModified = setOf("hagezi-social", "stevenblack-social", "ut1-weapons")
+        val r2 = updater(good).update(live)
+        assertFalse(r2.nothingReached)
+        assertEquals(now, updater(good).manifest().updatedAt)
+        assertFalse(updater(good).stale(24 * 3_600_000L))
+    }
+
     @Test fun cachedDatabaseLoadsWithoutNetwork() {
         val net = FakeNet(mutableMapOf("hagezi-social" to social(120), "stevenblack-social" to hosts(*(0 until 12).map { "h$it.example" }.toTypedArray()), "ut1-weapons" to "guns.example\n"))
         val live = Live()

@@ -119,7 +119,14 @@ class ShieldListUpdater(
         val entries: Int,
         val perSource: Map<String, SourceState>,
         val changed: Boolean,
-    )
+    ) {
+        /// No source answered at all (every attempted fetch failed): the
+        /// tunnel's path to the list hosts was dead for this run. The
+        /// caller retries soon instead of waiting for the next 6 h check.
+        val nothingReached: Boolean
+            get() = perSource.values.none { it.status == "ok" || it.status == "not-modified" || it.status.startsWith("rejected:") } &&
+                perSource.values.any { it.status.startsWith("failed:") }
+    }
 
     private val lock = Any()
 
@@ -331,8 +338,12 @@ class ShieldListUpdater(
         }
         val final = states.mapValues { (id, st) -> st.copy(inDb = built.contributed[id] ?: 0, status = if (id in built.overBudget) "over-budget" else st.status) }
         val versions = ContentSources.Versions().also { it.restore(before.version, before.previousVersion); it.promote(built.version) }
+        // A run in which no source answered is NOT a success: keep the last
+        // real success time, so stale() stays true and the next check (or the
+        // caller's quick retry) fetches again instead of waiting 24 h.
+        val reached = final.values.any { it.status == "ok" || it.status == "not-modified" || it.status.startsWith("rejected:") }
         val m = Manifest(
-            versions.active, versions.previous, now, budget,
+            versions.active, versions.previous, if (reached) now else before.updatedAt, budget,
             built.db.domains.size, built.db.exactDomains.size, before.sources + final,
         )
         writeManifest(m)
