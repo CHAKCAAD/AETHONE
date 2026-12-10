@@ -27,6 +27,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../analytics/traffic_client.dart';
 import '../../analytics/traffic_strings.dart';
 import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
@@ -766,14 +767,18 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(AppearanceSettingsPage(store: store)),
         ),
         // Traffic Analytics — usage per app / route from the engine's meter.
-        _ListRow(
-          heroIcon: true,
-          keyId: 'settings-cat-traffic',
-          icon: AppAssets.iconGraphUp,
-          title: TrafficStrings.of(context).title,
-          summary: TrafficStrings.of(context).subtitle,
-          onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
-        ),
+        // r31 — Android only: the meter (TrafficMeter.kt) has no desktop
+        // twin, so the entry is hidden on Windows/Linux (owner: remove
+        // traffic analysis from the Windows build completely).
+        if (TrafficClient.instance.supported)
+          _ListRow(
+            heroIcon: true,
+            keyId: 'settings-cat-traffic',
+            icon: AppAssets.iconGraphUp,
+            title: TrafficStrings.of(context).title,
+            summary: TrafficStrings.of(context).subtitle,
+            onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
+          ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
         // hook); the entry is hidden on desktop.
         if (ShieldClient().supported)

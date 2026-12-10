@@ -68,6 +68,7 @@ import 'core_settings.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
 import 'hybrid_routing.dart';
+import 'lantern_platform.dart';
 import 'smart_scorecard.dart';
 import 'tunnel_probe.dart';
 import 'transport_modes.dart';
@@ -84,7 +85,86 @@ import 'transport_modes.dart';
 ///    it" (lib.rs L222-227: run_chain dials the held --bind listener).
 ///  * [chain] — the overlay family member (torChain…psiphonOnly) or null
 ///    for a plain connection.
+/// Round 32 routing (Iran profile) — may the in-process core dial the
+/// routing area's `[direct]` targets itself?
+///
+/// Everywhere but a Windows TUNNEL, yes: Android exempts the app from its
+/// VpnService (`addDisallowedApplication`), Linux excludes the app's uid,
+/// and proxy mode has no TUN at all. On a Windows tunnel, no: Windows has
+/// no per-process route, so the core's direct socket followed zeptun's
+/// 0/1 + 128/1 back into Wintun, and its system-resolver lookup came back
+/// from zeptun's fake-ip table — `ipmyp.ir` → 198.18.x.y → zeptun → the
+/// core → direct again, a loop with no exit (the owner's Firefox
+/// PR_CONNECT_RESET_ERROR on Iranian sites; foreign sites unaffected). The
+/// native system-proxy front takes those targets instead and dials them
+/// over the physical uplink with the physical adapter's DNS.
+bool coreDialsDirect({required bool isWindows, required bool tunnel}) =>
+    !(isWindows && tunnel);
+
 class AetherArguments {
+  /// r31 — the Windows whole-device tunnel of a `-only` family (tor alone /
+  /// psiphon alone) needs the runner's bypass relay: the core's direct leg
+  /// must leave through the physical uplink, not the TUN it feeds.
+  ///
+  /// r32 (Tor round) — the REVERSE family members need it for exactly the
+  /// same reason, and r31 missed them. In «وارپ اور تور» (torReverse) and
+  /// «وارپ اور سایفون» (psiphonReverse) Tor / Psiphon comes up FIRST with
+  /// no tunnel underneath it (aether/src/tor.rs `start_reverse` →
+  /// `establish(state, None, …)`; psiphon.rs `start_reverse` →
+  /// `upstream_url()`), dialling relays / Psiphon servers DIRECTLY — IPs
+  /// that are not in the WARP exclude list. Windows has no per-process
+  /// route (zeptun's `allow_app` is a WFP permit, not a route), so those
+  /// dials entered the TUN, came back to the core's own 1819 listener —
+  /// which only serves once the WARP leg dialled THROUGH Tor/Psiphon is up
+  /// — and the bootstrap waited on itself until the walk's budget ran out.
+  /// Android exempts the whole app uid (AethoneVpnService
+  /// addDisallowedApplication), Linux the exclude_uid rule, so the same
+  /// modes connect there. The core's own design takes the relay as-is:
+  /// tor/psiphon dial through `--upstream` until they are up, and lib.rs
+  /// then re-points AETHER_UPSTREAM at their socks port for the WARP leg.
+  ///
+  /// The CHAIN members (torChain «تور اور وارپ», psiphonChain) keep NO
+  /// relay: Tor/Psiphon dial the core's own loopback 1819 (lib.rs
+  /// `run_chain(held, …)`; arti also hands that proxy to its PT as
+  /// TOR_PT_PROXY), and the WARP leg underneath goes to the excluded
+  /// Cloudflare CIDRs. Plain modes and proxy mode never need it.
+  static bool needsWindowsBypassRelay({
+    required bool windows,
+    required bool tunnel,
+    required ProtocolId? overlay,
+  }) =>
+      windows &&
+      tunnel &&
+      (overlay == ProtocolId.torOnly ||
+          overlay == ProtocolId.psiphonOnly ||
+          overlay == ProtocolId.torReverse ||
+          overlay == ProtocolId.psiphonReverse);
+
+  /// Round 32 routing (Iran profile) — `args` without any
+  /// `--route-direct <list>` pair. On a Windows tunnel the user's own
+  /// [direct] list reaches the native front instead (startVpn's
+  /// `directRoutes`), which dials those targets over the physical uplink;
+  /// the core would dial them back into Wintun (see [coreDialsDirect]).
+  static List<String> withoutRouteDirect(List<String> args) {
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == '--route-direct') {
+        i++; // skip its value too
+        continue;
+      }
+      out.add(args[i]);
+    }
+    return out;
+  }
+
+  /// r31 — the core's upstream for the bypass relay: plain `socks5://`
+  /// without credentials (the only form arti's channel proxy accepts —
+  /// aether/src/tor.rs refuses anything else for tor).
+  static List<String> bypassRelayArgs(int port) => <String>[
+    '--upstream',
+    'socks5://127.0.0.1:$port',
+  ];
+
   static List<String> build({
     required ProtocolId protocol,
     ProtocolId? chain,
@@ -96,6 +176,7 @@ class AetherArguments {
     String? lyrebirdPath,
     String? psiphonPath,
     String? loopbackGateFile,
+    bool routeDirectInCore = true,
   }) {
     final overlay = chain;
     final modeId = effectiveMode(protocol, overlay);
@@ -224,7 +305,11 @@ class AetherArguments {
     // — `--h2` + `--noize balanced`, owner round 10 — which must never leak
     // into a null-core build; the adapter always passes the store's layer).
     if (core != null) {
-      args.addAll(coreArgs(core, protocol, overlay));
+      args.addAll(
+        routeDirectInCore
+            ? coreArgs(core, protocol, overlay)
+            : withoutRouteDirect(coreArgs(core, protocol, overlay)),
+      );
     }
     // Family Shield 2.1 — the loopback accept gate (tunnel mode with the
     // shield on): only this process (and, on the socks5 listener, holders of
@@ -816,6 +901,9 @@ class PlatformEngineAdapter implements EngineAdapter {
   int _probeStrikes = 0;
   bool _connecting = false;
   bool _disconnecting = false;
+
+  /// r31 — the Windows bypass relay is up for the current session.
+  bool _bypassRelayActive = false;
   Completer<bool>? _tunnelUp;
 
   /// v4.20 — the platform's own reason a tunnel came down during the walk
@@ -1247,33 +1335,32 @@ class PlatformEngineAdapter implements EngineAdapter {
     _activeMode = config.connectionMode;
     _activePort = mode.socksEndpoint.port + portOffset;
 
-    // v4.36 — the honest Windows desktop limit (documented, not hidden):
-    // the `-only` family modes (tor-only / psiphon-only) dial the internet
-    // DIRECTLY — no WARP carrier to ride on — and zeptun's Windows routing
-    // cannot exempt the app's own unmarked sockets from the TUN default
-    // route the way Android's VpnService exempts the app uid (and Linux the
-    // exclude_uid rule does): the tunnel would loop back into itself. The
-    // walk fails BEFORE starting anything; the same family keeps working
-    // through those cores in proxy mode, and every other mode (plain WARP
-    // legs + the chain families, whose inner legs ride the WARP carrier)
-    // tunnels fine on Windows.
-    if (tunnel &&
-        Platform.isWindows &&
-        (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly)) {
-      fail(
-        'platformLimit',
-        'the whole-device tunnel for this family needs a direct internet '
-        'leg the Windows routing cannot exempt yet — use proxy mode for it',
-      );
-      return false;
-    }
+    // v4.36 — the `-only` family modes (tor-only / psiphon-only) dial the
+    // internet DIRECTLY, and zeptun's Windows routing cannot exempt the
+    // app's own sockets from the TUN default route (Android exempts the app
+    // uid, Linux the exclude_uid rule) — v4.36..r30 refused them up-front
+    // (platformLimit). r31 — the exemption exists now: the runner's BYPASS
+    // RELAY (desktop_shared/windows_net.cpp) is a loopback SOCKS5 server
+    // whose sockets are pinned to the physical uplink (IP_UNICAST_IF), and
+    // the core dials through it as its upstream proxy (arti's channel
+    // proxy / psiphon's UpstreamProxyURL) — loopback never enters the TUN.
+    // r32 (Tor round) — the reverse family joins the relay; `_windowsRouting`
+    // is Platform.isWindows outside tests (the same seam the routing area
+    // uses), so the walk tests can prove the relay reaches the core args.
+    final bypassRelay = AetherArguments.needsWindowsBypassRelay(
+      windows: _windowsRouting,
+      tunnel: tunnel,
+      overlay: overlay,
+    );
 
-    // Lantern ships as an Android sidecar only (liblantern.so in jniLibs);
-    // the desktop runners have no Lantern build yet — fail honestly.
-    if (lantern && !Platform.isAndroid) {
+    // Lantern ships as the Android sidecar (liblantern.so in jniLibs) and,
+    // since round 32, as lantern.exe beside aethone.exe on Windows (the
+    // runner's lanternStart/Stop/Status/Control). Linux has no Lantern
+    // build yet — fail honestly there.
+    if (lantern && !LanternPlatform.supported) {
       fail(
         'platformLimit',
-        'Lantern is only built for Android in this version',
+        'Lantern is built for Android and Windows only in this version',
       );
       return false;
     }
@@ -1342,8 +1429,15 @@ class PlatformEngineAdapter implements EngineAdapter {
       _tunnelAlive = false;
       _tunnelSession++; // v4.21 — events from older sessions are dropped
       _tornDownTunnelSession = null; // v4.26 — this session is live
+      // r32 (item 13) — Windows: the routing area reaches the native side
+      // (TUN excludes for the [direct] ranges, PAC/bypass for its names).
+      final directRoutes = _windowsRouting
+          ? await composeDirectRoutes(config)
+          : null;
+      if (_stale(gen)) return false;
       try {
         await _channel.invokeMethod<void>('startVpn', {
+          'directRoutes': ?directRoutes,
           'port': _activePort,
           'session': _tunnelSession,
           // v4.31 — the mode's UDP capability: every tor/psiphon family
@@ -1457,7 +1551,10 @@ class PlatformEngineAdapter implements EngineAdapter {
       // the loopback gate was armed for this session in step 1a (before
       // startVpn): the sidecar reads the same secret file zeptun's
       // credentials came from — never rotate it here.
-      final started = await _startLantern(paths.filesDir);
+      final started = await _startLantern(
+        paths.filesDir,
+        socksAuthFile: gateFile,
+      );
       if (_stale(gen)) {
         await _stopLantern();
         return false;
@@ -1550,16 +1647,49 @@ class PlatformEngineAdapter implements EngineAdapter {
       // — the pre-v4.41 behavior. Best-effort by design: a missing/unreadable
       // profile must never kill a connect walk (the core only warns and runs
       // with the user's own lists).
+      // Round 32 routing (Iran profile) — on a Windows TUNNEL the core gets
+      // no [direct] rules (see [coreDialsDirect]); the native front dials
+      // those targets over the physical uplink instead.
+      final coreDirect = coreDialsDirect(
+        isWindows: _windowsRouting,
+        tunnel: tunnel,
+      );
       if (hasCountryRouteProfile(config.routingRegion)) {
         try {
           final routesPath = await materializeCountryRoutes(
             filesDir: paths.filesDir,
             region: config.routingRegion!,
+            withDirect: coreDirect,
           );
-          setAetherEnvVar('AETHER_ROUTES_FILE', routesPath);
+          if (routesPath != null) {
+            setAetherEnvVar('AETHER_ROUTES_FILE', routesPath);
+          }
         } catch (error) {
           debugPrint('country routes profile skipped: $error');
         }
+      }
+      // r31 — the Windows bypass relay for the `-only` families, r32 also
+      // for the reverse family (see needsWindowsBypassRelay): started
+      // BEFORE the synchronous coreStart block.
+      int? relayPort;
+      if (bypassRelay) {
+        try {
+          final reply = await _channel.invokeMethod<Map<Object?, Object?>>(
+            'startBypassRelay',
+          );
+          relayPort = (reply?['port'] as num?)?.toInt();
+        } on PlatformException catch (e) {
+          fail(
+            'platformLimit',
+            'the direct leg for this family could not be exempted from the '
+            'tunnel: ${e.message ?? e.code}',
+          );
+          return false;
+        } on MissingPluginException {
+          relayPort = null; // a test host — the core keeps its own dial
+        }
+        _bypassRelayActive = relayPort != null;
+        if (_stale(gen)) return false;
       }
       // v4.34 — the SMART tour's variant settings (masque HTTP/2 vs HTTP/3)
       // replace the user's own for THIS attempt only.
@@ -1582,6 +1712,11 @@ class PlatformEngineAdapter implements EngineAdapter {
           lyrebirdPath: paths.lyrebirdPath,
           psiphonPath: paths.psiphonPath,
           loopbackGateFile: gateFile,
+          routeDirectInCore: coreDirect,
+        )..addAll(
+          relayPort == null
+              ? const <String>[]
+              : AetherArguments.bypassRelayArgs(relayPort),
         ),
       );
       // v4.26 — record the job id on the PROCESS side (Kotlin companion):
@@ -2373,6 +2508,17 @@ class PlatformEngineAdapter implements EngineAdapter {
   /// (or the grace ran out), so a slow abort can no longer leak a live job
   /// with bound listeners into the "disconnected" state.
   Future<void> _hardCleanup() async {
+    // r31 — the Windows bypass relay dies with the session it served.
+    if (_bypassRelayActive) {
+      _bypassRelayActive = false;
+      try {
+        await _channel.invokeMethod<void>('stopBypassRelay');
+      } on PlatformException {
+        // already stopped
+      } on MissingPluginException {
+        // no platform (tests)
+      }
+    }
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;
@@ -2435,6 +2581,67 @@ class PlatformEngineAdapter implements EngineAdapter {
     // Lantern: the sidecar is a separate process — stop it on every
     // cleanup road (idempotent on the platform side).
     await _stopLantern();
+    // r32 (item 15) — Windows: a child core (psiphon.exe / lyrebird.exe)
+    // that outlived the cancel grace keeps its ports and data dir locked;
+    // reap it so the NEXT connect — any protocol — starts clean.
+    if (_windowsRouting) {
+      try {
+        await _channel.invokeMethod<Object?>('reapChildCores');
+      } on PlatformException {
+        // best effort
+      } on MissingPluginException {
+        // no platform (tests)
+      }
+    }
+  }
+
+  /// r32 — the Windows-only native extras (routing text, child reaper).
+  /// Test seam: [debugWindowsRouting] forces the answer.
+  @visibleForTesting
+  static bool? debugWindowsRouting;
+  static bool get _windowsRouting => debugWindowsRouting ?? Platform.isWindows;
+
+  /// r32 (item 13) — the routing area as ONE routes text: the selected
+  /// country profile ([direct]/[block] verbatim) plus the user's own
+  /// expert [direct] list — the same two inputs the core combines.
+  static Future<String> composeDirectRoutes(
+    EngineConfigSource config, {
+    Future<String> Function(String asset)? loadAsset,
+  }) async {
+    final region = config.routingRegion;
+    final asset = region == null ? null : countryRouteAssets[region];
+    String? profile;
+    if (asset != null) {
+      try {
+        profile = await (loadAsset ?? rootBundle.loadString)(asset);
+      } catch (_) {
+        profile = null;
+      }
+    }
+    return composeLanternRoutes(
+          countryProfile: profile,
+          routeDirect: config.coreSettings.routeDirect,
+        ) ??
+        '';
+  }
+
+  /// r32 (item 13) — a routing change while a Windows tunnel is up: the
+  /// front's [direct] rules (round 32 routing: the front dials those
+  /// targets over the physical uplink) follow at once; the TUN excludes
+  /// follow at the next connect, the Android semantics.
+  Future<void> applyDirectRoutesLive() async {
+    final config = _config;
+    if (!_windowsRouting || config == null) return;
+    if (_activeMode != ConnectionMode.tunnel) return;
+    try {
+      await _channel.invokeMethod<void>('setDirectRoutes', {
+        'directRoutes': await composeDirectRoutes(config),
+      });
+    } on PlatformException {
+      // the proxy companion is best effort
+    } on MissingPluginException {
+      // no platform (tests)
+    }
   }
 
   // ---- Lantern sidecar (feature/lantern-core) ------------------------------
@@ -2481,7 +2688,10 @@ class PlatformEngineAdapter implements EngineAdapter {
     }
   }
 
-  Future<String?> _startLantern(String filesDir) async {
+  Future<String?> _startLantern(
+    String filesDir, {
+    String? socksAuthFile,
+  }) async {
     _lanternFailure = null;
     // Round 28 — the routing area reaches Lantern: the session's rules file
     // (country profile + the user's own block/direct lists) rides the start
@@ -2509,6 +2719,10 @@ class PlatformEngineAdapter implements EngineAdapter {
         // v1.0.2 — country-first connect: the sidecar starts ON the pick
         // (never AUTO first, then a switch). Empty = automatic.
         'location': _lanternPickArg(),
+        // r32 — the loopback gate's secret FILE when the walk armed one
+        // (Windows reads it here; Android reads LoopbackSession itself and
+        // ignores the key). Empty = no session auth.
+        'socksAuthFile': socksAuthFile ?? '',
       });
     } on PlatformException catch (e) {
       return '${e.code}: ${e.message}';

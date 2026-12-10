@@ -256,7 +256,7 @@ const List<String> torExitCountrySnapshot = <String>[
 /// نیست چیزی اضافه کنیم از قبل خودشون دارن»): 'auto' means NO pin flag is
 /// passed and the core picks its own egress — the built-in capability the
 /// owner named. The wheel renders it as the placeholder globe flag
-/// (design/flags_png/auto.png — a stand-in until the owner's own artwork
+/// (assets/flags/auto.png — a stand-in until the owner's own artwork
 /// lands) with the label «خودکار».
 const String autoWheelCode = 'auto';
 

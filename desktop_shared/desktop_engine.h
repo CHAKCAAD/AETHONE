@@ -32,6 +32,8 @@ struct DesktopPaths {
   std::string zeptunLib;    // zeptun shared  (Linux lib/libzeptun.so | zeptun.dll)
   std::string lyrebirdBin;  // child cores, beside the executable
   std::string psiphonBin;   // (lyrebird / lyrebird.exe, psiphon / psiphon.exe)
+  std::string lanternBin;   // r32: the Lantern sidecar (lantern.exe; Windows
+                            // only ships it — Android has liblantern.so)
   std::string helperBin;    // Linux: the bundled privilege helper ("" elsewhere)
   std::string helperPolicy; // Linux: its Polkit action file ("" elsewhere)
 };
@@ -235,6 +237,9 @@ void EnsureDesktopIntegration();
 std::string SetSystemProxy(int port);
 std::string ClearSystemProxy();
 std::string SystemProxyHygiene();
+// r31 — true while a pre-session backup exists, i.e. only while THIS app
+// owns the OS proxy (StopTunnel restores only then).
+bool SystemProxyBackupExists();
 
 // ---- v4.40: the login auto-start (general settings, desktop only) ---------
 // Registers/unregisters this bundle in the OS's login-start list (Windows:
@@ -244,5 +249,37 @@ std::string SystemProxyHygiene();
 // the OS's own truth (the settings toggle reads it at open).
 std::string SetAutoStart(bool enabled);
 bool AutoStartIsEnabled();
+
+// ---- r31: lifecycle hygiene ----------------------------------------------
+// Stops the tunnel and restores the OS proxy (only if this app set it) and,
+// on Windows, the PAC server and the bypass relay. Called on quit, on
+// WM_ENDSESSION and when the message loop ends.
+void ShutdownCleanup();
+
+// ---- r31: the Windows routing exemption for the `-only` families --------
+// A loopback SOCKS5 relay whose outbound sockets are pinned to the physical
+// uplink (see desktop_shared/windows_net.h). Returns its port, or 0 with
+// *err set (always 0 off Windows). Idempotent.
+// r32 (item 13) — the routing area's composed routes text ([direct] CIDRs
+// excluded from the TUN at the next start, [direct] suffixes kept DIRECT in
+// the PAC / bypass list). Windows only; a no-op elsewhere.
+void SetDirectRoutes(const std::string& routesText);
+// Re-publishes the system proxy with the current routes while connected
+// ("" = done or nothing to do).
+std::string ApplyDirectRoutesLive();
+
+int StartBypassRelay(std::string* err);
+void StopBypassRelay();
+
+#ifdef _WIN32
+// ---- r31: `aethone.exe --cleanup` (run by the uninstaller) ---------------
+// Restores a left-over OS proxy, removes the logon task and asks wintun.dll
+// to delete its driver. Returns the process exit code.
+int RunUninstallCleanup();
+// r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
+// lantern.exe) processes running OUR bundled binaries (orphans of an
+// earlier session). Returns how many.
+int ReapChildCores();
+#endif
 
 }  // namespace aethone

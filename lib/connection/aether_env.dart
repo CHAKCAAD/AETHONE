@@ -28,6 +28,9 @@
 library;
 
 import 'dart:ffi';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:ffi/ffi.dart';
 
@@ -183,6 +186,77 @@ typedef _UnsetEnvDart = int Function(Pointer<Utf8>);
 typedef _SetEnvC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32);
 typedef _SetEnvDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
 
+// Round 32 — the Windows backend (kernel32). The Rust core reads its
+// variables through `std::env::var`, which on Windows is
+// GetEnvironmentVariableW over the Win32 process environment block — NOT
+// the C runtime's copy. Windows exports no `setenv`/`unsetenv` at all, so
+// the libc lookups below THREW on Windows and every helper silently
+// returned "nothing done": the inventory cleanup never ran (the v4.21
+// engineClosed bug, alive on Windows: a Psiphon/reverse session's
+// AETHER_PSIPHON / AETHER_UPSTREAM / AETHER_MASQUE_HTTP2 leftovers — set by
+// the core's own set_var, which DOES reach the Win32 block — poisoned every
+// later connect, whatever protocol), and AETHER_ROUTES_FILE (routing
+// profile), the Tor/Psiphon timeouts and AETHER_TOR_LOG were never set.
+typedef _SetEnvWC = Int32 Function(Pointer<Utf16>, Pointer<Utf16>);
+typedef _SetEnvWDart = int Function(Pointer<Utf16>, Pointer<Utf16>);
+typedef _GetEnvWC = Uint32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32);
+typedef _GetEnvWDart = int Function(Pointer<Utf16>, Pointer<Utf16>, int);
+
+/// Which process-environment API the helpers drive.
+enum AetherEnvBackend { posix, win32 }
+
+/// Test seam: force the backend choice (null = the host platform).
+@visibleForTesting
+AetherEnvBackend? debugAetherEnvBackend;
+
+/// The backend for the running platform (pure; Windows → kernel32).
+AetherEnvBackend aetherEnvBackendFor({required bool isWindows}) =>
+    isWindows ? AetherEnvBackend.win32 : AetherEnvBackend.posix;
+
+AetherEnvBackend get _backend =>
+    debugAetherEnvBackend ??
+    aetherEnvBackendFor(isWindows: Platform.isWindows);
+
+DynamicLibrary? _kernel32Lib;
+DynamicLibrary get _kernel32 =>
+    _kernel32Lib ??= DynamicLibrary.open('kernel32.dll');
+
+bool _winSet(String name, String? value) {
+  final fn = _kernel32
+      .lookupFunction<_SetEnvWC, _SetEnvWDart>('SetEnvironmentVariableW');
+  final cName = name.toNativeUtf16();
+  final cValue = value == null ? nullptr : value.toNativeUtf16();
+  try {
+    return fn(cName, cValue.cast()) != 0;
+  } finally {
+    calloc.free(cName);
+    if (cValue != nullptr) calloc.free(cValue);
+  }
+}
+
+String? _winGet(String name) {
+  final fn = _kernel32
+      .lookupFunction<_GetEnvWC, _GetEnvWDart>('GetEnvironmentVariableW');
+  final cName = name.toNativeUtf16();
+  try {
+    var cap = 256;
+    for (var i = 0; i < 3; i++) {
+      final buf = calloc<Uint16>(cap);
+      try {
+        final n = fn(cName, buf.cast(), cap);
+        if (n == 0) return null; // unset (or empty — the core treats alike)
+        if (n < cap) return buf.cast<Utf16>().toDartString(length: n);
+        cap = n + 1; // too small: n is the size needed incl. the NUL
+      } finally {
+        calloc.free(buf);
+      }
+    }
+    return null;
+  } finally {
+    calloc.free(cName);
+  }
+}
+
 /// Clears every [aetherEnvVars] entry from the PROCESS environment (the
 /// one the in-process Rust core reads via getenv). Returns the number of
 /// variables actually removed. Safe to call anywhere: no-ops when a
@@ -191,6 +265,17 @@ typedef _SetEnvDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
 /// overrides the important mode selects anyway).
 int clearAetherEnvironment() {
   int removed = 0;
+  if (_backend == AetherEnvBackend.win32) {
+    try {
+      for (final name in aetherEnvVars) {
+        if (_winGet(name) == null) continue;
+        if (_winSet(name, null)) removed++;
+      }
+    } catch (_) {
+      return removed;
+    }
+    return removed;
+  }
   try {
     final libc = DynamicLibrary.process();
     final unset =
@@ -204,16 +289,22 @@ int clearAetherEnvironment() {
       }
     }
   } catch (_) {
-    // Not on a platform that exports unsetenv (tests, desktop) — nothing
-    // to clean; the core would not run in-process there anyway.
+    // Not on a platform that exports unsetenv — nothing to clean.
     return 0;
   }
   return removed;
 }
 
-/// Sets one `AETHER_*` variable in the process environment (used by tests
-/// to plant a polluted environment before [clearAetherEnvironment]).
+/// Sets one `AETHER_*` variable in the process environment (the connect
+/// walk's env-only knobs, and tests planting a polluted environment).
 bool setAetherEnvVar(String name, String value) {
+  if (_backend == AetherEnvBackend.win32) {
+    try {
+      return _winSet(name, value);
+    } catch (_) {
+      return false;
+    }
+  }
   try {
     final libc = DynamicLibrary.process();
     final setenv =
@@ -252,6 +343,13 @@ bool unsetAetherEnvVar(String name) {
 /// Reads one variable through the native getenv (the view the Rust core
 /// sees) — null when unset. Test/diagnostic aid.
 String? aetherEnvVar(String name) {
+  if (_backend == AetherEnvBackend.win32) {
+    try {
+      return _winGet(name);
+    } catch (_) {
+      return null;
+    }
+  }
   try {
     final libc = DynamicLibrary.process();
     final getenv = libc

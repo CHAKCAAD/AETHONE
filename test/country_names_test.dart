@@ -6,7 +6,7 @@ import 'package:aethone/core/country_names.dart';
 /// v4.12 — owner defect: «بخش اسم پرچم کشورها باید اسم کشورها باشه نه کد
 /// کشورها». The old 24-entry table fell back to the raw upper-cased code
 /// («KP») for the other ~240 flags. This guard keeps the table COMPLETE:
-/// every flag artwork committed in design/flags_png must resolve to a real
+/// every flag artwork committed in assets/flags must resolve to a real
 /// Persian name (never the code fallback).
 ///
 /// v4.46 — the names are now LOCALE-AWARE (owner decree: the location
@@ -15,7 +15,7 @@ import 'package:aethone/core/country_names.dart';
 /// CLDR. The guards below lock BOTH halves: the fa completeness (no code
 /// fallback anywhere) and the per-language resolution.
 void main() {
-  final flagDir = Directory('design/flags_png');
+  final flagDir = Directory('assets/flags');
   final codes = flagDir.existsSync()
       ? flagDir
             .listSync()

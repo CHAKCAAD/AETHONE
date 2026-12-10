@@ -121,6 +121,30 @@ abstract final class AethColors {
   /// solid, 1 → the full gradient): a two-stop LinearGradient with EQUAL
   /// colors paints the flat solid, so ONE shader covers the whole tween —
   /// the same trick the pill's own gradient crossfade uses.
+  /// Round 32 (owner: «همه چیزهایی که در حالت قطع قرمز هستند باید
+  /// طوسی بشن — همون طوسی دکمه تست سرعت نمای ۲») — the plain
+  /// DISCONNECTED family is the look-2 home Speed Test button's own idle
+  /// grey, reused token-for-token so the two can never drift:
+  /// [statusIdle] = [homeIdleCore] (the flat core: light `#334155` /
+  /// night `#36435E`) and [statusIdleHalo] = [homeIdleLayer] (the α
+  /// layers' ink: light `#1E293B` / night `#36435E`). Both ride the
+  /// palette lerp, so a theme switch recolors them in lockstep. RED
+  /// ([statusDisconnected] / [redStops]) is now reserved for genuine
+  /// errors (the failed state, failure captions, destructive confirms).
+  static Color get statusIdle => AethThemeSync.palette.homeIdleCore;
+  static Color get statusIdleHalo => AethThemeSync.palette.homeIdleLayer;
+
+  /// The idle family as gradient stops — FLAT (equal stops), exactly like
+  /// the speed button's flat core («گرادینت روش اعمال نشه»).
+  static List<Color> get idleStops => [statusIdle, statusIdle];
+
+  /// The "off" (not connected) stops for a failure blend [failT]: 0 = the
+  /// plain grey idle family, 1 = the red error family.
+  static List<Color> offStops(double failT) => [
+        Color.lerp(statusIdle, redStops[0], failT)!,
+        Color.lerp(statusIdle, redStops[1], failT)!,
+      ];
+
   static List<Color> lerpGradientStops(
           List<Color> stops, Color solid, double t) =>
       [Color.lerp(solid, stops[0], t)!, Color.lerp(solid, stops[1], t)!];

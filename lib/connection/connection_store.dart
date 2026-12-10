@@ -268,6 +268,13 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     if (routingRegion == code) return;
     routingRegion = code;
     notifyListeners();
+    // r32 (item 13) — a Windows tunnel re-publishes its PAC / bypass list
+    // at once (no-op elsewhere and while not connected).
+    final engine = _engine;
+    if (engine is PlatformEngineAdapter &&
+        _machine.current == VpnState.connected) {
+      unawaited(engine.applyDirectRoutesLive());
+    }
   }
 
   void setKillSwitch(bool on) {

@@ -19,12 +19,16 @@
 #include <flutter/standard_method_codec.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <variant>
 
 #include "desktop_shared/desktop_engine.h"
+#include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
 
@@ -71,6 +75,36 @@ void SetBool(flutter::EncodableMap& m, const char* key, bool value) {
   m[flutter::EncodableValue(key)] = flutter::EncodableValue(value);
 }
 
+// r31 — string args arrive as UTF-8 std::string; the tray draws UTF-16.
+std::string ArgString(const flutter::EncodableMap& args, const char* key) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !std::holds_alternative<std::string>(*v)) return "";
+  return std::get<std::string>(*v);
+}
+
+std::wstring Widen(const std::string& s) {
+  if (s.empty()) return std::wstring();
+  const int need = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                       static_cast<int>(s.size()), nullptr, 0);
+  if (need <= 0) return std::wstring();
+  std::wstring w(static_cast<size_t>(need), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0],
+                      need);
+  return w;
+}
+
+// 0xAARRGGBB (Dart Color.toARGB32) -> COLORREF (0x00BBGGRR).
+COLORREF ArgColor(const flutter::EncodableMap& args, const char* key,
+                  COLORREF fallback) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !(std::holds_alternative<int32_t>(*v) ||
+                        std::holds_alternative<int64_t>(*v))) {
+    return fallback;
+  }
+  const uint32_t argb = static_cast<uint32_t>(v->LongValue());
+  return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
+}
+
 // Emits one tunnel event (the EngineBridge.emit twin). All handlers run on
 // the Win32 message loop thread — the same single-thread discipline.
 void Emit(const char* event, int port, const char* reason, int session) {
@@ -103,6 +137,60 @@ HWND g_main_window = nullptr;
 
 void EmitTrayToggle() { EmitWindowEvent("onTrayToggleConnection"); }
 
+// ---- r32 Lantern: blocking work off the platform thread ------------------
+// The Lantern sidecar's start/stop/control block for seconds (a graceful
+// stop waits up to 5 s, /ping up to ~60 s). They run on a worker thread;
+// the reply hops back to the platform thread through a message-only window
+// (the runner's message loop dispatches it), because a MethodResult must
+// be answered on the platform thread — the Kotlin runOnUiThread twin.
+constexpr UINT kRunOnPlatformThread = WM_APP + 0x4C;
+HWND g_dispatch_window = nullptr;
+
+LRESULT CALLBACK DispatchWndProc(HWND hwnd, UINT msg, WPARAM wparam,
+                                 LPARAM lparam) {
+  if (msg == kRunOnPlatformThread) {
+    std::unique_ptr<std::function<void()>> task(
+        reinterpret_cast<std::function<void()>*>(lparam));
+    if (task && *task) (*task)();
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void EnsureDispatchWindow() {
+  if (g_dispatch_window != nullptr) return;
+  WNDCLASSEXW wc = {};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = DispatchWndProc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"AethoneEngineDispatch";
+  RegisterClassExW(&wc);  // a second registration fails harmlessly
+  g_dispatch_window =
+      CreateWindowExW(0, L"AethoneEngineDispatch", L"", 0, 0, 0, 0, 0,
+                      HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+}
+
+using SharedResult =
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+// Runs `work` on a worker thread; `work` returns the function that answers
+// on the platform thread. Without a dispatch window (never expected) the
+// work runs inline so the call is still answered.
+void RunOffPlatformThread(std::function<std::function<void()>()> work) {
+  if (g_dispatch_window == nullptr) {
+    work()();
+    return;
+  }
+  const HWND target = g_dispatch_window;
+  std::thread([target, work = std::move(work)]() {
+    auto* answer = new std::function<void()>(work());
+    if (!PostMessageW(target, kRunOnPlatformThread, 0,
+                      reinterpret_cast<LPARAM>(answer))) {
+      delete answer;  // the window is gone: the process is exiting
+    }
+  }).detach();
+}
+
 void HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -124,7 +212,77 @@ void HandleMethodCall(
     SetStr(out, "nativeLibraryDir", p.exeDir);
     SetStr(out, "lyrebirdPath", p.lyrebirdBin);
     SetStr(out, "psiphonPath", p.psiphonBin);
+    SetStr(out, "lanternPath", p.lanternBin);
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- r32: the Lantern sidecar (MainActivity.kt "lantern*" twins) ----
+  if (name == "lanternStart") {
+    aethone::lantern::WinStartOptions o;
+    o.port = ArgInt(args, "port", 1822);
+    o.dataDir = ArgString(args, "dataDir");
+    o.locale = ArgString(args, "locale");
+    o.connectTimeout = ArgInt(args, "connectTimeout", 180);
+    o.location = ArgString(args, "location");
+    o.routesFile = ArgString(args, "routesFile");
+    o.socksAuthFile = ArgString(args, "socksAuthFile");
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([o, shared]() -> std::function<void()> {
+      const std::string err = aethone::lantern::Start(o);
+      return [err, shared]() {
+        if (err.empty()) {
+          shared->Success();
+        } else {
+          shared->Error("lanternStartFailed", err);
+        }
+      };
+    });
+    return;
+  }
+  if (name == "lanternStop") {
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      aethone::lantern::Stop();
+      return [shared]() { shared->Success(); };
+    });
+    return;
+  }
+  if (name == "lanternStatus") {
+    const aethone::lantern::WinStatus st = aethone::lantern::GetStatus();
+    flutter::EncodableMap out;
+    SetBool(out, "running", st.running);
+    if (!st.running && st.hasExitCode) {
+      SetInt(out, "exitCode", st.exitCode);
+    } else {
+      out[flutter::EncodableValue("exitCode")] = flutter::EncodableValue();
+    }
+    SetStr(out, "state", st.state);
+    // The walk prints it with the exit code (the sidecar's own reason).
+    SetStr(out, "lastLine", st.error.empty() ? st.lastLine : st.error);
+    if (st.running) SetInt(out, "port", st.port);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "lanternControl") {
+    std::string method = ArgString(args, "method");
+    std::string path = ArgString(args, "path");
+    const std::string body = ArgString(args, "body");
+    if (method.empty()) method = "GET";
+    if (path.empty()) path = "/status";
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread(
+        [method, path, body, shared]() -> std::function<void()> {
+          std::string reply, err;
+          const bool ok =
+              aethone::lantern::Control(method, path, body, &reply, &err);
+          return [ok, reply, err, shared]() {
+            if (ok) {
+              shared->Success(flutter::EncodableValue(reply));
+            } else {
+              shared->Error("lanternControlFailed", err);
+            }
+          };
+        });
     return;
   }
   if (name == "prepareVpn") {
@@ -145,6 +303,9 @@ void HandleMethodCall(
     // probe passed (the round-13 addendum defect). Same key as the Linux
     // runner and AethoneVpnService.kt.
     const bool socksStrict = ArgBool(args, "socksStrict", false);
+    // r32 (item 13) — the routing area's composed routes text: its [direct]
+    // CIDRs become TUN excludes, its suffixes stay DIRECT in the PAC.
+    aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -256,8 +417,63 @@ void HandleMethodCall(
   if (name == "window.quit") {
     // The real quit: tray icon away + DestroyWindow → the message loop
     // ends → the process exits (the kill-on-close job object reaps every
-    // child core).
+    // child core). r31 — the tunnel, the OS proxy and the relay go down
+    // FIRST, so nothing points at a dead listener after the exit.
+    aethone::ShutdownCleanup();
     aethone::TrayController::Instance()->QuitFromTray();
+    result->Success();
+    return;
+  }
+  // ---- r31: the tray menu look (theme, labels, direction, state) ----
+  if (name == "tray.configure") {
+    aethone::TrayLook look;
+    look.dark = ArgBool(args, "dark", true);
+    look.rtl = ArgBool(args, "rtl", false);
+    look.connected = ArgBool(args, "connected", false);
+    look.show = Widen(ArgString(args, "show"));
+    look.toggle = Widen(ArgString(args, "toggle"));
+    look.quit = Widen(ArgString(args, "quit"));
+    look.tip = Widen(ArgString(args, "tip"));
+    look.background = ArgColor(args, "background", look.background);
+    look.text = ArgColor(args, "text", look.text);
+    look.accent = ArgColor(args, "accent", look.accent);
+    look.separator = ArgColor(args, "separator", look.separator);
+    aethone::TrayController::Instance()->Configure(look);
+    result->Success();
+    return;
+  }
+  // ---- r31: the bypass relay (the tor-only / psiphon-only tunnel leg) ----
+  if (name == "startBypassRelay") {
+    std::string err;
+    const int port = aethone::StartBypassRelay(&err);
+    if (port <= 0) {
+      result->Error("bypassRelayFailed", err);
+      return;
+    }
+    flutter::EncodableMap out;
+    SetInt(out, "port", port);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- r32: the routing area while connected + the child-core reaper ----
+  if (name == "setDirectRoutes") {
+    aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+    const std::string err = aethone::ApplyDirectRoutesLive();
+    if (!err.empty()) {
+      result->Error("systemProxyFailed", err);
+    } else {
+      result->Success();
+    }
+    return;
+  }
+  if (name == "reapChildCores") {
+    flutter::EncodableMap out;
+    SetInt(out, "killed", aethone::ReapChildCores());
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "stopBypassRelay") {
+    aethone::StopBypassRelay();
     result->Success();
     return;
   }
@@ -324,6 +540,8 @@ void RegisterEngineChannel(FlutterDesktopPluginRegistrarRef registrar) {
         HandleMethodCall(call, std::move(result));
       });
   g_channel = parked.get();
+  // r32 Lantern — the platform-thread hop for the blocking sidecar calls.
+  EnsureDispatchWindow();
   // v4.40 — the tray menu's «قطع و وصل اتصال» entry forwards into Dart
   // (the connection state machine lives there).
   TrayController::Instance()->SetToggleConnectionCallback(&EmitTrayToggle);

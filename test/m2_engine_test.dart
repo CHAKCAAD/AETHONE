@@ -15,12 +15,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aethone/connection/aether_env.dart';
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/aether_ffi.dart';
 import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
+import 'package:aethone/connection/lantern_platform.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
@@ -788,6 +790,84 @@ void main() {
     });
   });
 
+  group('r32 item 15 — a Psiphon session never poisons the next protocol', () {
+    test(
+      'psiphon core leaves AETHER_* behind and fails; the next masque '
+      'connect starts with a clean environment and connects', () async {
+      mockChannel();
+      final psiListener = await _FakeSocks5Server().startOn(1821);
+      final masqueListener = await _FakeSocks5Server().startOn(1819);
+      try {
+        // Session 1: psiphon. The real core's cli.rs/lib.rs set_var calls
+        // are simulated by the fake (upstream at the dead relay, the mode
+        // select, the timeout); then the job dies (the Windows report).
+        final psi = _EnvPlantingCore({
+          'AETHER_PSIPHON': 'only',
+          'AETHER_UPSTREAM': 'socks5://127.0.0.1:59999',
+          'AETHER_MASQUE_HTTP2': '1',
+          'AETHER_PSIPHON_READY_SECS': '30',
+        })..pollState = 'error';
+        final a1 = PlatformEngineAdapter(coreFactory: () => psi);
+        final e1 = <EngineEvent>[];
+        a1.events.listen(e1.add);
+        a1.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.psiphonOnly,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        await a1.connect();
+        await pumpEventQueue();
+        await a1.disconnect();
+        await pumpEventQueue();
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNotNull,
+            reason: 'the leftover the old Windows build never cleared');
+
+        // Session 2: a different protocol in the same process.
+        final masque = _EnvPlantingCore(const {});
+        final a2 = PlatformEngineAdapter(coreFactory: () => masque);
+        final e2 = <EngineEvent>[];
+        a2.events.listen(e2.add);
+        a2.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        await a2.connect();
+        await pumpEventQueue();
+        for (final v in [
+          'AETHER_PSIPHON',
+          'AETHER_UPSTREAM',
+          'AETHER_MASQUE_HTTP2',
+          'AETHER_PSIPHON_READY_SECS',
+        ]) {
+          expect(masque.envAtStart[v], isNull, reason: '$v leaked');
+        }
+        expect(statesOf(e2).last, VpnState.connected);
+        await a2.disconnect();
+        await pumpEventQueue();
+        expect(statesOf(e2).last, VpnState.disconnected);
+      } finally {
+        clearAetherEnvironment();
+        await psiListener.dispose();
+        await masqueListener.dispose();
+      }
+    });
+
+    test('the Windows env backend is kernel32, never libc', () {
+      expect(aetherEnvBackendFor(isWindows: true), AetherEnvBackend.win32);
+      expect(aetherEnvBackendFor(isWindows: false), AetherEnvBackend.posix);
+      // On this (Linux) host kernel32 does not exist: the win32 path must
+      // fail honestly instead of silently writing the libc copy.
+      debugAetherEnvBackend = AetherEnvBackend.win32;
+      try {
+        expect(setAetherEnvVar('AETHER_TOR', 'x'), isFalse);
+        expect(aetherEnvVar('AETHER_TOR'), isNull);
+        expect(clearAetherEnvironment(), 0);
+      } finally {
+        debugAetherEnvBackend = null;
+      }
+      expect(aetherEnvVar('AETHER_TOR'), isNull);
+    });
+  });
+
   group('PlatformEngineAdapter — state walks (mocked channel, fake core)', () {
     late _FakeSocks5Server listener;
 
@@ -1016,6 +1096,418 @@ void main() {
         ),
         isNot(contains('--exit-loc')),
       );
+    });
+
+    test(
+      'r32 Windows: startVpn carries the routing text; teardown reaps '
+      'orphaned child cores', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      final calls = <String>[];
+      mockChannel(onStartVpnArgs: startArgs.add, onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(routeDirect: '5.1.0.0/16\nexample.ir'),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final routes = startArgs.single['directRoutes'] as String;
+        expect(routes, contains('[direct]'));
+        expect(routes, contains('5.1.0.0/16'));
+        expect(routes, contains('example.ir'));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, contains('reapChildCores'));
+        // Reaped after the tunnel stop (and before any next start).
+        expect(calls.lastIndexOf('reapChildCores'),
+            greaterThan(calls.lastIndexOf('stopVpn')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    // ---- Round 32 routing (Iran profile) ------------------------------
+    test(
+      'r32 routing: a Windows TUNNEL core gets no --route-direct (the front '
+      'dials [direct] over the physical uplink); the routing text still '
+      'reaches startVpn', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      mockChannel(onStartVpnArgs: startArgs.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(
+              routeDirect: 'ipmyp.ir',
+              routeBlock: 'ads.example',
+            ),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final args = core.startedArgs.first;
+        expect(args, isNot(contains('--route-direct')));
+        expect(args, isNot(contains('ipmyp.ir')));
+        // [block] stays with the core (it refuses those targets).
+        expect(args, containsAllInOrder(['--route-block', 'ads.example']));
+        expect(startArgs.single['directRoutes'] as String, contains('ipmyp.ir'));
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test(
+      'r32 Tor: Windows tunnel torReverse/psiphonReverse dial through the '
+      'bypass relay (one --upstream), torChain does not; relay stopped on '
+      'teardown', () async {
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        for (final mode in [
+          ProtocolId.torReverse,
+          ProtocolId.psiphonReverse,
+          ProtocolId.torChain,
+        ]) {
+          final calls = <String>[];
+          mockChannel(
+            onCall: calls.add,
+            onOther: (call) => call.method == 'startBypassRelay'
+                ? <String, Object?>{'port': 50123}
+                : null,
+          );
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          adapter.bind(_FixedConfig(
+            selectedProtocol: mode,
+            connectionMode: ConnectionMode.tunnel,
+          ));
+          unawaited(adapter.connect());
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await pumpEventQueue();
+          final args = core.startedArgs.single;
+          if (mode == ProtocolId.torChain) {
+            expect(calls, isNot(contains('startBypassRelay')), reason: '$mode');
+            expect(args, isNot(contains('--upstream')), reason: '$mode');
+          } else {
+            expect(calls, contains('startBypassRelay'), reason: '$mode');
+            // started BEFORE the core
+            expect(calls.indexOf('startBypassRelay'),
+                lessThan(calls.indexOf('setCoreJob')), reason: '$mode');
+            expect(args.where((a) => a == '--upstream').length, 1,
+                reason: '$mode');
+            expect(args[args.indexOf('--upstream') + 1],
+                'socks5://127.0.0.1:50123');
+          }
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls.contains('stopBypassRelay'), mode != ProtocolId.torChain,
+              reason: '$mode');
+        }
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('r32 routing: Android tunnel and Windows proxy keep --route-direct '
+        'in the core', () async {
+      for (final windows in [false, true]) {
+        mockChannel();
+        PlatformEngineAdapter.debugWindowsRouting = windows;
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          adapter.bind(
+            _FixedConfig(
+              selectedProtocol: ProtocolId.masque,
+              // Android: the tunnel (the app is exempt from its VpnService);
+              // Windows: proxy mode (no TUN to loop through).
+              connectionMode:
+                  windows ? ConnectionMode.proxy : ConnectionMode.tunnel,
+              coreSettings: CoreSettings(routeDirect: 'ipmyp.ir'),
+            ),
+          );
+          unawaited(adapter.connect());
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await pumpEventQueue();
+          expect(core.startedArgs, isNotEmpty, reason: 'windows=$windows');
+          expect(
+            core.startedArgs.first,
+            containsAllInOrder(['--route-direct', 'ipmyp.ir']),
+            reason: 'windows=$windows',
+          );
+          await adapter.disconnect();
+          await pumpEventQueue();
+        } finally {
+          PlatformEngineAdapter.debugWindowsRouting = null;
+        }
+      }
+    });
+
+    test('r32 Android/Linux: no routing text, no reaper call', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      final calls = <String>[];
+      mockChannel(onStartVpnArgs: startArgs.add, onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = false;
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(startArgs.single.containsKey('directRoutes'), isFalse);
+        expect(calls, isNot(contains('reapChildCores')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    // ---- r32: Lantern on Windows -------------------------------------
+    group('r32 Lantern sidecar walk (Windows gate lifted)', () {
+      tearDown(() {
+        LanternPlatform.debugSupported = null;
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      });
+
+      /// A fake sidecar: lanternStart brings the SOCKS listener up on the
+      /// requested port (1822), lanternStatus reports it alive until
+      /// lanternStop, lanternControl answers /servers.
+      Future<void> Function() fakeSidecar({
+        required List<String> calls,
+        required List<Map<Object?, Object?>> startArgs,
+        bool dies = false,
+      }) {
+        _FakeSocks5Server? server;
+        var running = false;
+        mockChannel(
+          onCall: calls.add,
+          onOther: (call) async {
+            switch (call.method) {
+              case 'lanternStart':
+                final args = ((call.arguments as Map?) ?? const {})
+                    .cast<Object?, Object?>();
+                startArgs.add(args);
+                if (!dies) {
+                  server = await _FakeSocks5Server()
+                      .startOn(args['port'] as int);
+                  running = true;
+                }
+                return null;
+              case 'lanternStatus':
+                return running
+                    ? <String, Object?>{'running': true, 'exitCode': null}
+                    : <String, Object?>{
+                        'running': false,
+                        'exitCode': dies ? 1 : 0,
+                        'lastLine': dies ? 'autoconnect: no servers' : '',
+                      };
+              case 'lanternControl':
+                return jsonEncode({
+                  'ok': true,
+                  'status': 'connected',
+                  'data': {
+                    'servers': [
+                      {'tag': 'a', 'country_code': 'DE'},
+                    ],
+                    'current': 'a',
+                  },
+                });
+              case 'lanternStop':
+                running = false;
+                await server?.dispose();
+                server = null;
+                return null;
+            }
+            return null;
+          },
+        );
+        return () async => server?.dispose();
+      }
+
+      test('the gate: Linux (unsupported) fails platformLimit and never '
+          'starts the sidecar', () async {
+        LanternPlatform.debugSupported = false;
+        final calls = <String>[];
+        mockChannel(onCall: calls.add);
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+        await adapter.connect();
+        await pumpEventQueue();
+        final failed = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failed.errorCode, 'platformLimit');
+        expect(failed.message, contains('Windows'));
+        expect(calls, isNot(contains('lanternStart')));
+      });
+
+      test('Windows proxy mode: lanternStart → listener on 1822 → probe → '
+          'connected; disconnect stops the sidecar, then reaps', () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final cleanup = fakeSidecar(calls: calls, startArgs: startArgs);
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.connected)) break;
+          }
+          expect(statesOf(events).last, VpnState.connected);
+          expect(core.startedArgs, isEmpty,
+              reason: 'Lantern runs no Aether core');
+          final a = startArgs.single;
+          expect(a['port'], 1822);
+          expect(a['dataDir'], '/data/test/files/lantern');
+          expect(a['socksAuthFile'], '',
+              reason: 'no loopback gate on Windows: no session auth');
+          expect(a['connectTimeout'], 180);
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls, contains('lanternStop'));
+          expect(calls.lastIndexOf('reapChildCores'),
+              greaterThan(calls.lastIndexOf('lanternStop')),
+              reason: 'the reaper runs after the graceful stop');
+          expect(statesOf(events).last, VpnState.disconnected);
+        } finally {
+          await cleanup();
+        }
+      });
+
+      test('Windows tunnel mode: the TUN comes up first, then the sidecar; '
+          'Lantern\'s UDP/strict switches ride startVpn', () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final vpnArgs = <Map<Object?, Object?>>[];
+        _FakeSocks5Server? server;
+        var running = false;
+        mockChannel(
+          onCall: calls.add,
+          onStartVpnArgs: vpnArgs.add,
+          onOther: (call) async {
+            switch (call.method) {
+              case 'lanternStart':
+                startArgs.add((call.arguments as Map).cast<Object?, Object?>());
+                server = await _FakeSocks5Server().startOn(1822);
+                running = true;
+                return null;
+              case 'lanternStatus':
+                return <String, Object?>{'running': running};
+              case 'lanternStop':
+                running = false;
+                await server?.dispose();
+                server = null;
+                return null;
+            }
+            return null;
+          },
+        );
+        try {
+          final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(
+            selectedProtocol: ProtocolId.lantern,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(lanternUdp: false),
+          ));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.connected)) break;
+          }
+          expect(statesOf(events).last, VpnState.connected);
+          expect(calls.indexOf('startVpn'),
+              lessThan(calls.indexOf('lanternStart')));
+          expect(vpnArgs.single['port'], 1822);
+          expect(vpnArgs.single['tcpOnly'], isTrue);
+          expect(vpnArgs.single['socksStrict'], isTrue);
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(calls, containsAllInOrder(['lanternStop', 'reapChildCores']));
+          expect(calls, contains('stopVpn'));
+        } finally {
+          await server?.dispose();
+        }
+      });
+
+      test('a sidecar that exits fails the walk with its own exit status',
+          () async {
+        LanternPlatform.debugSupported = true;
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        final calls = <String>[];
+        final startArgs = <Map<Object?, Object?>>[];
+        final cleanup =
+            fakeSidecar(calls: calls, startArgs: startArgs, dies: true);
+        try {
+          final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lantern));
+          unawaited(adapter.connect());
+          for (var i = 0; i < 60; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (statesOf(events).contains(VpnState.failed)) break;
+          }
+          final failed = events
+              .whereType<EngineStateChanged>()
+              .lastWhere((e) => e.state == VpnState.failed);
+          expect(failed.message, contains('exited (code: 1)'));
+          expect(failed.message, contains('autoconnect: no servers'));
+          expect(calls, contains('lanternStop'));
+        } finally {
+          await cleanup();
+        }
+      });
+    });
+
+    test('r32 composeDirectRoutes: country profile + the user list', () async {
+      final text = await PlatformEngineAdapter.composeDirectRoutes(
+        _RegionConfig('ir', CoreSettings(routeDirect: '1.2.3.0/24')),
+        loadAsset: (asset) async {
+          expect(asset, 'assets/routing/direct-ir.txt');
+          return '[direct]\nir\n2.144.0.0/14';
+        },
+      );
+      expect(text, contains('2.144.0.0/14'));
+      expect(text, contains('1.2.3.0/24'));
+      final none = await PlatformEngineAdapter.composeDirectRoutes(
+        _RegionConfig(null, CoreSettings()),
+        loadAsset: (_) async => fail('no region, no asset'),
+      );
+      expect(none, isEmpty);
     });
 
     test('tunnel mode: permission → VpnService → zeptun counters in stats', () async {
@@ -2004,6 +2496,9 @@ void mockChannel({
   // the platform's answer to `loopbackGate` (null = gate disarmed).
   void Function(String method)? onCall,
   Map<Object?, Object?>? Function(bool tunnel)? loopbackGate,
+  // r32 Lantern — every method the switch below does not know (lanternStart
+  // / lanternStatus / lanternControl / lanternStop, reapChildCores, ...).
+  FutureOr<Object?> Function(MethodCall call)? onOther,
 }) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel(_channelName), (call) async {
@@ -2057,7 +2552,7 @@ void mockChannel({
             return counters?.call() ??
                 <String, Object?>{'rxBytes': 111, 'txBytes': 222};
         }
-        return null;
+        return onOther?.call(call);
       });
 }
 
@@ -2251,6 +2746,23 @@ class _FakeSocks5Server {
 }
 
 /// Fake embedded core: records the arguments, plays a job state.
+/// r32 — a fake core that plants `AETHER_*` variables the way the real
+/// in-process core's set_var does, and records the env it started under.
+class _EnvPlantingCore extends _FakeCore {
+  _EnvPlantingCore(this.plant);
+  final Map<String, String> plant;
+  final Map<String, String?> envAtStart = {};
+
+  @override
+  int coreStart(List<String> args) {
+    for (final v in aetherEnvVars) {
+      envAtStart[v] = aetherEnvVar(v);
+    }
+    plant.forEach(setAetherEnvVar);
+    return super.coreStart(args);
+  }
+}
+
 class _FakeCore implements AetherCoreApi {
   List<List<String>> startedArgs = [];
   String pollState = 'running';
@@ -2290,6 +2802,15 @@ class _FakeCore implements AetherCoreApi {
     freed.add(id);
     return true;
   }
+}
+
+/// r32 — a config with a routing area.
+class _RegionConfig extends _FixedConfig {
+  _RegionConfig(this._region, CoreSettings settings)
+      : super(coreSettings: settings);
+  final String? _region;
+  @override
+  String? get routingRegion => _region;
 }
 
 /// A config source with fixed user choices (interface getter names).

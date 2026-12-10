@@ -110,13 +110,13 @@
 #     <pattern> — unsupported by flutter_svg (only ir.svg rendered; the
 #     device showed ONE lonely flag). All flags now ship as pre-rendered
 #     256x256 PNGs extracted from the owner's own embedded artwork
-#     (design/flags_png/; SVG sources stay committed as design truth).
+#     (assets/flags/ since r31; SVG sources stay committed as design truth).
 #   * Tor/Psiphon protocol logos (same embedded-raster issue) -> PNGs
 #     (design/proto_icons_png/).
 #   * Background patterns: the 4 SVGs carry feGaussianBlur which
 #     flutter_svg cannot rasterize — on device the blurred edge circles
 #     rendered as SOLID blobs. Pre-rendered via headless Chromium with
-#     filters intact (design/patterns_png/).
+#     filters intact (assets/patterns/ since r31).
 #   * bidi fixes: under the fa locale '146 ms' flipped to 'ms 146',
 #     '145 MB' to 'MB 145', 'DOWN:' to ':DOWN' — all Latin fragments are
 #     now textDirection-locked LTR.

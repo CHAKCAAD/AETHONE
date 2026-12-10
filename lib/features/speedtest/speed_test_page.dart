@@ -621,6 +621,12 @@ class _DialZone extends StatelessWidget {
 /// at the leading edge — full scale 100 Mbs, the frame's own 50.4 sits
 /// at half the arc). v4.33: the old 12-o'clock fading tick is REMOVED —
 /// the needle widget (the owner's own SVG) is the dial's pointer now.
+/// Round 32 — the dial painter's canvas scale for a laid-out box [size]:
+/// the reference geometry is drawn in the 216-wide reference box, so the
+/// painter scales by `size.width / 216` (pure; regression-tested).
+@visibleForTesting
+double speedDialPaintScale(Size size) => size.width / 216;
+
 class _DialPainter extends CustomPainter {
   _DialPainter({required this.track, required this.fill});
 
@@ -629,6 +635,24 @@ class _DialPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Round 32 (owner: «ابعاد بخش سرعت در ویندوز به هم ریخته») — the dial
+    // geometry below is in REFERENCE pixels (the 216×118.5 box at s = 1),
+    // but the box itself is laid out at 216·s × 118.5·s. The painter never
+    // applied s, so the arc kept its phone size while the needle, the value
+    // and the box scaled: invisible near s ≈ 1 (phones 360–412 dp wide),
+    // visibly off at the Windows window (s ≈ 0.89) and broken in a
+    // letterboxed or minimum-size window (s ≈ 0.64: the arc overflowed the
+    // box and left the needle's pivot). Scale the canvas once, so every
+    // reference value — radius, stroke, centre — scales with the box.
+    final k = speedDialPaintScale(size);
+    if (k <= 0) return;
+    canvas.save();
+    canvas.scale(k, k);
+    _paintRef(canvas);
+    canvas.restore();
+  }
+
+  void _paintRef(Canvas canvas) {
     const stroke =
         AethGeometry.speedDialOuterR - AethGeometry.speedDialInnerR;
     // The centerline circle's bounding box (108±97.5) — const-friendly.

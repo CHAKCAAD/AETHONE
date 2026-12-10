@@ -59,7 +59,7 @@ void main() {
     }
     // Support & diagnostics moved to the general page.
     expect(find.byKey(const ValueKey('settings-core-log-card')), findsNothing);
-    expect(AppAssets.iconSearch, contains('Search 1.svg'));
+    expect(AppAssets.iconSearch, contains('search-1.svg'));
   });
 
   testWidgets('summaries follow the REAL store state', (tester) async {

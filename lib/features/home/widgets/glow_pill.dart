@@ -145,17 +145,14 @@ class _LayerStackPainter extends CustomPainter {
       if (gradient != null && gradient.length >= 2) {
         // v5.2 — the vertical gradient sweep (the redesign's green/red
         /// family); equal stops paint the flat solid.
-        paint.shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          [
-            gradient[0].withValues(alpha: spec.opacity),
-            gradient[1].withValues(alpha: spec.opacity),
-          ],
-        );
+        paint.shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+          gradient[0].withValues(alpha: spec.opacity),
+          gradient[1].withValues(alpha: spec.opacity),
+        ]);
       } else {
-        paint.color =
-            (spec.color ?? widget.color).withValues(alpha: spec.opacity);
+        paint.color = (spec.color ?? widget.color).withValues(
+          alpha: spec.opacity,
+        );
       }
       if (spec.blurSigma > 0) {
         paint.maskFilter = MaskFilter.blur(
@@ -234,6 +231,7 @@ class StatusPill extends StatelessWidget {
     if (layered) {
       return _LayeredStatusPill(
         connected: connected,
+        failed: state == VpnState.failed,
         label: label,
         iconAsset: iconAsset,
         duration: duration,
@@ -247,72 +245,81 @@ class StatusPill extends StatelessWidget {
       height: AethGeometry.pillHeight * s,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AethRadius.pillCore * s),
+        // Round 32 — the "off" chip is the idle GREY (the look-2 speed
+        // button's own family); only a genuine FAILURE blends it to the red
+        // gradient. [failT] rides its own tween so grey ⇄ red crossfades
+        // (OFF motion ⇒ instant, like every other tween here).
         child: TweenAnimationBuilder<double>(
-          // 0 = the red disconnected chip, 1 = the green connected one —
-          // one tween drives the gradient's colors AND its axis (the green
-          // sweep runs right→left at 266°, the red one top→bottom at 180°).
-          tween: Tween(end: connected ? 1.0 : 0.0),
+          tween: Tween(end: state == VpnState.failed ? 1.0 : 0.0),
           duration: duration,
           curve: style.curve,
-          builder: (context, t, _) => DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.lerp(
-                  const Alignment(0, -1),
-                  const Alignment(1, 0),
-                  t,
-                )!,
-                end: Alignment.lerp(
-                  const Alignment(0, 1),
-                  const Alignment(-1, 0),
-                  t,
-                )!,
-                colors: [
-                  Color.lerp(
-                    AethColors.pillRedFrom,
-                    AethColors.accentGradientFrom,
+          builder: (context, failT, _) => TweenAnimationBuilder<double>(
+            // 0 = the off chip, 1 = the green connected one — one tween
+            // drives the gradient's colors AND its axis (the green sweep
+            // runs right→left at 266°, the off one top→bottom at 180°).
+            tween: Tween(end: connected ? 1.0 : 0.0),
+            duration: duration,
+            curve: style.curve,
+            builder: (context, t, _) => DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.lerp(
+                    const Alignment(0, -1),
+                    const Alignment(1, 0),
                     t,
                   )!,
-                  Color.lerp(
-                    AethColors.pillRedTo,
-                    AethColors.accentConnected,
+                  end: Alignment.lerp(
+                    const Alignment(0, 1),
+                    const Alignment(-1, 0),
                     t,
                   )!,
-                ],
+                  colors: [
+                    Color.lerp(
+                      AethColors.offStops(failT)[0],
+                      AethColors.accentGradientFrom,
+                      t,
+                    )!,
+                    Color.lerp(
+                      AethColors.offStops(failT)[1],
+                      AethColors.accentConnected,
+                      t,
+                    )!,
+                  ],
+                ),
               ),
-            ),
-            child: Center(
-              // FittedBox keeps any label (e.g. the longer «در حال اتصال»)
-              // inside the 126-wide chip at ANY font.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: AnimatedSwitcher(
-                  duration: duration,
-                  child: Row(
-                    key: ValueKey('pill-$label'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SvgPicture.asset(
-                        iconAsset,
-                        width: AethGeometry.pillIconSize * s,
-                        height: AethGeometry.pillIconSize * s,
-                        colorFilter: const ColorFilter.mode(
-                          Color(0xFFFFFFFF),
-                          BlendMode.srcIn,
+              child: Center(
+                // FittedBox keeps any label (e.g. the longer «در حال اتصال»)
+                // inside the 126-wide chip at ANY font.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AnimatedSwitcher(
+                    duration: duration,
+                    child: Row(
+                      key: ValueKey('pill-$label'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SvgPicture.asset(
+                          iconAsset,
+                          width: AethGeometry.pillIconSize * s,
+                          height: AethGeometry.pillIconSize * s,
+                          colorFilter: const ColorFilter.mode(
+                            Color(0xFFFFFFFF),
+                            BlendMode.srcIn,
+                          ),
                         ),
-                      ),
-                      SizedBox(width: 8 * s),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontFamily: 'IRANYekanX',
-                          fontWeight: FontWeight.w600,
-                          fontSize: 16 * s,
-                          height: 18 / 16,
-                          color: const Color(0xFFFFFFFF),
+                        SizedBox(width: 8 * s),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontFamily: 'IRANYekanX',
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16 * s,
+                            height: 18 / 16,
+                            color: const Color(0xFFFFFFFF),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -335,6 +342,7 @@ class StatusPill extends StatelessWidget {
 class _LayeredStatusPill extends StatelessWidget {
   const _LayeredStatusPill({
     required this.connected,
+    required this.failed,
     required this.label,
     required this.iconAsset,
     required this.duration,
@@ -343,6 +351,10 @@ class _LayeredStatusPill extends StatelessWidget {
   });
 
   final bool connected;
+
+  /// Round 32 — a genuine failure keeps the red family; every other
+  /// not-connected state wears the idle grey.
+  final bool failed;
   final String label;
   final String iconAsset;
   final Duration duration;
@@ -351,10 +363,19 @@ class _LayeredStatusPill extends StatelessWidget {
 
   /// The CSS's own pair: rgba(26,217,149,α) on green, rgba(234,35,35,α)
   /// on red — α .19 ≈ 0x30, α .45 ≈ 0x73.
-  static Color get _greenHalo => AethColors.accentConnected.withValues(alpha: 0.19);
-  static Color get _greenMid => AethColors.accentConnected.withValues(alpha: 0.45);
+  static Color get _greenHalo =>
+      AethColors.accentConnected.withValues(alpha: 0.19);
+  static Color get _greenMid =>
+      AethColors.accentConnected.withValues(alpha: 0.45);
   static const Color _redHalo = Color(0x30EA2323);
   static const Color _redMid = Color(0x73EA2323);
+
+  /// Round 32 — the idle family: the speed button's own layer grey at the
+  /// same α .19 / .45 the red pair used.
+  static Color get _idleHalo =>
+      AethColors.statusIdleHalo.withValues(alpha: 0.19);
+  static Color get _idleMid =>
+      AethColors.statusIdleHalo.withValues(alpha: 0.45);
 
   // (Round 24 — the retired #800000 shield stroke is GONE: the content
   // ink is WHITE on both families, the owner's decree «متن و آیکون دکمه
@@ -366,55 +387,64 @@ class _LayeredStatusPill extends StatelessWidget {
       width: AethGeometry.pillL1Width * s,
       height: AethGeometry.pillL1Height * s,
       child: TweenAnimationBuilder<double>(
-        // 0 = the red family, 1 = the green one — one tween, every layer.
-        tween: Tween(end: connected ? 1.0 : 0.0),
+        // Round 32 — 0 = the idle grey, 1 = the red failure family.
+        tween: Tween(end: failed ? 1.0 : 0.0),
         duration: duration,
         curve: curve,
-        builder: (context, t, _) => Stack(
-          alignment: Alignment.center,
-          children: [
-            // The three crisp layers, painted centre-out (the halo is the
-            // chip's own box; the layout size comes from the outer SizedBox).
-            CustomPaint(
-              size: Size(AethGeometry.pillL1Width * s, AethGeometry.pillL1Height * s),
-              painter: _PillLayersPainter(t: t, s: s),
-            ),
-            // The content — round 24: WHITE icon + WHITE label on BOTH
-            // families (the owner: «متن و آیکون دکمه نمایش وضعیت اتصال
-            // باید رنگ سفید داشته باشه»).
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: AnimatedSwitcher(
-                duration: duration,
-                child: Row(
-                  key: ValueKey('pill-l1-$label'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SvgPicture.asset(
-                      iconAsset,
-                      width: AethGeometry.pillL1IconSize * s,
-                      height: AethGeometry.pillL1IconSize * s,
-                      colorFilter: const ColorFilter.mode(
-                        Color(0xFFFFFFFF),
-                        BlendMode.srcIn,
+        builder: (context, failT, _) => TweenAnimationBuilder<double>(
+          // 0 = the off family, 1 = the green one — one tween, every layer.
+          tween: Tween(end: connected ? 1.0 : 0.0),
+          duration: duration,
+          curve: curve,
+          builder: (context, t, _) => Stack(
+            alignment: Alignment.center,
+            children: [
+              // The three crisp layers, painted centre-out (the halo is the
+              // chip's own box; the layout size comes from the outer SizedBox).
+              CustomPaint(
+                size: Size(
+                  AethGeometry.pillL1Width * s,
+                  AethGeometry.pillL1Height * s,
+                ),
+                painter: _PillLayersPainter(t: t, s: s, failT: failT),
+              ),
+              // The content — round 24: WHITE icon + WHITE label on BOTH
+              // families (the owner: «متن و آیکون دکمه نمایش وضعیت اتصال
+              // باید رنگ سفید داشته باشه»).
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  child: Row(
+                    key: ValueKey('pill-l1-$label'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SvgPicture.asset(
+                        iconAsset,
+                        width: AethGeometry.pillL1IconSize * s,
+                        height: AethGeometry.pillL1IconSize * s,
+                        colorFilter: const ColorFilter.mode(
+                          Color(0xFFFFFFFF),
+                          BlendMode.srcIn,
+                        ),
                       ),
-                    ),
-                    SizedBox(width: 8 * s),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontFamily: 'IRANYekanX',
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16 * s,
-                        height: 18 / 16,
-                        color: const Color(0xFFFFFFFF),
+                      SizedBox(width: 8 * s),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'IRANYekanX',
+                          fontWeight: FontWeight.w600,
+                          fontSize: 16 * s,
+                          height: 18 / 16,
+                          color: const Color(0xFFFFFFFF),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -426,11 +456,14 @@ class _LayeredStatusPill extends StatelessWidget {
 /// r9 — the core FLAT #1AD995 when connected, the 180° red gradient when
 /// not (equal stops paint the flat solid, so one shader covers the tween).
 class _PillLayersPainter extends CustomPainter {
-  _PillLayersPainter({required this.t, required this.s});
+  _PillLayersPainter({required this.t, required this.s, this.failT = 0});
 
-  /// 0 = the red family, 1 = the green one.
+  /// 0 = the off family, 1 = the green one.
   final double t;
   final double s;
+
+  /// Round 32 — the off family's blend: 0 = idle grey, 1 = failure red.
+  final double failT;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -444,21 +477,13 @@ class _PillLayersPainter extends CustomPainter {
       List<Color>? accentStops,
       List<Color>? redStops,
     }) {
-      final rect = Rect.fromCenter(
-        center: c,
-        width: w * s,
-        height: h * s,
-      );
+      final rect = Rect.fromCenter(center: c, width: w * s, height: h * s);
       final paint = Paint();
       if (accentStops != null && redStops != null) {
-        paint.shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          [
-            Color.lerp(redStops[0], accentStops[0], t)!,
-            Color.lerp(redStops[1], accentStops[1], t)!,
-          ],
-        );
+        paint.shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+          Color.lerp(redStops[0], accentStops[0], t)!,
+          Color.lerp(redStops[1], accentStops[1], t)!,
+        ]);
       } else {
         paint.color = Color.lerp(red, green, t)!;
       }
@@ -474,30 +499,40 @@ class _PillLayersPainter extends CustomPainter {
       AethGeometry.pillL1Height,
       AethRadius.pillL1Halo,
       _LayeredStatusPill._greenHalo,
-      _LayeredStatusPill._redHalo,
+      Color.lerp(
+        _LayeredStatusPill._idleHalo,
+        _LayeredStatusPill._redHalo,
+        failT,
+      )!,
     );
     layer(
       AethGeometry.pillL1MidWidth,
       AethGeometry.pillL1MidHeight,
       AethRadius.pillL1Mid,
       _LayeredStatusPill._greenMid,
-      _LayeredStatusPill._redMid,
+      Color.lerp(
+        _LayeredStatusPill._idleMid,
+        _LayeredStatusPill._redMid,
+        failT,
+      )!,
     );
     layer(
       AethGeometry.pillL1CoreWidth,
       AethGeometry.pillL1CoreHeight,
       AethRadius.pillL1Core,
       AethColors.accentConnected,
-      AethColors.statusDisconnected,
+      Color.lerp(AethColors.statusIdle, AethColors.statusDisconnected, failT)!,
       // The core: FLAT #1AD995 on green (the CSS's own solid), the 180°
       // red gradient on red — equal stops paint the flat solid.
       accentStops: [AethColors.accentConnected, AethColors.accentConnected],
-      redStops: AethColors.redStops,
+      redStops: AethColors.offStops(failT),
     );
   }
 
+  // Round 32 — the palette-driven idle grey changes with the theme, so the
+  // painter also repaints on every rebuild during a theme crossfade.
   @override
-  bool shouldRepaint(_PillLayersPainter old) => old.t != t || old.s != s;
+  bool shouldRepaint(_PillLayersPainter old) => true;
 }
 
 /// Speed Test entry — v5 owner CSS «Group 13»: three crisp layers
@@ -708,7 +743,10 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
   /// rgba(47,248,177,α) connected / rgba(234,35,35,α) disconnected (the
   /// α rides in [LayerSpec.opacity]).
   static Color get _greenOuter => AethColors.accentGradientFrom;
-  static const Color _redOuter = Color(0xFFEA2323);
+
+  /// Round 32 — the disconnected outer/mid ink is the look-2 speed
+  /// button's idle layer grey (was the CSS red rgba(234,35,35,α)).
+  static Color get _idleOuter => AethColors.statusIdleHalo;
 
   final TapRippleController _ripple = TapRippleController();
 
@@ -747,12 +785,12 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
       s == VpnState.reconnecting;
 
   void _retuneWalk() {
-    final effective = widget.state ??
+    final effective =
+        widget.state ??
         (widget.connected ? VpnState.connected : VpnState.disconnected);
     final periodMs = widget.style.recipe.connectMarchMs;
-    final run = _isWalk(effective) &&
-        widget.style != MotionStyle.off &&
-        periodMs > 0;
+    final run =
+        _isWalk(effective) && widget.style != MotionStyle.off && periodMs > 0;
     if (run) {
       _walk.duration = Duration(milliseconds: periodMs);
       if (!_walk.isAnimating) _walk.repeat();
@@ -794,10 +832,13 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
     final curve = widget.curve;
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final k = s * widget.scale;
-    final effective = widget.state ??
+    final effective =
+        widget.state ??
         (connected ? VpnState.connected : VpnState.disconnected);
-    final accent =
-        connected ? AethColors.accentConnected : AethColors.statusDisconnected;
+    // Round 32 — the tap burst wears the idle grey while not connected.
+    final accent = connected
+        ? AethColors.accentConnected
+        : AethColors.statusIdle;
     // The disconnecting lock: one transition already in flight — a tap is a
     // no-op and the press feedback stays silent (the collapse narrates).
     final tap = effective == VpnState.disconnecting ? null : onTap;
@@ -818,8 +859,9 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
         child: TapRipple(
           controller: _ripple,
           color: accent,
-          duration:
-              Duration(milliseconds: (duration.inMilliseconds * 1.5).round()),
+          duration: Duration(
+            milliseconds: (duration.inMilliseconds * 1.5).round(),
+          ),
           curve: curve,
           // Ring one is born on the core's own edge (108.17/2 design px,
           // style-scaled) and dies just past the outer squircle (x2.2).
@@ -861,22 +903,14 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
                               AethGeometry.connectGroupSize * (1 + 0.08 * b),
                           radius: AethRadius.connectBase,
                           opacity: 0.16 + 0.08 * b,
-                          color: Color.lerp(
-                            _redOuter,
-                            _greenOuter,
-                            t,
-                          )!,
+                          color: Color.lerp(_idleOuter, _greenOuter, t)!,
                         ),
                         LayerSpec(
                           width: AethGeometry.connectMidSize * (1 + 0.05 * b),
                           height: AethGeometry.connectMidSize * (1 + 0.05 * b),
                           radius: AethRadius.connectMid,
                           opacity: 0.45 + 0.10 * b,
-                          color: Color.lerp(
-                            _redOuter,
-                            _greenOuter,
-                            t,
-                          )!,
+                          color: Color.lerp(_idleOuter, _greenOuter, t)!,
                         ),
                         LayerSpec(
                           width: AethGeometry.connectCoreSize * (1 + 0.02 * b),
@@ -885,14 +919,15 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
                           opacity: 1,
                           // The 180° gradient core («1»): green connected /
                           // red disconnected, crossfaded stop by stop.
+                          // Round 32: the "off" end is the flat idle grey.
                           gradient: [
                             Color.lerp(
-                              AethColors.redStops[0],
+                              AethColors.idleStops[0],
                               AethColors.accentStops[0],
                               t,
                             )!,
                             Color.lerp(
-                              AethColors.redStops[1],
+                              AethColors.idleStops[1],
                               AethColors.accentStops[1],
                               t,
                             )!,
@@ -903,38 +938,38 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
                   );
                 },
               ),
-            // The Off glyph — 48×48, WHITE in both states (owner CSS
-            // «border: 3.5px solid #FFFFFF») — or, on Look 2 while
-            // connected, the live session duration ([center]).
-            AnimatedSwitcher(
-              duration: duration,
-              switchInCurve: curve,
-              switchOutCurve: curve,
-              transitionBuilder: (child, a) => FadeTransition(
-                opacity: a,
-                child: ScaleTransition(
-                  scale: Tween(begin: 0.85, end: 1.0).animate(a),
-                  child: child,
+              // The Off glyph — 48×48, WHITE in both states (owner CSS
+              // «border: 3.5px solid #FFFFFF») — or, on Look 2 while
+              // connected, the live session duration ([center]).
+              AnimatedSwitcher(
+                duration: duration,
+                switchInCurve: curve,
+                switchOutCurve: curve,
+                transitionBuilder: (child, a) => FadeTransition(
+                  opacity: a,
+                  child: ScaleTransition(
+                    scale: Tween(begin: 0.85, end: 1.0).animate(a),
+                    child: child,
+                  ),
                 ),
-              ),
-              child: widget.center != null
-                  ? KeyedSubtree(
-                      key: const ValueKey('connect-center-custom'),
-                      child: widget.center!,
-                    )
-                  : SvgPicture.asset(
-                      AppAssets.iconOff,
-                      key: const ValueKey('connect-center-glyph'),
-                      width: AethGeometry.connectIconSize * k,
-                      height: AethGeometry.connectIconSize * k,
-                      fit: BoxFit.contain,
-                      colorFilter: const ColorFilter.mode(
-                        Color(0xFFFFFFFF),
-                        BlendMode.srcIn,
+                child: widget.center != null
+                    ? KeyedSubtree(
+                        key: const ValueKey('connect-center-custom'),
+                        child: widget.center!,
+                      )
+                    : SvgPicture.asset(
+                        AppAssets.iconOff,
+                        key: const ValueKey('connect-center-glyph'),
+                        width: AethGeometry.connectIconSize * k,
+                        height: AethGeometry.connectIconSize * k,
+                        fit: BoxFit.contain,
+                        colorFilter: const ColorFilter.mode(
+                          Color(0xFFFFFFFF),
+                          BlendMode.srcIn,
+                        ),
                       ),
-                    ),
-            ),
-          ],
+              ),
+            ],
           ),
         ),
       ),

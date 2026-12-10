@@ -1,6 +1,6 @@
 /// Home Look 2 map — the bundled OFFLINE world outline (Natural Earth
 /// 1:50m admin-0 countries, public domain; built by
-/// scripts/map/build_map_assets.py into `design/map/world_50m.bin`).
+/// scripts/map/build_map_assets.py into `assets/map/world_50m.bin`).
 ///
 /// No tile server, no API key, no network: the outlines are parsed once
 /// per process, projected once into Web-Mercator "world units" and cached
@@ -16,7 +16,7 @@ import 'dart:ui' show Offset, Path, Rect;
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 
 /// The asset the build script writes.
-const String kWorldMapAsset = 'design/map/world_50m.bin';
+const String kWorldMapAsset = 'assets/map/world_50m.bin';
 
 /// Web-Mercator world size in "world units" (x, y ∈ [0, kWorldSize]).
 const double kWorldSize = 1024;

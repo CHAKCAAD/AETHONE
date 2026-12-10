@@ -11,9 +11,9 @@
 #   * Native steps mirror native-ci.yml (same frozen pins, same
 #     scripts/build_native.sh with the Aether / zeptun / pt-build patches,
 #     same scripts/build_lantern.sh Lantern sidecar) but for arm64-v8a only.
-#   * Signing: the committed permanent release key
-#     (android/app/aethone-release.keystore via build.gradle.kts) — the same
-#     key as v1.0.1+ (cert SHA-256 EBF39C82…1C79). Gated fail-closed below.
+#   * Signing: the ROTATED release key from the four AETHONE_* secrets
+#     (build.gradle.kts, docs/signing-key-rotation.md). Fail-closed: secrets
+#     missing, debug cert, or the old compromised key (EBF39C82…1C79) all fail.
 #   * versionCode: Flutter's --split-per-abi adds 1000 * abiCode (arm64-v8a
 #     = 2) to the pubspec build number → 1.0.4+5 gives 2005. Gated
 #     fail-closed below against pubspec.yaml.
@@ -60,7 +60,9 @@ env:
   # ---------- this workflow's own gates ----------
   ABI: arm64-v8a
   # Signer of the published v1.0.3 arm64 APK (r29: downloaded + parsed).
-  EXPECTED_CERT_SHA256: ebf39c82fd46d5a44691aa08ce9a3ab6906874ae9d54d6e43064756f386d1c79
+  # Old key (v1.0.1-v1.0.3) is COMPROMISED (key rotation 2026-11-26) and must
+  # never sign; the rotated key comes only from the four AETHONE_* secrets.
+  OLD_COMPROMISED_CERT_SHA256: ebf39c82fd46d5a44691aa08ce9a3ab6906874ae9d54d6e43064756f386d1c79
   # The installed build this APK must update over.
   INSTALLED_VERSION_CODE: "2004"
 
@@ -295,8 +297,18 @@ jobs:
           find "$JL" -type f -printf '%p  %s bytes\n' | sort
 
       - name: Build release APK (arm64-v8a split, release key)
+        env:
+          AETHONE_KEYSTORE_B64: ${{ secrets.AETHONE_KEYSTORE_B64 }}
+          AETHONE_KEYSTORE_PASSWORD: ${{ secrets.AETHONE_KEYSTORE_PASSWORD }}
+          AETHONE_KEY_ALIAS: ${{ secrets.AETHONE_KEY_ALIAS }}
+          AETHONE_KEY_PASSWORD: ${{ secrets.AETHONE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          missing=""
+          for v in AETHONE_KEYSTORE_B64 AETHONE_KEYSTORE_PASSWORD AETHONE_KEY_ALIAS AETHONE_KEY_PASSWORD; do
+            [ -n "${!v:-}" ] || missing="$missing $v"
+          done
+          [ -z "$missing" ] || { echo "::error::release signing secrets missing:${missing} (docs/signing-key-rotation.md)"; exit 1; }
           ok=0
           for i in 1 2 3; do
             if flutter build apk --release --split-per-abi --target-platform android-arm64; then ok=1; break; fi
@@ -321,7 +333,12 @@ jobs:
           # signer = the permanent release key (same as v1.0.3)
           certs="$("$BT/apksigner" verify --print-certs "$APK")"
           echo "$certs" | sed -n '1,4p'
-          echo "$certs" | grep -qi "certificate SHA-256 digest: ${EXPECTED_CERT_SHA256}" || { echo "::error::signer is not the AETHONE release key"; exit 1; }
+          SIGNER_SHA256="$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')"
+          [ -n "$SIGNER_SHA256" ] || { echo "::error::no signer"; exit 1; }
+          echo "$certs" | grep -q "certificate DN: .*CN=Android Debug" && { echo "::error::APK is debug-signed"; exit 1; }
+          [ "$SIGNER_SHA256" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::APK is signed by the COMPROMISED old key"; exit 1; }
+          echo "SIGNER_SHA256=$SIGNER_SHA256" >> "$GITHUB_ENV"
+          echo "Signer (rotated key) SHA-256: $SIGNER_SHA256"
           # only arm64-v8a native libs
           libs="$(unzip -Z1 "$APK" 'lib/*' || true)"
           echo "$libs"
@@ -357,7 +374,7 @@ jobs:
             echo "commit=${{ github.sha }}"
             echo "ref=${{ github.ref }}"
             echo "versionName=${EXP_NAME} versionCode=${EXP_CODE} abi=arm64-v8a applicationId=com.chakcaad.aethone"
-            echo "signer_sha256=${EXPECTED_CERT_SHA256}"
+            echo "signer_sha256=${SIGNER_SHA256}"
             echo "flutter=${FLUTTER_VERSION} agp=${AGP_VERSION} gradle_wrapper=${GRADLE_VERSION} build_tools=${BUILD_TOOLS_VERSION} jdk=${JDK_VERSION}"
             echo "native_pins=aether@${AETHER_SHA} zeptun@${ZEPTUN_SHA} psiphon@${PSIPHON_FORK_SHA}"
             echo "distribution=workflow artifact only (no GitHub Release)"

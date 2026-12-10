@@ -63,13 +63,19 @@ flutter:
           weight: 800
 
   assets:
+    # r31 (Windows MAX_PATH): EVERY bundled asset lives under assets/ with a
+    # short ASCII path — Flutter percent-encodes non-ASCII asset names in
+    # flutter_assets, and the owner's Persian names reached ~280-char paths
+    # under the Windows bundle (ISCC: "cannot find the path specified").
+    # The owner's originals stay committed, unrenamed, under design/ as the
+    # design record (NOT bundled); docs/ASSET_PATHS.md maps shipped -> original.
+    # Never bundle a whole design/ folder, a .md or an unused file.
     # --- reference screens are NOT bundled as app assets (documentation only) ---
     # --- app logo (design/آیکون اپ) ---
-    - design/آیکون اپ/1.svg
-    - design/آیکون اپ/2.svg
-    - design/آیکون اپ/3.svg
+    - assets/logo/1.svg
+    - assets/logo/3.svg
     # v4.35 — the owner's round-11 green mark behind the wordmark (item 3).
-    - design/آیکون اپ/آیکون بالای اپ.svg
+    - assets/logo/mark.svg
     # --- protocol logos (design/آیکون پروتکل ها). v4.40 (owner round 16):
     # the owner's own icon FILES, verbatim — «رنگ و شکل آیکون ها باید
     # دقیقا همین فایل هایی باشه که برات ارسال شده». Dark/light PAIRS
@@ -77,172 +83,172 @@ flutter:
     # ONE face for both themes (تور/سایفون/گول کلاسیک — «هر دو حالت")
     # and the four combined-mode logos. The old single-face files stay
     # committed as the design record but ship no longer. ---
-    - design/آیکون پروتکل ها/ماسک دارک.svg
-    - design/آیکون پروتکل ها/ماسک لایت.svg
-    - design/آیکون پروتکل ها/میم دارک.svg
-    - design/آیکون پروتکل ها/میم لایت.svg
-    - design/آیکون پروتکل ها/وایرگارد دارک.svg
-    - design/آیکون پروتکل ها/وایرگارد لایت.svg
-    - design/آیکون پروتکل ها/گول دارک.svg
-    - design/آیکون پروتکل ها/گول لایت.svg
-    - design/آیکون پروتکل ها/گول کلاسیک هردو حالت.svg
-    - design/آیکون پروتکل ها/تور هر دو حالت.svg
-    - design/آیکون پروتکل ها/سایفون هر دو حالت.svg
+    - assets/protocols/masque-dark.svg
+    - assets/protocols/masque-light.svg
+    - assets/protocols/mim-dark.svg
+    - assets/protocols/mim-light.svg
+    - assets/protocols/wireguard-dark.svg
+    - assets/protocols/wireguard-light.svg
+    - assets/protocols/gool-dark.svg
+    - assets/protocols/gool-light.svg
+    - assets/protocols/gool-classic.svg
+    - assets/protocols/tor.svg
+    - assets/protocols/psiphon.svg
     # v4.45 — the owner's own AUTO mark (the uploaded «آیکون پروتکل
     # auto.png», committed under the set's single-face naming): a white
     # crown-like glyph on transparency; ProtocolGlyph owns the ink rule.
-    - design/آیکون پروتکل ها/auto هر دو حالت.png
+    - assets/protocols/auto.png
     # v1.0.2 — the owner's Lantern set: light (yellow body, dark cap),
     # night mode (all white) and the selected green tile (white + yellow).
-    - design/آیکون پروتکل ها/لنترن لایت.svg
-    - design/آیکون پروتکل ها/لنترن دارک.svg
-    - design/آیکون پروتکل ها/لنترن انتخاب.svg
+    - assets/protocols/lantern-light.svg
+    - assets/protocols/lantern-dark.svg
+    - assets/protocols/lantern-selected.svg
     # --- v4.33 (owner round 9): the combined-mode icons — the owner's own
     #     SVGs (سایفون اور وارپ / وارپ اور سایفون / تور اور وارپ / وارپ اور
     #     تور) replace the composed aether+chevron stacks on the sub-tiles;
     #     committed under their owner-given names (never rename). ---
-    - design/آیکون پروتکل ها/سایفون اور وارپ.svg
-    - design/آیکون پروتکل ها/وارپ اور سایفون.svg
-    - design/آیکون پروتکل ها/تور اور وارپ.svg
-    - design/آیکون پروتکل ها/وارپ اور تور.svg
+    - assets/protocols/psiphon-over-warp.svg
+    - assets/protocols/warp-over-psiphon.svg
+    - assets/protocols/tor-over-warp.svg
+    - assets/protocols/warp-over-tor.svg
     # --- background patterns: pre-rendered PNGs (v4.10 — the SVGs carry
     # feGaussianBlur which flutter_svg cannot rasterize; rendered via
     # headless Chromium with filters intact; SVG sources stay committed).
     # v5 («نمای 2», owner round 19): the owner's NEW artwork pair (ZIP
     # «پترن سمت چپ/راست», connected + disconnected) replaced the v4.x
     # canvases under the same names. ---
-    - design/patterns_png/
+    - assets/patterns/
     # --- v4.41 (round 17): the country routing profiles — one [direct]
     #     rule file per routing-area pick (ccTLD suffixes + domestic
     #     domains + the country's aggregated IPv4 space); the adapter
     #     plants the selected one as AETHER_ROUTES_FILE at every connect. ---
-    - design/routing/
+    - assets/routing/
     # --- Home Look 2 map: the offline Natural Earth 1:50m outline
     #     (public domain), built by scripts/map/build_map_assets.py. ---
-    - design/map/world_50m.bin
+    - assets/map/world_50m.bin
     # --- country flags: pre-rendered 256×256 PNGs (v4.10 — 265 of 266 SVGs
     # embed the artwork as raster <image> inside <pattern>, unsupported by
     # flutter_svg; PNGs are extracted from the owner's own embedded artwork.
     # The original SVG directory stays committed as the design source.) ---
-    - design/flags_png/
+    - assets/flags/
     # --- linear icon set: only the icons the UI actually uses ---
-    - design/آیکون های اپ/Shield Tick.svg
-    - design/آیکون های اپ/Shield Cross.svg
-    - design/آیکون های اپ/Graph Down.svg
-    - design/آیکون های اپ/Graph Up.svg
-    - design/آیکون های اپ/Download.svg
-    - design/آیکون های اپ/Upload.svg
-    - design/آیکون های اپ/Setting.svg
-    - design/آیکون های اپ/Search 1.svg
-    - design/آیکون های اپ/Category.svg
-    - design/آیکون های اپ/Tick.svg
-    - design/آیکون های اپ/Notification 1.svg
-    - design/آیکون های اپ/Information Circle.svg
-    - design/آیکون های اپ/Map.svg
-    - design/آیکون های اپ/Send 1.svg
+    - assets/icons/shield-tick.svg
+    - assets/icons/shield-cross.svg
+    - assets/icons/graph-down.svg
+    - assets/icons/graph-up.svg
+    - assets/icons/download.svg
+    - assets/icons/upload.svg
+    - assets/icons/setting.svg
+    - assets/icons/search-1.svg
+    - assets/icons/category.svg
+    - assets/icons/tick.svg
+    - assets/icons/notification-1.svg
+    - assets/icons/information-circle.svg
+    - assets/icons/map.svg
+    - assets/icons/send-1.svg
     # v1.0.0 (round 18) — the About-card link rows: Send 3 (Telegram) +
     # Instagram (the owner-named glyphs).
-    - design/آیکون های اپ/Send 3.svg
-    - design/آیکون های اپ/Instagram.svg
+    - assets/icons/send-3.svg
+    - assets/icons/instagram.svg
     # --- v4.11 (owner defect reports #2/#4/#12): the connect button icon,
     # the speed-test icon and the protocol-card chevron are the set's own
     # Off.svg / Activity 4.svg / Right 2.svg ---
-    - design/آیکون های اپ/Off.svg
-    - design/آیکون های اپ/Activity 4.svg
-    - design/آیکون های اپ/Right 2.svg
+    - assets/icons/off.svg
+    - assets/icons/activity-4.svg
+    - assets/icons/right-2.svg
     # v5 («نمای 2»): the country-row expander chevron (Down 2, rotated
     # −180° so it points up at the flag wheel).
-    - design/آیکون های اپ/Down 2.svg
+    - assets/icons/down-2.svg
     # --- v4.24 speed test («صفحه تست سرعت»): the stat-card glyphs —
     # the set's own Wifi.svg (ping); the jitter drop-with-rain and the
     # badge/button hexagon+wave brand glyph are traced from the committed
-    # design frames (design/speed_glyphs — the patterns_png precedent). ---
-    - design/آیکون های اپ/Wifi.svg
-    - design/speed_glyphs/Drop Rain.svg
-    - design/speed_glyphs/Hex Wave.svg
+    # design frames (now assets/speed — the patterns precedent). ---
+    - assets/icons/wifi.svg
+    - assets/speed/drop-rain.svg
+    - assets/speed/hex-wave.svg
     # --- v4.33 (owner round 9): the dial NEEDLE — the owner's own SVG
     #     (عقربه, 15×52, green→transparent gradient), pivoted at the dial
     #     centre and sweeping with the measured download speed. ---
-    - design/speed_glyphs/عقربه صفحه تست سرعت.svg
+    - assets/speed/needle.svg
     # --- step 2 (settings main page): the set's own line icons for the six
     # cards + status cards + section headings, plus the owner's GitHub logo
     # for the server cards (all pixel-matched against the design frame) ---
-    - design/آیکون های اپ/Redo.svg
-    - design/آیکون های اپ/Filter 5.svg
-    - design/آیکون های اپ/Lock 1.svg
-    - design/آیکون های اپ/Website.svg
-    - design/آیکون های اپ/Palette.svg
-    - design/آیکون های اپ/Shield Star.svg
-    - design/آیکون های اپ/Scan 1.svg
-    - design/آیکون های اپ/Menu Hamburger.svg
-    - design/صفحه تنظیمات/لوگو گیت هاب.svg
+    - assets/icons/redo.svg
+    - assets/icons/filter-5.svg
+    - assets/icons/lock-1.svg
+    - assets/icons/website.svg
+    - assets/icons/palette.svg
+    - assets/icons/shield-star.svg
+    - assets/icons/scan-1.svg
+    - assets/icons/menu-hamburger.svg
+    - assets/brand/github.svg
     # --- v4.15 (owner settings round #1/#7/#8): the owner named the REAL
     # set icons for the settings page — Security Safe.svg (security card),
     # Menu Fries.svg (وضعیت پیکربندی heading), Situation 1.svg (آدرس هسته
     # ها heading). Send 1.svg is already declared above (line icon set). ---
-    - design/آیکون های اپ/Security Safe.svg
-    - design/آیکون های اپ/Menu Fries.svg
-    - design/آیکون های اپ/Situation 1.svg
+    - assets/icons/security-safe.svg
+    - assets/icons/menu-fries.svg
+    - assets/icons/situation-1.svg
     # v4.16 protocol sheet: the «حالت اتصال»/«سرعت اسکن» heading badge
     # (Password 1.svg — the key-in-frame glyph measured on the sheet frame).
     # v4.17 — the «پروتکل» badge + the settings protocol status card carry
     # Swap 1.svg (owner: «آیکون پروتکل باید Swap 1.svg»).
-    - design/آیکون های اپ/Password 1.svg
-    - design/آیکون های اپ/Swap 1.svg
+    - assets/icons/password-1.svg
+    - assets/icons/swap-1.svg
     # v4.16 descriptions popup: the × close glyph.
-    - design/آیکون های اپ/Close.svg
+    - assets/icons/close.svg
     # v4.22 (settings sub-pages): every glyph the sub-pages use — the
     # owner-swappable icon table lives in lib/core/app_assets.dart.
-    - design/آیکون های اپ/Crop 1.svg
-    - design/آیکون های اپ/Arrow Swap Horizontal.svg
-    - design/آیکون های اپ/Down 1.svg
-    - design/آیکون های اپ/Up 1.svg
-    - design/آیکون های اپ/Watch 1.svg
-    - design/آیکون های اپ/Location.svg
-    - design/آیکون های اپ/Discovery 1.svg
-    - design/آیکون های اپ/Shuffle 1.svg
-    - design/آیکون های اپ/Add.svg
-    - design/آیکون های اپ/Minus.svg
-    - design/آیکون های اپ/Left 2.svg
-    - design/آیکون های اپ/Home 1.svg
+    - assets/icons/crop-1.svg
+    - assets/icons/arrow-swap-horizontal.svg
+    - assets/icons/down-1.svg
+    - assets/icons/up-1.svg
+    - assets/icons/watch-1.svg
+    - assets/icons/location.svg
+    - assets/icons/discovery-1.svg
+    - assets/icons/shuffle-1.svg
+    - assets/icons/add.svg
+    - assets/icons/minus.svg
+    - assets/icons/left-2.svg
+    - assets/icons/home-1.svg
     # v4.23 (onboarding «صفحه شروع», retired by the v6 «صفحه ورود» redesign):
     # only Close Circle.svg survives here (the settings kill-switch row's
     # glyph); Shield Star.svg stays declared above (the settings general
     # page's own row).
-    - design/آیکون های اپ/Close Circle.svg
+    - assets/icons/close-circle.svg
     # --- Family Shield phase 3 (owner rule: only icons already in the
     # project folder — the same linear set; no new packs, no emoji). ---
-    - design/آیکون های اپ/Shield 1.svg
-    - design/آیکون های اپ/Shield Plus.svg
-    - design/آیکون های اپ/Danger Triangle.svg
-    - design/آیکون های اپ/Profile 1.svg
-    - design/آیکون های اپ/Unlock 1.svg
-    - design/آیکون های اپ/Chart.svg
-    - design/آیکون های اپ/Delete 1.svg
-    - design/آیکون های اپ/Tick Circle.svg
-    - design/آیکون های اپ/Warning.svg
-    - design/آیکون های اپ/Time Circle 1.svg
+    - assets/icons/shield-1.svg
+    - assets/icons/shield-plus.svg
+    - assets/icons/danger-triangle.svg
+    - assets/icons/profile-1.svg
+    - assets/icons/unlock-1.svg
+    - assets/icons/chart.svg
+    - assets/icons/delete-1.svg
+    - assets/icons/tick-circle.svg
+    - assets/icons/warning.svg
+    - assets/icons/time-circle-1.svg
     # --- v4.34 light mode (owner round 10): the theme-toggle pair
     # («آیکون با نام Sun 1 برای حالت لایت و آیکون با نام Moon برای حالت
     # نایت مود که هردو در پوشه آیکون های اپ موجود هستند»). ---
-    - design/آیکون های اپ/Sun 1.svg
-    - design/آیکون های اپ/Moon.svg
+    - assets/icons/sun-1.svg
+    - assets/icons/moon.svg
     # --- v6 (the «صفحه ورود» redesign): the wizard's own glyphs — Filter 1
     # (the welcome/done dot-dash glyph, pixel-matched against the ورود1/ورود5
     # frames; the globe/curved-arrow/palette glyphs are already declared
     # above) + the owner's own loop video, its poster frame and the five
     # pre-rendered GRAYSCALE flag faces (the unselected state's own soft
     # grays, gamma-matched to the frames — the flags_png precedent). ---
-    - design/آیکون های اپ/Filter 1.svg
-    # v6.1 — the loop video lives under the ASCII `design/login/` path:
+    - assets/icons/filter-1.svg
+    # v6.1 — the loop video lives under the ASCII `assets/login/` path (r31):
     # non-ASCII asset paths ship percent-encoded inside the APK and
     # video_player's raw AssetManager.open() can never match them (the
     # engine's own loader compensates — the poster/SVGs stay where they
     # are). Byte-identical file, ASCII folder, a loop that plays.
-    - design/login/app-icon-mockup-1080x1350-6s.mp4
-    - design/صفحه ورود/poster.png
-    - design/صفحه ورود/gray-us.png
-    - design/صفحه ورود/gray-tm.png
-    - design/صفحه ورود/gray-ir.png
-    - design/صفحه ورود/gray-ru.png
-    - design/صفحه ورود/gray-cn.png
+    - assets/login/app-icon-mockup-1080x1350-6s.mp4
+    - assets/login/poster.png
+    - assets/login/gray-us.png
+    - assets/login/gray-tm.png
+    - assets/login/gray-ir.png
+    - assets/login/gray-ru.png
+    - assets/login/gray-cn.png
