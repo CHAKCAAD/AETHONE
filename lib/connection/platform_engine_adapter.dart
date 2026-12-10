@@ -111,12 +111,22 @@ class AetherArguments {
       // v4.37 — the last interactive prompt, killed the same way: with a
       // saved last-connection gateway the core asks «Reconnect to it now
       // without rescanning? [Y/n]» on stdin (want_quick_reconnect, lib.rs)
-      // — a TTY launch hung there from the SECOND connect on. `--quick-
-      // reconnect` sets AETHER_QUICK_RECONNECT=1, the exact value the
-      // non-TTY default already produced (prompt_line None → yes): the
-      // cached gateway is still VERIFIED before reuse, and the user's
-      // scan-profile choice keeps governing every fresh scan.
-      '--quick-reconnect',
+      // — a TTY launch hung there from the SECOND connect on.
+      // v1.1 — the answer is now the USER's «scan reuse» setting, and it
+      // stays explicit BOTH ways, so the prompt can never come back:
+      //  * reuse (default) → `--quick-reconnect` (AETHER_QUICK_RECONNECT=1,
+      //    the value the non-TTY default produced): the saved gateways
+      //    (<config>-masque-lastconn.toml / <config>-lastconn.toml) are
+      //    VERIFIED first and reused; a dead one falls through to a scan;
+      //  * fresh → `--no-quick-reconnect` (=0): want_quick_reconnect
+      //    returns false before any prompt, the saved gateway is ignored
+      //    and the user's scan profile runs from scratch. The file itself
+      //    is kept (the core rewrites it after the next success), so
+      //    switching back to reuse works at once — nothing to delete.
+      // A null core (tests / the core's own defaults) keeps the v4.37 reuse.
+      (core?.reuseLastScan ?? true)
+          ? '--quick-reconnect'
+          : '--no-quick-reconnect',
     ];
 
     // --- the WARP-leg protocol FIRST, then the overlay on top of it —
@@ -313,47 +323,45 @@ class AetherArguments {
     if (core.echMode != EchMode.off) {
       final echDns = core.echDns.trim();
       if (echDns.isNotEmpty) a.addAll(['--ech-dns', echDns]);
-      final echDomain = core.echDomain.trim();
-      if (echDomain.isNotEmpty) a.addAll(['--ech-domain', echDomain]);
     }
 
-    // -- engine-wide: noize (#34), perf (#111), log level (#113).
+    // -- engine-wide: noize (#34), log level (#113).
+    // v1.1 — `--perf` (the core's cpu/ram auto-detection is right on every
+    // phone) and `--keepalive` (WireGuard only, the core's 5 s is the WARP
+    // client's own value) are retired from the app.
     if (core.noize != NoizeProfile.defaultValue) {
       a.addAll(['--noize', core.noize.name]);
     }
-    if (core.perf != PerfProfile.auto) a.addAll(['--perf', core.perf.name]);
     if (core.logLevel != CoreLogLevel.info) {
       a.addAll(['--log-level', core.logLevel.name]);
     }
 
-    // -- WireGuard keepalive (#65) — only while a WG leg actually runs
-    // (the plain WireGuard tile or any chain/reverse family mode).
-    if (core.keepalive != 5 &&
-        (leg == ProtocolId.wireguard || overlay != null)) {
-      a.addAll(['--keepalive', '${core.keepalive}']);
+    // -- v1.1 MASQUE server name — ALWAYS explicit (cli.rs --masque-sni):
+    // the core default www.cloudflare.com is blocked for masque-h2 on
+    // several networks, so the app default is kDefaultMasqueSni; and the
+    // SNI health test plants AETHER_MASQUE_SNI in-process, which an
+    // explicit flag always overrides. Harmless on WireGuard (no TLS).
+    a.addAll(['--masque-sni', core.effectiveMasqueSni]);
+
+    // -- v1.1 TLS: the fingerprint customizer is retired (every switch only
+    // moved the ClientHello away from the Chrome one the core mimics).
+    if (core.tlsVerify) a.add('--tls-verify');
+    // The two Chrome extensions the core leaves out by default — opt-in.
+    if (core.chromeFingerprint) {
+      a.addAll(['--tls-cert-compression', 'brotli', '--tls-alps', 'new']);
     }
 
-    // -- custom TLS (#44-64) — ONLY under tlsCustom; off = the core's own
-    // Chrome-mimicking fingerprint, exactly as every build before v4.22.
-    if (core.tlsCustom) {
-      if (core.disableGrease) a.add('--disable-grease');
-      if (core.greaseSigalgs) a.add('--enable-grease-sigalgs');
-      if (core.echGrease) a.add('--enable-ech-grease');
-      if (!core.sessionTicket) a.add('--disable-session-ticket');
-      if (!core.ocsp) a.add('--disable-ocsp-stapling');
-      if (!core.sct) a.add('--disable-sct');
-      if (!core.extPermutation) a.add('--disable-extension-permutation');
-      if (core.tlsVerify) a.add('--tls-verify');
-      final groups = core.tlsGroups.trim();
-      if (groups.isNotEmpty) a.addAll(['--tls-groups', groups]);
-      final shares = core.keyShares.trim();
-      if (shares.isNotEmpty) a.addAll(['--tls-key-shares', shares]);
-      final c12 = core.ciphers12.trim();
-      if (c12.isNotEmpty) a.addAll(['--tls-ciphers', c12]);
-      final c13 = core.ciphers13.trim();
-      if (c13.isNotEmpty) a.addAll(['--tls13-ciphers', c13]);
-      final sni = core.masqueSni.trim();
-      if (sni.isNotEmpty) a.addAll(['--masque-sni', sni]);
+    // -- v1.1 manual endpoint (`--peer ip:port`, skips the scan) — only
+    // where a MASQUE/WireGuard WARP leg actually dials it: not gool/mim
+    // (their own hop flags) and not the tunnel-less *-only modes.
+    final peer = core.manualPeer.trim();
+    final peerLeg = leg == ProtocolId.masque ||
+        leg == ProtocolId.wireguard ||
+        leg == ProtocolId.auto;
+    final tunnelLess =
+        overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly;
+    if (peer.isNotEmpty && isValidPeer(peer) && peerLeg && !tunnelLess) {
+      a.addAll(['--peer', peer]);
     }
 
     // -- routing lists (#101-102).

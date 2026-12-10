@@ -32,6 +32,8 @@ typedef _StringInC = Pointer<Uint8> Function(Pointer<Uint8>);
 typedef _StringInDart = Pointer<Uint8> Function(Pointer<Uint8>);
 typedef _JobC = Pointer<Uint8> Function(Uint64);
 typedef _JobDart = Pointer<Uint8> Function(int);
+typedef _IdStringC = Pointer<Uint8> Function(Uint64, Pointer<Uint8>);
+typedef _IdStringDart = Pointer<Uint8> Function(int, Pointer<Uint8>);
 typedef _StringFreeC = Void Function(Pointer<Uint8>);
 typedef _StringFreeDart = void Function(Pointer<Uint8>);
 
@@ -155,6 +157,45 @@ class AetherCore implements AetherCoreApi {
   /// `aether_job_free(id)` — cancels AND removes the job from the registry.
   @override
   bool jobFree(int id) => _jobBool('aether_job_free', id);
+
+  // ---- v1.1: the library API the SNI health test drives (ffi.rs) ---------
+
+  /// `aether_identity_open({"path":…,"transport":"masque"})` → a job whose
+  /// result carries `{"identity": <id>, …}`. With a saved identity at the
+  /// derived path (`<path>-masque.toml`) nothing is registered.
+  int identityOpenStart(Map<String, Object?> payload) =>
+      _startJob('aether_identity_open', null, payload);
+
+  /// `aether_verify_start(identity, {"peer":…,"transport":"masque"})` → a
+  /// job whose result is `{"reachable": bool}` — the core's own quick
+  /// check of a gateway (lib.rs quick_verify_masque_peer: TLS with
+  /// `AETHER_MASQUE_SNI`, then h2/h3 CONNECT-IP + data check).
+  int verifyStart(int identity, Map<String, Object?> payload) =>
+      _startJob('aether_verify_start', identity, payload);
+
+  /// `aether_identity_free(id)`.
+  bool identityFree(int id) => _jobBool('aether_identity_free', id);
+
+  int _startJob(String symbol, int? id, Map<String, Object?> payload) {
+    final reply = _call(() {
+      final native = _toNative(jsonEncode(payload));
+      try {
+        if (id == null) {
+          return _lib
+              .lookupFunction<_StringInC, _StringInDart>(symbol)
+              .call(native);
+        }
+        return _lib
+            .lookupFunction<_IdStringC, _IdStringDart>(symbol)
+            .call(id, native);
+      } finally {
+        malloc.free(native);
+      }
+    });
+    final job = reply.body['job'];
+    if (reply.ok && job is int && job > 0) return job;
+    throw AetherFfiException('${symbol}Failed', reply.error ?? 'no job id');
+  }
 
   // ---- internals -----------------------------------------------------------
 

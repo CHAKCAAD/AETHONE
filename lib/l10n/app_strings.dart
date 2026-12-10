@@ -17,6 +17,7 @@ import '../core/app_assets.dart';
 
 part 'app_strings_shield.dart';
 part 'app_strings_shield_table.dart';
+part 'app_strings_core.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -215,34 +216,8 @@ class AppStrings {
 
   // TLS
   String get secTls => _v['secTls']!;
-  String get tlsCustom => _v['tlsCustom']!;
-  String get tlsCustomDesc => _v['tlsCustomDesc']!;
-  String get tlsDisableGrease => _v['tlsDisableGrease']!;
-  String get tlsDisableGreaseDesc => _v['tlsDisableGreaseDesc']!;
-  String get tlsGreaseSigalgs => _v['tlsGreaseSigalgs']!;
-  String get tlsGreaseSigalgsDesc => _v['tlsGreaseSigalgsDesc']!;
-  String get tlsEchGrease => _v['tlsEchGrease']!;
-  String get tlsEchGreaseDesc => _v['tlsEchGreaseDesc']!;
-  String get tlsSessionTicket => _v['tlsSessionTicket']!;
-  String get tlsSessionTicketDesc => _v['tlsSessionTicketDesc']!;
-  String get tlsOcsp => _v['tlsOcsp']!;
-  String get tlsOcspDesc => _v['tlsOcspDesc']!;
-  String get tlsSct => _v['tlsSct']!;
-  String get tlsSctDesc => _v['tlsSctDesc']!;
-  String get tlsExtPerm => _v['tlsExtPerm']!;
-  String get tlsExtPermDesc => _v['tlsExtPermDesc']!;
   String get tlsVerify => _v['tlsVerify']!;
   String get tlsVerifyDesc => _v['tlsVerifyDesc']!;
-  String get tlsGroups => _v['tlsGroups']!;
-  String get tlsGroupsHint => _v['tlsGroupsHint']!;
-  String get tlsKeyShares => _v['tlsKeyShares']!;
-  String get tlsKeySharesHint => _v['tlsKeySharesHint']!;
-  String get tlsCiphers12 => _v['tlsCiphers12']!;
-  String get tlsCiphers12Hint => _v['tlsCiphers12Hint']!;
-  String get tlsCiphers13 => _v['tlsCiphers13']!;
-  String get tlsCiphers13Hint => _v['tlsCiphers13Hint']!;
-  String get masqueSni => _v['masqueSni']!;
-  String get masqueSniHint => _v['masqueSniHint']!;
 
   // transport
   String get secTransport => _v['secTransport']!;
@@ -262,16 +237,10 @@ class AppStrings {
   String get noizeBalanced => _v['noizeBalanced']!;
   String get noizeGfw => _v['noizeGfw']!;
   String get noizeAggressive => _v['noizeAggressive']!;
-  String get perfLabel => _v['perfLabel']!;
-  String get perfAuto => _v['perfAuto']!;
-  String get perfLow => _v['perfLow']!;
-  String get perfMedium => _v['perfMedium']!;
-  String get perfHigh => _v['perfHigh']!;
   String get logLevelLabel => _v['logLevelLabel']!;
   String get logInfo => _v['logInfo']!;
   String get logDebug => _v['logDebug']!;
   String get logTrace => _v['logTrace']!;
-  String get keepaliveLabel => _v['keepaliveLabel']!;
 
   // routing page
   String get secRoutes => _v['secRoutes']!;
@@ -555,8 +524,6 @@ class AppStrings {
   String get echKeyHint => _v['echKeyHint']!;
   String get echDnsLabel => _v['echDnsLabel']!;
   String get echDnsHint => _v['echDnsHint']!;
-  String get echDomainLabel => _v['echDomainLabel']!;
-  String get echDomainHint => _v['echDomainHint']!;
 
   /// The family-leg pills reuse the protocol tiles' own labels
   /// («ماسک / وایرگارد / …») — the same protocol reads the same everywhere.
@@ -663,6 +630,7 @@ class AppStrings {
   static const Map<String, Map<String, String>> _table = {
     'fa': {
       ..._shieldFa,
+      ..._coreFa,
       'offline': 'آفلاین',
       // v5 («نمای 2»): the owner's own pill labels — tatweel-stretched
       // exactly as the committed CSS spells them («قــطــع!»).
@@ -740,7 +708,7 @@ class AppStrings {
       'settingsOn': "روشن",
       'settingsOff': "خاموش",
       'settingsAboutSub': "درباره، اعلان\u200cها و بازنشانی",
-      'settingsCoreSub': "IP، فرگمنت و TLS",
+      'settingsCoreSub': "SNI، اسکن و فرگمنت",
       'settingsExitAuto': "خودکار",
       'settingsRulesCount': "{n} قانون",
       'settingsPsiphon': 'سایفون',
@@ -817,34 +785,8 @@ class AppStrings {
       'fragSizeHint': 'مثلاً 40-100',
       'fragDelayHint': 'مثلاً 10-20',
       'secTls': 'TLS و اثرانگشت',
-      'tlsCustom': 'شخصی‌سازی TLS',
-      'tlsCustomDesc': 'بدون فعال‌سازی، اثرانگشت خود هسته (شبیه کروم) اعمال می‌شود',
-      'tlsDisableGrease': 'حذف مقادیر GREASE',
-      'tlsDisableGreaseDesc': 'حذف مقادیر GREASE از رمزها، گروه‌ها و افزونه‌ها (RFC 8701)',
-      'tlsGreaseSigalgs': 'GREASE در الگوریتم‌های امضا',
-      'tlsGreaseSigalgsDesc': 'قرار دادن مقدار GREASE در ابتدای signature_algorithms مثل کروم',
-      'tlsEchGrease': 'GREASE برای ECH',
-      'tlsEchGreaseDesc': 'ارسال افزونهٔ ECH ساختگی وقتی کلید ECH ارائه نمی‌شود',
-      'tlsSessionTicket': 'Session Ticket',
-      'tlsSessionTicketDesc': 'درخواست session_ticket مثل کروم',
-      'tlsOcsp': 'OCSP Stapling',
-      'tlsOcspDesc': 'درخواست status_request مثل کروم',
-      'tlsSct': 'SCT',
-      'tlsSctDesc': 'درخواست signed_certificate_timestamps مثل کروم',
-      'tlsExtPerm': 'جایگشت افزونه‌ها',
-      'tlsExtPermDesc': 'تغییر ترتیب افزونه‌ها در هر handshake — خاموش کردن آن ترتیب ثابت BoringSSL را اعمال می‌کند',
       'tlsVerify': 'تأیید گواهی دروازهٔ MASQUE',
       'tlsVerifyDesc': 'گواهی MASQUE با پین‌های خود هسته بررسی می‌شود (پیش‌فرض: خاموش)',
-      'tlsGroups': 'گروه‌های TLS',
-      'tlsGroupsHint': 'مثلاً P-256:X25519:P-384',
-      'tlsKeyShares': 'Key Shares',
-      'tlsKeySharesHint': 'مثلاً X25519:P-256',
-      'tlsCiphers12': 'رمزنگارهای TLS 1.2',
-      'tlsCiphers12Hint': 'با : جدا شود — مثلاً ECDHE-RSA-AES128-GCM-SHA256',
-      'tlsCiphers13': 'رمزنگارهای TLS 1.3',
-      'tlsCiphers13Hint': 'مثلاً TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
-      'masqueSni': 'SNI دستی MASQUE',
-      'masqueSniHint': 'مثلاً www.cloudflare.com',
       'secTransport': 'انتقال',
       'h2Transport': 'انتقال روی HTTP/2 (TCP)',
       'h2TransportDesc': 'انتقال MASQUE روی HTTP/2 (TCP) — پیش‌فرض جدید اپ؛ برای شبکه‌هایی که UDP را می‌بندند',
@@ -860,16 +802,10 @@ class AppStrings {
       'noizeBalanced': 'متعادل',
       'noizeGfw': 'GFW',
       'noizeAggressive': 'تهاجمی',
-      'perfLabel': 'پروفایل منابع',
-      'perfAuto': 'خودکار',
-      'perfLow': 'کم',
-      'perfMedium': 'متوسط',
-      'perfHigh': 'زیاد',
       'logLevelLabel': 'سطح لاگ هسته',
       'logInfo': 'اطلاعات',
       'logDebug': 'دیباگ',
       'logTrace': 'تریس',
-      'keepaliveLabel': 'وقفهٔ Keepalive وایرگارد (ثانیه)',
       'secRoutes': 'مسیرهای مستقیم و مسدود',
       'routeBlockLabel': 'دامنه‌های همیشه مسدود',
       'routeBlockHint': 'با کاما یا خط جدید جدا شود — مثلاً ads.example.com',
@@ -1073,8 +1009,6 @@ class AppStrings {
       'echKeyHint': 'مثلاً AEDW…',
       'echDnsLabel': 'DNS یابندهٔ کلید',
       'echDnsHint': 'مثلاً https://1.1.1.1/dns-query',
-      'echDomainLabel': 'دامنهٔ کلید (اختیاری)',
-      'echDomainHint': 'پیش‌فرض: cloudflare-ech.com',
       // v6 login — verbatim from the «صفحه ورود» frames (ورود1..ورود5).
       'loginWelcomeTitle': 'برای ماجراجویی آماده‌ای؟',
       'loginLanguageTitle': 'زبان برنامه',
@@ -1109,6 +1043,7 @@ class AppStrings {
     },
     'en': {
       ..._shieldEn,
+      ..._coreEn,
       'offline': 'Offline',
       'statusDisconnected': 'Offline!',
       'statusIdle': 'Inactive',
@@ -1173,7 +1108,7 @@ class AppStrings {
       'settingsOn': "On",
       'settingsOff': "Off",
       'settingsAboutSub': "About, notifications and reset",
-      'settingsCoreSub': "IP, fragment & TLS",
+      'settingsCoreSub': "SNI, scan & fragment",
       'settingsExitAuto': "Auto",
       'settingsRulesCount': "{n} rules",
       'settingsPsiphon': 'Psiphon',
@@ -1249,34 +1184,8 @@ class AppStrings {
       'fragSizeHint': 'e.g. 40-100',
       'fragDelayHint': 'e.g. 10-20',
       'secTls': 'TLS & fingerprint',
-      'tlsCustom': 'Customize TLS',
-      'tlsCustomDesc': 'Off: the core fingerprint (Chrome-like) applies',
-      'tlsDisableGrease': 'Drop GREASE values',
-      'tlsDisableGreaseDesc': 'Leave out the RFC 8701 GREASE values (as Chrome does)',
-      'tlsGreaseSigalgs': 'GREASE in signature algorithms',
-      'tlsGreaseSigalgsDesc': 'Put a GREASE value first among the sigalgs, as Chrome does',
-      'tlsEchGrease': 'GREASE for ECH',
-      'tlsEchGreaseDesc': 'Send a GREASE ECH extension when no ECH key is offered',
-      'tlsSessionTicket': 'Session Ticket',
-      'tlsSessionTicketDesc': 'Ask for session_ticket, as Chrome does',
-      'tlsOcsp': 'OCSP Stapling',
-      'tlsOcspDesc': 'Ask for status_request, as Chrome does',
-      'tlsSct': 'SCT',
-      'tlsSctDesc': 'Ask for signed_certificate_timestamps, as Chrome does',
-      'tlsExtPerm': 'Extension permutation',
-      'tlsExtPermDesc': 'Reorder the extensions on each handshake — off keeps BoringSSL’s fixed order',
       'tlsVerify': 'Verify the MASQUE gateway certificate',
       'tlsVerifyDesc': 'Hold the certificate to the core’s own pins (default: off)',
-      'tlsGroups': 'TLS groups',
-      'tlsGroupsHint': 'e.g. P-256:X25519:P-384',
-      'tlsKeyShares': 'Key shares',
-      'tlsKeySharesHint': 'e.g. X25519:P-256',
-      'tlsCiphers12': 'TLS 1.2 cipher suites',
-      'tlsCiphers12Hint': 'colon-separated — e.g. ECDHE-RSA-AES128-GCM-SHA256',
-      'tlsCiphers13': 'TLS 1.3 cipher suites',
-      'tlsCiphers13Hint': 'e.g. TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
-      'masqueSni': 'Manual MASQUE SNI',
-      'masqueSniHint': 'e.g. www.cloudflare.com',
       'secTransport': 'Transport',
       'h2Transport': 'HTTP/2 (TCP) transport',
       'h2TransportDesc': 'MASQUE over HTTP/2 (TCP) — the new app default; for networks that block UDP',
@@ -1292,16 +1201,10 @@ class AppStrings {
       'noizeBalanced': 'Balanced',
       'noizeGfw': 'GFW',
       'noizeAggressive': 'Aggressive',
-      'perfLabel': 'Resource profile',
-      'perfAuto': 'Auto',
-      'perfLow': 'Low',
-      'perfMedium': 'Medium',
-      'perfHigh': 'High',
       'logLevelLabel': 'Core log level',
       'logInfo': 'Info',
       'logDebug': 'Debug',
       'logTrace': 'Trace',
-      'keepaliveLabel': 'WireGuard keepalive interval (s)',
       'secRoutes': 'Direct & blocked routes',
       'routeBlockLabel': 'Always-blocked domains',
       'routeBlockHint': 'comma or newline separated — e.g. ads.example.com',
@@ -1506,8 +1409,6 @@ class AppStrings {
       'echKeyHint': 'e.g. AEDW…',
       'echDnsLabel': 'Key-lookup DNS',
       'echDnsHint': 'e.g. https://1.1.1.1/dns-query',
-      'echDomainLabel': 'Key domain (optional)',
-      'echDomainHint': 'default: cloudflare-ech.com',
       // v6 login.
       'loginWelcomeTitle': 'Ready for an adventure?',
       'loginLanguageTitle': 'App language',
@@ -1542,6 +1443,7 @@ class AppStrings {
     },
     'ru': {
       ..._shieldRu,
+      ..._coreRu,
       'offline': 'Офлайн',
       'statusDisconnected': 'Оффлайн!',
       'statusIdle': 'Неактивно',
@@ -1604,7 +1506,7 @@ class AppStrings {
       'settingsOn': "Вкл",
       'settingsOff': "Выкл",
       'settingsAboutSub': "О приложении, уведомления, сброс",
-      'settingsCoreSub': "IP, фрагментация и TLS",
+      'settingsCoreSub': "SNI, сканирование и фрагментация",
       'settingsExitAuto': "Авто",
       'settingsRulesCount': "Правил: {n}",
       'settingsPsiphon': 'Psiphon',
@@ -1679,34 +1581,8 @@ class AppStrings {
       'fragSizeHint': 'напр. 40-100',
       'fragDelayHint': 'напр. 10-20',
       'secTls': 'TLS и отпечаток',
-      'tlsCustom': 'Настроить TLS',
-      'tlsCustomDesc': 'Выкл.: действует отпечаток ядра (как у Chrome)',
-      'tlsDisableGrease': 'Убрать значения GREASE',
-      'tlsDisableGreaseDesc': 'Не отправлять значения GREASE (RFC 8701)',
-      'tlsGreaseSigalgs': 'GREASE в алгоритмах подписи',
-      'tlsGreaseSigalgsDesc': 'GREASE-значение первым в signature_algorithms, как у Chrome',
-      'tlsEchGrease': 'GREASE для ECH',
-      'tlsEchGreaseDesc': 'Отправлять GREASE-расширение ECH, когда ключ ECH не предлагается',
-      'tlsSessionTicket': 'Session Ticket',
-      'tlsSessionTicketDesc': 'Запрашивать session_ticket, как Chrome',
-      'tlsOcsp': 'OCSP Stapling',
-      'tlsOcspDesc': 'Запрашивать status_request, как Chrome',
-      'tlsSct': 'SCT',
-      'tlsSctDesc': 'Запрашивать signed_certificate_timestamps, как Chrome',
-      'tlsExtPerm': 'Перестановка расширений',
-      'tlsExtPermDesc': 'Менять порядок расширений при каждом handshake — выкл. держит фиксированный порядок BoringSSL',
       'tlsVerify': 'Проверять сертификат шлюза MASQUE',
       'tlsVerifyDesc': 'Сверять сертификат с пинами ядра (по умолчанию: выкл.)',
-      'tlsGroups': 'Группы TLS',
-      'tlsGroupsHint': 'напр. P-256:X25519:P-384',
-      'tlsKeyShares': 'Key shares',
-      'tlsKeySharesHint': 'напр. X25519:P-256',
-      'tlsCiphers12': 'Шифры TLS 1.2',
-      'tlsCiphers12Hint': 'через двоеточие — напр. ECDHE-RSA-AES128-GCM-SHA256',
-      'tlsCiphers13': 'Шифры TLS 1.3',
-      'tlsCiphers13Hint': 'напр. TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
-      'masqueSni': 'Ручной SNI MASQUE',
-      'masqueSniHint': 'напр. www.cloudflare.com',
       'secTransport': 'Транспорт',
       'h2Transport': 'Транспорт HTTP/2 (TCP)',
       'h2TransportDesc': 'MASQUE по HTTP/2 (TCP) — новый стандарт приложения; для сетей, блокирующих UDP',
@@ -1722,16 +1598,10 @@ class AppStrings {
       'noizeBalanced': 'Сбалансированный',
       'noizeGfw': 'GFW',
       'noizeAggressive': 'Агрессивный',
-      'perfLabel': 'Профиль ресурсов',
-      'perfAuto': 'Авто',
-      'perfLow': 'Низкий',
-      'perfMedium': 'Средний',
-      'perfHigh': 'Высокий',
       'logLevelLabel': 'Уровень логов ядра',
       'logInfo': 'Инфо',
       'logDebug': 'Отладка',
       'logTrace': 'Трассировка',
-      'keepaliveLabel': 'Интервал keepalive WireGuard (с)',
       'secRoutes': 'Прямые и заблокированные маршруты',
       'routeBlockLabel': 'Всегда блокируемые домены',
       'routeBlockHint': 'через запятую или с новой строки — напр. ads.example.com',
@@ -1935,8 +1805,6 @@ class AppStrings {
       'echKeyHint': 'напр. AEDW…',
       'echDnsLabel': 'DNS для поиска ключа',
       'echDnsHint': 'напр. https://1.1.1.1/dns-query',
-      'echDomainLabel': 'Домен ключа (необязательно)',
-      'echDomainHint': 'по умолчанию: cloudflare-ech.com',
       // v6 login.
       'loginWelcomeTitle': 'Готовы к приключению?',
       'loginLanguageTitle': 'Язык приложения',
@@ -1971,6 +1839,7 @@ class AppStrings {
     },
     'zh': {
       ..._shieldZh,
+      ..._coreZh,
       'offline': '离线',
       'statusDisconnected': '未连接!',
       'statusIdle': '未连接',
@@ -2033,7 +1902,7 @@ class AppStrings {
       'settingsOn': "开",
       'settingsOff': "关",
       'settingsAboutSub': "关于、通知与重置",
-      'settingsCoreSub': "IP、分片与 TLS",
+      'settingsCoreSub': "SNI、扫描与分片",
       'settingsExitAuto': "自动",
       'settingsRulesCount': "{n} 条规则",
       'settingsPsiphon': 'Psiphon',
@@ -2108,34 +1977,8 @@ class AppStrings {
       'fragSizeHint': '如 40-100',
       'fragDelayHint': '如 10-20',
       'secTls': 'TLS 与指纹',
-      'tlsCustom': '自定义 TLS',
-      'tlsCustomDesc': '关闭时应用内核指纹（模拟 Chrome）',
-      'tlsDisableGrease': '去掉 GREASE 值',
-      'tlsDisableGreaseDesc': '不发送 RFC 8701 的 GREASE 值',
-      'tlsGreaseSigalgs': '签名算法中的 GREASE',
-      'tlsGreaseSigalgsDesc': '在 signature_algorithms 开头放入 GREASE 值，如同 Chrome',
-      'tlsEchGrease': 'ECH 的 GREASE',
-      'tlsEchGreaseDesc': '未提供 ECH 密钥时发送 GREASE ECH 扩展',
-      'tlsSessionTicket': 'Session Ticket',
-      'tlsSessionTicketDesc': '请求 session_ticket，如同 Chrome',
-      'tlsOcsp': 'OCSP Stapling',
-      'tlsOcspDesc': '请求 status_request，如同 Chrome',
-      'tlsSct': 'SCT',
-      'tlsSctDesc': '请求 signed_certificate_timestamps，如同 Chrome',
-      'tlsExtPerm': '扩展置换',
-      'tlsExtPermDesc': '每次握手重排扩展顺序 — 关闭时保持 BoringSSL 固定顺序',
       'tlsVerify': '校验 MASQUE 网关证书',
       'tlsVerifyDesc': '用内核自带的固定证书校验（默认：关闭）',
-      'tlsGroups': 'TLS groups',
-      'tlsGroupsHint': '如 P-256:X25519:P-384',
-      'tlsKeyShares': 'Key shares',
-      'tlsKeySharesHint': '如 X25519:P-256',
-      'tlsCiphers12': 'TLS 1.2 密码套件',
-      'tlsCiphers12Hint': '冒号分隔 — 如 ECDHE-RSA-AES128-GCM-SHA256',
-      'tlsCiphers13': 'TLS 1.3 密码套件',
-      'tlsCiphers13Hint': '如 TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
-      'masqueSni': '手动 MASQUE SNI',
-      'masqueSniHint': '如 www.cloudflare.com',
       'secTransport': '传输',
       'h2Transport': 'HTTP/2（TCP）传输',
       'h2TransportDesc': 'MASQUE 走 HTTP/2（TCP）— 应用新默认；适合封锁 UDP 的网络',
@@ -2151,16 +1994,10 @@ class AppStrings {
       'noizeBalanced': '均衡',
       'noizeGfw': 'GFW',
       'noizeAggressive': '激进',
-      'perfLabel': '资源档位',
-      'perfAuto': '自动',
-      'perfLow': '低',
-      'perfMedium': '中',
-      'perfHigh': '高',
       'logLevelLabel': '内核日志级别',
       'logInfo': '信息',
       'logDebug': '调试',
       'logTrace': '跟踪',
-      'keepaliveLabel': 'WireGuard keepalive 间隔（秒）',
       'secRoutes': '直连与封锁路由',
       'routeBlockLabel': '始终封锁的域名',
       'routeBlockHint': '逗号或换行分隔 — 如 ads.example.com',
@@ -2364,8 +2201,6 @@ class AppStrings {
       'echKeyHint': '例如 AEDW…',
       'echDnsLabel': '查找密钥的 DNS',
       'echDnsHint': '例如 https://1.1.1.1/dns-query',
-      'echDomainLabel': '密钥域名（可选）',
-      'echDomainHint': '默认：cloudflare-ech.com',
       // v6 login.
       'loginWelcomeTitle': '准备好开始冒险了吗？',
       'loginLanguageTitle': '应用语言',
@@ -2406,6 +2241,7 @@ class AppStrings {
     // resolves tk natively now.
     'tk': {
       ..._shieldTk,
+      ..._coreTk,
       'offline': 'Oflaýn',
       'statusDisconnected': 'Offline!',
       'statusIdle': 'Işlemeýär',
@@ -2468,7 +2304,7 @@ class AppStrings {
       'settingsOn': "Açyk",
       'settingsOff': "Ýapyk",
       'settingsAboutSub': "Barada, bildirişler we täzeden düzmek",
-      'settingsCoreSub': "IP, fragment we TLS",
+      'settingsCoreSub': "SNI, skan we fragment",
       'settingsExitAuto': "Awtomatiki",
       'settingsRulesCount': "{n} düzgün",
       'settingsPsiphon': 'Psiphon',
@@ -2544,34 +2380,8 @@ class AppStrings {
       'fragSizeHint': 'm. 40-100',
       'fragDelayHint': 'm. 10-20',
       'secTls': 'TLS we barmak yzy',
-      'tlsCustom': 'TLS-i özleşdirmek',
-      'tlsCustomDesc': 'Öçürilen: çekirdegiň barmak yzy (Chrome-meňzeş) ulanylýar',
-      'tlsDisableGrease': 'GREASE bahalaryny aýyr',
-      'tlsDisableGreaseDesc': 'RFC 8701 GREASE bahalaryny goýber (Chrome eden ýaly)',
-      'tlsGreaseSigalgs': 'Imza algoritmlerinde GREASE',
-      'tlsGreaseSigalgsDesc': 'Sigalgs-iň iň öňünde GREASE bahasyny goý (Chrome eden ýaly)',
-      'tlsEchGrease': 'ECH üçin GREASE',
-      'tlsEchGreaseDesc': 'ECH açary hödürlenmedik wagty GREASE ECH uzaltmasyny iber',
-      'tlsSessionTicket': 'Sessiýa bileti',
-      'tlsSessionTicketDesc': 'Chrome eden ýaly session_ticket isleg et',
-      'tlsOcsp': 'OCSP Stapling',
-      'tlsOcspDesc': 'Chrome eden ýaly status_request isleg et',
-      'tlsSct': 'SCT',
-      'tlsSctDesc': 'Chrome eden ýaly signed_certificate_timestamps isleg et',
-      'tlsExtPerm': 'Uzaltmalaryň ýerini çalşmak',
-      'tlsExtPermDesc': 'Her gol çekilende uzaltmalaryň tertibini çalşyr — öçürilende BoringSSL-iň berlen tertibi galýar',
       'tlsVerify': 'MASQUE derwezesiniň şahadatnamasyny barla',
       'tlsVerifyDesc': 'Şahadatnamany çekirdegiň öz pinlerine gabat getir (default: öçürilen)',
-      'tlsGroups': 'TLS toparlary',
-      'tlsGroupsHint': 'm. P-256:X25519:P-384',
-      'tlsKeyShares': 'Açar paýlary',
-      'tlsKeySharesHint': 'm. X25519:P-256',
-      'tlsCiphers12': 'TLS 1.2 şifr toplumlary',
-      'tlsCiphers12Hint': 'iki nokat bilen aýrylan — m. ECDHE-RSA-AES128-GCM-SHA256',
-      'tlsCiphers13': 'TLS 1.3 şifr toplumlary',
-      'tlsCiphers13Hint': 'm. TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
-      'masqueSni': 'Ellik MASQUE SNI',
-      'masqueSniHint': 'm. www.cloudflare.com',
       'secTransport': 'Ulag',
       'h2Transport': 'HTTP/2 (TCP) ulagy',
       'h2TransportDesc': 'MASQUE HTTP/2 (TCP) üstünden — programmanyň täze defaulty; UDP-i bloklaýan ulaglar üçin',
@@ -2587,16 +2397,10 @@ class AppStrings {
       'noizeBalanced': 'Denzag',
       'noizeGfw': 'GFW',
       'noizeAggressive': 'Agresiw',
-      'perfLabel': 'Serişkeleriň profili',
-      'perfAuto': 'Awtomatiki',
-      'perfLow': 'Pes',
-      'perfMedium': 'Orta',
-      'perfHigh': 'Ýokary',
       'logLevelLabel': 'Çekirdek logyň derejesi',
       'logInfo': 'Maglumat',
       'logDebug': 'Dibag',
       'logTrace': 'Tres',
-      'keepaliveLabel': 'WireGuard keepalive aralygy (s)',
       'secRoutes': 'Göni we bloklanan marşrutlar',
       'routeBlockLabel': 'Hemişe bloklanýan domenler',
       'routeBlockHint': 'vergül ýa-da täze setir bilen aýrylan — m. ads.example.com',
@@ -2803,8 +2607,6 @@ class AppStrings {
       'echKeyHint': 'm. AEDW…',
       'echDnsLabel': 'Açary gözleýän DNS',
       'echDnsHint': 'm. https://1.1.1.1/dns-query',
-      'echDomainLabel': 'Açar domeni (hökmany däl)',
-      'echDomainHint': 'default: cloudflare-ech.com',
       // v6 login.
       'loginWelcomeTitle': 'Serüäne taýynmy?',
       'loginLanguageTitle': 'Programma dili',

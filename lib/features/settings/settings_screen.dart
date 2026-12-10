@@ -183,6 +183,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return [
       _SearchEntry(t.secKillSwitch, cs, AppAssets.iconOff, conn),
       _SearchEntry(t.sheetHeadingMode, cs, AppAssets.iconPassword1, conn),
+      // v1.1 — the core page's main-view sections (SNI, scan).
+      _SearchEntry(t.secSni, cr, AppAssets.iconWebsite, core),
+      _SearchEntry(t.secScanSpeed, cr, AppAssets.iconGraphUp, core),
       _SearchEntry(t.secIpVersion, cr, AppAssets.iconWebsite, core),
       _SearchEntry(t.secUpstream, cr, AppAssets.iconArrowSwapHorizontal, core),
       _SearchEntry(t.settingsRoutingArea, rt, AppAssets.iconRedo, routing),

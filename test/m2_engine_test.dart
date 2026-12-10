@@ -370,12 +370,103 @@ void main() {
     // v4.37 — the quick-reconnect prompt («Reconnect to it now without
     // rescanning? [Y/n]») is answered explicitly: --quick-reconnect carries
     // the exact value the non-TTY default already produced.
-    test('quick reconnect is explicit (--quick-reconnect always present)',
-        () {
+    test('quick reconnect is explicit (--quick-reconnect by default)', () {
       expect(build(core: CoreSettings()), contains('--quick-reconnect'));
       expect(
         build(protocol: ProtocolId.wireguard, chain: ProtocolId.psiphonChain),
         contains('--quick-reconnect'),
+      );
+    });
+
+    // v1.1 — the scan-reuse setting: reuse → --quick-reconnect, fresh →
+    // --no-quick-reconnect. Exactly ONE of the two always rides, so the
+    // core's stdin prompt (want_quick_reconnect) can never be reached.
+    test('scan reuse: --quick-reconnect vs --no-quick-reconnect, never both',
+        () {
+      final reuse = build(core: CoreSettings()..reuseLastScan = true);
+      expect(reuse, contains('--quick-reconnect'));
+      expect(reuse, isNot(contains('--no-quick-reconnect')));
+      final fresh = build(core: CoreSettings()..reuseLastScan = false);
+      expect(fresh, contains('--no-quick-reconnect'));
+      expect(fresh, isNot(contains('--quick-reconnect')));
+      // The family modes follow the same setting.
+      expect(
+        build(
+          protocol: ProtocolId.masque,
+          chain: ProtocolId.torChain,
+          core: CoreSettings()..reuseLastScan = false,
+        ),
+        contains('--no-quick-reconnect'),
+      );
+      // A null core keeps the v4.37 reuse.
+      expect(build(), contains('--quick-reconnect'));
+    });
+
+    test('masque SNI: always explicit, app default chatgpt.com', () {
+      expect(
+        build(core: CoreSettings()),
+        containsAllInOrder(['--masque-sni', 'chatgpt.com']),
+      );
+      expect(
+        build(core: CoreSettings()..masqueSni = 'grok.com'),
+        containsAllInOrder(['--masque-sni', 'grok.com']),
+      );
+      // The core default is passed explicitly too (it overrides any
+      // AETHER_MASQUE_SNI the SNI test planted in-process).
+      expect(
+        build(core: CoreSettings()..masqueSni = 'www.cloudflare.com'),
+        containsAllInOrder(['--masque-sni', 'www.cloudflare.com']),
+      );
+      // A value the core would refuse (IP / not a domain) never reaches it.
+      for (final bad in ['1.2.3.4', 'not a domain', 'localhost', '']) {
+        expect(
+          build(core: CoreSettings()..masqueSni = bad),
+          containsAllInOrder(['--masque-sni', 'chatgpt.com']),
+          reason: bad,
+        );
+      }
+      expect(
+        build(core: CoreSettings()).where((a) => a == '--masque-sni').length,
+        1,
+      );
+    });
+
+    test('manual peer: plain masque/wg legs only, valid ip:port only', () {
+      final c = CoreSettings()..manualPeer = '162.159.198.2:443';
+      expect(build(core: c), containsAllInOrder(['--peer', '162.159.198.2:443']));
+      expect(
+        build(protocol: ProtocolId.wireguard, core: c),
+        containsAllInOrder(['--peer', '162.159.198.2:443']),
+      );
+      expect(build(protocol: ProtocolId.gool, core: c), isNot(contains('--peer')));
+      expect(build(protocol: ProtocolId.mim, core: c), isNot(contains('--peer')));
+      expect(
+        build(protocol: ProtocolId.masque, chain: ProtocolId.torOnly, core: c),
+        isNot(contains('--peer')),
+      );
+      expect(
+        build(core: CoreSettings()..manualPeer = '162.159.198.2'),
+        isNot(contains('--peer')),
+      );
+      expect(
+        build(core: CoreSettings()..manualPeer = '[2606:4700:102::3]:443'),
+        containsAllInOrder(['--peer', '[2606:4700:102::3]:443']),
+      );
+    });
+
+    test('TLS: pinning + the fuller Chrome fingerprint fold on their own', () {
+      final plain = build(core: CoreSettings());
+      expect(plain, isNot(contains('--tls-verify')));
+      expect(plain, isNot(contains('--tls-alps')));
+      final c = CoreSettings()
+        ..tlsVerify = true
+        ..chromeFingerprint = true;
+      final args = build(core: c);
+      expect(args, contains('--tls-verify'));
+      expect(
+        args,
+        containsAllInOrder(
+            ['--tls-cert-compression', 'brotli', '--tls-alps', 'new']),
       );
     });
 
@@ -397,8 +488,7 @@ void main() {
     test('ECH: auto / manual / off fold their own flags', () {
       final auto = CoreSettings()
         ..echMode = EchMode.auto
-        ..echDns = 'https://1.1.1.1/dns-query'
-        ..echDomain = 'cloudflare-ech.com';
+        ..echDns = 'https://1.1.1.1/dns-query';
       expect(
         build(core: auto),
         containsAllInOrder([
@@ -406,10 +496,11 @@ void main() {
           'auto',
           '--ech-dns',
           'https://1.1.1.1/dns-query',
-          '--ech-domain',
-          'cloudflare-ech.com',
         ]),
       );
+      // v1.1 — `--ech-domain` is retired (cloudflare-ech.com, the core's
+      // own default, is the only domain Cloudflare's edges decrypt).
+      expect(build(core: auto), isNot(contains('--ech-domain')));
 
       final manual = CoreSettings()
         ..echMode = EchMode.manual
@@ -494,7 +585,11 @@ void main() {
         ..echMode = EchMode.auto
         ..echKey = 'K=='
         ..echDns = 'https://d'
-        ..echDomain = 'dom';
+        ..masqueSni = 'grok.com'
+        ..reuseLastScan = false
+        ..manualPeer = '162.159.198.2:443'
+        ..chromeFingerprint = true
+        ..tlsVerify = true;
       final back = CoreSettings.fromJson(
         (jsonDecode(jsonEncode(s.toJson())) as Map).cast<String, dynamic>(),
       );

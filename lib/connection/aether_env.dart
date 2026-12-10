@@ -231,6 +231,24 @@ bool setAetherEnvVar(String name, String value) {
   }
 }
 
+/// v1.1 — removes ONE variable (the SNI health test's own plants) without
+/// touching the rest of the environment. False where unsetenv is missing.
+bool unsetAetherEnvVar(String name) {
+  try {
+    final libc = DynamicLibrary.process();
+    final unset =
+        libc.lookupFunction<_UnsetEnvC, _UnsetEnvDart>('unsetenv');
+    final cName = name.toNativeUtf8();
+    try {
+      return unset(cName) == 0;
+    } finally {
+      calloc.free(cName);
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Reads one variable through the native getenv (the view the Rust core
 /// sees) — null when unset. Test/diagnostic aid.
 String? aetherEnvVar(String name) {

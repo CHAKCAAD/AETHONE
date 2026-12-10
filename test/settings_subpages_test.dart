@@ -185,7 +185,7 @@ void main() {
       );
     });
 
-    testWidgets('fragment presets, expert panels, fingerprint rows', (
+    testWidgets('fragment presets commit; custom reveals its fields', (
       tester,
     ) async {
       await _useReferenceSurface(tester);
@@ -193,27 +193,20 @@ void main() {
       await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      // v1.1.0 — IP version / upstream sit above the fragment card now.
       await tester.ensureVisible(
         find.byKey(const ValueKey('pill-fragment-متعادل')),
       );
       await tester.pumpAndSettle();
-      // The Iran profiles are all present.
-      expect(find.text('خاموش'), findsOneWidget);
-      expect(find.text('استاندارد'), findsOneWidget);
-      // v1.0.2 — «متعادل» is also a scan-speed pill now; the fragment
-      // one is found by its own key.
-      expect(find.byKey(const ValueKey('pill-fragment-متعادل')), findsOneWidget);
-      expect(find.text('تهاجمی'), findsOneWidget);
-      expect(find.text('سفارشی'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pill-fragment-استاندارد')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('pill-fragment-تهاجمی')),
+          findsOneWidget);
 
-      // Pick «متعادل» — the store holds it; the arg fold gets the values.
       await tester.tap(find.byKey(const ValueKey('pill-fragment-متعادل')));
       await tester.pumpAndSettle();
       expect(store.coreSettings.fragmentPreset, FragmentPreset.balanced);
 
-      // «سفارشی» reveals the two fields.
-      await tester.tap(find.text('سفارشی'));
+      await tester.tap(find.byKey(const ValueKey('pill-fragment-سفارشی')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-frag-size')), findsOneWidget);
       await tester.enterText(
@@ -222,46 +215,94 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(store.coreSettings.fragmentSize, '25-60');
+    });
 
-      // Expert toggle reveals the TLS + engine panels (may sit below the
-      // fold — scroll it into view first).
+    // v1.1 (SNI round) — the simple view shows ONLY the few impactful
+    // settings; everything else waits behind the expert toggle.
+    testWidgets('v1.1: the non-expert view shows only the simple settings',
+        (tester) async {
+      await _useReferenceSurface(tester);
+      final store = makeStore();
+      expect(store.coreSettings.expertRevealed, isFalse);
+      await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
+      await tester.pumpAndSettle();
+
+      const simple = [
+        'nav-masque-sni',
+        'pill-scan-speed-توربو',
+        'pill-scan-reuse-استفاده از نتیجهٔ قبلی',
+        'pill-scan-reuse-اسکن تازه',
+        'toggle-h2-transport',
+        'pill-fragment-خاموش',
+        'nav-aether-telegram',
+        'toggle-expert',
+      ];
+      const expert = [
+        'pill-ip-version-IPv4',
+        'field-manual-peer',
+        'field-upstream',
+        'toggle-quic-v2',
+        'pill-noize-متعادل',
+        'toggle-tls-verify',
+        'toggle-chrome-fp',
+        'pill-ech-mode-خاموش',
+        'pill-log-level-اطلاعات',
+      ];
+      for (final k in simple) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,
+            reason: k);
+      }
+      for (final k in expert) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
+            reason: k);
+      }
+      // The retired knobs are gone for good.
+      for (final k in const [
+        'toggle-tls-custom',
+        'step-plus-keepalive',
+        'pill-perf-خودکار',
+        'field-ech-domain',
+        'field-masque-sni',
+      ]) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
+            reason: k);
+      }
+      // The SNI row shows the app default.
+      expect(find.text('chatgpt.com'), findsOneWidget);
+
+      // Scan reuse commits.
+      final fresh = find.byKey(const ValueKey('pill-scan-reuse-اسکن تازه'));
+      await tester.ensureVisible(fresh);
+      await tester.pumpAndSettle();
+      await tester.tap(fresh);
+      await tester.pumpAndSettle();
+      expect(store.coreSettings.reuseLastScan, isFalse);
+
+      // Expert reveals the advanced sections (QUIC v2 only under HTTP/3).
       await tester.ensureVisible(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('toggle-tls-custom')), findsOneWidget);
-      expect(find.byKey(const ValueKey('pill-noize-فایروال')), findsOneWidget);
+      for (final k in expert.where((k) => k != 'toggle-quic-v2')) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,
+            reason: k);
+      }
+      expect(find.byKey(const ValueKey('toggle-quic-v2'), skipOffstage: false),
+          findsNothing);
 
-      // tlsCustom ON reveals the eight fingerprint rows + fields.
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('toggle-tls-custom')),
-      );
+      final chrome = find.byKey(const ValueKey('toggle-chrome-fp'));
+      await tester.ensureVisible(chrome);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('toggle-tls-custom')));
+      await tester.tap(chrome);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('toggle-tls-ext-perm')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('field-masque-sni')), findsOneWidget);
+      expect(store.coreSettings.chromeFingerprint, isTrue);
 
-      // A fingerprint row commits.
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('toggle-tls-grease')),
-      );
+      final peer = find.byKey(const ValueKey('field-manual-peer'));
+      await tester.ensureVisible(peer);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('toggle-tls-grease')));
+      await tester.enterText(peer, '162.159.198.2:443');
       await tester.pumpAndSettle();
-      expect(store.coreSettings.disableGrease, isTrue);
-
-      // The keepalive stepper commits (deep in the expert engine panel).
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('step-plus-keepalive')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('step-plus-keepalive')));
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.keepalive, 6);
+      expect(store.coreSettings.manualPeer, '162.159.198.2:443');
     });
   });
 
@@ -611,10 +652,9 @@ void main() {
       expect(find.byType(SettingsLocationWheel), findsOneWidget);
       await back(tester);
 
-      // The Aether Core tile → the core page (IP version merged in).
+      // The Aether Core tile → the core page (v1.1: the SNI row leads).
       await open(tester, const ValueKey('settings-proto-core'));
-      expect(find.byKey(const ValueKey('pill-ip-version-IPv4')),
-          findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-masque-sni')), findsOneWidget);
       await back(tester);
 
       // Support moved to the general page.
@@ -669,8 +709,10 @@ void main() {
       // بزار روی متعادل»); everything ELSE stays silent.
       expect(args, contains('--h2'));
       expect(args, containsAllInOrder(['--noize', 'balanced']));
-      expect(args.where((a) => a.startsWith('--')).length, 2,
-          reason: 'only --h2 + --noize ride a fresh object');
+      // v1.1 — the MASQUE SNI is always explicit (app default chatgpt.com).
+      expect(args, containsAllInOrder(['--masque-sni', 'chatgpt.com']));
+      expect(args.where((a) => a.startsWith('--')).length, 3,
+          reason: 'only --h2 + --noize + --masque-sni ride a fresh object');
     });
 
     test('the balanced fragment profile folds size + delay', () {
@@ -692,27 +734,35 @@ void main() {
       expect(args.any((a) => a.startsWith('--fragment-delay')), isFalse);
     });
 
-    test('custom TLS folds only under tlsCustom', () {
-      final off = CoreSettings()..disableGrease = true;
-      expect(
-        AetherArguments.coreArgs(off, ProtocolId.masque, null)
-            .contains('--disable-grease'),
-        isFalse,
+    test('v1.1: the retired fingerprint/perf/keepalive flags never ride',
+        () {
+      final args = AetherArguments.coreArgs(
+        CoreSettings()
+          ..tlsVerify = true
+          ..chromeFingerprint = true,
+        ProtocolId.wireguard,
+        ProtocolId.torChain,
       );
-      final on = CoreSettings()
-        ..tlsCustom = true
-        ..disableGrease = true
-        ..tlsVerify = true
-        ..tlsGroups = 'P-256:X25519'
-        ..ciphers13 = 'TLS_AES_128_GCM_SHA256';
-      final args = AetherArguments.coreArgs(on, ProtocolId.masque, null);
-      expect(args, contains('--disable-grease'));
+      for (final gone in const [
+        '--disable-grease',
+        '--enable-grease-sigalgs',
+        '--enable-ech-grease',
+        '--disable-session-ticket',
+        '--disable-ocsp-stapling',
+        '--disable-sct',
+        '--disable-extension-permutation',
+        '--tls-groups',
+        '--tls-key-shares',
+        '--tls-ciphers',
+        '--tls13-ciphers',
+        '--perf',
+        '--keepalive',
+        '--ech-domain',
+      ]) {
+        expect(args, isNot(contains(gone)), reason: gone);
+      }
       expect(args, contains('--tls-verify'));
-      expect(args, containsAllInOrder(['--tls-groups', 'P-256:X25519']));
-      expect(
-        args,
-        containsAllInOrder(['--tls13-ciphers', 'TLS_AES_128_GCM_SHA256']),
-      );
+      expect(args, containsAllInOrder(['--tls-alps', 'new']));
     });
 
     test('transport + engine fold', () {
@@ -720,9 +770,7 @@ void main() {
         ..h2Transport = true
         ..quicV2 = false
         ..noize = NoizeProfile.gfw
-        ..perf = PerfProfile.low
-        ..logLevel = CoreLogLevel.debug
-        ..keepalive = 25;
+        ..logLevel = CoreLogLevel.debug;
       final args = AetherArguments.coreArgs(c, ProtocolId.wireguard, null);
       expect(args, contains('--h2'));
       expect(args, contains('--no-quic-v2'));
@@ -730,23 +778,7 @@ void main() {
       // feature: the core's built-in resolver serves every tunnel.
       expect(args, isNot(contains('--dns')));
       expect(args, containsAllInOrder(['--noize', 'gfw']));
-      expect(args, containsAllInOrder(['--perf', 'low']));
       expect(args, containsAllInOrder(['--log-level', 'debug']));
-      expect(args, containsAllInOrder(['--keepalive', '25']));
-    });
-
-    test('keepalive skips non-WG legs', () {
-      final c = CoreSettings()..keepalive = 25;
-      expect(
-        AetherArguments.coreArgs(c, ProtocolId.masque, null)
-            .contains('--keepalive'),
-        isFalse,
-      );
-      // ...but rides under a family chain (the WG leg under the overlay).
-      expect(
-        AetherArguments.coreArgs(c, ProtocolId.wireguard, ProtocolId.torChain),
-        containsAllInOrder(['--keepalive', '25']),
-      );
     });
 
     test('psiphon fronting + cdn lists fold only in the psiphon family', () {
@@ -829,13 +861,13 @@ void main() {
       final a = makeStore();
       a.updateCore((c) {
         c.fragmentPreset = FragmentPreset.aggressive;
-        c.tlsCustom = true;
-        c.disableGrease = true;
-        c.ciphers13 = 'TLS_AES_128_GCM_SHA256';
+        c.masqueSni = 'grok.com';
+        c.reuseLastScan = false;
+        c.manualPeer = '162.159.198.2:443';
+        c.chromeFingerprint = true;
+        c.tlsVerify = true;
         c.h2Transport = true;
         c.noize = NoizeProfile.gfw;
-        c.perf = PerfProfile.low;
-        c.keepalive = 25;
         c.psiphonFronting = PsiphonFronting.cdn;
         c.cdnSni = 'cdn.example.com';
         c.torBridges = TorBridgePolicy.off;
@@ -849,13 +881,13 @@ void main() {
       final b = makeStore();
       await persistence.restore(b);
       expect(b.coreSettings.fragmentPreset, FragmentPreset.aggressive);
-      expect(b.coreSettings.tlsCustom, isTrue);
-      expect(b.coreSettings.disableGrease, isTrue);
-      expect(b.coreSettings.ciphers13, 'TLS_AES_128_GCM_SHA256');
+      expect(b.coreSettings.masqueSni, 'grok.com');
+      expect(b.coreSettings.reuseLastScan, isFalse);
+      expect(b.coreSettings.manualPeer, '162.159.198.2:443');
+      expect(b.coreSettings.chromeFingerprint, isTrue);
+      expect(b.coreSettings.tlsVerify, isTrue);
       expect(b.coreSettings.h2Transport, isTrue);
       expect(b.coreSettings.noize, NoizeProfile.gfw);
-      expect(b.coreSettings.perf, PerfProfile.low);
-      expect(b.coreSettings.keepalive, 25);
       expect(b.coreSettings.psiphonFronting, PsiphonFronting.cdn);
       expect(b.coreSettings.cdnSni, 'cdn.example.com');
       expect(b.coreSettings.torBridges, TorBridgePolicy.off);
@@ -873,7 +905,8 @@ void main() {
       final b = makeStore();
       await persistence.restore(b);
       expect(b.coreSettings.fragmentPreset, FragmentPreset.off);
-      expect(b.coreSettings.tlsCustom, isFalse);
+      expect(b.coreSettings.masqueSni, kDefaultMasqueSni);
+      expect(b.coreSettings.reuseLastScan, isTrue);
     });
   });
 
@@ -941,6 +974,11 @@ void main() {
       // قرار بگیره»).
       expect(find.byKey(const ValueKey('pill-aether-leg-ماسک')), findsNothing);
 
+      // v1.1 — the IP version is an expert setting now.
+      await tester.ensureVisible(find.byKey(const ValueKey('toggle-expert')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('toggle-expert')));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(const ValueKey('pill-ip-version-IPv6')),
       );

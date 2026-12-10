@@ -28,6 +28,102 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show InternetAddress, InternetAddressType;
+
+/// The core's own built-in MASQUE server name (consts.rs
+/// DEFAULT_MASQUE_SNI). Kept in the picker, labelled as the core default —
+/// masque-h2 with this name is now blocked on several Iranian networks.
+const String kCoreDefaultMasqueSni = 'www.cloudflare.com';
+
+/// v1.1 — the APP default SNI (the first preset of the community list
+/// that carries masque-h2 on the networks that block the core default).
+const String kDefaultMasqueSni = 'chatgpt.com';
+
+/// v1.1 — the SNI picker's preset list (owner's list, de-duplicated, the
+/// app default first and the core default last).
+const List<String> kMasqueSniPresets = [
+  'chatgpt.com',
+  'www.chatgpt.com',
+  'chat.openai.com',
+  'ws.chatgpt.com',
+  'android.chat.openai.com',
+  'tcr9i.chat.openai.com',
+  'chess.com',
+  'cloudflareinsights.com',
+  'grok.com',
+  'elsevier.com',
+  'qaraati.ir',
+  'iranva.ir',
+  'app.hubspot.com',
+  'masterwow.ir',
+  'ilovepdf.com',
+  'tgju.org',
+  'hcaptcha.com',
+  'github.com',
+  'sciencedirect.com',
+  'researchgate.net',
+  'hyundai.com',
+  'verizon.com',
+  'scopus.com',
+  'sourceforge.net',
+  'speedtest.net',
+  'npmjs.com',
+  'tandfonline.com',
+  'speedtest.org',
+  'yahoo.com',
+  kCoreDefaultMasqueSni,
+];
+
+/// Lower-cased, trimmed, without the trailing root dot (RFC 6066 SNI).
+String normalizeSni(String raw) {
+  var v = raw.trim().toLowerCase();
+  if (v.endsWith('.')) v = v.substring(0, v.length - 1);
+  return v;
+}
+
+/// Mirrors the core's own check (quic.rs masque_sni_of + dns.rs
+/// valid_domain — the core REFUSES to start on anything else): a domain
+/// name of 1..63-byte labels of [A-Za-z0-9_-], ≤253 bytes, never an IP
+/// address. The app additionally wants a dot and a non-numeric last label
+/// (a bare word or an address-looking name is a typo, not a server name).
+bool isValidSni(String raw) {
+  final v = normalizeSni(raw);
+  if (v.isEmpty || v.length > 253 || v.endsWith('.')) return false;
+  if (InternetAddress.tryParse(v) != null) return false;
+  final labels = v.split('.');
+  if (labels.length < 2) return false;
+  final label = RegExp(r'^[a-z0-9_-]{1,63}$');
+  if (!labels.every(label.hasMatch)) return false;
+  if (labels.any((l) => l.startsWith('-') || l.endsWith('-'))) return false;
+  return RegExp(r'[a-z]').hasMatch(labels.last);
+}
+
+/// `--peer` takes `ip:port` (IPv6 in brackets) — Rust's SocketAddr parse.
+bool isValidPeer(String raw) {
+  final v = raw.trim();
+  if (v.isEmpty) return false;
+  String host;
+  String port;
+  if (v.startsWith('[')) {
+    final close = v.indexOf(']');
+    if (close < 0 || close + 1 >= v.length || v[close + 1] != ':') {
+      return false;
+    }
+    host = v.substring(1, close);
+    port = v.substring(close + 2);
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null || ip.type != InternetAddressType.IPv6) return false;
+  } else {
+    final colon = v.lastIndexOf(':');
+    if (colon <= 0 || v.indexOf(':') != colon) return false;
+    host = v.substring(0, colon);
+    port = v.substring(colon + 1);
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null || ip.type != InternetAddressType.IPv4) return false;
+  }
+  final n = int.tryParse(port);
+  return n != null && n >= 1 && n <= 65535 && '$n' == port;
+}
 
 /// TLS-ClientHello fragmentation preset (owner: the Iran profiles above).
 enum FragmentPreset { off, standard, balanced, aggressive, custom }
@@ -43,9 +139,6 @@ enum NoizeProfile {
   gfw,
   aggressive,
 }
-
-/// Resource profile (`--perf`); `auto` = the core's own cpu/ram detection.
-enum PerfProfile { auto, low, medium, high }
 
 /// Core log verbosity (`--log-level`; the app default stays `info`, the
 /// value every previous build shipped).
@@ -102,20 +195,17 @@ class CoreSettings {
     this.fragmentPreset = FragmentPreset.off,
     this.fragmentSize = '40-100',
     this.fragmentDelay = '10-20',
-    this.tlsCustom = false,
-    this.disableGrease = false,
-    this.greaseSigalgs = false,
-    this.echGrease = false,
-    this.sessionTicket = true,
-    this.ocsp = true,
-    this.sct = true,
-    this.extPermutation = true,
     this.tlsVerify = false,
-    this.tlsGroups = '',
-    this.keyShares = '',
-    this.ciphers12 = '',
-    this.ciphers13 = '',
-    this.masqueSni = '',
+    // v1.1 (SNI round) — the core's own default name (www.cloudflare.com)
+    // is now blocked for masque-h2 on several Iranian networks; the APP
+    // default moves to [kDefaultMasqueSni] (chatgpt.com).
+    this.masqueSni = kDefaultMasqueSni,
+    // v1.1 — scan reuse: true ⇒ `--quick-reconnect` (verify + reuse the
+    // last working gateway), false ⇒ `--no-quick-reconnect` (fresh scan
+    // on every connect). Both are explicit, so the core never asks stdin.
+    this.reuseLastScan = true,
+    this.manualPeer = '',
+    this.chromeFingerprint = false,
     // v4.34 — MASQUE's default transport is HTTP/2 over TCP (owner
     // round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»); H3/QUIC is
     // now the OPT-IN. Existing installs keep their persisted pick.
@@ -131,9 +221,7 @@ class CoreSettings {
     // 10: «پروفایل دیفالت حالت اغتشاش رو بزار روی متعادل»); the core's
     // own per-protocol choice is now the OPT-IN.
     this.noize = NoizeProfile.balanced,
-    this.perf = PerfProfile.auto,
     this.logLevel = CoreLogLevel.info,
-    this.keepalive = 5,
     this.psiphonFronting = PsiphonFronting.auto,
     this.cdnSni = '',
     this.cdnIps = '',
@@ -158,7 +246,6 @@ class CoreSettings {
     this.echMode = EchMode.off,
     this.echKey = '',
     this.echDns = '',
-    this.echDomain = '',
     this.routeBlock = '',
     this.routeDirect = '',
     this.expertRevealed = false,
@@ -173,22 +260,35 @@ class CoreSettings {
   /// Custom-mode inter-shard delay, `n` or `a-b` ms (`--fragment-delay`).
   String fragmentDelay;
 
-  // ---- TLS fingerprint (custom profile only; the standard profile is
-  // the untouched Chrome-mimicking default) ----
-  bool tlsCustom;
-  bool disableGrease; // true ⇒ `--disable-grease`
-  bool greaseSigalgs; // true ⇒ `--enable-grease-sigalgs`
-  bool echGrease; // true ⇒ `--enable-ech-grease`
-  bool sessionTicket; // false ⇒ `--disable-session-ticket`
-  bool ocsp; // false ⇒ `--disable-ocsp-stapling`
-  bool sct; // false ⇒ `--disable-sct`
-  bool extPermutation; // false ⇒ `--disable-extension-permutation`
-  bool tlsVerify; // true ⇒ `--tls-verify` (core default: off w/o --team)
-  String tlsGroups; // non-empty ⇒ `--tls-groups`
-  String keyShares; // non-empty ⇒ `--tls-key-shares`
-  String ciphers12; // non-empty ⇒ `--tls-ciphers` (TLS 1.2 suites)
-  String ciphers13; // non-empty ⇒ `--tls13-ciphers` (TLS 1.3 suites)
-  String masqueSni; // non-empty ⇒ `--masque-sni`
+  // ---- TLS ----
+  // v1.1 — the hand-tuned fingerprint switches (GREASE, sigalgs, OCSP,
+  // SCT, session ticket, extension permutation, groups, key shares, the
+  // cipher lists) are RETIRED: every one of them could only move the
+  // ClientHello AWAY from the Chrome fingerprint the core mimics by
+  // default — never a censorship win, often a self-inflicted block. Old
+  // blobs carrying them are ignored (= the core's Chrome default).
+
+  /// true ⇒ `--tls-verify`: pin the MASQUE gateway certificate.
+  bool tlsVerify;
+
+  /// The server name of the MASQUE handshakes (`--masque-sni`, always
+  /// passed explicitly — see [effectiveMasqueSni]).
+  String masqueSni;
+
+  /// v1.1 — true ⇒ `--tls-cert-compression brotli --tls-alps new`: the two
+  /// extensions real Chrome sends that the core leaves out by default, so
+  /// the ClientHello reads closer to a real browser.
+  bool chromeFingerprint;
+
+  // ---- scan / endpoint ----
+
+  /// v1.1 — reuse the last successful scan result (`--quick-reconnect`) or
+  /// scan fresh on every connect (`--no-quick-reconnect`).
+  bool reuseLastScan;
+
+  /// v1.1 — a manual MASQUE/WireGuard endpoint (`--peer ip:port`, skips
+  /// the scan). Empty = scan as usual.
+  String manualPeer;
 
   // ---- transport ----
   bool h2Transport; // true ⇒ `--h2` (HTTP/2 over TCP); false = H3/QUIC
@@ -196,9 +296,7 @@ class CoreSettings {
 
   // ---- engine-wide ----
   NoizeProfile noize; // ≠ default ⇒ `--noize`
-  PerfProfile perf; // ≠ auto ⇒ `--perf`
   CoreLogLevel logLevel; // ≠ info ⇒ `--log-level`
-  int keepalive; // ≠ 5 ⇒ `--keepalive` (WireGuard leg)
 
   // ---- psiphon family ----
   PsiphonFronting psiphonFronting; // ≠ auto ⇒ `--psiphon-mode`
@@ -291,9 +389,8 @@ class CoreSettings {
   /// default (udp://1.1.1.1).
   String echDns;
 
-  /// The domain whose key `--ech auto` takes (`--ech-domain`, default
-  /// cloudflare-ech.com); empty = the core default.
-  String echDomain;
+  // v1.1 — `--ech-domain` is retired: only cloudflare-ech.com carries the
+  // key Cloudflare's edges decrypt, which is the core's own default.
 
   // ---- routing (expert) ----
   String routeBlock; // non-empty ⇒ `--route-block` (comma/newline list)
@@ -322,33 +419,34 @@ class CoreSettings {
     }
   }
 
+  /// The name `--masque-sni` carries: the user's pick when it is a valid
+  /// domain, else the app default. Always explicit on the arg list so a
+  /// leftover `AETHER_MASQUE_SNI` (the SNI health test sets it in-process)
+  /// can never outlive a connect.
+  String get effectiveMasqueSni =>
+      isValidSni(masqueSni) ? normalizeSni(masqueSni) : kDefaultMasqueSni;
+
   // ---- serialization (one JSON blob; unknown/missing keys fall back) ----
 
+  /// Blob format version. v2 (SNI round) retired the fingerprint/perf/
+  /// keepalive keys and made [masqueSni] always explicit; v1 blobs are
+  /// migrated by [fromJson].
+  static const int blobVersion = 2;
+
   Map<String, dynamic> toJson() => {
-        'v': 1,
+        'v': blobVersion,
         'fragmentPreset': fragmentPreset.name,
         'fragmentSize': fragmentSize,
         'fragmentDelay': fragmentDelay,
-        'tlsCustom': tlsCustom,
-        'disableGrease': disableGrease,
-        'greaseSigalgs': greaseSigalgs,
-        'echGrease': echGrease,
-        'sessionTicket': sessionTicket,
-        'ocsp': ocsp,
-        'sct': sct,
-        'extPermutation': extPermutation,
         'tlsVerify': tlsVerify,
-        'tlsGroups': tlsGroups,
-        'keyShares': keyShares,
-        'ciphers12': ciphers12,
-        'ciphers13': ciphers13,
+        'chromeFingerprint': chromeFingerprint,
+        'reuseLastScan': reuseLastScan,
+        'manualPeer': manualPeer,
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
         'quicV2': quicV2,
         'noize': noize.name,
-        'perf': perf.name,
         'logLevel': logLevel.name,
-        'keepalive': keepalive,
         'psiphonFronting': psiphonFronting.name,
         'cdnSni': cdnSni,
         'cdnIps': cdnIps,
@@ -370,7 +468,6 @@ class CoreSettings {
         'echMode': echMode.name,
         'echKey': echKey,
         'echDns': echDns,
-        'echDomain': echDomain,
         'routeBlock': routeBlock,
         'routeDirect': routeDirect,
         'expertRevealed': expertRevealed,
@@ -381,7 +478,8 @@ class CoreSettings {
   static CoreSettings fromJson(dynamic raw) {
     if (raw is! Map) return CoreSettings();
     final m = raw.cast<String, dynamic>();
-    if (m['v'] != 1) return CoreSettings();
+    final version = m['v'];
+    if (version != 1 && version != blobVersion) return CoreSettings();
     final s = CoreSettings();
     T? pickEnum<T extends Enum>(Iterable<T> values, Object? v) {
       if (v is! String) return null;
@@ -395,31 +493,35 @@ class CoreSettings {
         pickEnum(FragmentPreset.values, m['fragmentPreset']) ?? s.fragmentPreset;
     if (m['fragmentSize'] is String) s.fragmentSize = m['fragmentSize'];
     if (m['fragmentDelay'] is String) s.fragmentDelay = m['fragmentDelay'];
-    if (m['tlsCustom'] is bool) s.tlsCustom = m['tlsCustom'];
-    if (m['disableGrease'] is bool) s.disableGrease = m['disableGrease'];
-    if (m['greaseSigalgs'] is bool) s.greaseSigalgs = m['greaseSigalgs'];
-    if (m['echGrease'] is bool) s.echGrease = m['echGrease'];
-    if (m['sessionTicket'] is bool) s.sessionTicket = m['sessionTicket'];
-    if (m['ocsp'] is bool) s.ocsp = m['ocsp'];
-    if (m['sct'] is bool) s.sct = m['sct'];
-    if (m['extPermutation'] is bool) s.extPermutation = m['extPermutation'];
+    // v1.1 — the retired fingerprint keys (tlsCustom, disableGrease,
+    // greaseSigalgs, echGrease, sessionTicket, ocsp, sct, extPermutation,
+    // tlsGroups, keyShares, ciphers12/13), perf and keepalive are ignored.
     if (m['tlsVerify'] is bool) s.tlsVerify = m['tlsVerify'];
-    if (m['tlsGroups'] is String) s.tlsGroups = m['tlsGroups'];
-    if (m['keyShares'] is String) s.keyShares = m['keyShares'];
-    if (m['ciphers12'] is String) s.ciphers12 = m['ciphers12'];
-    if (m['ciphers13'] is String) s.ciphers13 = m['ciphers13'];
-    if (m['masqueSni'] is String) s.masqueSni = m['masqueSni'];
+    if (m['chromeFingerprint'] is bool) {
+      s.chromeFingerprint = m['chromeFingerprint'];
+    }
+    if (m['reuseLastScan'] is bool) s.reuseLastScan = m['reuseLastScan'];
+    if (m['manualPeer'] is String &&
+        isValidPeer(m['manualPeer'] as String)) {
+      s.manualPeer = (m['manualPeer'] as String).trim();
+    }
+    // SNI migration. v1 only applied `masqueSni` under the old «custom TLS»
+    // switch, and an empty value meant the core default — now blocked on
+    // several networks. A v1 value that was really in effect (custom TLS
+    // on, a valid domain) is kept; anything else takes the new app
+    // default. A v2 blob carries the user's explicit pick.
+    final rawSni = m['masqueSni'];
+    if (rawSni is String && isValidSni(rawSni)) {
+      final inEffect = version == blobVersion || m['tlsCustom'] == true;
+      if (inEffect) s.masqueSni = normalizeSni(rawSni);
+    }
     if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
     // v2.1.0 — the retired custom-resolver key ('dns') is deliberately
     // ignored: a legacy blob carrying a poisoned resolver must NOT keep
     // breaking the core after the field's removal.
     s.noize = pickEnum(NoizeProfile.values, m['noize']) ?? s.noize;
-    s.perf = pickEnum(PerfProfile.values, m['perf']) ?? s.perf;
     s.logLevel = pickEnum(CoreLogLevel.values, m['logLevel']) ?? s.logLevel;
-    if (m['keepalive'] is int && (m['keepalive'] as int) > 0) {
-      s.keepalive = m['keepalive'];
-    }
     s.psiphonFronting =
         pickEnum(PsiphonFronting.values, m['psiphonFronting']) ?? s.psiphonFronting;
     if (m['cdnSni'] is String) s.cdnSni = m['cdnSni'];
@@ -465,7 +567,6 @@ class CoreSettings {
     s.echMode = pickEnum(EchMode.values, m['echMode']) ?? s.echMode;
     if (m['echKey'] is String) s.echKey = m['echKey'];
     if (m['echDns'] is String) s.echDns = m['echDns'];
-    if (m['echDomain'] is String) s.echDomain = m['echDomain'];
     if (m['routeBlock'] is String) s.routeBlock = m['routeBlock'];
     if (m['routeDirect'] is String) s.routeDirect = m['routeDirect'];
     if (m['expertRevealed'] is bool) s.expertRevealed = m['expertRevealed'];
