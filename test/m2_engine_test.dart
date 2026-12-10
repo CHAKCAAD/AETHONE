@@ -1041,6 +1041,81 @@ void main() {
       }
     });
 
+    // ---- Round 32 routing (Iran profile) ------------------------------
+    test(
+      'r32 routing: a Windows TUNNEL core gets no --route-direct (the front '
+      'dials [direct] over the physical uplink); the routing text still '
+      'reaches startVpn', () async {
+      final startArgs = <Map<Object?, Object?>>[];
+      mockChannel(onStartVpnArgs: startArgs.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.tunnel,
+            coreSettings: CoreSettings(
+              routeDirect: 'ipmyp.ir',
+              routeBlock: 'ads.example',
+            ),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final args = core.startedArgs.first;
+        expect(args, isNot(contains('--route-direct')));
+        expect(args, isNot(contains('ipmyp.ir')));
+        // [block] stays with the core (it refuses those targets).
+        expect(args, containsAllInOrder(['--route-block', 'ads.example']));
+        expect(startArgs.single['directRoutes'] as String, contains('ipmyp.ir'));
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('r32 routing: Android tunnel and Windows proxy keep --route-direct '
+        'in the core', () async {
+      for (final windows in [false, true]) {
+        mockChannel();
+        PlatformEngineAdapter.debugWindowsRouting = windows;
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(coreFactory: () => core);
+          adapter.bind(
+            _FixedConfig(
+              selectedProtocol: ProtocolId.masque,
+              // Android: the tunnel (the app is exempt from its VpnService);
+              // Windows: proxy mode (no TUN to loop through).
+              connectionMode:
+                  windows ? ConnectionMode.proxy : ConnectionMode.tunnel,
+              coreSettings: CoreSettings(routeDirect: 'ipmyp.ir'),
+            ),
+          );
+          unawaited(adapter.connect());
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await pumpEventQueue();
+          expect(core.startedArgs, isNotEmpty, reason: 'windows=$windows');
+          expect(
+            core.startedArgs.first,
+            containsAllInOrder(['--route-direct', 'ipmyp.ir']),
+            reason: 'windows=$windows',
+          );
+          await adapter.disconnect();
+          await pumpEventQueue();
+        } finally {
+          PlatformEngineAdapter.debugWindowsRouting = null;
+        }
+      }
+    });
+
     test('r32 Android/Linux: no routing text, no reaper call', () async {
       final startArgs = <Map<Object?, Object?>>[];
       final calls = <String>[];
