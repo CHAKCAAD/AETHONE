@@ -104,9 +104,30 @@ bool coreDialsDirect({required bool isWindows, required bool tunnel}) =>
 class AetherArguments {
   /// r31 — the Windows whole-device tunnel of a `-only` family (tor alone /
   /// psiphon alone) needs the runner's bypass relay: the core's direct leg
-  /// must leave through the physical uplink, not the TUN it feeds. Every
-  /// other mode rides the WARP carrier (whose CIDRs zeptun excludes) or is
-  /// not a tunnel.
+  /// must leave through the physical uplink, not the TUN it feeds.
+  ///
+  /// r32 (Tor round) — the REVERSE family members need it for exactly the
+  /// same reason, and r31 missed them. In «وارپ اور تور» (torReverse) and
+  /// «وارپ اور سایفون» (psiphonReverse) Tor / Psiphon comes up FIRST with
+  /// no tunnel underneath it (aether/src/tor.rs `start_reverse` →
+  /// `establish(state, None, …)`; psiphon.rs `start_reverse` →
+  /// `upstream_url()`), dialling relays / Psiphon servers DIRECTLY — IPs
+  /// that are not in the WARP exclude list. Windows has no per-process
+  /// route (zeptun's `allow_app` is a WFP permit, not a route), so those
+  /// dials entered the TUN, came back to the core's own 1819 listener —
+  /// which only serves once the WARP leg dialled THROUGH Tor/Psiphon is up
+  /// — and the bootstrap waited on itself until the walk's budget ran out.
+  /// Android exempts the whole app uid (AethoneVpnService
+  /// addDisallowedApplication), Linux the exclude_uid rule, so the same
+  /// modes connect there. The core's own design takes the relay as-is:
+  /// tor/psiphon dial through `--upstream` until they are up, and lib.rs
+  /// then re-points AETHER_UPSTREAM at their socks port for the WARP leg.
+  ///
+  /// The CHAIN members (torChain «تور اور وارپ», psiphonChain) keep NO
+  /// relay: Tor/Psiphon dial the core's own loopback 1819 (lib.rs
+  /// `run_chain(held, …)`; arti also hands that proxy to its PT as
+  /// TOR_PT_PROXY), and the WARP leg underneath goes to the excluded
+  /// Cloudflare CIDRs. Plain modes and proxy mode never need it.
   static bool needsWindowsBypassRelay({
     required bool windows,
     required bool tunnel,
@@ -114,7 +135,10 @@ class AetherArguments {
   }) =>
       windows &&
       tunnel &&
-      (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly);
+      (overlay == ProtocolId.torOnly ||
+          overlay == ProtocolId.psiphonOnly ||
+          overlay == ProtocolId.torReverse ||
+          overlay == ProtocolId.psiphonReverse);
 
   /// Round 32 routing (Iran profile) — `args` without any
   /// `--route-direct <list>` pair. On a Windows tunnel the user's own
@@ -1312,8 +1336,11 @@ class PlatformEngineAdapter implements EngineAdapter {
     // whose sockets are pinned to the physical uplink (IP_UNICAST_IF), and
     // the core dials through it as its upstream proxy (arti's channel
     // proxy / psiphon's UpstreamProxyURL) — loopback never enters the TUN.
+    // r32 (Tor round) — the reverse family joins the relay; `_windowsRouting`
+    // is Platform.isWindows outside tests (the same seam the routing area
+    // uses), so the walk tests can prove the relay reaches the core args.
     final bypassRelay = AetherArguments.needsWindowsBypassRelay(
-      windows: Platform.isWindows,
+      windows: _windowsRouting,
       tunnel: tunnel,
       overlay: overlay,
     );
@@ -1633,8 +1660,9 @@ class PlatformEngineAdapter implements EngineAdapter {
           debugPrint('country routes profile skipped: $error');
         }
       }
-      // r31 — the Windows bypass relay for the `-only` families (see the
-      // walk's head): started BEFORE the synchronous coreStart block.
+      // r31 — the Windows bypass relay for the `-only` families, r32 also
+      // for the reverse family (see needsWindowsBypassRelay): started
+      // BEFORE the synchronous coreStart block.
       int? relayPort;
       if (bypassRelay) {
         try {
