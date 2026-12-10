@@ -85,6 +85,22 @@ import 'transport_modes.dart';
 ///    it" (lib.rs L222-227: run_chain dials the held --bind listener).
 ///  * [chain] — the overlay family member (torChain…psiphonOnly) or null
 ///    for a plain connection.
+/// Round 32 routing (Iran profile) — may the in-process core dial the
+/// routing area's `[direct]` targets itself?
+///
+/// Everywhere but a Windows TUNNEL, yes: Android exempts the app from its
+/// VpnService (`addDisallowedApplication`), Linux excludes the app's uid,
+/// and proxy mode has no TUN at all. On a Windows tunnel, no: Windows has
+/// no per-process route, so the core's direct socket followed zeptun's
+/// 0/1 + 128/1 back into Wintun, and its system-resolver lookup came back
+/// from zeptun's fake-ip table — `ipmyp.ir` → 198.18.x.y → zeptun → the
+/// core → direct again, a loop with no exit (the owner's Firefox
+/// PR_CONNECT_RESET_ERROR on Iranian sites; foreign sites unaffected). The
+/// native system-proxy front takes those targets instead and dials them
+/// over the physical uplink with the physical adapter's DNS.
+bool coreDialsDirect({required bool isWindows, required bool tunnel}) =>
+    !(isWindows && tunnel);
+
 class AetherArguments {
   /// r31 — the Windows whole-device tunnel of a `-only` family (tor alone /
   /// psiphon alone) needs the runner's bypass relay: the core's direct leg
@@ -99,6 +115,23 @@ class AetherArguments {
       windows &&
       tunnel &&
       (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly);
+
+  /// Round 32 routing (Iran profile) — `args` without any
+  /// `--route-direct <list>` pair. On a Windows tunnel the user's own
+  /// [direct] list reaches the native front instead (startVpn's
+  /// `directRoutes`), which dials those targets over the physical uplink;
+  /// the core would dial them back into Wintun (see [coreDialsDirect]).
+  static List<String> withoutRouteDirect(List<String> args) {
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == '--route-direct') {
+        i++; // skip its value too
+        continue;
+      }
+      out.add(args[i]);
+    }
+    return out;
+  }
 
   /// r31 — the core's upstream for the bypass relay: plain `socks5://`
   /// without credentials (the only form arti's channel proxy accepts —
@@ -119,6 +152,7 @@ class AetherArguments {
     String? lyrebirdPath,
     String? psiphonPath,
     String? loopbackGateFile,
+    bool routeDirectInCore = true,
   }) {
     final overlay = chain;
     final modeId = effectiveMode(protocol, overlay);
@@ -237,7 +271,11 @@ class AetherArguments {
     // — `--h2` + `--noize balanced`, owner round 10 — which must never leak
     // into a null-core build; the adapter always passes the store's layer).
     if (core != null) {
-      args.addAll(coreArgs(core, protocol, overlay));
+      args.addAll(
+        routeDirectInCore
+            ? coreArgs(core, protocol, overlay)
+            : withoutRouteDirect(coreArgs(core, protocol, overlay)),
+      );
     }
     // Family Shield 2.1 — the loopback accept gate (tunnel mode with the
     // shield on): only this process (and, on the socks5 listener, holders of
@@ -1574,13 +1612,23 @@ class PlatformEngineAdapter implements EngineAdapter {
       // — the pre-v4.41 behavior. Best-effort by design: a missing/unreadable
       // profile must never kill a connect walk (the core only warns and runs
       // with the user's own lists).
+      // Round 32 routing (Iran profile) — on a Windows TUNNEL the core gets
+      // no [direct] rules (see [coreDialsDirect]); the native front dials
+      // those targets over the physical uplink instead.
+      final coreDirect = coreDialsDirect(
+        isWindows: _windowsRouting,
+        tunnel: tunnel,
+      );
       if (hasCountryRouteProfile(config.routingRegion)) {
         try {
           final routesPath = await materializeCountryRoutes(
             filesDir: paths.filesDir,
             region: config.routingRegion!,
+            withDirect: coreDirect,
           );
-          setAetherEnvVar('AETHER_ROUTES_FILE', routesPath);
+          if (routesPath != null) {
+            setAetherEnvVar('AETHER_ROUTES_FILE', routesPath);
+          }
         } catch (error) {
           debugPrint('country routes profile skipped: $error');
         }
@@ -1628,6 +1676,7 @@ class PlatformEngineAdapter implements EngineAdapter {
           lyrebirdPath: paths.lyrebirdPath,
           psiphonPath: paths.psiphonPath,
           loopbackGateFile: gateFile,
+          routeDirectInCore: coreDirect,
         )..addAll(
           relayPort == null
               ? const <String>[]
@@ -2541,8 +2590,9 @@ class PlatformEngineAdapter implements EngineAdapter {
   }
 
   /// r32 (item 13) — a routing change while a Windows tunnel is up: the
-  /// PAC / manual bypass list follow at once (the core's rules file and
-  /// the TUN excludes follow at the next connect, the Android semantics).
+  /// front's [direct] rules (round 32 routing: the front dials those
+  /// targets over the physical uplink) follow at once; the TUN excludes
+  /// follow at the next connect, the Android semantics.
   Future<void> applyDirectRoutesLive() async {
     final config = _config;
     if (!_windowsRouting || config == null) return;

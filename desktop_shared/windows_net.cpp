@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -663,6 +664,115 @@ SOCKET DialCore(const std::string& host, int port) {
   return s;
 }
 
+// Round 32 routing (Iran profile): the front's [direct] leg.
+//
+// ROOT CAUSE this replaces: on a Windows TUNNEL the core dialled [direct]
+// targets itself, with a plain socket and the system resolver. Windows has
+// no per-process route, so that socket took zeptun's 0/1 + 128/1 back into
+// Wintun, and the system resolver answered from zeptun's fake-ip table
+// (dns hijack), so ipmyp.ir became 198.18.x.y, which zeptun handed back to
+// the core as "ipmyp.ir", which the core dialled direct again: a local loop
+// with no exit that ended in a reset (Firefox PR_CONNECT_RESET_ERROR) and
+// inflated the TUN + front counters. Dart now gives the core no [direct]
+// rules on a Windows tunnel; the front takes that decision for the proxied
+// apps and dials those targets itself, resolved over the PHYSICAL adapter's
+// DNS (fake-ip answers rejected) and pinned to the physical uplink: the
+// bypass relay's technique, the Android `addDisallowedApplication` effect.
+std::mutex g_front_rules_mutex;
+std::shared_ptr<const RouteRules> g_front_rules;
+
+std::shared_ptr<const RouteRules> FrontRules() {
+  std::lock_guard<std::mutex> lock(g_front_rules_mutex);
+  return g_front_rules;
+}
+
+bool IsLoopbackTarget(const sockaddr* to) {
+  if (to->sa_family == AF_INET) {
+    const auto* v4 = reinterpret_cast<const sockaddr_in*>(to);
+    return (ntohl(v4->sin_addr.s_addr) >> 24) == 127;
+  }
+  const auto* v6 = reinterpret_cast<const sockaddr_in6*>(to);
+  return IN6_IS_ADDR_LOOPBACK(&v6->sin6_addr) != 0;
+}
+
+// Plain blocking connect (loopback only: never pinned, never tunneled).
+SOCKET DialLoopback(const sockaddr* to, int tolen) {
+  SOCKET s = socket(to->sa_family, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  if (connect(s, to, tolen) != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  return s;
+}
+
+enum class DirectDial { kOk, kResolveFailed, kConnectFailed };
+
+// Dials host:port over the physical uplink. `host` is a name or an IP
+// literal (v4 / v6, brackets stripped).
+DirectDial DialDirectPhysical(const std::string& host, int port, SOCKET* out,
+                              std::string* why) {
+  *out = INVALID_SOCKET;
+  const u_short port_n = static_cast<u_short>(port);
+  sockaddr_in v4{};
+  v4.sin_family = AF_INET;
+  v4.sin_port = htons(port_n);
+  sockaddr_in6 v6{};
+  v6.sin6_family = AF_INET6;
+  v6.sin6_port = htons(port_n);
+  std::vector<in_addr> addrs;
+  if (host == "localhost") {
+    inet_pton(AF_INET, "127.0.0.1", &v4.sin_addr);
+    addrs.push_back(v4.sin_addr);
+  } else if (inet_pton(AF_INET, host.c_str(), &v4.sin_addr) == 1) {
+    addrs.push_back(v4.sin_addr);
+  } else if (inet_pton(AF_INET6, host.c_str(), &v6.sin6_addr) == 1) {
+    const sockaddr* to = reinterpret_cast<const sockaddr*>(&v6);
+    *out = IsLoopbackTarget(to) ? DialLoopback(to, sizeof(v6))
+                                : DialPinned(to, sizeof(v6), why);
+    return *out == INVALID_SOCKET ? DirectDial::kConnectFailed : DirectDial::kOk;
+  } else {
+    const NET_IFINDEX idx = BestPhysicalIndex(AF_INET);
+    if (idx == 0 || !ResolvePhysical(host, idx, &addrs) || addrs.empty()) {
+      *why = "cannot resolve " + host + " over the physical interface";
+      return DirectDial::kResolveFailed;
+    }
+  }
+  for (const in_addr& a : addrs) {
+    v4.sin_addr = a;
+    const sockaddr* to = reinterpret_cast<const sockaddr*>(&v4);
+    *out = IsLoopbackTarget(to) ? DialLoopback(to, sizeof(v4))
+                                : DialPinned(to, sizeof(v4), why);
+    if (*out != INVALID_SOCKET) return DirectDial::kOk;
+  }
+  return DirectDial::kConnectFailed;
+}
+
+// The front's one dial: a [direct] match (that no [block] rule overrides)
+// goes out over the physical uplink; everything else goes to the core.
+// A name the physical DNS cannot resolve falls back to the core (the
+// tunnel still reaches it); a direct connect that fails stays failed, as on
+// Android.
+SOCKET FrontDial(const std::string& host, int port) {
+  const std::shared_ptr<const RouteRules> rules = FrontRules();
+  if (rules && FrontDialsDirect(*rules, host, port)) {
+    SOCKET s = INVALID_SOCKET;
+    std::string why;
+    const DirectDial r = DialDirectPhysical(host, port, &s, &why);
+    if (r == DirectDial::kOk) {
+      BOOL nodelay = TRUE;
+      setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+      return s;
+    }
+    Log("proxy-front: direct " + host + ":" + std::to_string(port) +
+        " failed (" + why + ")" +
+        (r == DirectDial::kResolveFailed ? "; via the tunnel instead" : ""));
+    if (r == DirectDial::kConnectFailed) return INVALID_SOCKET;
+  }
+  return DialCore(host, port);
+}
+
 // The counted pump: client -> core is UP, core -> client is DOWN.
 void FrontPump(SOCKET client, SOCKET core) {
   std::vector<char> buf(64 * 1024);
@@ -740,7 +850,7 @@ void FrontSocks(SOCKET c) {
   unsigned char pr[2];
   if (!RecvExact(c, reinterpret_cast<char*>(pr), 2, 10000)) return;
   const int port = (pr[0] << 8) | pr[1];
-  SOCKET up = DialCore(host, port);
+  SOCKET up = FrontDial(host, port);
   if (up == INVALID_SOCKET) {
     reply(0x05);
     return;
@@ -778,7 +888,7 @@ void FrontHttp(SOCKET c) {
     HttpError(c, "400 Bad Request");
     return;
   }
-  SOCKET up = DialCore(r.host, r.port);
+  SOCKET up = FrontDial(r.host, r.port);
   if (up == INVALID_SOCKET) {
     HttpError(c, "502 Bad Gateway");
     return;
@@ -838,6 +948,16 @@ void SetPacDirectSuffixes(const std::vector<std::string>& suffixes) {
 std::vector<std::string> PacDirectSuffixes() {
   std::lock_guard<std::mutex> lock(g_pac_rules_mutex);
   return g_pac_direct;
+}
+
+void SetFrontDirectRoutes(const std::string& routesText) {
+  auto rules = std::make_shared<const RouteRules>(ParseRouteRules(routesText));
+  std::lock_guard<std::mutex> lock(g_front_rules_mutex);
+  if (rules->direct.empty()) {
+    g_front_rules.reset();
+  } else {
+    g_front_rules = std::move(rules);
+  }
 }
 
 int ProxyFrontStart(int corePort, std::string* err) {

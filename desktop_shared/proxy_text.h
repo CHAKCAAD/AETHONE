@@ -12,6 +12,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aethone {
@@ -53,5 +54,60 @@ std::vector<std::string> ParseRouteDirectSuffixes(const std::string& text);
 // routes file's [direct] section. Private/loopback ranges are skipped (they
 // never enter the TUN anyway).
 std::vector<std::string> ParseRouteCidrs(const std::string& text);
+
+// ---- Round 32 routing (Iran profile) ----
+//
+// On a Windows TUNNEL the core must never dial a [direct] target itself:
+// Windows has no per-process route, so the core's direct socket (and the
+// system resolver it uses, which answers from zeptun's fake-ip table) goes
+// straight back into Wintun -> zeptun -> the core -> direct again: an
+// unbounded local loop that ends in a reset (Firefox:
+// PR_CONNECT_RESET_ERROR) and inflates the TUN counters. The front now
+// takes the [direct] decision for proxied apps and dials those targets
+// itself over the physical uplink (physical DNS + IP_UNICAST_IF), while the
+// core gets no [direct] rules on a Windows tunnel (Dart strips them).
+
+// One section's rules in the core's language (routing.rs Matcher):
+// bare names / domain: / suffix: = suffix, full: / exact: = exact,
+// keyword:, IPv4 CIDR / ip: / cidr:, port:lo-hi, private (geoip:private).
+// regexp: and IPv6 ranges are counted in `unsupported` (left to the core).
+struct RouteRuleSet {
+  struct Net {
+    unsigned addr;  // host order, already masked
+    unsigned mask;
+  };
+  std::vector<std::string> suffixes;
+  std::vector<std::string> fulls;
+  std::vector<std::string> keywords;
+  std::vector<Net> nets;
+  std::vector<std::pair<int, int>> ports;
+  bool privateRanges = false;
+  size_t unsupported = 0;
+  bool empty() const;
+};
+
+struct RouteRules {
+  RouteRuleSet direct;
+  RouteRuleSet block;
+};
+
+RouteRules ParseRouteRules(const std::string& text);
+
+// True when any rule of `set` matches `host` (a name, an IPv4 literal or an
+// IPv6 literal, brackets allowed) on `port`.
+bool RouteRuleSetMatches(const RouteRuleSet& set, const std::string& host, int port);
+
+// The front's decision: dial `host:port` itself over the physical uplink
+// (a [direct] match that no [block] rule overrides) instead of the core.
+bool FrontDialsDirect(const RouteRules& rules, const std::string& host, int port);
+
+// The [direct] IPv4 ranges that fit zeptun's exclude slots. zeptun (pin
+// 08a1ab05) holds at most 32 excludes in its fixed list and its Windows
+// route code installs ONLY that list (route/windows.zig applyRoutes reads
+// cfg.route.exclude, never exclude_extra), so anything past the 32nd was
+// silently dropped. `budget` = the slots left after the WARP pool; the
+// private ranges come first when `withPrivate`, then the widest ranges.
+std::vector<std::string> SelectTunExcludes(const std::vector<std::string>& cidrs,
+                                           size_t budget, bool withPrivate);
 
 }  // namespace aethone

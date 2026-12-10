@@ -52,7 +52,10 @@ extern const char kTunGuidText[];
 int PacServerStart(int frontPort, std::string* err);
 void PacServerStop();
 // r32 — the routing area's [direct] domain suffixes the PAC keeps DIRECT
-// (served live: the next PAC fetch sees a change).
+// (served live: the next PAC fetch sees a change). Round 32 routing: the
+// Windows tunnel now passes an EMPTY list (a browser's own DIRECT resolves
+// through zeptun's fake-ip table and lands in Wintun); the FRONT dials those
+// names over the physical uplink instead (SetFrontDirectRoutes).
 void SetPacDirectSuffixes(const std::vector<std::string>& suffixes);
 std::vector<std::string> PacDirectSuffixes();
 
@@ -63,6 +66,13 @@ std::vector<std::string> PacDirectSuffixes();
 // `corePort` with the client's own target (names stay names). Idempotent;
 // a second start re-targets. Resets its byte counters on a fresh start.
 int ProxyFrontStart(int corePort, std::string* err);
+// Round 32 routing (Iran profile): the routing area's rules text (the
+// country profile + the user's [direct] list, proxy_text.h ParseRouteRules).
+// A [direct] match that no [block] rule overrides is dialled BY THE FRONT
+// over the physical uplink (physical-adapter DNS, IP_UNICAST_IF), never by
+// the core: the core's own direct socket would re-enter Wintun and loop.
+// Applies to the next request (live). An empty / rule-less text clears it.
+void SetFrontDirectRoutes(const std::string& routesText);
 void ProxyFrontStop();
 int ProxyFrontPort();
 // Bytes carried since the front's start: up = client -> core, down = back.
