@@ -4,6 +4,7 @@
 // construction: every size_t -> int narrowing is an explicit cast, no
 // exceptions (_HAS_EXCEPTIONS=0), no deprecated Winsock calls.
 #include "windows_net.h"
+#include "proxy_text.h"
 
 // Winsock before windows.h (otherwise windows.h drags the old winsock.h in).
 #include <winsock2.h>
@@ -309,7 +310,9 @@ bool ResolvePhysical(const std::string& name, NET_IFINDEX index,
 std::mutex g_pac_mutex;
 SOCKET g_pac_listen = INVALID_SOCKET;
 int g_pac_port = 0;
-std::atomic<int> g_pac_socks_port{0};
+std::atomic<int> g_pac_front_port{0};
+std::mutex g_pac_rules_mutex;
+std::vector<std::string> g_pac_direct;  // r32 — the [direct] suffixes
 
 void PacServe(SOCKET listener) {
   for (;;) {
@@ -330,7 +333,13 @@ void PacServe(SOCKET listener) {
       buf[got] = 0;
       if (strstr(buf, "\r\n\r\n") != nullptr) break;
     }
-    const std::string body = BuildPacScript(g_pac_socks_port.load());
+    std::vector<std::string> direct;
+    {
+      std::lock_guard<std::mutex> rules(g_pac_rules_mutex);
+      direct = g_pac_direct;
+    }
+    const std::string body =
+        aethone::BuildPacScript(g_pac_front_port.load(), direct);
     const std::string head =
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: application/x-ns-proxy-autoconfig\r\n"
@@ -543,32 +552,345 @@ void RelayServe(SOCKET listener) {
   }
 }
 
+
+// ------------------------------------------------- system-proxy front ----
+//
+// r32 — the ONE endpoint the OS proxy settings point at (see windows_net.h
+// "4. THE SYSTEM-PROXY FRONT"). It speaks HTTP (CONNECT and absolute-form
+// requests) AND SOCKS5 on the same port, sniffed from the first byte, and
+// forwards every request to the core's SOCKS5 listener with the target as
+// the client gave it (a NAME stays a name: remote resolution, no local DNS).
+// It also counts the bytes it carries, so the home screen's DOWN/UP see the
+// proxied apps (browsers, Telegram) that never touch the TUN.
+
+std::mutex g_front_mutex;
+SOCKET g_front_listen = INVALID_SOCKET;
+int g_front_port = 0;
+std::atomic<int> g_front_upstream{0};
+std::atomic<long long> g_front_up{0};
+std::atomic<long long> g_front_down{0};
+std::set<SOCKET> g_front_live;
+
+void FrontTrack(SOCKET s) {
+  std::lock_guard<std::mutex> lock(g_front_mutex);
+  g_front_live.insert(s);
+}
+
+void FrontClose(SOCKET s) {
+  bool mine = false;
+  {
+    std::lock_guard<std::mutex> lock(g_front_mutex);
+    mine = g_front_live.erase(s) > 0;
+  }
+  if (mine) closesocket(s);
+}
+
+// SOCKS5 CONNECT through the core's listener. `host` is a name or an IP
+// literal (v4 or v6, brackets stripped). Returns the connected socket or
+// INVALID_SOCKET.
+SOCKET DialCore(const std::string& host, int port) {
+  const int core = g_front_upstream.load();
+  if (core <= 0 || host.empty() || host.size() > 255 || port <= 0 ||
+      port > 65535) {
+    return INVALID_SOCKET;
+  }
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(static_cast<u_short>(core));
+  inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+  if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  BOOL nodelay = TRUE;
+  setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
+             reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+  const char greet[3] = {5, 1, 0};
+  char pick[2];
+  if (!SendAll(s, greet, 3) || !RecvExact(s, pick, 2, 15000) || pick[0] != 5 ||
+      pick[1] != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  std::string req;
+  req.push_back(5);
+  req.push_back(1);
+  req.push_back(0);
+  in_addr v4{};
+  in6_addr v6{};
+  if (inet_pton(AF_INET, host.c_str(), &v4) == 1) {
+    req.push_back(1);
+    req.append(reinterpret_cast<const char*>(&v4), 4);
+  } else if (inet_pton(AF_INET6, host.c_str(), &v6) == 1) {
+    req.push_back(4);
+    req.append(reinterpret_cast<const char*>(&v6), 16);
+  } else {
+    req.push_back(3);
+    req.push_back(static_cast<char>(host.size()));
+    req += host;
+  }
+  req.push_back(static_cast<char>((port >> 8) & 0xFF));
+  req.push_back(static_cast<char>(port & 0xFF));
+  char rep[4];
+  if (!SendAll(s, req.data(), static_cast<int>(req.size())) ||
+      !RecvExact(s, rep, 4, 30000) || rep[0] != 5 || rep[1] != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  int skip = 0;
+  if (rep[3] == 1) {
+    skip = 4;
+  } else if (rep[3] == 4) {
+    skip = 16;
+  } else if (rep[3] == 3) {
+    char n = 0;
+    if (!RecvExact(s, &n, 1, 10000)) {
+      closesocket(s);
+      return INVALID_SOCKET;
+    }
+    skip = static_cast<unsigned char>(n);
+  } else {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  char tail[260];
+  if (!RecvExact(s, tail, skip + 2, 10000)) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  return s;
+}
+
+// The counted pump: client -> core is UP, core -> client is DOWN.
+void FrontPump(SOCKET client, SOCKET core) {
+  std::vector<char> buf(64 * 1024);
+  for (;;) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(client, &rd);
+    FD_SET(core, &rd);
+    timeval tv{300, 0};
+    if (select(0, &rd, nullptr, nullptr, &tv) <= 0) return;
+    for (int side = 0; side < 2; ++side) {
+      SOCKET from = side == 0 ? client : core;
+      SOCKET to = side == 0 ? core : client;
+      if (!FD_ISSET(from, &rd)) continue;
+      const int n = recv(from, buf.data(), static_cast<int>(buf.size()), 0);
+      if (n <= 0) return;
+      if (!SendAll(to, buf.data(), n)) return;
+      (side == 0 ? g_front_up : g_front_down).fetch_add(n);
+    }
+  }
+}
+
+void HttpError(SOCKET c, const char* status) {
+  const std::string r = std::string("HTTP/1.1 ") + status +
+                        "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+  SendAll(c, r.data(), static_cast<int>(r.size()));
+}
+
+void FrontSocks(SOCKET c) {
+  unsigned char hdr[2];
+  if (!RecvExact(c, reinterpret_cast<char*>(hdr), 2, 10000) || hdr[0] != 5 ||
+      hdr[1] == 0) {
+    return;
+  }
+  unsigned char methods[255];
+  if (!RecvExact(c, reinterpret_cast<char*>(methods), hdr[1], 10000)) return;
+  bool no_auth = false;
+  for (int i = 0; i < hdr[1]; ++i) no_auth = no_auth || methods[i] == 0;
+  const char pick[2] = {5, static_cast<char>(no_auth ? 0x00 : 0xFF)};
+  if (!SendAll(c, pick, 2) || !no_auth) return;
+  unsigned char req[4];
+  if (!RecvExact(c, reinterpret_cast<char*>(req), 4, 10000) || req[0] != 5) return;
+  auto reply = [&](unsigned char code) {
+    const char r[10] = {5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
+    SendAll(c, r, 10);
+  };
+  if (req[1] != 1) {
+    reply(0x07);
+    return;
+  }
+  std::string host;
+  char text[INET6_ADDRSTRLEN] = {};
+  if (req[3] == 1) {
+    in_addr a{};
+    if (!RecvExact(c, reinterpret_cast<char*>(&a), 4, 10000)) return;
+    inet_ntop(AF_INET, &a, text, sizeof(text));
+    host = text;
+  } else if (req[3] == 4) {
+    in6_addr a{};
+    if (!RecvExact(c, reinterpret_cast<char*>(&a), 16, 10000)) return;
+    inet_ntop(AF_INET6, &a, text, sizeof(text));
+    host = text;
+  } else if (req[3] == 3) {
+    unsigned char n = 0;
+    char name[256];
+    if (!RecvExact(c, reinterpret_cast<char*>(&n), 1, 10000) || n == 0 ||
+        !RecvExact(c, name, n, 10000)) {
+      return;
+    }
+    host.assign(name, n);
+  } else {
+    reply(0x08);
+    return;
+  }
+  unsigned char pr[2];
+  if (!RecvExact(c, reinterpret_cast<char*>(pr), 2, 10000)) return;
+  const int port = (pr[0] << 8) | pr[1];
+  SOCKET up = DialCore(host, port);
+  if (up == INVALID_SOCKET) {
+    reply(0x05);
+    return;
+  }
+  FrontTrack(up);
+  reply(0x00);
+  FrontPump(c, up);
+  FrontClose(up);
+}
+
+void FrontHttp(SOCKET c) {
+  // Read the request head (bounded); keep whatever body bytes followed it.
+  std::string head;
+  char buf[4096];
+  size_t end = std::string::npos;
+  while (end == std::string::npos) {
+    if (head.size() > 32 * 1024) {
+      HttpError(c, "431 Request Header Fields Too Large");
+      return;
+    }
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(c, &rd);
+    timeval tv{15, 0};
+    if (select(0, &rd, nullptr, nullptr, &tv) <= 0) return;
+    const int n = recv(c, buf, static_cast<int>(sizeof(buf)), 0);
+    if (n <= 0) return;
+    head.append(buf, static_cast<size_t>(n));
+    end = head.find("\r\n\r\n");
+  }
+  std::string rest = head.substr(end + 4);
+  head.resize(end + 2);  // keep the last header's CRLF
+  const ProxyRequest r = ParseProxyRequestHead(head);
+  if (!r.ok) {
+    HttpError(c, "400 Bad Request");
+    return;
+  }
+  SOCKET up = DialCore(r.host, r.port);
+  if (up == INVALID_SOCKET) {
+    HttpError(c, "502 Bad Gateway");
+    return;
+  }
+  FrontTrack(up);
+  bool ok = true;
+  if (r.connect) {
+    const char est[] = "HTTP/1.1 200 Connection Established\r\n\r\n";
+    ok = SendAll(c, est, static_cast<int>(sizeof(est) - 1));
+  } else {
+    ok = SendAll(up, r.forward.data(), static_cast<int>(r.forward.size()));
+    if (ok) g_front_up.fetch_add(static_cast<long long>(r.forward.size()));
+  }
+  if (ok && !rest.empty()) {
+    ok = SendAll(up, rest.data(), static_cast<int>(rest.size()));
+    if (ok) g_front_up.fetch_add(static_cast<long long>(rest.size()));
+  }
+  if (ok) FrontPump(c, up);
+  FrontClose(up);
+}
+
+void FrontClient(SOCKET c) {
+  char first = 0;
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(c, &rd);
+  timeval tv{15, 0};
+  if (select(0, &rd, nullptr, nullptr, &tv) > 0 &&
+      recv(c, &first, 1, MSG_PEEK) == 1) {
+    if (first == 5) {
+      FrontSocks(c);
+    } else {
+      FrontHttp(c);
+    }
+  }
+  FrontClose(c);
+}
+
+void FrontServe(SOCKET listener) {
+  for (;;) {
+    SOCKET c = accept(listener, nullptr, nullptr);
+    if (c == INVALID_SOCKET) return;  // closed by ProxyFrontStop
+    FrontTrack(c);
+    std::thread(FrontClient, c).detach();
+  }
+}
+
 }  // namespace
 
 // ------------------------------------------------------------- public ----
 
-std::string BuildPacScript(int socksPort) {
-  const std::string p = std::to_string(socksPort);
-  // Loopback, plain host names and the private ranges stay DIRECT (local
-  // services, printers, the router page); everything else rides the core's
-  // SOCKS5 listener with REMOTE name resolution. DIRECT after the proxy is
-  // the resilience fallback — in tunnel mode it still goes through the TUN.
-  return "function FindProxyForURL(url, host) {\n"
-         "  if (isPlainHostName(host) || host == \"localhost\" ||\n"
-         "      shExpMatch(host, \"127.*\") || host == \"::1\" ||\n"
-         "      host == \"[::1]\" || shExpMatch(host, \"10.*\") ||\n"
-         "      shExpMatch(host, \"192.168.*\") ||\n"
-         "      shExpMatch(host, \"169.254.*\") ||\n"
-         "      /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(host) ||\n"
-         "      shExpMatch(host, \"*.local\")) {\n"
-         "    return \"DIRECT\";\n"
-         "  }\n"
-         "  return \"SOCKS5 127.0.0.1:" + p + "; DIRECT\";\n"
-         "}\n";
+void SetPacDirectSuffixes(const std::vector<std::string>& suffixes) {
+  std::lock_guard<std::mutex> lock(g_pac_rules_mutex);
+  g_pac_direct = suffixes;
 }
 
-int PacServerStart(int socksPort, std::string* err) {
-  g_pac_socks_port.store(socksPort);
+std::vector<std::string> PacDirectSuffixes() {
+  std::lock_guard<std::mutex> lock(g_pac_rules_mutex);
+  return g_pac_direct;
+}
+
+int ProxyFrontStart(int corePort, std::string* err) {
+  g_front_upstream.store(corePort);
+  std::lock_guard<std::mutex> lock(g_front_mutex);
+  if (g_front_listen != INVALID_SOCKET) return g_front_port;  // re-targeted
+  if (!EnsureWinsock()) {
+    *err = "WSAStartup failed";
+    return 0;
+  }
+  int port = 0;
+  SOCKET s = ListenLoopback(&port);
+  if (s == INVALID_SOCKET) {
+    *err = "cannot listen for the system-proxy front on 127.0.0.1";
+    return 0;
+  }
+  g_front_listen = s;
+  g_front_port = port;
+  g_front_up.store(0);
+  g_front_down.store(0);
+  std::thread(FrontServe, s).detach();
+  Log("proxy-front: http+socks5://127.0.0.1:" + std::to_string(port) +
+      " -> core socks5://127.0.0.1:" + std::to_string(corePort));
+  return port;
+}
+
+void ProxyFrontStop() {
+  {
+    std::lock_guard<std::mutex> lock(g_front_mutex);
+    if (g_front_listen == INVALID_SOCKET) return;
+    closesocket(g_front_listen);  // accept() fails -> the loop exits
+    g_front_listen = INVALID_SOCKET;
+    g_front_port = 0;
+    // Every live leg closes: the pumps return and their threads finish.
+    for (SOCKET live : g_front_live) closesocket(live);
+    g_front_live.clear();
+  }
+  g_front_upstream.store(0);
+  Log("proxy-front: stopped");
+}
+
+int ProxyFrontPort() {
+  std::lock_guard<std::mutex> lock(g_front_mutex);
+  return g_front_port;
+}
+
+void ProxyFrontCounters(int64_t* up, int64_t* down) {
+  *up = static_cast<int64_t>(g_front_up.load());
+  *down = static_cast<int64_t>(g_front_down.load());
+}
+
+int PacServerStart(int frontPort, std::string* err) {
+  g_pac_front_port.store(frontPort);
   std::lock_guard<std::mutex> lock(g_pac_mutex);
   if (g_pac_listen != INVALID_SOCKET) return g_pac_port;  // re-targeted
   if (!EnsureWinsock()) {
