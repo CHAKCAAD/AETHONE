@@ -389,6 +389,11 @@ class AppStrings {
   String get trayConnect => _v['trayConnect']!;
   String get trayShow => _v['trayShow']!;
 
+  // r32 — the Windows title bar's control tooltips (window_chrome.dart).
+  String get windowMinimize => _v['windowMinimize']!;
+  String get windowHideToTray => _v['windowHideToTray']!;
+  String get windowQuit => _v['windowQuit']!;
+
   // v4.40 — the login auto-start (general settings)
   String get secAutoStart => _v['secAutoStart']!;
   String get autoStartTitle => _v['autoStartTitle']!;
@@ -952,6 +957,9 @@ class AppStrings {
       'closeDialogFullClose': 'بستن کامل برنامه',
       'closeDialogRemember': 'انتخاب من دفعهٔ بعد هم مستقیم اعمال شود',
       'closeDialogCancel': 'انصراف',
+      'windowMinimize': 'کوچک کردن',
+      'windowHideToTray': 'رفتن به سینی سیستم',
+      'windowQuit': 'خروج کامل',
       'secAutoStart': 'شروع خودکار',
       'autoStartTitle': 'اجرا با روشن شدن سیستم',
       'autoStartDesc': 'برنامه هنگام ورود به سیستم به‌صورت خودکار اجرا شود.',
@@ -1391,6 +1399,9 @@ class AppStrings {
       'closeDialogFullClose': 'Close completely',
       'closeDialogRemember': 'Remember my choice for next time',
       'closeDialogCancel': 'Cancel',
+      'windowMinimize': 'Minimize',
+      'windowHideToTray': 'Hide to system tray',
+      'windowQuit': 'Quit AETHONE',
       'secAutoStart': 'Auto-start',
       'autoStartTitle': 'Launch at sign-in',
       'autoStartDesc': 'Start AETHONE automatically when you sign in to the system.',
@@ -1826,6 +1837,9 @@ class AppStrings {
       'closeDialogFullClose': 'Закрыть полностью',
       'closeDialogRemember': 'Запомнить мой выбор на будущее',
       'closeDialogCancel': 'Отмена',
+      'windowMinimize': 'Свернуть',
+      'windowHideToTray': 'Свернуть в системный трей',
+      'windowQuit': 'Выйти из AETHONE',
       'secAutoStart': 'Автозапуск',
       'autoStartTitle': 'Запускать при входе в систему',
       'autoStartDesc': 'AETHONE запускается автоматически при входе в систему.',
@@ -2261,6 +2275,9 @@ class AppStrings {
       'closeDialogFullClose': '完全关闭程序',
       'closeDialogRemember': '记住我的选择，下次直接执行',
       'closeDialogCancel': '取消',
+      'windowMinimize': '最小化',
+      'windowHideToTray': '最小化到系统托盘',
+      'windowQuit': '退出 AETHONE',
       'secAutoStart': '自动启动',
       'autoStartTitle': '随系统登录启动',
       'autoStartDesc': '登录系统时自动运行 AETHONE。',
@@ -2706,6 +2723,9 @@ class AppStrings {
       'closeDialogFullClose': 'Doly ýap',
       'closeDialogRemember': 'Saýlawymy indiki gezek üçin hem ýatda sakla',
       'closeDialogCancel': 'Ýatyr',
+      'windowMinimize': 'Kiçelt',
+      'windowHideToTray': 'Sistema treýinde gizle',
+      'windowQuit': 'AETHONE-den çyk',
       'secAutoStart': 'Awtomatiki başlama',
       'autoStartTitle': 'Ulgama girende açylsyn',
       'autoStartDesc': 'Sistemä gireniňizde AETHONE awtomatiki açylýar.',

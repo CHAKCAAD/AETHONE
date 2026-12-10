@@ -6,6 +6,7 @@
 
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
+#include "window_chrome_windows.h"
 
 #include "desktop_shared/desktop_engine.h"
 
@@ -45,6 +46,13 @@ bool FlutterWindow::OnCreate() {
   // v4.40 — the window/tray surface: the main window handle for
   // window.hide / window.quit, and WM_CLOSE below routes into Dart.
   aethone::RegisterMainWindowForChannel(GetHandle());
+  // r32 — the frameless chrome's own channel (aethone/window_chrome): the
+  // Dart title bar's minimise / tray / close buttons and its caption
+  // geometry for the native hit test (windows/runner/window_chrome_windows).
+  aethone::chrome::RegisterChannel(
+      flutter_controller_->engine()->GetRegistrarForPlugin(
+          "aethone_window_chrome"),
+      GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
