@@ -86,7 +86,7 @@ LRESULT Classify(HWND top, POINT screen) {
   if (!GetWindowRect(top, &wr)) return HTCLIENT;
   const UINT dpi = DpiOf(top);
   if (!IsZoomed(top)) {
-    const int b = Scale(kResizeBorderLogical, dpi);
+    const int b = Scale(aethone::chrome::kResizeBorderLogical, dpi);
     // The corners take a wider band (two borders) so a diagonal resize is
     // easy to catch on the rounded corners.
     const int c = 2 * b;
