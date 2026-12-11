@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Round 25 (item 10) — Android 12+ SplashScreen: ONLY the glyph.
-         windowSplashScreenAnimatedIcon = splash_icon_12, a transparent
-         288 dp canvas (the no-icon-background size) with the glyph 120 dp
-         tall, well inside the 192 dp (2/3) safe circle. No
-         windowSplashScreenIconBackgroundColor → no tile behind it.
-         windowSplashScreenBackground = the plain theme field. -->
-    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+    <!-- UI polish 12-11 — Android 12+ SplashScreen = the first Flutter
+         frame: windowSplashScreenAnimatedIcon = splash_icon_12 (a
+         transparent 288 dp canvas with the 120 dp app tile, inside the
+         192 dp safe circle; no icon background → no extra plate), on the
+         flat splash_bg field (day/night via the resource qualifiers).
+         SplashGate continues from exactly this picture. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_12</item>

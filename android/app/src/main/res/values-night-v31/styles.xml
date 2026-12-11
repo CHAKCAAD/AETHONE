@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Round 25 — Android 12+ night: same glyph-only splash on #0A101D
-         (drawable-night-*/splash_icon_12 = the lighter night gradient). -->
+    <!-- UI polish 12-11 — Android 12+ SplashScreen = the first Flutter
+         frame: windowSplashScreenAnimatedIcon = splash_icon_12 (a
+         transparent 288 dp canvas with the 120 dp app tile, inside the
+         192 dp safe circle; no icon background → no extra plate), on the
+         flat splash_bg field (day/night via the resource qualifiers).
+         SplashGate continues from exactly this picture. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:windowSplashScreenBackground">@color/splash_bg</item>

@@ -643,6 +643,12 @@ abstract final class MotionDurations {
 
   /// Splash hold before its fade (no splash at all under OFF).
   static const int splashHold = 800;
+
+  /// UI polish 12-11 — the one-stage splash: the composition's entrance
+  /// (gradient, rings, wordmark) INSIDE the hold, and the reveal fade
+  /// after it (both style-scaled).
+  static const int splashIntro = 460;
+  static const int splashOut = 360;
 }
 
 /// Round 29 — the location wheel's selection ring is drawn PER FLAG and

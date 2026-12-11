@@ -125,6 +125,8 @@ void main() {
       s.pingRefresh;
       s.pingMeasuring;
       s.pingUnavailable;
+      s.splashTagline;
+      s.splashLoading;
       // v1.1 (SNI round) getters — the core page + the SNI page.
       s.secSni;
       s.sniRowTitle;

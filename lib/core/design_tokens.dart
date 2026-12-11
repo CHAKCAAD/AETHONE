@@ -348,18 +348,34 @@ abstract final class AethColors {
   /// (`#787878`, Group 144's two vectors).
   static const Color loginLookGray = Color(0xFF787878);
 
-  // ---- v6.1 THE SPLASH («اسپلش اسکرین», owner: «یک اسپلش اسکرین با بگراند
-  // سفید … لوگو اپ رو هم در وسط صفحه با ابعاد مناسب») ----
+  // ---- UI polish 12-11 — THE ONE-STAGE SPLASH (owner: «اسپلش دو مرحله
+  // داره … رنگ‌ها قشنگ نیست»; reference: splash.svg, 402×874) ----
 
-  /// The in-app splash's background: PURE WHITE under the light face (the
-  /// owner's decree — brighter than the light [bgScreen] `#EDEDED`, so the
-  /// native white launch screen hands off without a seam), the night
-  /// screen family otherwise («اسپلش اسکرین هم باید از تم تبعیت کنه» —
-  /// a night/auto pick renders the splash in the app's own dark face).
-  /// Binary by design: the splash lives ~1 s at cold start, when the
-  /// restored palette is already at rest — no cross-fade to ride.
-  static Color get splashBg =>
-      AethThemeSync.light ? const Color(0xFFFFFFFF) : const Color(0xFF0A101D);
+  /// The splash field's FLAT colour — the native launch window's
+  /// `@color/splash_bg` and the first Flutter frame. It is the centre of
+  /// [splashGradient], which SplashGate fades in from it. The splash
+  /// follows the SYSTEM night mode on both sides (the native `-night`
+  /// qualifiers ↔ `MediaQuery.platformBrightness`), so the native frame
+  /// and the Flutter frame can never disagree (the old two-stage seam:
+  /// native followed the system, Flutter the app's own theme pick).
+  static Color splashBg({required bool night}) =>
+      night ? const Color(0xFF0B193B) : const Color(0xFF185ED4);
+
+  /// The splash field's gradient (reference: #2E86FF → #0236A8, the
+  /// diagonal top-left → bottom-right; night: the deep-navy twin).
+  static List<Color> splashGradient({required bool night}) => night
+      ? const [Color(0xFF12285A), Color(0xFF050B1C)]
+      : const [Color(0xFF2E86FF), Color(0xFF0236A8)];
+
+  /// The app tile's own gradient (#3D9EFF → #0347D9) and its cyan spark —
+  /// identical in both modes (one native PNG).
+  static const Color splashTileFrom = Color(0xFF3D9EFF);
+  static const Color splashTileTo = Color(0xFF0347D9);
+  static const Color splashSpark = Color(0xFF22D3EE);
+
+  /// The tile's drop shadow (reference filter: dy 20, σ 20, #021A66 @35 %)
+  /// — Flutter-only (the API-31 icon mask would cut it), faded in.
+  static const Color splashTileShadow = Color(0x59021A66);
 
   // ---- v4.24 speed test («صفحه تست سرعت») — measured programmatically on
   // the three committed frames (قبل از شروع / در حال تست سرعت / اتمام
@@ -1314,16 +1330,22 @@ abstract final class AethGeometry {
   static const double loginBtnChevron = 26;
 
   // -------------------------------------------------------------------
-  // Round 25 (item 10) — THE SPLASH: the app-icon GLYPH alone (no tile),
-  // centred on the plain theme field. The height is FIXED dp (not scaled
-  // by width) because the native launch layers draw it in dp too:
-  // scripts/brand/build_splash_glyph.py renders splash_logo (pre-12) and
-  // splash_icon_12 (API 31+) with the glyph exactly this tall, so the
-  // native→Flutter handoff has no size jump.
+  // UI polish 12-11 — THE SPLASH TILE: FIXED dp (never width-scaled)
+  // because the native launch layers draw it in dp too —
+  // scripts/brand/build_splash_tile.py renders splash_logo (pre-12) and
+  // splash_icon_12 (API 31+) with exactly this geometry, so the
+  // native → Flutter handoff has no size or position jump.
   // -------------------------------------------------------------------
 
-  /// The splash glyph's height in logical px (= dp), matching GLYPH_DP.
-  static const double splashGlyphHeight = 120;
+  static const double splashTileSize = 120;
+  static const double splashTileRadius = 35;
+  static const double splashRingRadius = 36.25;
+  static const double splashRingWidth = 2.5;
+  static const double splashTileGlyphH = 50;
+  static const double splashSparkDx = 30;
+  static const double splashSparkDy = -30;
+  static const double splashSparkRadius = 6.25;
+  static const double splashSparkStroke = 2.5;
 }
 
 /// UI polish 12-11 — the home ping readout's skeleton / refresh language
@@ -1350,4 +1372,73 @@ abstract final class AethPing {
 
   /// Skeleton ↔ value cross-fade (style-scaled).
   static const int fadeMs = 260;
+}
+
+/// UI polish 12-11 — THE SOFT CARD SHADOWS (owner: «سایه‌های نرم زیر
+/// کارت‌ها» in the reference set — onboarding / billing / usage frames,
+/// 402×874). Measured on the frames' SVG filters:
+///
+///  * resting card    `dy 6  σ 10  #0434A0 @ 5 %`   (lists, groups)
+///  * raised card     `dy 10 σ 12  #0434A0 @ 12 %`  (floating chips)
+///  * small control   `dy 4  σ 6   #0434A0 @ 6 %`   (search, tiles)
+///  * accent button   `dy 8  σ 9   accent  @ 30 %`  (primary CTA)
+///
+/// The ink is the accent's DEEP tone pulled toward navy (the frames'
+/// #0434A0 for the blue identity), so a teal or violet accent casts its
+/// own tinted shadow. Night keeps the same geometry with a deeper black
+/// ink (a blue tint is invisible on #0A101D). The light ↔ night blend
+/// rides the page luminance, so a theme cross-fade has no shadow jump.
+/// Flutter blurRadius ≈ 2σ.
+abstract final class AethShadows {
+  static const Color _navy = Color(0xFF0B1530);
+
+  /// 0 on the night page → 1 on the light page (continuous).
+  static double get _lightness {
+    final l = AethThemeSync.palette.bgScreen.computeLuminance();
+    return ((l - 0.02) / 0.85).clamp(0.0, 1.0);
+  }
+
+  static Color _ink(double lightAlpha, double nightAlpha) {
+    final t = _lightness;
+    final tint = Color.lerp(AethThemeSync.palette.accentDeep, _navy, 0.25)!;
+    return Color.lerp(
+      const Color(0xFF000000).withValues(alpha: nightAlpha),
+      tint.withValues(alpha: lightAlpha),
+      t,
+    )!;
+  }
+
+  /// Resting cards (settings groups, onboarding content cards).
+  static List<BoxShadow> get card => [
+    BoxShadow(color: _ink(0.07, 0.30), offset: const Offset(0, 6), blurRadius: 20),
+  ];
+
+  /// Raised / floating cards (the onboarding icon tile, chips).
+  static List<BoxShadow> get raised => [
+    BoxShadow(color: _ink(0.12, 0.38), offset: const Offset(0, 10), blurRadius: 24),
+  ];
+
+  /// Small controls (search field, secondary buttons).
+  static List<BoxShadow> get small => [
+    BoxShadow(color: _ink(0.06, 0.26), offset: const Offset(0, 4), blurRadius: 12),
+  ];
+
+  /// The primary call-to-action: a glow in the button's own accent.
+  static List<BoxShadow> accentButton([Color? accent]) => [
+    BoxShadow(
+      color: (accent ?? AethThemeSync.palette.accent).withValues(
+        alpha: 0.30 + 0.10 * (1 - _lightness),
+      ),
+      offset: const Offset(0, 8),
+      blurRadius: 18,
+    ),
+  ];
+
+  /// Night cards keep a whisper of a rim (a shadow alone cannot lift a
+  /// navy card off a navy page); light cards are defined by the shadow.
+  static Color get cardRim => Color.lerp(
+    AethThemeSync.palette.hairline,
+    AethThemeSync.palette.hairline.withValues(alpha: 0),
+    _lightness,
+  )!;
 }

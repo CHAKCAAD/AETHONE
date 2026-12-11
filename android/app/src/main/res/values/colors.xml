@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Round 25 (item 10) — the splash is the app-icon GLYPH alone (no
-         tile) on a plain field that matches the theme. Light: pure white
-         (the factory face). values-night/colors.xml carries the night
-         screen #0A101D. The in-app SplashGate paints the same glyph on the
-         same colour for the APP's own theme pick. -->
-    <color name="splash_bg">#FFFFFF</color>
+    <!-- UI polish 12-11 — ONE-STAGE splash: the field is the CENTRE colour
+         of the Flutter splash gradient (#2E86FF → #0236A8), so the native
+         launch window, the API-31 SplashScreen and the first Flutter frame
+         are the same picture; SplashGate then fades its gradient, rings and
+         wordmark in from this flat colour. Night (values-night) = the deep
+         navy variant's centre. The splash follows the SYSTEM night mode on
+         both sides (native qualifiers ↔ MediaQuery.platformBrightness). -->
+    <color name="splash_bg">#185ED4</color>
 </resources>

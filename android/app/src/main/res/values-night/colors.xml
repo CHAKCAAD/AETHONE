@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Round 25 — night splash field = the app's night bgScreen. -->
-    <color name="splash_bg">#0A101D</color>
+    <!-- UI polish 12-11 — night splash field = the night gradient's centre
+         (#12285A → #050B1C). -->
+    <color name="splash_bg">#0B193B</color>
 </resources>

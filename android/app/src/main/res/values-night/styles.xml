@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Round 25 — night launch window: the #0A101D field + the lighter
-         night glyph (drawable-night-*/splash_logo); Theme.Black gives
-         LIGHT status glyphs over the dark field. -->
+    <!-- UI polish 12-11 — night launch window: the navy splash_bg field +
+         the same app tile (one tile for both modes). -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
