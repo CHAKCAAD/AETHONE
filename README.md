@@ -25,44 +25,39 @@
 
 ایتن چند فناوری و هستهٔ ارتباطی را در یک رابط یکپارچه گرد هم می‌آورد. پروتکل را انتخاب کنید، موقعیت خروج را مشخص کنید و متصل شوید؛ مدیریت اتصال را به ایتن بسپارید.
 
-### تازه‌های نسخهٔ ۱.۰.۳
+### تازه‌های نسخهٔ ۱.۰.۴
 
-- **مسیریابی ترکیبی (Hybrid Routing):** تعیین مسیر ترافیک بر اساس برنامه، دامنه و آدرس IP در اتصال‌های ترکیبی.
-- **تحلیل ترافیک (Traffic Analytics):** مشاهدهٔ مصرف اینترنت به تفکیک برنامه و مسیر، همراه با سرعت لحظه‌ای، بیشترین سرعت و میانگین سرعت.
-- مشاهده و مقایسهٔ آمار در بازه‌های زمانی مختلف و خروجی گرفتن با فرمت‌های CSV و JSON.
-- **بازطراحی صفحهٔ تنظیمات:** دسته‌بندی بهتر، جست‌وجوی تنظیمات و دسترسی ساده‌تر به بخش‌های مختلف.
+- **سپر خانواده (کنترل والدین):** موتور سیاست بومی روی خود دستگاه، همراه با فهرست‌های دسته‌بندی‌شدهٔ سایت‌ها که روی دستگاه به‌روزرسانی می‌شوند و در صورت ناموفق‌بودن، خودکار دوباره تلاش می‌کنند. مدیریت پروفایل‌ها، دسته‌ها، برنامه‌ها و دامنه‌ها و مشاهدهٔ فعالیت.
+- **قفل والدین:** قفل الگویی برای سپر خانواده؛ بازکردن با بیومتریک (اثرانگشت یا چهره) اختیاری است و به‌طور پیش‌فرض خاموش است.
+- **تنظیمات هسته:** انتخاب‌گر SNI همراه با آزمون سلامت، استفادهٔ دوباره از نتایج اسکن و تفکیک تنظیمات به دو حالت ساده و حرفه‌ای.
+- **هویت بصری تازه:** رنگ برند آبی، سیستم رنگ تأکیدی، کنترل‌های بازطراحی‌شدهٔ تنظیمات و صفحهٔ آغاز تک‌مرحله‌ای با آیکون خود برنامه.
 
-در اتصال‌های ترکیبی زیر می‌توانید مسیر ترافیک را برای برنامه‌ها، دامنه‌ها و IPها مشخص کنید:
+تغییرات دیگر این نسخه:
 
-- WARP → Psiphon
-- Psiphon → WARP
-- WARP → Tor
-- Tor → WARP
+- نمای دوم صفحهٔ اصلی (Look 2): نمایش زندهٔ مدت اتصال و موقعیت تقریبی بر اساس IP، بدون نیاز به مجوز موقعیت مکانی.
+- فهرست برنامه‌های تونل همراه با آیکون واقعی هر برنامه.
+- پینگ فقط یک بار و حدود ۴ ثانیه پس از اتصال اندازه‌گیری می‌شود تا مصرف داده کمتر شود؛ برای اندازه‌گیری دوباره روی آن بزنید.
+- رفع مشکلات متعدد پایداری، از جمله محافظت از درگاه‌های محلی (loopback) هسته‌ها بدون اختلال در Psiphon و Lantern.
 
-قوانین مسیریابی بدون نیاز به قطع اتصال به‌روزرسانی می‌شوند. داده‌های تحلیل ترافیک نیز به‌صورت محلی روی دستگاه نگه‌داری می‌شوند.
-
-### پروتکل‌ها و امکانات
-
-| بخش | موارد پشتیبانی‌شده |
-| --- | --- |
-| **پروتکل‌های اصلی** | MASQUE، WireGuard (WARP)، GOOL، GOOL Classic، MIM و Lantern |
-| **Tor و Psiphon** | حالت مستقل، زنجیره‌ای روی WARP و حالت معکوس |
-| **مسیریابی ترکیبی** | انتخاب مسیر بر اساس برنامه، دامنهٔ دقیق، دامنهٔ وایلدکارد و IP/CIDR |
-| **تونل یا پروکسی** | VPN برای کل دستگاه یا پروکسی محلی SOCKS5؛ تونل‌کردن برنامه‌های انتخابی یا مستثناکردن آن‌ها |
-| **مسیریابی کشوری** | امکان عبور مستقیم ترافیک داخلی ایران، ترکمنستان، روسیه و چین |
-| **تنظیمات هسته** | TLS Fragmentation، HTTP/2، QUIC v2، اثرانگشت TLS، ECH و تنظیمات اسکن |
-| **دسترسی سریع** | ویجت صفحهٔ اصلی، کاشی تنظیمات سریع و اعلان دارای دکمهٔ قطع اتصال |
-| **زبان‌های برنامه** | فارسی، انگلیسی، روسی، چینی و ترکمنی |
+این انتشار فقط برای اندروید است. نسخهٔ ویندوز (پنجرهٔ بدون قاب، آیکون در سینی سیستم، نصب‌کنندهٔ چندزبانه، Lantern و اصلاحات مسیریابی) هنوز در حال توسعه است و در این نسخه عرضه نمی‌شود.
 
 ### دریافت و نصب
 
 تمام فایل‌های نسخهٔ جدید در [صفحهٔ انتشارها](https://github.com/CHAKCAAD/AETHONE/releases/latest) قرار می‌گیرند.
 
-- **اندروید ۷ به بالا:** نسخه‌های APK برای معماری‌های مختلف ارائه می‌شوند.
-- `arm64-v8a`: مناسب بیشتر گوشی‌های امروزی با پردازندهٔ ۶۴ بیتی.
-- `armeabi-v7a`: مناسب دستگاه‌های قدیمی‌تر با پردازندهٔ ۳۲ بیتی.
-- `x86_64`: مناسب شبیه‌سازهای اندروید و دستگاه‌های مبتنی بر این معماری.
-- `universal`: نسخهٔ عمومی، برای زمانی که معماری دستگاه را نمی‌دانید.
+- **اندروید ۷ به بالا:** فایل‌ها با نام `aethone-1.0.4-<abi>.apk` برای معماری‌های مختلف ارائه می‌شوند.
+- `aethone-1.0.4-arm64-v8a.apk`: مناسب بیشتر گوشی‌های امروزی با پردازندهٔ ۶۴ بیتی.
+- `aethone-1.0.4-armeabi-v7a.apk`: مناسب دستگاه‌های قدیمی‌تر با پردازندهٔ ۳۲ بیتی.
+- `aethone-1.0.4-x86_64.apk`: مناسب شبیه‌سازهای اندروید و دستگاه‌های مبتنی بر این معماری.
+
+> **مهم — کلید امضای جدید:** از نسخهٔ ۱.۰.۴ فایل‌های APK با کلید امضای جدیدی امضا می‌شوند، چون کلید قبلی افشا شده بود. به همین دلیل ۱.۰.۴ را **نمی‌توان به‌صورت به‌روزرسانی** روی نسخه‌های قبلی نصب کرد:
+>
+> 1. تنظیمات را از داخل برنامه خروجی بگیرید. نسخه‌های ۱.۰.۳ و قبل‌تر این امکان را ندارند؛ در این صورت تنظیمات مهم خود را یادداشت کنید.
+> 2. نسخهٔ قدیمی را حذف کنید.
+> 3. نسخهٔ ۱.۰.۴ را نصب کنید.
+> 4. فایل تنظیمات را وارد کنید (سپر خانواده ← تنظیمات ← ورود تنظیمات) و برنامه را دوباره باز کنید.
+>
+> راهنمای کامل: [docs/settings-migration.md](docs/settings-migration.md). SHA-256 گواهی امضای جدید در یادداشت‌های انتشار منتشر می‌شود؛ پیش از نصب آن را بررسی کنید.
 
 ### هسته‌ها و وابستگی‌ها
 
@@ -111,21 +106,21 @@ flutter analyze && flutter test
 
 AETHONE brings multiple connectivity technologies and engines together behind one consistent interface. Choose a protocol, select an exit location, and connect — let AETHONE handle the connection.
 
-### What's new in 1.0.3
+### What's new in 1.0.4
 
-- **Hybrid Routing:** choose traffic paths by app, domain, and IP address in supported hybrid connections.
-- **Traffic Analytics:** inspect data usage by app and route, with live, peak, and average speed.
-- Review and compare usage across different time ranges, and export statistics as CSV or JSON.
-- **Redesigned Settings:** clearer categories, settings search, and easier access to app features.
+- **Family Shield (parental control):** a native on-device policy engine with category site lists that update on the device and retry automatically when an update fails. Manage profiles, categories, apps, and domains, and review activity.
+- **Parent lock:** a pattern lock for Family Shield; biometric unlock (fingerprint or face) is optional and off by default.
+- **Core settings:** SNI picker with a health test, reuse of previous scan results, and a split between simple and expert settings.
+- **New look:** blue brand identity, an accent color system, redesigned settings controls, and a single-stage splash screen with the app icon.
 
-Hybrid routing is available for these combinations:
+Also in this release:
 
-- WARP → Psiphon
-- Psiphon → WARP
-- WARP → Tor
-- Tor → WARP
+- Home Look 2: live connection duration and an approximate IP-based location — no location permission needed.
+- Per-app tunnel list with each app's real icon.
+- Ping is measured once, about 4 seconds after connecting, to save data; tap it to measure again.
+- Many stability fixes, including loopback protection for the cores' local ports without breaking Psiphon or Lantern.
 
-Routing rules can be changed without disconnecting. Traffic analytics data is stored locally on the device.
+This release is Android only. The Windows version (frameless window, system tray, multilingual installer, Lantern, routing fixes) is still in progress and is not part of this release.
 
 ### Protocols and features
 
@@ -144,11 +139,19 @@ Routing rules can be changed without disconnecting. Traffic analytics data is st
 
 All current release files are available on the [GitHub Releases page](https://github.com/CHAKCAAD/AETHONE/releases/latest).
 
-- **Android 7 and later:** APKs are provided for different processor architectures.
-- `arm64-v8a`: recommended for most modern 64-bit Android phones.
-- `armeabi-v7a`: for older 32-bit devices.
-- `x86_64`: for Android emulators and devices using this architecture.
-- `universal`: a general-purpose build if you are unsure which architecture your device uses.
+- **Android 7 and later:** APKs are named `aethone-1.0.4-<abi>.apk`, one per processor architecture.
+- `aethone-1.0.4-arm64-v8a.apk`: recommended for most modern 64-bit Android phones.
+- `aethone-1.0.4-armeabi-v7a.apk`: for older 32-bit devices.
+- `aethone-1.0.4-x86_64.apk`: for Android emulators and devices using this architecture.
+
+> **Important — new signing key:** starting with 1.0.4, APKs are signed with a new release key because the old key was exposed. 1.0.4 therefore **cannot be installed as an update** over older versions:
+>
+> 1. Export your settings in the app. Versions 1.0.3 and earlier do not have export; in that case, write down the settings you need.
+> 2. Uninstall the old version.
+> 3. Install 1.0.4.
+> 4. Import the settings file (Family Shield → Settings → Import settings) and restart the app.
+>
+> Full guide: [docs/settings-migration.md](docs/settings-migration.md). The new signing certificate SHA-256 is published in the release notes; verify it before installing.
 
 ### Cores and dependencies
 
@@ -195,21 +198,21 @@ AETHONE is released under the **GNU AGPL-3.0** license. Third-party components r
 
 AETHONE объединяет несколько технологий и сетевых движков в едином интерфейсе. Выберите протокол и выходную локацию, подключитесь — остальным займётся AETHONE.
 
-### Что нового в версии 1.0.3
+### Что нового в версии 1.0.4
 
-- **Гибкая маршрутизация (Hybrid Routing):** выбор маршрута трафика по приложению, домену и IP-адресу в поддерживаемых комбинированных подключениях.
-- **Анализ трафика (Traffic Analytics):** просмотр расхода трафика по приложениям и маршрутам, а также текущей, максимальной и средней скорости.
-- Просмотр и сравнение статистики за разные периоды, экспорт данных в CSV и JSON.
-- **Обновлённая страница настроек:** более понятные категории, поиск по настройкам и быстрый доступ к функциям приложения.
+- **Семейный щит (родительский контроль):** встроенный движок политик, работающий прямо на устройстве, со списками сайтов по категориям, которые обновляются на устройстве и автоматически повторяют попытку при сбое. Управление профилями, категориями, приложениями и доменами, просмотр активности.
+- **Родительская блокировка:** графический ключ для Семейного щита; разблокировка по биометрии (отпечаток или лицо) необязательна и по умолчанию выключена.
+- **Настройки ядра:** выбор SNI с проверкой работоспособности, повторное использование результатов сканирования и разделение настроек на простой и экспертный режимы.
+- **Новый облик:** синий фирменный стиль, система акцентных цветов, обновлённые элементы управления в настройках и одноэтапная заставка с иконкой приложения.
 
-Гибкая маршрутизация поддерживается для следующих комбинаций:
+Также в этом выпуске:
 
-- WARP → Psiphon
-- Psiphon → WARP
-- WARP → Tor
-- Tor → WARP
+- Вид 2 главного экрана (Look 2): длительность подключения в реальном времени и приблизительное местоположение по IP — разрешение на геолокацию больше не требуется.
+- Список приложений для туннеля с настоящими иконками приложений.
+- Пинг измеряется один раз, примерно через 4 секунды после подключения, чтобы экономить трафик; нажмите на него, чтобы измерить снова.
+- Множество исправлений стабильности, в том числе защита локальных портов (loopback) ядер без нарушения работы Psiphon и Lantern.
 
-Правила маршрутизации можно менять без отключения соединения. Данные анализа трафика хранятся локально на устройстве.
+Этот выпуск предназначен только для Android. Версия для Windows (окно без рамки, значок в системном трее, многоязычный установщик, Lantern, исправления маршрутизации) ещё в разработке и в этот выпуск не входит.
 
 ### Протоколы и возможности
 
@@ -228,11 +231,19 @@ AETHONE объединяет несколько технологий и сете
 
 Все актуальные файлы доступны на [странице релизов GitHub](https://github.com/CHAKCAAD/AETHONE/releases/latest).
 
-- **Android 7 и новее:** доступны APK для разных архитектур процессора.
-- `arm64-v8a`: рекомендуется для большинства современных 64-битных телефонов.
-- `armeabi-v7a`: для старых 32-битных устройств.
-- `x86_64`: для эмуляторов Android и устройств с этой архитектурой.
-- `universal`: универсальная сборка, если вы не знаете архитектуру своего устройства.
+- **Android 7 и новее:** APK называются `aethone-1.0.4-<abi>.apk`, по одному на каждую архитектуру процессора.
+- `aethone-1.0.4-arm64-v8a.apk`: рекомендуется для большинства современных 64-битных телефонов.
+- `aethone-1.0.4-armeabi-v7a.apk`: для старых 32-битных устройств.
+- `aethone-1.0.4-x86_64.apk`: для эмуляторов Android и устройств с этой архитектурой.
+
+> **Важно — новый ключ подписи:** начиная с 1.0.4, APK подписываются новым ключом, так как старый ключ был раскрыт. Поэтому 1.0.4 **нельзя установить как обновление** поверх предыдущих версий:
+>
+> 1. Экспортируйте настройки в приложении. В версиях 1.0.3 и ниже экспорта нет — в этом случае запишите нужные настройки.
+> 2. Удалите старую версию.
+> 3. Установите 1.0.4.
+> 4. Импортируйте файл настроек (Семейный щит → Настройки → Импорт настроек) и перезапустите приложение.
+>
+> Подробное руководство: [docs/settings-migration.md](docs/settings-migration.md). SHA-256 нового сертификата подписи публикуется в примечаниях к выпуску; проверьте его перед установкой.
 
 ### Ядра и зависимости
 
@@ -279,21 +290,21 @@ AETHONE распространяется по лицензии **GNU AGPL-3.0**.
 
 AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中。选择协议和出口位置，然后连接；其余工作交给 AETHONE。
 
-### 1.0.3 版本更新
+### 1.0.4 版本更新
 
-- **混合路由（Hybrid Routing）：** 在支持的组合连接中，可根据应用、域名和 IP 地址选择流量路径。
-- **流量分析（Traffic Analytics）：** 按应用和路由查看流量使用情况，并查看实时速度、峰值速度和平均速度。
-- 查看和比较不同时间段的流量统计，并导出为 CSV 或 JSON 格式。
-- **设置页面重新设计：** 分类更清晰，支持搜索设置项，访问各项功能更加方便。
+- **家庭防护（家长控制）：** 在设备本地运行的原生策略引擎，配有按类别划分的网站列表；列表在设备上更新，更新失败时会自动重试。可管理配置文件、类别、应用和域名，并查看活动记录。
+- **家长锁：** 为家庭防护提供图案锁；生物识别解锁（指纹或面部）为可选项，默认关闭。
+- **核心设置：** 带健康测试的 SNI 选择器、复用已有扫描结果，并将设置分为简单模式和专家模式。
+- **全新视觉：** 蓝色品牌形象、强调色系统、重新设计的设置控件，以及使用应用图标的单阶段启动画面。
 
-以下组合支持混合路由：
+本版本的其他改进：
 
-- WARP → Psiphon
-- Psiphon → WARP
-- WARP → Tor
-- Tor → WARP
+- 主页外观 2（Look 2）：实时显示连接时长，并基于 IP 显示大致位置，无需位置权限。
+- 应用隧道列表显示每个应用的真实图标。
+- 连接后约 4 秒仅测量一次延迟，以节省流量；点按即可重新测量。
+- 大量稳定性修复，包括保护各核心的本地回环（loopback）端口，同时不影响 Psiphon 和 Lantern。
 
-无需断开连接即可修改路由规则。流量分析数据仅保存在设备本地。
+本版本仅面向 Android。Windows 版本（无边框窗口、系统托盘、多语言安装程序、Lantern、路由修复）仍在开发中，不包含在本次发布中。
 
 ### 协议与功能
 
@@ -312,11 +323,19 @@ AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中
 
 所有当前版本的安装文件均可在 [GitHub Releases 页面](https://github.com/CHAKCAAD/AETHONE/releases/latest) 获取。
 
-- **Android 7 及更高版本：** 提供适用于不同处理器架构的 APK。
-- `arm64-v8a`：推荐大多数现代 64 位 Android 手机使用。
-- `armeabi-v7a`：适用于较旧的 32 位设备。
-- `x86_64`：适用于 Android 模拟器及采用该架构的设备。
-- `universal`：通用版本；不确定设备架构时可选择此版本。
+- **Android 7 及更高版本：** APK 文件名为 `aethone-1.0.4-<abi>.apk`，每种处理器架构一个。
+- `aethone-1.0.4-arm64-v8a.apk`：推荐大多数现代 64 位 Android 手机使用。
+- `aethone-1.0.4-armeabi-v7a.apk`：适用于较旧的 32 位设备。
+- `aethone-1.0.4-x86_64.apk`：适用于 Android 模拟器及采用该架构的设备。
+
+> **重要——新的签名密钥：** 由于旧密钥已经泄露，从 1.0.4 起 APK 使用新的发布密钥签名。因此 1.0.4 **无法作为更新**直接覆盖安装旧版本：
+>
+> 1. 在应用中导出设置。1.0.3 及更早版本没有导出功能，请先记下需要的设置。
+> 2. 卸载旧版本。
+> 3. 安装 1.0.4。
+> 4. 导入设置文件（家庭防护 → 设置 → 导入设置），然后重新启动应用。
+>
+> 完整指南：[docs/settings-migration.md](docs/settings-migration.md)。新签名证书的 SHA-256 会在发布说明中公布，安装前请核对。
 
 ### 核心组件与依赖
 
@@ -363,21 +382,21 @@ AETHONE 使用 **GNU AGPL-3.0** 许可证发布。第三方组件仍遵循各自
 
 AETHONE birnäçe birikme tehnologiýalaryny we hereketlendirijilerini ýeke-täk, düşnükli interfeýsde birleşdirýär. Protokoly we çykış ýerini saýlaň-da birigiň — galan işleri AETHONE ýerine ýetirýär.
 
-### 1.0.3 wersiýadaky täzelikler
+### 1.0.4 wersiýadaky täzelikler
 
-- **Gibrid marşrutlaşdyrma (Hybrid Routing):** goldanýan gibrid birikmelerde traffigi programma, domen we IP salgysy boýunça ugrukdyrmak.
-- **Traffigi seljermek (Traffic Analytics):** internet sarp edilişini programma we marşrut boýunça görmek; häzirki, iň ýokary we ortaça tizligi yzarlamak.
-- Dürli wagt aralyklary üçin statistikany görmek we deňeşdirmek, maglumatlary CSV ýa-da JSON görnüşinde eksport etmek.
-- **Sazlamalar sahypasynyň täzelenişi:** has düşnükli toparlar, sazlamalaryň içinden gözleg we mümkinçiliklere aňsat giriş.
+- **Maşgala galkany (ene-ata gözegçiligi):** enjamyň özünde işleýän ýerli syýasat hereketlendirijisi; kategoriýalar boýunça saýt sanawlary enjamda täzelenýär we täzelenme şowsuz bolanda awtomatik gaýtadan synanyşýar. Profilleri, kategoriýalary, programmalary we domenleri dolandyrmak, işjeňligi görmek.
+- **Ene-ata gulpy:** Maşgala galkany üçin nagyş gulpy; biometrik (barmak yzy ýa-da ýüz) bilen açmak islege bagly we deslapky ýagdaýda öçük.
+- **Ýadro sazlamalary:** saglyk synagy bilen SNI saýlaýjy, öňki skanirleme netijelerini gaýtadan ulanmak we sazlamalary ýönekeý hem-de hünärmen tertiplerine bölmek.
+- **Täze keşp:** gök brend stili, aksent reňk ulgamy, täzeden işlenen sazlama dolandyryjylary we programmanyň öz nyşany bilen bir basgançakly açylyş ekrany.
 
-Gibrid marşrutlaşdyrma şu utgaşmalarda elýeterlidir:
+Bu wersiýadaky beýleki üýtgeşmeler:
 
-- WARP → Psiphon
-- Psiphon → WARP
-- WARP → Tor
-- Tor → WARP
+- Baş ekranyň 2-nji görnüşi (Look 2): birikmäniň dowamlylygy göni görkezilýär we ýerleşiş IP boýunça takmynan kesgitlenýär — ýerleşiş rugsady gerek däl.
+- Tunel üçin programmalar sanawy her programmanyň hakyky nyşany bilen.
+- Trafigi tygşytlamak üçin ping birigenden takmynan 4 sekunt soň diňe bir gezek ölçelýär; täzeden ölçemek üçin oňa basyň.
+- Durnuklylyk boýunça köp düzedişler, şol sanda Psiphon we Lantern-iň işine päsgel bermezden ýadrolaryň ýerli (loopback) portlaryny goramak.
 
-Birikmäni kesmezden marşrut düzgünlerini üýtgedip bolýar. Traffigi seljermek üçin maglumatlar enjamyň özünde ýerli görnüşde saklanýar.
+Bu wersiýa diňe Android üçin. Windows wersiýasy (çarçuwasyz penjire, ulgam ýaýlasyndaky nyşan, köp dilli gurnaýjy, Lantern, marşrutlaşdyrma düzedişleri) entek işlenip düzülýär we bu wersiýa girmeýär.
 
 ### Protokollar we mümkinçilikler
 
@@ -396,11 +415,19 @@ Birikmäni kesmezden marşrut düzgünlerini üýtgedip bolýar. Traffigi seljer
 
 Iň täze faýllaryň hemmesi [GitHub Releases sahypasynda](https://github.com/CHAKCAAD/AETHONE/releases/latest) ýerleşýär.
 
-- **Android 7 we ondan täze:** dürli prosessor arhitekturalary üçin APK faýllary bar.
-- `arm64-v8a`: häzirki zaman 64 bitli Android telefonlarynyň köpüsi üçin maslahat berilýär.
-- `armeabi-v7a`: köne 32 bitli enjamlar üçin.
-- `x86_64`: Android emulatorlary we şu arhitekturany ulanýan enjamlar üçin.
-- `universal`: enjamyňyzyň arhitekturasyny bilmeseňiz, umumy wersiýa.
+- **Android 7 we ondan täze:** APK faýllary `aethone-1.0.4-<abi>.apk` görnüşinde atlandyrylýar, her prosessor arhitekturasy üçin biri.
+- `aethone-1.0.4-arm64-v8a.apk`: häzirki zaman 64 bitli Android telefonlarynyň köpüsi üçin maslahat berilýär.
+- `aethone-1.0.4-armeabi-v7a.apk`: köne 32 bitli enjamlar üçin.
+- `aethone-1.0.4-x86_64.apk`: Android emulatorlary we şu arhitekturany ulanýan enjamlar üçin.
+
+> **Möhüm — täze gol çekiş açary:** köne açar paş bolandygy sebäpli, 1.0.4-den başlap APK faýllaryna täze açar bilen gol çekilýär. Şonuň üçin 1.0.4-i öňki wersiýalaryň üstünden **täzelenme hökmünde gurnap bolmaýar**:
+>
+> 1. Programmada sazlamalary eksport ediň. 1.0.3 we ondan öňki wersiýalarda eksport ýok; bu ýagdaýda gerekli sazlamalary ýazyp alyň.
+> 2. Köne wersiýany aýyryň.
+> 3. 1.0.4-i gurnaň.
+> 4. Sazlamalar faýlyny import ediň (Maşgala galkany → Sazlamalar → Sazlamalary import et) we programmany täzeden açyň.
+>
+> Doly gollanma: [docs/settings-migration.md](docs/settings-migration.md). Täze gol çekiş sertifikatynyň SHA-256 kody wersiýa bellikleriniň içinde çap edilýär; gurnamazdan öň barlaň.
 
 ### Ýadrolar we garaşlylyklar
 
