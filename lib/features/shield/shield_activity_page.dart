@@ -128,7 +128,7 @@ class _ShieldActivityPageState extends State<ShieldActivityPage> {
             textDirection: appContentDirection(context),
             child: Row(
               children: [
-                SvgGlyph(asset: AppAssets.iconShield1, size: 20 * s, color: AethSurface.inkSecondary),
+                SvgGlyph(asset: AppAssets.iconShield1, size: 20 * s, color: AethColors.textSecondary),
                 SizedBox(width: 10 * s),
                 Expanded(child: ShieldText(t.fsActEmpty, secondary: true)),
               ],

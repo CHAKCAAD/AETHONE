@@ -50,7 +50,7 @@ TextStyle _t(BuildContext c, double size, {FontWeight w = FontWeight.w400, Color
       fontFamily: 'IRANYekanX',
       fontSize: size * _sc(c),
       fontWeight: w,
-      color: color ?? AethSurface.ink,
+      color: color ?? AethColors.textPrimary,
       height: height,
     );
 
@@ -131,14 +131,14 @@ class _RangeChips extends StatelessWidget {
                   curve: ClampedCurve(recipe.controlCurve),
                   padding: EdgeInsets.symmetric(horizontal: 13 * s, vertical: 7 * s),
                   decoration: BoxDecoration(
-                    color: state.range == r ? AethColors.accentConnected : AethSurface.inset,
+                    color: state.range == r ? AethColors.accentConnected : AethColors.sheetDescCard,
                     borderRadius: BorderRadius.circular(14 * s),
                   ),
                   child: Text(
                     _rangeName(ts, r),
                     style: _t(context, 11.5,
                         w: state.range == r ? FontWeight.w700 : FontWeight.w600,
-                        color: state.range == r ? AethColors.onCoreDark : AethSurface.ink),
+                        color: state.range == r ? AethColors.onCoreDark : AethColors.textPrimary),
                   ),
                 ),
               ),
@@ -169,7 +169,7 @@ class _Stat extends StatelessWidget {
             Container(width: 7 * s, height: 7 * s, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
             SizedBox(width: 5 * s),
           ],
-          Text(caption, style: _t(context, 10, color: AethSurface.inkSecondary)),
+          Text(caption, style: _t(context, 10, color: AethColors.textSecondary)),
         ]),
         SizedBox(height: 4 * s),
         Text(value, textDirection: TextDirection.ltr, style: _t(context, big ? 22 : 14, w: FontWeight.w700)),
@@ -189,9 +189,9 @@ class _Note extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 6 * s),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon ?? Icons.info_outline_rounded, size: 14 * s, color: AethSurface.inkSecondary),
+        Icon(icon ?? Icons.info_outline_rounded, size: 14 * s, color: AethColors.textSecondary),
         SizedBox(width: 6 * s),
-        Expanded(child: Text(text, style: _t(context, 10.5, color: AethSurface.inkSecondary, height: 1.6))),
+        Expanded(child: Text(text, style: _t(context, 10.5, color: AethColors.textSecondary, height: 1.6))),
       ]),
     );
   }
@@ -208,12 +208,12 @@ class _Empty extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 22 * s),
       child: Column(children: [
-        Icon(Icons.insights_rounded, size: 30 * s, color: AethSurface.inkSecondary.withValues(alpha: 0.5)),
+        Icon(Icons.insights_rounded, size: 30 * s, color: AethColors.textSecondary.withValues(alpha: 0.5)),
         SizedBox(height: 10 * s),
         Text(title, textAlign: TextAlign.center, style: _t(context, 13, w: FontWeight.w600)),
         if (body != null) ...[
           SizedBox(height: 4 * s),
-          Text(body!, textAlign: TextAlign.center, style: _t(context, 10.5, color: AethSurface.inkSecondary, height: 1.6)),
+          Text(body!, textAlign: TextAlign.center, style: _t(context, 10.5, color: AethColors.textSecondary, height: 1.6)),
         ],
       ]),
     );
@@ -232,11 +232,11 @@ class AppIconBox extends StatelessWidget {
     Widget fallback() => Container(
           width: d,
           height: d,
-          decoration: BoxDecoration(color: AethSurface.inset, borderRadius: BorderRadius.circular(d * 0.32)),
+          decoration: BoxDecoration(color: AethColors.sheetDescCard, borderRadius: BorderRadius.circular(d * 0.32)),
           child: Icon(
             app == TrafficKeys.unattributed ? Icons.help_outline_rounded : Icons.apps_rounded,
             size: d * 0.5,
-            color: AethSurface.inkSecondary,
+            color: AethColors.textSecondary,
           ),
         );
     return FutureBuilder<Uint8List?>(
@@ -275,7 +275,7 @@ class _DU extends StatelessWidget {
     Widget one(Color c, num v) => Row(mainAxisSize: MainAxisSize.min, children: [
           Container(width: 5 * s, height: 5 * s, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
           SizedBox(width: 4 * s),
-          Text(formatBytes(v), textDirection: TextDirection.ltr, style: _t(context, 9.5, color: AethSurface.inkSecondary)),
+          Text(formatBytes(v), textDirection: TextDirection.ltr, style: _t(context, 9.5, color: AethColors.textSecondary)),
         ]);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       one(TrafficPalette.down, down),
@@ -307,7 +307,7 @@ class _TotalsCard extends StatelessWidget {
           Expanded(child: _Stat(ts.avgSpeed, sum.average == null ? '—' : formatRate(sum.average))),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(ts.peakSpeed, style: _t(context, 10, color: AethSurface.inkSecondary)),
+              Text(ts.peakSpeed, style: _t(context, 10, color: AethColors.textSecondary)),
               SizedBox(height: 4 * s),
               if (sum.peakDown + sum.peakUp == 0)
                 Text('—', style: _t(context, 14, w: FontWeight.w700))
@@ -386,7 +386,7 @@ class _Legend extends StatelessWidget {
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Container(width: 8 * s, height: 3 * s, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
       SizedBox(width: 4 * s),
-      Text(label, style: _t(context, 10, color: AethSurface.inkSecondary)),
+      Text(label, style: _t(context, 10, color: AethColors.textSecondary)),
     ]);
   }
 }
@@ -589,20 +589,20 @@ class _LiveCard extends StatelessWidget {
         LiveSpeedChart(down: live.down, up: live.up),
         SizedBox(height: 10 * s),
         Wrap(spacing: 8 * s, runSpacing: 6 * s, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${ts.activeRoutes}:', style: _t(context, 10.5, color: AethSurface.inkSecondary)),
+          Text('${ts.activeRoutes}:', style: _t(context, 10.5, color: AethColors.textSecondary)),
           if (routes.isEmpty) Text('—', style: _t(context, 10.5)),
           for (final e in routes)
             Container(
               padding: EdgeInsets.symmetric(horizontal: 8 * s, vertical: 3 * s),
-              decoration: BoxDecoration(color: AethSurface.inset, borderRadius: BorderRadius.circular(10 * s)),
+              decoration: BoxDecoration(color: AethColors.sheetDescCard, borderRadius: BorderRadius.circular(10 * s)),
               child: Text(routeLabel(context, live.profile ?? '', e.key),
                   textDirection: TextDirection.ltr, style: _t(context, 10.5, w: FontWeight.w600)),
             ),
-          Text('${live.openFlows} ${ts.openFlows}', style: _t(context, 10.5, color: AethSurface.inkSecondary)),
+          Text('${live.openFlows} ${ts.openFlows}', style: _t(context, 10.5, color: AethColors.textSecondary)),
         ]),
         if (apps.isNotEmpty) ...[
           SizedBox(height: 8 * s),
-          Text(ts.activeApps, style: _t(context, 10.5, color: AethSurface.inkSecondary)),
+          Text(ts.activeApps, style: _t(context, 10.5, color: AethColors.textSecondary)),
           SizedBox(height: 6 * s),
           Wrap(spacing: 8 * s, runSpacing: 6 * s, children: [
             for (final e in apps.take(6))
@@ -610,7 +610,7 @@ class _LiveCard extends StatelessWidget {
                 AppIconBox(app: e.key, size: 20),
                 SizedBox(width: 5 * s),
                 Text('${appLabel(context, e.key)} ', style: _t(context, 10.5, w: FontWeight.w600)),
-                Text(formatRate(e.value.$1 + e.value.$2), textDirection: TextDirection.ltr, style: _t(context, 10, color: AethSurface.inkSecondary)),
+                Text(formatRate(e.value.$1 + e.value.$2), textDirection: TextDirection.ltr, style: _t(context, 10, color: AethColors.textSecondary)),
               ]),
           ]),
         ],
@@ -664,14 +664,14 @@ class _RoutesCard extends StatelessWidget {
                   Wrap(spacing: 10 * s, children: [
                     _DU(routes[i].down, routes[i].up),
                     Text('${routes[i].flows} ${ts.flows} • ${routes[i].apps} ${ts.appsUsing}',
-                        style: _t(context, 9.5, color: AethSurface.inkSecondary)),
+                        style: _t(context, 9.5, color: AethColors.textSecondary)),
                   ]),
                 ]),
               ),
               Text(share.isEmpty ? '—' : '${(share[i] * 100).toStringAsFixed(share[i] < 0.1 ? 1 : 0)}%',
                   textDirection: TextDirection.ltr, style: _t(context, 12, w: FontWeight.w700)),
               SizedBox(width: 6 * s),
-              SvgGlyph(asset: AppAssets.iconLeft2, size: 16 * s, color: AethSurface.inkSecondary),
+              SvgGlyph(asset: AppAssets.iconLeft2, size: 16 * s, color: AethColors.textSecondary),
             ]),
           ),
         ],
@@ -707,7 +707,7 @@ class _AppRow extends StatelessWidget {
                   child: Text(appLabel(context, app.app),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: _t(context, 12.5, w: FontWeight.w700, color: special ? AethSurface.inkSecondary : null)),
+                      style: _t(context, 12.5, w: FontWeight.w700, color: special ? AethColors.textSecondary : null)),
                 ),
                 if (spark != null && spark!.where((v) => v > 0).length > 1) ...[
                   TrafficSparkline(values: spark!),
@@ -749,7 +749,7 @@ class _TopAppsCard extends StatelessWidget {
             child: Row(children: [
               Text('${ts.allApps} (${sum.apps.length})', style: _t(context, 12, w: FontWeight.w600)),
               const Spacer(),
-              SvgGlyph(asset: AppAssets.iconLeft2, size: 16 * s, color: AethSurface.inkSecondary),
+              SvgGlyph(asset: AppAssets.iconLeft2, size: 16 * s, color: AethColors.textSecondary),
             ]),
           ),
         ],
@@ -804,7 +804,7 @@ class _CompareCard extends StatelessWidget {
           ),
           if (sum.appChanges.isNotEmpty) ...[
             const SubSectionDivider(),
-            Text(ts.biggestChanges, style: _t(context, 10.5, color: AethSurface.inkSecondary)),
+            Text(ts.biggestChanges, style: _t(context, 10.5, color: AethColors.textSecondary)),
             SizedBox(height: 6 * s),
             for (final c in sum.appChanges.take(3))
               Padding(
@@ -816,7 +816,7 @@ class _CompareCard extends StatelessWidget {
                   Text(
                     '${formatBytes(c.$3)} → ${formatBytes(c.$2)}',
                     textDirection: TextDirection.ltr,
-                    style: _t(context, 10.5, color: AethSurface.inkSecondary),
+                    style: _t(context, 10.5, color: AethColors.textSecondary),
                   ),
                 ]),
               ),
@@ -1002,7 +1002,7 @@ class _TrafficAppDetailPageState extends State<TrafficAppDetailPage> with _Loade
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(appLabel(context, widget.app), style: _t(context, 15, w: FontWeight.w700)),
                 Text(special ? ts.unattributedHint : widget.app,
-                    textDirection: TextDirection.ltr, style: _t(context, 10, color: AethSurface.inkSecondary)),
+                    textDirection: TextDirection.ltr, style: _t(context, 10, color: AethColors.textSecondary)),
               ]),
             ),
           ]),
@@ -1059,7 +1059,7 @@ class _SplitTable extends StatelessWidget {
     final s = _sc(context);
     final ts = TrafficStrings.of(context);
     if (rows.isEmpty) return SubSectionCard(child: _Empty(title: ts.noData));
-    TextStyle head = _t(context, 10, color: AethSurface.inkSecondary);
+    TextStyle head = _t(context, 10, color: AethColors.textSecondary);
     return SubSectionCard(
       child: Column(children: [
         Row(children: [
@@ -1148,7 +1148,7 @@ class _TrafficRouteDetailPageState extends State<TrafficRouteDetailPage> with _L
             _TotalsCard(sum: x),
             SizedBox(height: 8 * s),
             Text('${x.flows} ${ts.flows}   •   ${x.apps.where((a) => !TrafficKeys.isSpecial(a.app)).length} ${ts.appsUsing}',
-                style: _t(context, 10.5, color: AethSurface.inkSecondary)),
+                style: _t(context, 10.5, color: AethColors.textSecondary)),
             SizedBox(height: 10 * s),
             _ChartCard(window: w, sum: x),
             const SubSectionGap.cardToHeading(),
@@ -1270,7 +1270,7 @@ class _TrafficHistoryPageState extends State<TrafficHistoryPage> {
                 final ok = await showDialog<bool>(
                   context: context,
                   builder: (c) => AlertDialog(
-                    backgroundColor: AethSurface.card,
+                    backgroundColor: AethColors.cardDark,
                     content: Text(ts.clearConfirm, style: _t(c, 13)),
                     actions: [
                       TextButton(onPressed: () => Navigator.pop(c, false), child: Text(ts.cancel, style: _t(c, 12))),

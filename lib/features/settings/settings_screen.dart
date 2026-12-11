@@ -297,7 +297,7 @@ class _SectionTitle extends StatelessWidget {
                 text,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: _yekan(14 * s, FontWeight.w700, AethSurface.ink),
+                style: _yekan(14 * s, FontWeight.w700, AethColors.textPrimary),
               ),
             ),
           ],
@@ -329,7 +329,6 @@ class _SettingsTopBar extends StatelessWidget {
       size: tile,
       iconSize: AethGeometry.topTileIcon * s,
       tileKey: const ValueKey('settings-theme-toggle'),
-      lifted: true,
     );
     final back = Semantics(
       label: 'Back',
@@ -342,11 +341,9 @@ class _SettingsTopBar extends StatelessWidget {
           width: tile,
           height: tile,
           decoration: BoxDecoration(
-            color: AethSurface.card,
+            color: AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // UI polish 12-11 r2 — the spec's round icon button shadow
-            // (supersedes the earlier no-shadow rule for these tiles).
-            boxShadow: AethShadows.iconButton,
+            // Owner: the round top buttons carry NO shadow, light or night.
           ),
           alignment: Alignment.center,
           child: SvgPicture.asset(
@@ -354,7 +351,7 @@ class _SettingsTopBar extends StatelessWidget {
             width: AethGeometry.topTileIcon * s,
             height: AethGeometry.topTileIcon * s,
             colorFilter: ColorFilter.mode(
-              AethSurface.ink,
+              AethColors.textPrimary,
               BlendMode.srcIn,
             ),
           ),
@@ -371,7 +368,7 @@ class _SettingsTopBar extends StatelessWidget {
             const Spacer(),
             Text(
               strings.settingsTitle,
-              style: _yekan(17 * s, FontWeight.w700, AethSurface.ink),
+              style: _yekan(17 * s, FontWeight.w700, AethColors.textPrimary),
             ),
             const Spacer(),
             rtl ? back : theme,
@@ -419,10 +416,8 @@ class _SearchField extends StatelessWidget {
         height: 52 * s,
         padding: EdgeInsets.symmetric(horizontal: 14 * s),
         decoration: BoxDecoration(
-          color: AethSurface.card,
+          color: AethColors.cardDark,
           borderRadius: BorderRadius.circular(18 * s),
-          // UI polish 12-11 r2 — the spec row shadow (no stroke).
-          boxShadow: AethShadows.row,
         ),
         child: Row(
           children: [
@@ -431,7 +426,7 @@ class _SearchField extends StatelessWidget {
               width: 20 * s,
               height: 20 * s,
               colorFilter: ColorFilter.mode(
-                AethSurface.inkSecondary,
+                AethColors.textSecondary,
                 BlendMode.srcIn,
               ),
             ),
@@ -443,7 +438,7 @@ class _SearchField extends StatelessWidget {
                 focusNode: focusNode,
                 textInputAction: TextInputAction.search,
                 cursorColor: AethColors.accentConnected,
-                style: _yekan(14 * s, FontWeight.w400, AethSurface.ink),
+                style: _yekan(14 * s, FontWeight.w400, AethColors.textPrimary),
                 decoration: InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
@@ -451,7 +446,7 @@ class _SearchField extends StatelessWidget {
                   hintStyle: _yekan(
                     14 * s,
                     FontWeight.w300,
-                    AethSurface.inkSecondary,
+                    AethColors.textSecondary,
                   ),
                 ),
               ),
@@ -471,7 +466,7 @@ class _SearchField extends StatelessWidget {
                       width: 20 * s,
                       height: 20 * s,
                       colorFilter: ColorFilter.mode(
-                        AethSurface.inkSecondary,
+                        AethColors.textSecondary,
                         BlendMode.srcIn,
                       ),
                     ),
@@ -517,8 +512,8 @@ class _SearchResults extends StatelessWidget {
               asset: AppAssets.iconSearch,
               size: 56 * s,
               glyph: 26 * s,
-              color: AethSurface.card,
-              glyphColor: AethSurface.inkSecondary,
+              color: AethColors.cardDark,
+              glyphColor: AethColors.textSecondary,
             ),
             SizedBox(height: 12 * s),
             Text(
@@ -526,7 +521,7 @@ class _SearchResults extends StatelessWidget {
               key: const ValueKey('settings-search-empty'),
               textAlign: TextAlign.center,
               textDirection: appContentDirection(context),
-              style: _yekan(13 * s, FontWeight.w400, AethSurface.inkSecondary),
+              style: _yekan(13 * s, FontWeight.w400, AethColors.textSecondary),
             ),
           ],
         ),
@@ -563,10 +558,9 @@ class _GroupCard extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(vertical: 4 * s),
       decoration: BoxDecoration(
-        color: AethSurface.card,
+        color: AethColors.cardDark,
         borderRadius: BorderRadius.circular(20 * s),
-        // UI polish 12-11 r2 — no stroke: the spec card shadow.
-        boxShadow: AethShadows.card,
+        border: Border.all(color: AethColors.hairline),
       ),
       child: Column(
         children: [
@@ -582,7 +576,9 @@ class _GroupCard extends StatelessWidget {
                   ),
                   child: Container(
                     height: 0.8,
-                    color: AethSurface.divider,
+                    color: AethColors.hairline.withValues(
+                      alpha: AethThemeSync.light ? 0.9 : 0.75,
+                    ),
                   ),
                 ),
               ),
@@ -663,7 +659,7 @@ class _ListRow extends StatelessWidget {
                         style: _yekan(
                           14.5 * s,
                           FontWeight.w600,
-                          AethSurface.ink,
+                          AethColors.textPrimary,
                         ),
                       ),
                       SizedBox(height: 2 * s),
@@ -674,7 +670,7 @@ class _ListRow extends StatelessWidget {
                         textStyle: _yekan(
                           12 * s,
                           FontWeight.w400,
-                          AethSurface.inkSecondary,
+                          AethColors.textSecondary,
                         ),
                       ),
                     ],
@@ -686,7 +682,7 @@ class _ListRow extends StatelessWidget {
                   width: 18 * s,
                   height: 18 * s,
                   colorFilter: ColorFilter.mode(
-                    AethSurface.inkSecondary,
+                    AethColors.textSecondary,
                     BlendMode.srcIn,
                   ),
                 ),
@@ -938,10 +934,9 @@ class _ProtocolTile extends StatelessWidget {
           height: 72 * s,
           padding: EdgeInsets.symmetric(horizontal: 14 * s),
           decoration: BoxDecoration(
-            color: AethSurface.card,
+            color: AethColors.cardDark,
             borderRadius: BorderRadius.circular(20 * s),
-            // UI polish 12-11 r2 — no stroke: the spec card shadow.
-            boxShadow: AethShadows.card,
+            border: Border.all(color: AethColors.hairline),
           ),
           child: Row(
             children: [
@@ -964,7 +959,7 @@ class _ProtocolTile extends StatelessWidget {
                       style: _yekan(
                         14 * s,
                         FontWeight.w600,
-                        AethSurface.ink,
+                        AethColors.textPrimary,
                       ),
                     ),
                     SizedBox(height: 2 * s),
@@ -975,7 +970,7 @@ class _ProtocolTile extends StatelessWidget {
                       textStyle: _yekan(
                         11.5 * s,
                         FontWeight.w400,
-                        AethSurface.inkSecondary,
+                        AethColors.textSecondary,
                       ),
                     ),
                   ],
@@ -1081,7 +1076,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                             width: 22,
                             height: 22,
                             colorFilter: ColorFilter.mode(
-                              AethSurface.ink,
+                              AethColors.textPrimary,
                               BlendMode.srcIn,
                             ),
                           ),
@@ -1094,7 +1089,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                               fontFamily: 'IRANYekanX',
                               fontWeight: FontWeight.w600,
                               fontSize: 15,
-                              color: AethSurface.ink,
+                              color: AethColors.textPrimary,
                             ),
                           ),
                         ),
@@ -1108,7 +1103,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                             height: 20,
                             colorFilter: ColorFilter.mode(
                               _snapshot.isEmpty
-                                  ? AethSurface.inkSecondary
+                                  ? AethColors.textSecondary
                                   : AethColors.accentConnected,
                               BlendMode.srcIn,
                             ),
@@ -1124,8 +1119,8 @@ class _CoreLogPageState extends State<CoreLogPage> {
                             height: 20,
                             colorFilter: ColorFilter.mode(
                               _snapshot.isEmpty
-                                  ? AethSurface.inkSecondary
-                                  : AethSurface.ink,
+                                  ? AethColors.textSecondary
+                                  : AethColors.textPrimary,
                               BlendMode.srcIn,
                             ),
                           ),
@@ -1143,7 +1138,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                           fontFamily: 'IRANYekanX',
                           fontWeight: FontWeight.w400,
                           fontSize: 11,
-                          color: AethSurface.inkSecondary,
+                          color: AethColors.textSecondary,
                         ),
                       ),
                     ),
@@ -1154,9 +1149,8 @@ class _CoreLogPageState extends State<CoreLogPage> {
                       key: const ValueKey('core-log-body'),
                       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       decoration: BoxDecoration(
-                        color: AethSurface.card,
+                        color: AethColors.cardDark,
                         borderRadius: BorderRadius.circular(16),
-                        boxShadow: AethShadows.card,
                       ),
                       // v1.0.2 — the loading->content swap crossfades and
                       // the spinner obeys the kill-switch (a STATIC ring
@@ -1194,7 +1188,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                                     fontFamily: 'IRANYekanX',
                                     fontWeight: FontWeight.w400,
                                     fontSize: 13,
-                                    color: AethSurface.inkSecondary,
+                                    color: AethColors.textSecondary,
                                   ),
                                 ),
                               )
@@ -1216,7 +1210,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
                                             fontWeight: FontWeight.w400,
                                             fontSize: 11,
                                             height: 1.5,
-                                            color: AethSurface.ink,
+                                            color: AethColors.textPrimary,
                                           ),
                                         ),
                                       ),

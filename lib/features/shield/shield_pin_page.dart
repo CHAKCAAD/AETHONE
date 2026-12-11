@@ -349,7 +349,7 @@ class _ShieldPinPageState extends State<ShieldPinPage> {
             Flexible(
               child: Text(
                 _legacyPinUnlock ? t.fsPinLocked(_left()) : t.fsPatLocked(_left()),
-                style: settingsDescStyle(s).copyWith(color: AethSurface.ink, fontSize: 12 * s),
+                style: settingsDescStyle(s).copyWith(color: AethColors.textPrimary, fontSize: 12 * s),
               ),
             ),
           ],
@@ -652,7 +652,7 @@ class _TypedField extends StatelessWidget {
               fontWeight: FontWeight.w700,
               fontSize: 16 * s,
               letterSpacing: digits ? 6 : 1.5,
-              color: AethSurface.ink,
+              color: AethColors.textPrimary,
             ),
             decoration: shieldFieldDecoration(s, hint: hint),
           ),

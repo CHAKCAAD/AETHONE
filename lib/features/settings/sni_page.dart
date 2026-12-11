@@ -253,7 +253,7 @@ class _SniRow extends StatelessWidget {
           onTap: onSelect,
           child: SettingRowLayout(
             icon: selected ? AppAssets.iconTickCircle : AppAssets.iconWebsite,
-            iconColor: selected ? null : AethSurface.inkSecondary,
+            iconColor: selected ? null : AethColors.textSecondary,
             title: sni,
             titleMaxLines: 1,
             description: tag == null ? status : '$tag · $status',
@@ -269,7 +269,7 @@ class _SniRow extends StatelessWidget {
                     vertical: 7 * s,
                   ),
                   decoration: BoxDecoration(
-                    color: AethSurface.inset,
+                    color: AethColors.sheetDescCard,
                     borderRadius: BorderRadius.circular(12 * s),
                   ),
                   child: Text(
@@ -278,7 +278,7 @@ class _SniRow extends StatelessWidget {
                       fontFamily: 'IRANYekanX',
                       fontWeight: FontWeight.w600,
                       fontSize: 11 * s,
-                      color: AethSurface.ink,
+                      color: AethColors.textPrimary,
                     ),
                   ),
                 ),

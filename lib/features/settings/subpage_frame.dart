@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
+import '../../core/app_theme.dart';
 import '../../core/brand_svg.dart';
 import '../../core/container_transform.dart';
 import '../../core/design_tokens.dart';
@@ -216,7 +217,6 @@ class _SubPageTopBar extends StatelessWidget {
       size: tile,
       iconSize: AethGeometry.topTileIcon * s,
       tileKey: const ValueKey('subpage-info'),
-      lifted: true,
     );
     final back = _TopTile(
       key: const ValueKey('subpage-back'),
@@ -248,7 +248,7 @@ class _SubPageTopBar extends StatelessWidget {
                     fontFamily: 'IRANYekanX',
                     fontWeight: FontWeight.w700,
                     fontSize: 17 * s,
-                    color: AethSurface.ink,
+                    color: AethColors.textPrimary,
                   ),
                 ),
               ),
@@ -291,10 +291,9 @@ class _TopTile extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: AethSurface.card,
+            color: AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // UI polish 12-11 r2 — the spec's round icon button shadow.
-            boxShadow: AethShadows.iconButton,
+            // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(
             child: SvgPicture.asset(
@@ -302,7 +301,7 @@ class _TopTile extends StatelessWidget {
               width: iconSize,
               height: iconSize,
               colorFilter: ColorFilter.mode(
-                AethSurface.ink,
+                AethColors.textPrimary,
                 BlendMode.srcIn,
               ),
             ),
@@ -350,7 +349,7 @@ class SubPageHeader extends StatelessWidget {
             size: 56 * s,
             glyph: 28 * s,
             tinted: iconTinted,
-            color: AethSurface.card,
+            color: AethColors.cardDark,
           ),
         ),
         SizedBox(height: 14 * s),
@@ -362,7 +361,7 @@ class SubPageHeader extends StatelessWidget {
             fontFamily: 'IRANYekanX',
             fontWeight: FontWeight.w600,
             fontSize: AethGeometry.loginTitleSize * s,
-            color: AethSurface.ink,
+            color: AethColors.textPrimary,
           ),
         ),
         if (subtitle != null) ...[
@@ -376,7 +375,7 @@ class SubPageHeader extends StatelessWidget {
               fontWeight: FontWeight.w300,
               fontSize: 13 * s,
               height: 1.5,
-              color: AethSurface.inkSecondary,
+              color: AethColors.textSecondary,
             ),
           ),
         ],
@@ -412,11 +411,7 @@ class SettingsIconBox extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        // UI polish 12-11 r2 — a tinted glyph sits on the spec icon tile
-        // (#E6EFFF for the design blue — AethSurface.iconTile); a logo
-        // keeps the neutral page tone so its own colours read true.
-        color: color ??
-            (tinted ? AethSurface.iconTile : AethColors.bgScreen),
+        color: color ?? AethColors.bgScreen,
         borderRadius: BorderRadius.circular(size * 0.30),
       ),
       alignment: Alignment.center,
@@ -469,8 +464,8 @@ class SubSectionHeading extends StatelessWidget {
               asset: icon,
               size: 26 * s,
               glyph: 14 * s,
-              color: AethSurface.iconTile,
-              glyphColor: AethColors.accent,
+              color: AethColors.accentContainer,
+              glyphColor: AethColors.accentInk,
             ),
             SizedBox(width: 8 * s),
             Flexible(
@@ -488,7 +483,7 @@ class SubSectionHeading extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         fontSize: 13 * s,
                         letterSpacing: 0.1,
-                        color: AethSurface.inkSecondary,
+                        color: AethColors.textSecondary,
                       ),
                     ),
                   ),
@@ -502,7 +497,7 @@ class SubSectionHeading extends StatelessWidget {
                         fontWeight: FontWeight.w400,
                         fontSize: 10.5 * s,
                         height: 1.5,
-                        color: AethSurface.inkSecondary,
+                        color: AethColors.textSecondary,
                       ),
                     ),
                 ],
@@ -528,11 +523,10 @@ class SubSectionCard extends StatelessWidget {
     // elevated card tier and a hairline outline — flat, no shadow.
     return Container(
       decoration: BoxDecoration(
-        color: AethSurface.card,
+        color: AethColors.cardDark,
         borderRadius: BorderRadius.circular(20 * s),
-        // UI polish 12-11 r2 — no stroke in either theme: the spec card
-        // shadow (light 0 6 20 rgba(4,52,160,0.05); night see AethShadows).
-        boxShadow: AethShadows.card,
+        border: Border.all(color: AethColors.hairline, width: 1),
+        // Owner: settings cards carry NO shadow, light or night.
       ),
       padding: padding ?? EdgeInsets.symmetric(horizontal: 16 * s, vertical: 12 * s),
       child: child,
@@ -551,7 +545,9 @@ class SubSectionDivider extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 8 * s),
       child: Container(
         height: 0.8,
-        color: AethSurface.divider,
+        color: AethColors.hairline.withValues(
+          alpha: AethThemeSync.light ? 0.9 : 0.75,
+        ),
       ),
     );
   }

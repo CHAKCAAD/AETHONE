@@ -73,7 +73,7 @@ void shieldToast(BuildContext context, String text) {
       ),
     ShieldUiState.inactive => (
         icon: AppAssets.iconShield1,
-        color: AethSurface.inkSecondary,
+        color: AethColors.textSecondary,
         title: t.fsStateInactive,
         desc: t.fsStateInactiveDesc,
       ),
@@ -91,7 +91,7 @@ Color shieldStateContainer(ShieldUiState st) => switch (st) {
       ShieldUiState.protected => AethColors.accentContainer,
       ShieldUiState.degraded => AethColors.autoShieldAmber.withValues(alpha: 0.16),
       ShieldUiState.validationFailed => AethColors.statusDisconnected.withValues(alpha: 0.14),
-      ShieldUiState.inactive => AethSurface.inset,
+      ShieldUiState.inactive => AethColors.sheetDescCard,
     };
 
 /// The status card (settings redesign language): the state glyph in the
@@ -108,7 +108,7 @@ class ShieldStatusCard extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final look = shieldStateLook(t, status.state);
     final glyphInk = status.state == ShieldUiState.protected ? AethColors.accentInk : look.color;
-    final titleInk = status.state == ShieldUiState.inactive ? AethSurface.ink : look.color;
+    final titleInk = status.state == ShieldUiState.inactive ? AethColors.textPrimary : look.color;
     final recipe = MotionScope.of(context).recipe;
     return SubSectionCard(
       key: ValueKey('shield-status-${status.state.name}'),
@@ -182,7 +182,7 @@ class ShieldStatusCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                           t.fsReason(r.key, r.detail),
-                          style: settingsDescStyle(s).copyWith(color: AethSurface.ink, fontSize: 11.5 * s),
+                          style: settingsDescStyle(s).copyWith(color: AethColors.textPrimary, fontSize: 11.5 * s),
                         ),
                       ),
                     ],
@@ -247,7 +247,7 @@ class ShieldPriorityCard extends StatelessWidget {
                         lines[i],
                         style: settingsDescStyle(s).copyWith(
                           fontSize: 12 * s,
-                          color: AethSurface.ink,
+                          color: AethColors.textPrimary,
                           fontWeight: highlight == i + 1 ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -328,7 +328,7 @@ class ShieldSessionStrip extends StatelessWidget {
         textDirection: appContentDirection(context),
         child: SettingRowLayout(
           icon: open ? AppAssets.iconUnlock1 : AppAssets.iconLock1,
-          iconColor: open ? AethColors.accentConnected : AethSurface.inkSecondary,
+          iconColor: open ? AethColors.accentConnected : AethColors.textSecondary,
           title: open ? t.fsSessionOpen(hhmm(controller.sessionExpiresAt)) : t.fsSessionLocked,
           trailing: ShieldSmallButton(
             key: ValueKey('shield-session-${open ? 'lock' : 'unlock'}'),
@@ -369,7 +369,7 @@ class ShieldSmallButton extends StatelessWidget {
         ? AethColors.statusDisconnected
         : accent
             ? AethColors.accentInk
-            : AethSurface.ink;
+            : AethColors.textPrimary;
     return Semantics(
       button: true,
       label: label,
@@ -386,14 +386,14 @@ class ShieldSmallButton extends StatelessWidget {
           constraints: BoxConstraints(minHeight: 36 * s),
           padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 7 * s),
           decoration: BoxDecoration(
-            color: accent ? AethColors.accentContainer : AethSurface.inset,
+            color: accent ? AethColors.accentContainer : AethColors.sheetDescCard,
             borderRadius: BorderRadius.circular(SettingsMetrics.iconRadius * s),
             border: Border.all(
               color: danger
                   ? AethColors.statusDisconnected.withValues(alpha: 0.35)
                   : accent
                       ? AethColors.accentBorder
-                      : AethSurface.inputBorder,
+                      : AethColors.hairline,
             ),
           ),
           child: Row(
@@ -440,7 +440,7 @@ class ShieldText extends StatelessWidget {
         fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
         fontSize: size * s,
         height: 1.6,
-        color: secondary ? AethSurface.inkSecondary : AethSurface.ink,
+        color: secondary ? AethColors.textSecondary : AethColors.textPrimary,
       ),
     );
   }
@@ -451,13 +451,13 @@ class ShieldText extends StatelessWidget {
 InputDecoration shieldFieldDecoration(double s, {String? hint}) {
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(12 * s),
-    borderSide: BorderSide(color: AethSurface.inputBorder),
+    borderSide: BorderSide(color: AethColors.hairline),
   );
   return InputDecoration(
     hintText: hint,
-    hintStyle: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, color: AethSurface.inkSecondary),
+    hintStyle: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, color: AethColors.textSecondary),
     filled: true,
-    fillColor: AethSurface.inset,
+    fillColor: AethColors.sheetDescCard,
     contentPadding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 11 * s),
     border: border,
     enabledBorder: border,
@@ -497,15 +497,9 @@ Future<bool> shieldConfirm(
               decoration: BoxDecoration(
                 color: primary
                     ? (danger ? AethColors.statusDisconnected : AethColors.accentConnected)
-                    : AethSurface.inset,
+                    : AethColors.sheetDescCard,
                 borderRadius: BorderRadius.circular(14 * s),
-                border: primary ? null : Border.all(color: AethSurface.inputBorder),
-                // UI polish 12-11 r2 — the spec primary-button shadow.
-                boxShadow: primary
-                    ? AethShadows.primary(
-                        danger ? AethColors.statusDisconnected : null,
-                      )
-                    : null,
+                border: primary ? null : Border.all(color: AethColors.hairline),
               ),
               child: Text(
                 label,
@@ -516,7 +510,7 @@ Future<bool> shieldConfirm(
                   fontSize: 13 * s,
                   color: primary
                       ? (danger ? AethColors.onPillDisconnected : AethColors.onAccent)
-                      : AethSurface.ink,
+                      : AethColors.textPrimary,
                 ),
               ),
             ),
@@ -529,10 +523,9 @@ Future<bool> shieldConfirm(
             width: 326 * s,
             padding: EdgeInsets.all(20 * s),
             decoration: BoxDecoration(
-              color: AethSurface.card,
+              color: AethColors.cardDark,
               borderRadius: BorderRadius.circular(21 * s),
-              // UI polish 12-11 r2 — no stroke: the spec card shadow.
-              boxShadow: AethShadows.card,
+              border: Border.all(color: AethColors.hairline),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -559,7 +552,7 @@ Future<bool> shieldConfirm(
                     fontFamily: 'IRANYekanX',
                     fontWeight: FontWeight.w700,
                     fontSize: 16 * s,
-                    color: AethSurface.ink,
+                    color: AethColors.textPrimary,
                   ),
                 ),
                 SizedBox(height: 8 * s),

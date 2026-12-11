@@ -349,7 +349,7 @@ class _ResetConfirmDialog extends StatelessWidget {
           width: 326 * s,
           padding: EdgeInsets.all(20 * s),
           decoration: BoxDecoration(
-            color: AethSurface.card,
+            color: AethColors.cardDark,
             borderRadius: BorderRadius.circular(21 * s),
           ),
           child: Column(
@@ -363,7 +363,7 @@ class _ResetConfirmDialog extends StatelessWidget {
                   fontFamily: 'IRANYekanX',
                   fontWeight: FontWeight.w700,
                   fontSize: 16 * s,
-                  color: AethSurface.ink,
+                  color: AethColors.textPrimary,
                 ),
               ),
               SizedBox(height: 6 * s),
@@ -374,7 +374,7 @@ class _ResetConfirmDialog extends StatelessWidget {
                   fontFamily: 'IRANYekanX',
                   fontWeight: FontWeight.w400,
                   fontSize: 12 * s,
-                  color: AethSurface.inkSecondary,
+                  color: AethColors.textSecondary,
                 ),
               ),
               SizedBox(height: 18 * s),
@@ -408,7 +408,7 @@ class _ResetConfirmDialog extends StatelessWidget {
                 child: Container(
                   height: 44 * s,
                   decoration: BoxDecoration(
-                    color: AethSurface.inset,
+                    color: AethColors.sheetDescCard,
                     borderRadius: BorderRadius.circular(14 * s),
                   ),
                   alignment: Alignment.center,
@@ -418,7 +418,7 @@ class _ResetConfirmDialog extends StatelessWidget {
                       fontFamily: 'IRANYekanX',
                       fontWeight: FontWeight.w700,
                       fontSize: 13 * s,
-                      color: AethSurface.ink,
+                      color: AethColors.textPrimary,
                     ),
                   ),
                 ),

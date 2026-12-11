@@ -245,7 +245,7 @@ class _Counters extends StatelessWidget {
           child: Row(
             children: [
               for (var i = 0; i < values.length; i++) ...[
-                if (i > 0) VerticalDivider(width: 12 * s, thickness: 0.8, color: AethSurface.divider),
+                if (i > 0) VerticalDivider(width: 12 * s, thickness: 0.8, color: AethColors.hairline),
                 Expanded(
                   child: Column(
                     children: [
