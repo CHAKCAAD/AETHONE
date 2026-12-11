@@ -2505,6 +2505,19 @@ jobs:
         if: matrix.os == 'linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev ninja-build
 
+      - name: Ensure unzip for flutter-action (windows, fail-closed)
+        # windows-2025-vs2026 images no longer ship unzip in Git Bash; flutter-action's setup.sh needs it (run 48819870125).
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+            echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          unzip -v >/dev/null && echo "unzip OK: $(command -v unzip)"
+
       - name: Install Flutter (exact pin)
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
         with:
