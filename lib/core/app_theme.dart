@@ -401,12 +401,11 @@ class AethPal {
     );
   }
 
-  /// The LIGHT palette for [tones] — soft cool page (#F4F7FD — UI polish
-  /// 12-11 r2, the owner's design spec page tone, shared by the settings
-  /// and home screens; not pure white), white elevated cards, #EDF1F7 insets, slate ink
+  /// The LIGHT palette for [tones] — soft cool-neutral page (#F3F5F9, not
+  /// pure white), white elevated cards, #EDF1F7 insets, slate ink
   /// (#0F172A / #5F6B80 ≈ 5.2:1 on the page), delicate navy-tinted shadows.
   static AethPal lightFor(AccentTones tones) {
-    const bg = Color(0xFFF4F7FD);
+    const bg = Color(0xFFF3F5F9);
     const card = Color(0xFFFFFFFF);
     return AethPal(
       bgScreen: bg,
