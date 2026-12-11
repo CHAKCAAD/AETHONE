@@ -34,6 +34,7 @@ import '../../connection/connection_store.dart';
 import '../../connection/core_log.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_assets.dart';
+import '../../core/app_meta.dart';
 import '../../core/app_theme.dart';
 import '../../core/container_transform.dart';
 import '../../core/country_names.dart';
@@ -115,7 +116,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             store: store,
             onBack: () => Navigator.of(context).maybePop(),
           ),
-          SizedBox(height: 20 * s),
+          SizedBox(height: 18 * s),
+          const _SettingsHero(),
+          SizedBox(height: 16 * s),
           _SearchField(controller: _query, focusNode: _searchFocus),
           SizedBox(height: 22 * s),
           if (searching)
@@ -319,7 +322,6 @@ class _SettingsTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final tile = AethGeometry.topTileSize * s;
     // Round 25: back at the reading START, pointing outward.
@@ -366,12 +368,56 @@ class _SettingsTopBar extends StatelessWidget {
           children: [
             rtl ? theme : back,
             const Spacer(),
+            rtl ? back : theme,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// UI polish 12-11 — the large title block (reference «Billing» header).
+// ---------------------------------------------------------------------------
+
+/// A quiet caption (the app + its version) over the bold page title, at
+/// the reading START — the page's typographic anchor; the top bar keeps
+/// only its two tiles.
+class _SettingsHero extends StatelessWidget {
+  const _SettingsHero();
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return Directionality(
+      textDirection: appContentDirection(context),
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(start: 6 * s, end: 6 * s),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'AETHONE · v$appVersion',
+              key: const ValueKey('settings-hero-caption'),
+              textDirection: TextDirection.ltr,
+              style: _yekan(
+                AethGeometry.settingsHeroCaptionSize * s,
+                FontWeight.w500,
+                AethColors.textSecondary,
+              ),
+            ),
+            SizedBox(height: 2 * s),
             Text(
               strings.settingsTitle,
-              style: _yekan(17 * s, FontWeight.w700, AethColors.textPrimary),
+              key: const ValueKey('settings-hero-title'),
+              style: _yekan(
+                AethGeometry.settingsHeroTitleSize * s,
+                FontWeight.w800,
+                AethColors.textPrimary,
+                height: 1.35,
+              ),
             ),
-            const Spacer(),
-            rtl ? back : theme,
           ],
         ),
       ),
@@ -418,6 +464,8 @@ class _SearchField extends StatelessWidget {
         decoration: BoxDecoration(
           color: AethColors.cardDark,
           borderRadius: BorderRadius.circular(18 * s),
+          border: Border.all(color: AethShadows.cardRim),
+          boxShadow: AethShadows.small,
         ),
         child: Row(
           children: [
@@ -557,10 +605,15 @@ class _GroupCard extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Container(
       padding: EdgeInsets.symmetric(vertical: 4 * s),
+      // UI polish 12-11 — the reference card: r24 + the soft shadow
+      // (night keeps a whisper of a rim).
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(20 * s),
-        border: Border.all(color: AethColors.hairline),
+        borderRadius: BorderRadius.circular(
+          AethGeometry.settingsGroupRadius * s,
+        ),
+        border: Border.all(color: AethShadows.cardRim),
+        boxShadow: AethShadows.card,
       ),
       child: Column(
         children: [
@@ -927,7 +980,9 @@ class _ProtocolTile extends StatelessWidget {
         onTap: () {
           AethHaptics.tap();
           final rect = globalRectOf(context);
-          _tapOrigin = rect == null ? null : (rect, 20);
+          _tapOrigin = rect == null
+              ? null
+              : (rect, AethGeometry.settingsGroupRadius);
           onTap();
         },
         child: Container(
@@ -935,8 +990,11 @@ class _ProtocolTile extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: 14 * s),
           decoration: BoxDecoration(
             color: AethColors.cardDark,
-            borderRadius: BorderRadius.circular(20 * s),
-            border: Border.all(color: AethColors.hairline),
+            borderRadius: BorderRadius.circular(
+              AethGeometry.settingsGroupRadius * s,
+            ),
+            border: Border.all(color: AethShadows.cardRim),
+            boxShadow: AethShadows.card,
           ),
           child: Row(
             children: [

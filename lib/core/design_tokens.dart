@@ -857,6 +857,15 @@ abstract final class AethGeometry {
   /// (the subtitle slot of the shared card template).
   static const double settingsStatusValueSize = 11;
 
+  /// UI polish 12-11 — the settings card family (main-page groups,
+  /// protocol tiles, sub-page sections): the reference's r24 corners.
+  static const double settingsGroupRadius = 24;
+
+  /// UI polish 12-11 — the main page's large title block (reference
+  /// «Billing» header: a quiet caption over a bold 28 title).
+  static const double settingsHeroTitleSize = 28;
+  static const double settingsHeroCaptionSize = 12.5;
+
   // -----------------------------------------------------------------
   // v4.16 — PROTOCOL SELECTION, measured on the design frame «صفحه شناور
   // انتخاب پروتکل صفحه اصلی.jpg» (402×874, 1:1 ref) and the companion

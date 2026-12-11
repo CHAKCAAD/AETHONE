@@ -410,9 +410,13 @@ class SettingsIconBox extends StatelessWidget {
     return Container(
       width: size,
       height: size,
+      // UI polish 12-11 — a tinted glyph sits on the accent's pale
+      // container (the reference's #E6EFFF chips); a logo keeps the
+      // neutral page tone so its own colours read true.
       decoration: BoxDecoration(
-        color: color ?? AethColors.bgScreen,
-        borderRadius: BorderRadius.circular(size * 0.30),
+        color: color ??
+            (tinted ? AethColors.accentContainer : AethColors.bgScreen),
+        borderRadius: BorderRadius.circular(size * 0.32),
       ),
       alignment: Alignment.center,
       child: BrandSvg(
@@ -519,14 +523,17 @@ class SubSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    // Redesign: one card surface for every settings section — the
-    // elevated card tier and a hairline outline — flat, no shadow.
+    // UI polish 12-11 (owner: «سایه‌های نرم زیر کارت‌ها» of the reference
+    // set — this supersedes the earlier flat, no-shadow card rule): one
+    // card surface for every settings section — the elevated card tier
+    // with the soft AethShadows.card; the hairline rim stays at night
+    // only (a shadow alone cannot lift a navy card off a navy page).
     return Container(
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(20 * s),
-        border: Border.all(color: AethColors.hairline, width: 1),
-        // Owner: settings cards carry NO shadow, light or night.
+        borderRadius: BorderRadius.circular(AethGeometry.settingsGroupRadius * s),
+        border: Border.all(color: AethShadows.cardRim, width: 1),
+        boxShadow: AethShadows.card,
       ),
       padding: padding ?? EdgeInsets.symmetric(horizontal: 16 * s, vertical: 12 * s),
       child: child,
