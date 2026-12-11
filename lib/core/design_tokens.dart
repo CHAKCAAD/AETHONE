@@ -328,17 +328,25 @@ abstract final class AethColors {
   // white design in the night default instead. Every value measured on
   // the frames. ----
 
-  /// The white bottom sheet (`#FFFFFF`, Rectangle 90).
-  static const Color loginSheet = Color(0xFFFFFFFF);
+  /// UI polish 12-11 — the refined light language (reference
+  /// onboarding-1..3: a soft cool page under white cards with soft navy
+  /// shadows). The sheet takes the app's own light page tone (#F3F5F9 —
+  /// AethPal.light.bgScreen), so the content CARD reads as a lifted
+  /// white surface, like every settings card.
+  static const Color loginSheet = Color(0xFFF3F5F9);
 
-  /// Titles, labels and chevrons (`#141C16`).
-  static const Color loginInk = Color(0xFF141C16);
+  /// The content card / glyph tile / secondary pill (white).
+  static const Color loginCard = Color(0xFFFFFFFF);
 
-  /// The glyph tile + the nav pills' fill (`#F4F4F4`).
+  /// Titles, labels and chevrons — the app's light ink (#0F172A).
+  static const Color loginInk = Color(0xFF0F172A);
+
+  /// The glyph tile + the nav pills' fill (`#F4F4F4`) — kept for the
+  /// legacy callers; the polish round paints white cards instead.
   static const Color loginBox = Color(0xFFF4F4F4);
 
-  /// The welcome/done descriptions (`#000000`, w300).
-  static const Color loginDescInk = Color(0xFF000000);
+  /// The welcome/done descriptions — the app's light secondary ink.
+  static const Color loginDescInk = Color(0xFF5F6B80);
 
   /// The INACTIVE indicator dots — white at 60% over the dark notch
   /// video (rgba(255,255,255,0.6), Rectangle 92–95).
@@ -1272,13 +1280,24 @@ abstract final class AethGeometry {
   static const double loginIndicatorDotW = 9;
   static const double loginIndicatorGap = 7;
 
-  /// The glyph tile: 44×44 #F4F4F4 r16 at y 519, centred; the title
-  /// 19/w500 sits at y 574.
-  static const double loginIconBoxSize = 44;
-  static const double loginIconBoxRadius = 16;
-  static const double loginIconBoxTop = 519;
-  static const double loginTitleTop = 574;
+  /// The glyph tile — UI polish 12-11: a 52 r18 WHITE badge with a soft
+  /// raised shadow and the accent glyph, floating on the content card's
+  /// top edge (its centre ON the edge, the reference's overlapping-chip
+  /// look); the title 19/w600 sits under it, inside the card.
+  static const double loginIconBoxSize = 52;
+  static const double loginIconBoxRadius = 18;
+  static const double loginIconBoxTop = 514;
+  static const double loginTitleTop = 582;
   static const double loginTitleSize = 19;
+
+  /// UI polish 12-11 — the step's content CARD (white, r26, the soft
+  /// card shadow): from under the badge's centre to just above the nav
+  /// pills, inset 22 from the screen edges. Every step body (title,
+  /// description, flags, look previews) lands inside it.
+  static const double loginCardTop = 540;
+  static const double loginCardBottom = 781;
+  static const double loginCardInset = 22;
+  static const double loginCardRadius = 26;
 
   /// The per-step glyph boxes (calibrated ink-for-ink against the
   /// frames' blobs): Filter 1 ink 23×20 → box 32 · Website globe 26×26
@@ -1290,8 +1309,10 @@ abstract final class AethGeometry {
 
   /// The welcome/done description: 256 wide, 15/w300, 20 line-height,
   /// justified, centred (the frames' own block, top 635/636).
-  static const double loginDescTop = 635;
-  static const double loginDescW = 256;
+  /// (UI polish 12-11: the block widens to 300 inside the card, so the
+  /// longer locales still close well above its bottom edge.)
+  static const double loginDescTop = 630;
+  static const double loginDescW = 300;
   static const double loginDescSize = 15;
   static const double loginDescLineH = 20 / 15;
 
@@ -1398,8 +1419,8 @@ abstract final class AethShadows {
     return ((l - 0.02) / 0.85).clamp(0.0, 1.0);
   }
 
-  static Color _ink(double lightAlpha, double nightAlpha) {
-    final t = _lightness;
+  static Color _ink(double lightAlpha, double nightAlpha, [double? at]) {
+    final t = at ?? _lightness;
     final tint = Color.lerp(AethThemeSync.palette.accentDeep, _navy, 0.25)!;
     return Color.lerp(
       const Color(0xFF000000).withValues(alpha: nightAlpha),
@@ -1409,18 +1430,38 @@ abstract final class AethShadows {
   }
 
   /// Resting cards (settings groups, onboarding content cards).
-  static List<BoxShadow> get card => [
-    BoxShadow(color: _ink(0.07, 0.30), offset: const Offset(0, 6), blurRadius: 20),
-  ];
+  static List<BoxShadow> get card => cardAt(_lightness);
 
   /// Raised / floating cards (the onboarding icon tile, chips).
-  static List<BoxShadow> get raised => [
-    BoxShadow(color: _ink(0.12, 0.38), offset: const Offset(0, 10), blurRadius: 24),
-  ];
+  static List<BoxShadow> get raised => raisedAt(_lightness);
 
   /// Small controls (search field, secondary buttons).
-  static List<BoxShadow> get small => [
-    BoxShadow(color: _ink(0.06, 0.26), offset: const Offset(0, 4), blurRadius: 12),
+  static List<BoxShadow> get small => smallAt(_lightness);
+
+  /// The same family at an explicit lightness (1 = light page) — the
+  /// onboarding is pinned light whatever palette is restored.
+  static List<BoxShadow> cardAt(double t) => [
+    BoxShadow(
+      color: _ink(0.07, 0.30, t),
+      offset: const Offset(0, 6),
+      blurRadius: 20,
+    ),
+  ];
+
+  static List<BoxShadow> raisedAt(double t) => [
+    BoxShadow(
+      color: _ink(0.12, 0.38, t),
+      offset: const Offset(0, 10),
+      blurRadius: 24,
+    ),
+  ];
+
+  static List<BoxShadow> smallAt(double t) => [
+    BoxShadow(
+      color: _ink(0.06, 0.26, t),
+      offset: const Offset(0, 4),
+      blurRadius: 12,
+    ),
   ];
 
   /// The primary call-to-action: a glow in the button's own accent.
