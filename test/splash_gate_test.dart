@@ -1,6 +1,6 @@
 /// UI polish 12-11 — the ONE-STAGE SPLASH suite: frame one is the native
-/// launch frame (flat brand field + the 120 dp app tile, dead centre),
-/// both sides follow the SYSTEM brightness; the master kill-switch
+/// launch frame (flat brand field + the 120 dp app icon, dead centre),
+/// one day splash for both modes; the master kill-switch
 /// mounts no overlay at all; and while the beat plays the child beneath
 /// stays mounted and TAPPABLE (the overlay is IgnorePointer — art never
 /// holds the first screen hostage).
@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
+import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/core/design_tokens.dart';
 import 'package:aethone/features/shared/splash_gate.dart';
@@ -66,7 +67,6 @@ void main() {
     expect(find.byKey(const ValueKey('splash-surface')), findsOneWidget);
     final scene = tester.widget<SplashScene>(find.byType(SplashScene));
     // Frame 0: nothing but the native picture (flat field + tile).
-    expect(scene.night, isFalse);
     expect(scene.field, 0);
     expect(scene.wordmark, 0);
     expect(scene.shadow, 0);
@@ -76,7 +76,7 @@ void main() {
         matching: find.byType(ColoredBox),
       ).first,
     );
-    expect(field.color, AethColors.splashBg(night: false));
+    expect(field.color, AethColors.splashBg);
     expect(field.color, const Color(0xFF185ED4));
     expect(find.byType(SvgPicture), findsNothing);
     final tile = find.byKey(const ValueKey('splash-glyph'));
@@ -98,19 +98,19 @@ void main() {
     expect(find.text('first-screen'), findsOneWidget);
   });
 
-  testWidgets('the splash follows the SYSTEM brightness (= the native '
-      'night qualifier), never the app theme pick', (tester) async {
+  testWidgets('ONE splash for both modes: a night phone with a night app '
+      'pick still shows the day splash (= the only native variant)',
+      (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1.0;
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    // A LIGHT app pick on a night phone — the old two-stage case.
-    AethThemeSync.palette = AethPal.light;
-    AethThemeSync.light = true;
+    AethThemeSync.palette = AethPal.night;
+    AethThemeSync.light = false;
 
     final store = ConnectionStore(engine: _IdleEngine());
-    store.setThemePick(AethThemePick.light);
+    store.setThemePick(AethThemePick.night);
     await tester.pumpWidget(
       MaterialApp(
         home: SplashGate(
@@ -120,15 +120,13 @@ void main() {
       ),
     );
 
-    final scene = tester.widget<SplashScene>(find.byType(SplashScene));
-    expect(scene.night, isTrue);
     final field = tester.widget<ColoredBox>(
       find.descendant(
         of: find.byType(SplashScene),
         matching: find.byType(ColoredBox),
       ).first,
     );
-    expect(field.color, const Color(0xFF0B193B));
+    expect(field.color, const Color(0xFF185ED4));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('splash-surface')), findsNothing);
   });
@@ -191,20 +189,35 @@ void main() {
   });
 
   test('the tokens match the native splash resources', () {
-    // scripts/brand/build_splash_tile.py renders the tile at this dp.
+    // scripts/brand/build_splash_icon.py renders the app icon at this dp.
     expect(AethGeometry.splashTileSize, 120);
-    expect(AethGeometry.splashTileRadius, 35);
-    // android/app/src/main/res/values{,-night}/colors.xml splash_bg.
-    expect(AethColors.splashBg(night: false), const Color(0xFF185ED4));
-    expect(AethColors.splashBg(night: true), const Color(0xFF0B193B));
-    for (final (path, hex) in [
-      ('android/app/src/main/res/values/colors.xml', '#185ED4'),
-      ('android/app/src/main/res/values-night/colors.xml', '#0B193B'),
-    ]) {
-      expect(
-        File(path).readAsStringSync(),
-        contains('<color name="splash_bg">$hex</color>'),
-      );
+    // The splash centre is the app's OWN launcher artwork, bundled.
+    expect(AppAssets.appIcon, 'assets/brand/app_icon.png');
+    expect(
+      File(AppAssets.appIcon).readAsBytesSync(),
+      File('design/brand/app-icon-blue.png').readAsBytesSync(),
+    );
+    // The native layers carry it (both launch paths, every density).
+    for (final dpi in ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+      for (final name in ['splash_logo', 'splash_icon_12']) {
+        expect(
+          File('android/app/src/main/res/drawable-$dpi/$name.png').existsSync(),
+          isTrue,
+        );
+      }
     }
+    // android/app/src/main/res/values/colors.xml splash_bg — and NO
+    // night variant anywhere (one splash for both modes).
+    expect(AethColors.splashBg, const Color(0xFF185ED4));
+    expect(
+      File('android/app/src/main/res/values/colors.xml').readAsStringSync(),
+      contains('<color name="splash_bg">#185ED4</color>'),
+    );
+    final night = Directory('android/app/src/main/res')
+        .listSync()
+        .map((e) => e.path.split('/').last)
+        .where((n) => n.contains('night'))
+        .toList();
+    expect(night, isEmpty);
   });
 }

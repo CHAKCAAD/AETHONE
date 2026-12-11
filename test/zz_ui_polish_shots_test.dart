@@ -1,6 +1,9 @@
 /// UI polish 12-11 — local visual capture (zz_ prefix, like the other shot
-/// harnesses): the splash (native frame + live stage, day/night), the
-/// onboarding steps (light) and the settings main page (light + night).
+/// harnesses): the splash (native frame + live stage; one splash for both modes,
+/// captured on a day and a night phone) and the
+/// settings main page + one sub-page (Appearance), light + night. (The
+/// onboarding is back to its pre-polish design — round 2 — so it is no
+/// longer captured here; zz_onboarding_shots_test.dart covers it.)
 /// Writes PNGs under build/ui_polish_shots (git-ignored build dir).
 library;
 
@@ -12,7 +15,7 @@ import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/core/motion.dart';
-import 'package:aethone/features/onboarding/login_flow.dart';
+import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:aethone/features/shared/splash_gate.dart';
 import 'package:flutter/material.dart';
@@ -80,6 +83,8 @@ void main() {
         addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
       }
       final store = ConnectionStore(engine: EngineNotWiredAdapter());
+      // As main() does: the app icon is decoded before the first frame.
+      await t.runAsync(SplashTile.preload);
       await t.pumpWidget(_booth(SplashGate(store: store, child: const Scaffold())));
       await t.runAsync(_fonts);
       await t.pump();
@@ -89,28 +94,6 @@ void main() {
       await t.pumpAndSettle();
     });
   }
-
-  testWidgets('onboarding steps', (t) async {
-    _size(t, 874);
-    AethThemeSync.palette = AethPal.light;
-    AethThemeSync.light = true;
-    final store = ConnectionStore(engine: EngineNotWiredAdapter())
-      ..animationStyle = MotionStyle.off
-      ..homeLook = HomeLook.two;
-    await t.pumpWidget(_booth(LoginFlow(store: store)));
-    await t.runAsync(_fonts);
-    await t.pumpAndSettle();
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
-    await t.pump();
-    await _save(t, 'onboarding_1');
-    for (var step = 2; step <= 5; step++) {
-      await t.tap(find.byKey(const ValueKey('login-next')));
-      await t.pumpAndSettle();
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
-      await t.pump();
-      await _save(t, 'onboarding_$step');
-    }
-  });
 
   for (final light in [true, false]) {
     testWidgets('settings ${light ? 'light' : 'night'}', (t) async {
@@ -126,6 +109,23 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await t.pump();
       await _save(t, 'settings_${light ? 'light' : 'night'}');
+    });
+  }
+
+  for (final light in [true, false]) {
+    testWidgets('settings sub-page ${light ? 'light' : 'night'}', (t) async {
+      _size(t, 1000);
+      AethThemeSync.palette = light ? AethPal.light : AethPal.night;
+      AethThemeSync.light = light;
+      final store = ConnectionStore(engine: EngineNotWiredAdapter())
+        ..animationStyle = MotionStyle.off
+        ..setThemeMode(light ? AethThemeMode.light : AethThemeMode.night);
+      await t.pumpWidget(_booth(AppearanceSettingsPage(store: store)));
+      await t.runAsync(_fonts);
+      await t.pumpAndSettle();
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await t.pump();
+      await _save(t, 'settings_sub_${light ? 'light' : 'night'}');
     });
   }
 }

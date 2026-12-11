@@ -2,9 +2,10 @@
 <resources>
     <!-- UI polish 12-11 — Android 12+ SplashScreen = the first Flutter
          frame: windowSplashScreenAnimatedIcon = splash_icon_12 (a
-         transparent 288 dp canvas with the 120 dp app tile, inside the
+         transparent 288 dp canvas with the 120 dp app icon, inside the
          192 dp safe circle; no icon background → no extra plate), on the
-         flat splash_bg field (day/night via the resource qualifiers).
+         flat splash_bg field (one day splash for both modes — no -night
+         variant).
          SplashGate continues from exactly this picture. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>

@@ -182,6 +182,8 @@ flutter:
     - assets/icons/scan-1.svg
     - assets/icons/menu-hamburger.svg
     - assets/brand/github.svg
+    # UI polish 12-11 r2 — the app icon itself (the splash centre).
+    - assets/brand/app_icon.png
     # --- v4.15 (owner settings round #1/#7/#8): the owner named the REAL
     # set icons for the settings page — Security Safe.svg (security card),
     # Menu Fries.svg (وضعیت پیکربندی heading), Situation 1.svg (آدرس هسته

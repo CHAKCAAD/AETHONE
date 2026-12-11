@@ -25,7 +25,7 @@ void main() {
       final l = AethPal.light;
       // Not pure white everywhere: the page is a cool neutral and the
       // cards sit one tier above it.
-      expect(l.bgScreen, const Color(0xFFF3F5F9));
+      expect(l.bgScreen, const Color(0xFFF4F7FD));
       expect(l.cardDark, const Color(0xFFFFFFFF));
       expect(l.bgScreen == l.cardDark, isFalse);
       expect(l.textPrimary, const Color(0xFF0F172A));

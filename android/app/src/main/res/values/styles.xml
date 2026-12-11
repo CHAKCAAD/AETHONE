@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- UI polish 12-11 — pre-12 launch window: launch_background = the
-         splash_bg field + the app tile (splash_logo, 120 dp, centred).
+         splash_bg field + the app icon (splash_logo, 120 dp, centred).
          The field is a dark brand blue in both modes → Theme.Black gives
          LIGHT status glyphs. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">

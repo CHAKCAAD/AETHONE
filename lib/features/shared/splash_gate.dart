@@ -8,19 +8,20 @@
 /// had nothing that carried over between them. Now:
 ///
 ///  * the native launch window (pre-12 `launch_background`) and the
-///    API-31 `windowSplashScreen*` draw the APP TILE (the brand-gradient
-///    squircle, white mark, signal ring, cyan spark — rendered by
-///    scripts/brand/build_splash_tile.py) at [AethGeometry.splashTileSize]
-///    dp, dead centre, on the flat [AethColors.splashBg];
+///    API-31 `windowSplashScreen*` draw the APP'S OWN ICON (the launcher
+///    artwork, cut by scripts/brand/build_splash_icon.py) at
+///    [AethGeometry.splashTileSize] dp, dead centre, on the flat
+///    [AethColors.splashBg];
 ///
-///  * this gate's FIRST frame is that exact picture ([SplashTilePainter]
-///    paints the same geometry/colours at the same fixed dp), and both
-///    sides read the SYSTEM brightness (the native `-night` qualifiers ↔
-///    `MediaQuery.platformBrightness`) — they can never disagree;
+///  * this gate's FIRST frame is that exact picture ([SplashTile] draws
+///    the same PNG, pre-decoded, at the same fixed dp). UI polish 12-11
+///    r2 (owner): there is ONE splash — the day one — in BOTH modes: no
+///    `-night` native resources, and this gate ignores night mode, so
+///    the two sides can never disagree;
 ///
 ///  * from there the ONE stage simply comes alive inside the hold: the
 ///    flat field blooms into the brand gradient, the concentric rings and
-///    the cyan glow fade in, the tile gains its soft shadow, the wordmark
+///    the cyan glow fade in, the icon gains its soft shadow, the wordmark
 ///    and tagline rise in under it and the loading dots tick — then the
 ///    whole splash fades while the tile eases up ~6 %, revealing the
 ///    already-built app.
@@ -33,9 +34,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
 
 import '../../connection/connection_store.dart';
+import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
@@ -114,7 +116,6 @@ class _SplashGateState extends State<SplashGate>
     final totalMs = clock.duration!.inMilliseconds;
     final holdEnd = _holdMs / totalMs;
     final introEnd = math.min(_intro.inMilliseconds, _holdMs) / totalMs;
-    final night = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
     final strings = AppStrings.of(context);
     return Stack(
       children: [
@@ -148,7 +149,6 @@ class _SplashGateState extends State<SplashGate>
                     opacity: 1 - exit,
                     child: SplashScene(
                       key: const ValueKey('splash-surface'),
-                      night: night,
                       field: inAt(0, 0.8),
                       rings: inAt(0.1, 1),
                       shadow: inAt(0.2, 1),
@@ -176,7 +176,6 @@ class _SplashGateState extends State<SplashGate>
 class SplashScene extends StatelessWidget {
   const SplashScene({
     super.key,
-    required this.night,
     this.field = 1,
     this.rings = 1,
     this.shadow = 1,
@@ -189,7 +188,6 @@ class SplashScene extends StatelessWidget {
     this.footerText = '',
   });
 
-  final bool night;
   final double field;
   final double rings;
   final double shadow;
@@ -216,7 +214,7 @@ class SplashScene extends StatelessWidget {
     // The overlay sits above the app's Scaffold (no Material ancestor):
     // a plain text style, never the debug underline.
     return ColoredBox(
-      color: AethColors.splashBg(night: night),
+      color: AethColors.splashBg,
       child: DefaultTextStyle(
         style: const TextStyle(decoration: TextDecoration.none),
         child: Stack(
@@ -227,7 +225,6 @@ class SplashScene extends StatelessWidget {
               opacity: field,
               child: CustomPaint(
                 painter: _SplashFieldPainter(
-                  night: night,
                   rings: rings,
                   center: center,
                   s: s,
@@ -358,13 +355,11 @@ class _SplashDots extends StatelessWidget {
 
 class _SplashFieldPainter extends CustomPainter {
   _SplashFieldPainter({
-    required this.night,
     required this.rings,
     required this.center,
     required this.s,
   });
 
-  final bool night;
   final double rings;
   final Offset center;
   final double s;
@@ -377,20 +372,17 @@ class _SplashFieldPainter extends CustomPainter {
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = LinearGradient(
-          begin: const Alignment(-0.62, -0.78),
-          end: const Alignment(0.62, 0.78),
-          colors: AethColors.splashGradient(night: night),
+        ..shader = const LinearGradient(
+          begin: Alignment(-0.62, -0.78),
+          end: Alignment(0.62, 0.78),
+          colors: AethColors.splashGradient,
         ).createShader(rect),
     );
     // The cyan glow (top-end) and the soft white disc (bottom-start).
     canvas.drawCircle(
       Offset(330 * s, 30 * s),
       150 * s,
-      Paint()
-        ..color = AethColors.splashSpark.withValues(
-          alpha: (night ? 0.08 : 0.12) * rings,
-        ),
+      Paint()..color = AethColors.splashSpark.withValues(alpha: 0.12 * rings),
     );
     canvas.drawCircle(
       Offset(30 * s, size.height - 124 * s),
@@ -402,8 +394,7 @@ class _SplashFieldPainter extends CustomPainter {
     final ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5
-      ..color = const Color(0xFFFFFFFF)
-          .withValues(alpha: (night ? 0.08 : 0.12) * rings);
+      ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.12 * rings);
     for (final r in const [169.25, 239.25, 309.25]) {
       canvas.drawCircle(center, r * s * grow, ring);
     }
@@ -411,23 +402,41 @@ class _SplashFieldPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SplashFieldPainter old) =>
-      old.night != night ||
-      old.rings != rings ||
-      old.center != center ||
-      old.s != s;
+      old.rings != rings || old.center != center || old.s != s;
 }
 
-/// The app tile at [AethGeometry.splashTileSize] dp — the same picture the
-/// native splash PNGs carry, plus a Flutter-only soft shadow ([shadow]).
+/// The app's OWN icon (the launcher artwork, [AppAssets.appIcon]) at
+/// [AethGeometry.splashTileSize] dp — the same pixels the native splash
+/// PNGs carry (scripts/brand/build_splash_icon.py), plus a Flutter-only
+/// soft shadow ([shadow], [AethShadows.splashIcon]).
+///
+/// [preload] decodes the PNG before `runApp`, so the very first Flutter
+/// frame already holds the icon (an async asset load would flash an
+/// empty field between the native frame and the first decoded one).
 class SplashTile extends StatelessWidget {
   const SplashTile({super.key, this.shadow = 0});
 
-  /// 0 → 1: the reference drop shadow fading in (0 = the native frame).
+  /// 0 → 1: the soft drop shadow fading in (0 = the native frame).
   final double shadow;
+
+  static ui.Image? _icon;
+
+  /// Decodes the icon once (called from `main` before `runApp`; the
+  /// test harnesses call it too). Never throws — a failure falls back to
+  /// the asset image.
+  static Future<void> preload() async {
+    if (_icon != null) return;
+    try {
+      final data = await rootBundle.load(AppAssets.appIcon);
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      _icon = (await codec.getNextFrame()).image;
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
     const size = AethGeometry.splashTileSize;
+    final icon = _icon;
     return DecoratedBox(
       key: const ValueKey('splash-glyph'),
       decoration: BoxDecoration(
@@ -435,110 +444,32 @@ class SplashTile extends StatelessWidget {
         boxShadow: shadow <= 0
             ? null
             : [
-                BoxShadow(
-                  color: AethColors.splashTileShadow.withValues(
-                    alpha: AethColors.splashTileShadow.a * shadow,
+                for (final b in AethShadows.splashIcon)
+                  b.copyWith(
+                    color: b.color.withValues(alpha: b.color.a * shadow),
                   ),
-                  offset: const Offset(0, 20),
-                  blurRadius: 40,
-                ),
               ],
       ),
-      child: const SizedBox(
+      child: SizedBox(
         width: size,
         height: size,
-        child: CustomPaint(painter: SplashTilePainter()),
+        child: icon != null
+            ? RawImage(
+                image: icon,
+                width: size,
+                height: size,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+              )
+            : Image.asset(
+                AppAssets.appIcon,
+                width: size,
+                height: size,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+              ),
       ),
     );
   }
-}
-
-/// Paints the tile exactly like scripts/brand/build_splash_tile.py: the
-/// r35 squircle in the #3D9EFF → #0347D9 diagonal, the white 25 % signal
-/// ring, the white AETHONE mark (50 dp tall, centred) and the cyan spark.
-class SplashTilePainter extends CustomPainter {
-  const SplashTilePainter();
-
-  static const double _x0 = 32.5667, _x1 = 145.384;
-  static const double _y0 = 25.7725, _y1 = 152.187;
-
-  /// The mark's width ÷ height.
-  static const double aspect = (_x1 - _x0) / (_y1 - _y0);
-
-  static const List<Offset> _big = [
-    Offset(145.384, 58.2384),
-    Offset(145.384, 129.896),
-    Offset(107.889, 152.187),
-    Offset(107.889, 81.2598),
-    Offset(70.0611, 62.0675),
-    Offset(66.1993, 60.1085),
-    Offset(44.0259, 48.8598),
-    Offset(81.3942, 25.7725),
-  ];
-  static const List<Offset> _small = [
-    Offset(96.7484, 118.975),
-    Offset(60.9782, 142.672),
-    Offset(32.5667, 127.956),
-    Offset(32.5667, 96.024),
-    Offset(70.0611, 72.6083),
-    Offset(70.0611, 105.149),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final k = size.width / AethGeometry.splashTileSize;
-    final rect = Offset.zero & size;
-    final c = rect.center;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        rect,
-        Radius.circular(AethGeometry.splashTileRadius * k),
-      ),
-      Paint()
-        ..isAntiAlias = true
-        ..shader = ui.Gradient.linear(rect.topLeft, rect.bottomRight, const [
-          AethColors.splashTileFrom,
-          AethColors.splashTileTo,
-        ]),
-    );
-    canvas.drawCircle(
-      c,
-      AethGeometry.splashRingRadius * k,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AethGeometry.splashRingWidth * k
-        ..color = const Color(0x40FFFFFF),
-    );
-    final gh = AethGeometry.splashTileGlyphH * k;
-    final g = gh / (_y1 - _y0);
-    final gw = (_x1 - _x0) * g;
-    final ox = c.dx - gw / 2 - _x0 * g;
-    final oy = c.dy - gh / 2 - _y0 * g;
-    final path = Path();
-    for (final poly in [_big, _small]) {
-      path.addPolygon([
-        for (final p in poly) Offset(p.dx * g + ox, p.dy * g + oy),
-      ], true);
-    }
-    canvas.drawPath(path, Paint()..color = const Color(0xFFFFFFFF));
-    final spark =
-        c +
-        Offset(AethGeometry.splashSparkDx * k, AethGeometry.splashSparkDy * k);
-    canvas.drawCircle(
-      spark,
-      AethGeometry.splashSparkRadius * k,
-      Paint()..color = AethColors.splashSpark,
-    );
-    canvas.drawCircle(
-      spark,
-      AethGeometry.splashSparkRadius * k,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AethGeometry.splashSparkStroke * k
-        ..color = const Color(0xFFFFFFFF),
-    );
-  }
-
-  @override
-  bool shouldRepaint(SplashTilePainter old) => false;
 }

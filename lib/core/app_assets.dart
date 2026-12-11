@@ -156,6 +156,11 @@ abstract final class AppAssets {
   static const String iconMenuHamburger = '$_icons/menu-hamburger.svg';
   static const String logoGithub = 'assets/brand/github.svg';
 
+  /// UI polish 12-11 r2 — the app's own launcher icon artwork (the
+  /// splash centre; same pixels as design/brand/app-icon-blue.png, from
+  /// which the mipmap ic_launcher PNGs and the native splash are cut).
+  static const String appIcon = 'assets/brand/app_icon.png';
+
   // --- v4.15 (owner settings round #1/#7/#8): the three real set icons the
   // owner named for the settings page — «Security Safe.svg» for the
   // security card, «Menu Fries.svg» for the وضعیت پیکربندی heading,
@@ -380,6 +385,7 @@ abstract final class AppAssets {
   /// All asset paths referenced above (used by the existence test).
   static List<String> get allReferenced => [
         appLogoConnected,
+        appIcon,
         appLogoNeutralWhite,
         patternDisconnectedLeft,
         patternDisconnectedRight,

@@ -11,6 +11,7 @@ import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
 import 'connection/smart_scorecard.dart';
+import 'features/shared/splash_gate.dart' show SplashTile;
 
 /// v2.1.0 — the cold-start half of the tile/widget quick-connect: asks
 /// the activity once whether the launch intent carried the flag (the
@@ -31,6 +32,11 @@ Future<void> main() async {
   // platform adapter registers the aethone/engine MethodChannel handler right
   // away — the binding must exist before that (M2).
   WidgetsFlutterBinding.ensureInitialized();
+
+  // UI polish 12-11 r2 — decode the splash's app icon up front (in
+  // parallel with the settings restore below) so the FIRST Flutter frame
+  // already shows it — the native launch frame continues seamlessly.
+  final splashIcon = SplashTile.preload();
 
   // v4.19 (#8 — owner device test: «اپ انتخاب های تنظیمات رو یادش نمیمونه»):
   // the user's settings are restored BEFORE the first frame, so the cold
@@ -96,5 +102,6 @@ Future<void> main() async {
   };
   unawaited(_takeQuickConnectAsk(store));
 
+  await splashIcon;
   runApp(AethoneApp(store: store));
 }
