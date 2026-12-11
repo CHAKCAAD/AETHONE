@@ -627,7 +627,7 @@ fake_ip = true
 /// MethodChannel (see MainActivity.kt / AethoneVpnService.kt) and to Aether
 /// over dart:ffi. One active connection at a time; disconnect always cleans
 /// BOTH engines even if connect failed halfway.
-class PlatformEngineAdapter implements EngineAdapter {
+class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   PlatformEngineAdapter({
     Duration? statsInterval,
     this._coreFactory,
@@ -766,6 +766,24 @@ class PlatformEngineAdapter implements EngineAdapter {
   /// minute is genuinely unusable, whatever the listener says.
   static const int _degradedTicksBudget = 12;
 
+  /// UI polish 12-11 (owner: «پینگ به صورت مداوم اندازه گیری میشه و
+  /// دیتا مصرف میکنه») — the in-tunnel trace is the only part of the
+  /// stats tick that spends tunnel data, so it no longer rides EVERY 5 s
+  /// tick: the core-liveness poll, the TUN counters and a LOCAL listener
+  /// check still run every tick (zero tunnel bytes), the end-to-end trace
+  /// runs on the first tick and then every [_traceEveryTicks]-th one
+  /// (~30 s). Once a trace fails (or the listener refuses) every tick
+  /// traces again until the session recovers, so the v4.34 graded-health
+  /// budgets are unchanged; a refused listener is also caught by the
+  /// 2-strike rule on the local ticks.
+  /// The home ping readout is no longer fed by this tick at all — see
+  /// [measurePing].
+  static const int _traceEveryTicks = 6;
+
+  /// One on-demand ping (the store's post-connect sample and the user's
+  /// tap-to-refresh) — a short budget: a readout, not a health verdict.
+  static const Duration _pingProbeTimeout = Duration(seconds: 10);
+
   /// v4.34 — how many times the Tor exit-country resolution may retry
   /// from the stats tick (the walk-time fetch races the circuit build;
   /// owner round 10: Tor showed «انتخاب خودکار» while the exit was
@@ -889,6 +907,15 @@ class PlatformEngineAdapter implements EngineAdapter {
   /// v4.34 — Tor exit-country resolution attempts this session (the
   /// tick-driven retries; see [_exitResolveMaxTries]).
   int _exitResolveTries = 0;
+
+  /// UI polish 12-11 — ticks since the ticker started (the trace cadence)
+  /// and whether the last trace still reported a pseudo-country exit
+  /// that the Onionoo/ip-api resolution has not answered yet (while it
+  /// is pending, every tick traces again so the real country still lands
+  /// as fast as before).
+  int _tickCount = 0;
+  bool _exitPseudoPending = false;
+  bool _exitResolved = false;
 
   /// The generation the current ticker belongs to (dropped with its walk).
   int? _tickerGeneration;
@@ -1892,6 +1919,8 @@ class PlatformEngineAdapter implements EngineAdapter {
     // v4.34 — the session-scoped retry counters start clean.
     _exitResolveTries = 0;
     _degradedTicks = 0;
+    _exitPseudoPending = false;
+    _exitResolved = false;
 
     // v4.31 — a pseudo-country exit (loc=T1 — the Tor network, no flag,
     // no name; owner round 7 «اسمش رو هم T1 نوشته بود»): resolve the REAL
@@ -2137,6 +2166,8 @@ class PlatformEngineAdapter implements EngineAdapter {
       exitIp: exitIp,
     );
     if (code == null || _stale(gen)) return;
+    _exitResolved = true;
+    _exitPseudoPending = false;
     _emit(EngineExitCountryResolved(code));
   }
 
@@ -2323,7 +2354,30 @@ class PlatformEngineAdapter implements EngineAdapter {
   void _startTicker(int gen) {
     _ticker?.cancel();
     _tickerGeneration = gen;
+    _tickCount = 0;
     _ticker = Timer.periodic(_statsInterval, (_) => _tick());
+  }
+
+  /// UI polish 12-11 — [EnginePingProbe]: ONE end-to-end round trip
+  /// through the live tunnel (the same Cloudflare trace the health probe
+  /// uses), on demand only. Null when no session is up or the trace
+  /// fails — the UI keeps its honest state, never a guessed value.
+  @override
+  Future<int?> measurePing() async {
+    final gen = _tickerGeneration;
+    if (gen == null || _stale(gen) || _disconnecting || _connecting) {
+      return null;
+    }
+    try {
+      final result = await TunnelProbe().trace(
+        port: _activePort,
+        timeout: _pingProbeTimeout,
+      );
+      if (_stale(gen)) return null;
+      return result.pingMs >= 0 ? result.pingMs : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _tick() async {
@@ -2401,6 +2455,40 @@ class PlatformEngineAdapter implements EngineAdapter {
         // probe below is the authority.
       }
     }
+    final downBytes = (txBytes ?? 0) < 0 ? 0 : txBytes ?? 0;
+    final upBytes = (rxBytes ?? 0) < 0 ? 0 : rxBytes ?? 0;
+    // A session that is already DEGRADED (a failed trace, a refused
+    // listener) traces on EVERY tick again until it recovers — the v4.34
+    // graded-health budgets run exactly as before; only a healthy steady
+    // state is thinned.
+    final traceTick = _tickCount % _traceEveryTicks == 0 ||
+        _degradedTicks > 0 ||
+        _probeStrikes > 0 ||
+        (_exitPseudoPending &&
+            !_exitResolved &&
+            _exitResolveTries < _exitResolveMaxTries);
+    _tickCount++;
+    if (!traceTick) {
+      // A LOCAL tick: counters + listener liveness, no tunnel bytes.
+      var listenerAlive = false;
+      try {
+        listenerAlive = await TunnelProbe.isListenerReady(_activePort);
+      } catch (_) {
+        listenerAlive = false;
+      }
+      if (listenerAlive) {
+        _probeStrikes = 0;
+        _emit(EngineStatsUpdated(downBytes: downBytes, upBytes: upBytes));
+      } else {
+        _probeStrikes++;
+        _degradedTicks = 0;
+        if (_probeStrikes >= 2) {
+          _probeStrikes = 0;
+          _emit(const EngineHealthProbeFailed());
+        }
+      }
+      return;
+    }
     try {
       final result = await TunnelProbe().trace(
         port: _activePort,
@@ -2408,17 +2496,14 @@ class PlatformEngineAdapter implements EngineAdapter {
       );
       _probeStrikes = 0;
       _degradedTicks = 0;
+      _exitPseudoPending = result.countryIsPseudo && !_exitResolved;
       // v4.31 — the tick strips pseudo-countries (loc=T1) to null so it
       // can never overwrite the resolved real exit with the raw «T1».
       _emit(
         statsEvent(
           result,
-          downBytes:
-              (txBytes ?? 0) < 0
-                  ? 0
-                  : txBytes ?? 0, // TUN tx = into the device = download
-          upBytes:
-              (rxBytes ?? 0) < 0 ? 0 : rxBytes ?? 0, // TUN rx = upload
+          downBytes: downBytes, // TUN tx = into the device = download
+          upBytes: upBytes, // TUN rx = upload
         ),
       );
       _emitExitLocation(result);

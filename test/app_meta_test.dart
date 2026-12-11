@@ -121,6 +121,10 @@ void main() {
       s.bridgesAutoDesc;
       s.bridgesOffDesc;
       s.torLogLevelLabel;
+      // UI polish 12-11 getters — the ping readout.
+      s.pingRefresh;
+      s.pingMeasuring;
+      s.pingUnavailable;
       // v1.1 (SNI round) getters — the core page + the SNI page.
       s.secSni;
       s.sniRowTitle;

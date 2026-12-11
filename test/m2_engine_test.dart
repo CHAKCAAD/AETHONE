@@ -926,6 +926,51 @@ void main() {
     });
 
     test(
+      'UI polish 12-11: the steady-state tick traces once per 6 ticks '
+      '(local liveness in between); measurePing is one on-demand trace',
+      () async {
+      mockChannel();
+      final core = _FakeCore();
+      final adapter = PlatformEngineAdapter(coreFactory: () => core);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+          selectedCountryCode: 'de',
+        ),
+      );
+      await adapter.connect();
+      await pumpEventQueue();
+      expect(statesOf(events).last, VpnState.connected);
+
+      final afterConnect = listener._connectsSeen;
+      await adapter.debugTick(); // tick 0 — traces
+      await pumpEventQueue();
+      expect(listener._connectsSeen, afterConnect + 1);
+      for (var i = 0; i < 5; i++) {
+        await adapter.debugTick(); // ticks 1–5 — local only
+      }
+      await pumpEventQueue();
+      expect(listener._connectsSeen, afterConnect + 1);
+      // Every tick still reports the counters (ping-less stats).
+      expect(events.whereType<EngineStatsUpdated>().length, 1 + 6);
+      expect(events.whereType<EngineHealthProbeFailed>(), isEmpty);
+      await adapter.debugTick(); // tick 6 — traces again
+      await pumpEventQueue();
+      expect(listener._connectsSeen, afterConnect + 2);
+
+      final ping = await adapter.measurePing();
+      expect(ping, isNotNull);
+      expect(listener._connectsSeen, afterConnect + 3);
+
+      await adapter.disconnect();
+      await pumpEventQueue();
+      expect(await adapter.measurePing(), isNull);
+    });
+
+    test(
       'v4.21 per-family location: a psiphon pick pins --psiphon-region; '
       'AUTO passes no flag (the core\'s own choice)', () async {
       mockChannel();

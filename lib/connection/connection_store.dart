@@ -81,6 +81,28 @@ ProtocolId nextProtocolInCycle(ProtocolId current) {
   return protocolCycleOrder[(i + 1) % protocolCycleOrder.length];
 }
 
+/// UI polish 12-11 — the home ping readout's lifecycle (owner: «پینگی که
+/// بلافاصله بعد از اتصال نشون داده میشه همیشه بالاست … فقط یک بار پینگ
+/// گرفته بشه و بعد فقط با لمس کاربر به‌روز بشه»).
+enum PingReadout {
+  /// No session — nothing to show (the header reads «آفلاین»).
+  idle,
+
+  /// The session just landed: the tunnel is settling and the one
+  /// automatic sample has not been taken yet (the UI shows a skeleton).
+  warming,
+
+  /// A user-requested refresh is in flight (the last value, if any,
+  /// stays on screen under a loading pulse).
+  measuring,
+
+  /// [ConnectionStore.pingMs] holds a real, measured value.
+  ready,
+
+  /// The sample could not be taken; tapping retries.
+  unavailable,
+}
+
 class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
@@ -191,6 +213,86 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   String? lastErrorMessage;
 
   int? pingMs; // null ⇒ not measured; NEVER fabricated
+
+  /// UI polish 12-11 — where the ping readout stands (see [PingReadout]).
+  /// The readout is measured ONCE per landed session, [pingWarmup] after
+  /// the tunnel is up (the first samples through a fresh tunnel always
+  /// read high), and afterwards only on [refreshPing] — never polled.
+  PingReadout pingReadout = PingReadout.idle;
+
+  /// The settle time between the session landing and its one automatic
+  /// ping sample. Mutable for tests only.
+  @visibleForTesting
+  static Duration pingWarmup = const Duration(seconds: 4);
+
+  /// How long a refresh waits for an adapter WITHOUT an on-demand probe
+  /// (preview / scripted engines report pings through their stats) before
+  /// it gives up and restores the previous readout.
+  static const Duration _pingFallbackWait = Duration(seconds: 8);
+
+  Timer? _pingTimer;
+  int _pingSeq = 0;
+
+  /// True when the readout may be refreshed by a tap right now.
+  bool get canRefreshPing =>
+      state == VpnState.connected &&
+      pingReadout != PingReadout.warming &&
+      pingReadout != PingReadout.measuring;
+
+  /// The user tapped the ping readout: take ONE fresh sample.
+  void refreshPing() {
+    if (!canRefreshPing) return;
+    pingReadout = PingReadout.measuring;
+    notifyListeners();
+    if (_engine case final EnginePingProbe probe) {
+      unawaited(_runPingProbe(probe));
+    } else {
+      // The next stats report carries the sample; give up after a while.
+      _pingTimer?.cancel();
+      final seq = ++_pingSeq;
+      _pingTimer = Timer(_pingFallbackWait, () {
+        if (seq != _pingSeq || pingReadout != PingReadout.measuring) return;
+        pingReadout =
+            pingMs != null ? PingReadout.ready : PingReadout.unavailable;
+        notifyListeners();
+      });
+    }
+  }
+
+  /// The session just landed: schedule its one automatic sample.
+  void _startPingSession() {
+    _pingTimer?.cancel();
+    _pingSeq++;
+    pingMs = null;
+    pingReadout = PingReadout.warming;
+    if (_engine case final EnginePingProbe probe) {
+      final seq = _pingSeq;
+      _pingTimer = Timer(pingWarmup, () {
+        if (seq != _pingSeq) return;
+        unawaited(_runPingProbe(probe));
+      });
+    }
+    // Adapters without a probe: the first stats ping after the landing
+    // fills the readout (see the EngineStatsUpdated mapping).
+  }
+
+  /// The session left `connected`: drop any pending sample.
+  void _stopPingSession({required bool clear}) {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _pingSeq++;
+    if (clear) pingMs = null;
+    pingReadout = PingReadout.idle;
+  }
+
+  Future<void> _runPingProbe(EnginePingProbe probe) async {
+    final seq = ++_pingSeq;
+    final value = await probe.measurePing();
+    if (seq != _pingSeq || state != VpnState.connected) return;
+    if (value != null) pingMs = value;
+    pingReadout = pingMs != null ? PingReadout.ready : PingReadout.unavailable;
+    notifyListeners();
+  }
   int downBytes = 0;
   int upBytes = 0;
   String? exitCountryCode; // null ⇒ unknown; no flag shown
@@ -949,7 +1051,22 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         :final upBytes,
         :final exitCountryCode,
       ):
-        this.pingMs = pingMs;
+        // UI polish 12-11 — the stats tick no longer drives the readout:
+        // an adapter with an on-demand probe owns it entirely (its
+        // connect-time sample is the warm-up reading the owner saw as
+        // «always high»); a probe-less adapter (preview / scripted)
+        // fills it with the FIRST sample after the landing, or the first
+        // one after a tap — and the value then stays put.
+        if (pingMs != null &&
+            _engine is! EnginePingProbe &&
+            state == VpnState.connected &&
+            (pingReadout == PingReadout.warming ||
+                pingReadout == PingReadout.measuring)) {
+          _pingTimer?.cancel();
+          _pingTimer = null;
+          this.pingMs = pingMs;
+          pingReadout = PingReadout.ready;
+        }
         this.downBytes = downBytes;
         this.upBytes = upBytes;
         // v4.31 — null means "no DISPLAYABLE exit this report": the
@@ -1043,6 +1160,15 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     _machine.transition(next);
     sessionClock.onTransition(from, next);
     if (next == VpnState.connected) {
+      _startPingSession();
+    } else if (from == VpnState.connected) {
+      // reconnecting keeps the last value on record (the header hides it
+      // anyway); every other exit already cleared it above.
+      _stopPingSession(clear: next != VpnState.reconnecting);
+    } else if (pingReadout != PingReadout.idle) {
+      _stopPingSession(clear: true);
+    }
+    if (next == VpnState.connected) {
       // Owner v4.12: a SMALL haptic pulse the moment the connection really
       // lands (state-machine-verified, never on a fake/optimistic path).
       // v1.0.2 — the same owner-approved pulse, now through the shared
@@ -1057,6 +1183,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     // A failed session has no exit anymore (the map never shows a stale
     // point once the tunnel is gone).
     exitLocation = null;
+    _stopPingSession(clear: true);
     // v1.0.2 — the failure's own heavy word, fired ON THE EDGE (the store
     // is a state edge, never an animation callback — the hard rule).
     AethHaptics.failure();
@@ -1069,6 +1196,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   @override
   void dispose() {
     _subscription.cancel();
+    _pingTimer?.cancel();
     super.dispose();
   }
 }

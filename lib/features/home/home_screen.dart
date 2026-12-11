@@ -275,6 +275,11 @@ class _HomeScreenState extends State<HomeScreen> {
           autoEntry: store.wheelAutoEntry,
           anchorCode: store.wheelAnchorCode,
           pingMs: store.pingMs,
+          // UI polish 12-11 — one automatic sample per session, then
+          // tap-to-refresh only (see ConnectionStore.pingReadout).
+          pingLoading: store.pingReadout == PingReadout.warming ||
+              store.pingReadout == PingReadout.measuring,
+          onPingTap: store.canRefreshPing ? store.refreshPing : null,
           exitCountryCode: store.exitCountryCode,
           onCountrySelected: store.selectLocation,
         );

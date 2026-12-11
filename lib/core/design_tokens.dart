@@ -1325,3 +1325,29 @@ abstract final class AethGeometry {
   /// The splash glyph's height in logical px (= dp), matching GLYPH_DP.
   static const double splashGlyphHeight = 120;
 }
+
+/// UI polish 12-11 — the home ping readout's skeleton / refresh language
+/// (see lib/features/home/widgets/ping_readout.dart). Sizes are reference
+/// px (scaled by screenWidth / 402 at the call site).
+abstract final class AethPing {
+  /// The skeleton capsule standing in for «146 ms» while the one sample
+  /// is pending.
+  static const double skeletonW = 54;
+  static const double skeletonH = 12;
+  static const double skeletonBaseAlpha = 0.14;
+  static const double skeletonGlowAlpha = 0.38;
+
+  /// The refresh arc beside the value during a tap re-measure.
+  static const double arcSize = 11;
+
+  /// One shimmer lap / one refresh breath (repeats while loading).
+  static const int loopMs = 1300;
+
+  /// The loop's lap cap (~15.6 s — longer than the warm-up + the probe's
+  /// own 10 s budget, so a real sample always lands while it still
+  /// moves; the connected home then rests still).
+  static const int maxLaps = 12;
+
+  /// Skeleton ↔ value cross-fade (style-scaled).
+  static const int fadeMs = 260;
+}

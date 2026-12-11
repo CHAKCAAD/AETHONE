@@ -69,6 +69,7 @@ import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import '../../../connection/transport_modes.dart' show LocationWheelPolicy;
 import '../../shared/hyper_text.dart';
+import 'ping_readout.dart';
 
 class LocationHeader extends StatefulWidget {
   const LocationHeader({
@@ -85,7 +86,18 @@ class LocationHeader extends StatefulWidget {
     required this.style,
     this.compact = false,
     this.viewportWidth,
+    this.pingLoading = false,
+    this.onPingTap,
   });
+
+  /// UI polish 12-11 — a ping sample is in flight (the post-connect
+  /// warm-up sample or a tap refresh): the slot shows the skeleton /
+  /// refresh animation (see [PingReadoutView]).
+  final bool pingLoading;
+
+  /// UI polish 12-11 — tap-to-refresh on the ping readout (null ⇒ the
+  /// readout is not tappable right now).
+  final VoidCallback? onPingTap;
 
   /// Round 27 (item 5) — the settings embed (Psiphon / Tor / Lantern exit
   /// location): the SAME wheel the home screen spins, laid out on the
@@ -595,8 +607,12 @@ class _LocationHeaderState extends State<LocationHeader> {
     // Ping slot: green «146 ms» when measured, «آفلاین» in the theme ink
     // when disconnected (owner CSS «حالت قطع»: #141C16, w400/15), empty
     // while the engine walks (nothing measured yet).
+    // UI polish 12-11: connected-but-unmeasured reads '' under the
+    // skeleton while a sample is pending, «— ms» once it failed.
     final pingText = connected
-        ? (widget.pingMs != null ? strings.pingMs(widget.pingMs!) : '')
+        ? (widget.pingMs != null
+              ? strings.pingMs(widget.pingMs!)
+              : (widget.pingLoading ? '' : strings.pingUnavailable))
         : strings.offline;
 
     Widget slot({
@@ -744,16 +760,49 @@ class _LocationHeaderState extends State<LocationHeader> {
                       width: 24 * s,
                       child: Center(child: mapIcon),
                     ),
-                    slot(
-                      alignment: Alignment.centerLeft,
-                      pad: EdgeInsets.only(
-                        left: AethGeometry.locationSideGap * s,
+                    if (connected)
+                      // UI polish 12-11 — the tappable one-shot readout
+                      // (skeleton → value decode; tap = one re-measure).
+                      // The touch padding (6 px) is taken out of the side
+                      // gap so the text sits exactly where it did.
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: AethGeometry.locationSideGap * s - 6 * s,
+                            ),
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              maxHeight: 40 * s,
+                              child: PingReadoutView(
+                                text: pingText,
+                                textStyle: pingStyle,
+                                style: widget.style,
+                                scale: s,
+                                loading: widget.pingLoading,
+                                hasValue: pingMeasured,
+                                gradientInk: pingMeasured,
+                                onTap: widget.onPingTap,
+                                semanticsLabel: widget.pingLoading
+                                    ? strings.pingMeasuring
+                                    : strings.pingRefresh,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      slot(
+                        alignment: Alignment.centerLeft,
+                        pad: EdgeInsets.only(
+                          left: AethGeometry.locationSideGap * s,
+                        ),
+                        text: pingText,
+                        style: pingStyle,
+                        dir: TextDirection.ltr,
+                        gradientInk: pingMeasured,
                       ),
-                      text: pingText,
-                      style: pingStyle,
-                      dir: TextDirection.ltr,
-                      gradientInk: pingMeasured,
-                    ),
                   ],
                 ),
               ),

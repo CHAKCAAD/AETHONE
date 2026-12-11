@@ -247,6 +247,17 @@ abstract class EngineAdapter {
   void bind(EngineConfigSource config) {}
 }
 
+/// UI polish 12-11 — an adapter that can measure the in-tunnel ping ON
+/// DEMAND (one end-to-end round trip through the live tunnel). The store
+/// asks it exactly once a few seconds after a session lands (the warm-up
+/// samples taken while the tunnel is still settling always read high) and
+/// again only when the user taps the ping readout — the home screen never
+/// polls the latency. Null ⇒ no measurement could be taken (never a
+/// fabricated value).
+abstract interface class EnginePingProbe {
+  Future<int?> measurePing();
+}
+
 /// Default adapter until the native service lands (M2): fails honestly.
 class EngineNotWiredAdapter extends EngineAdapter {
   final StreamController<EngineEvent> _controller =
