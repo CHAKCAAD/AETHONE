@@ -28,6 +28,7 @@ class ThemeToggleTile extends StatelessWidget {
     required this.size,
     required this.iconSize,
     this.tileKey,
+    this.lifted = false,
   });
 
   final ConnectionStore store;
@@ -39,6 +40,11 @@ class ThemeToggleTile extends StatelessWidget {
 
   /// Optional ValueKey (the pages keep their test keys).
   final Key? tileKey;
+
+  /// UI polish 12-11 r2 — the settings chrome: the tile wears the settings
+  /// card surface and the spec's round icon-button shadow
+  /// ([AethShadows.iconButton]). Home / speed test keep their flat tile.
+  final bool lifted;
 
   @override
   Widget build(BuildContext context) {
@@ -66,9 +72,11 @@ class ThemeToggleTile extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: AethColors.topTile,
+            color: lifted ? AethSurface.card : AethColors.topTile,
             borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
-            // Owner: the round top buttons carry NO shadow, light or night.
+            // Owner: the home / speed-test top buttons carry NO shadow; the
+            // settings chrome ([lifted]) takes the spec icon-button shadow.
+            boxShadow: lifted ? AethShadows.iconButton : null,
           ),
           child: Center(
             child: AnimatedSwitcher(

@@ -281,7 +281,7 @@ TextStyle _t(double s, {double size = 13, FontWeight w = FontWeight.w600, Color?
       fontFamily: 'IRANYekanX',
       fontWeight: w,
       fontSize: size * s,
-      color: color ?? AethColors.textPrimary,
+      color: color ?? AethSurface.ink,
     );
 
 class _TunnelLine extends StatelessWidget {
@@ -303,7 +303,7 @@ class _TunnelLine extends StatelessWidget {
             height: 8 * s,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: tunnel.isDefault ? AethColors.accentConnected : AethColors.textSecondary,
+              color: tunnel.isDefault ? AethColors.accentConnected : AethSurface.inkSecondary,
             ),
           ),
           SizedBox(width: 8 * s),
@@ -315,10 +315,10 @@ class _TunnelLine extends StatelessWidget {
               style: _t(s, size: 12),
             ),
           ),
-          Text('127.0.0.1:${tunnel.port}', style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
+          Text('127.0.0.1:${tunnel.port}', style: _t(s, size: 10, w: FontWeight.w400, color: AethSurface.inkSecondary)),
           if (flows != null) ...[
             SizedBox(width: 8 * s),
-            Text('· $flows', style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
+            Text('· $flows', style: _t(s, size: 10, w: FontWeight.w400, color: AethSurface.inkSecondary)),
           ],
         ],
       ),
@@ -395,7 +395,7 @@ class _RuleRow extends StatelessWidget {
         curve: ClampedCurve(recipe.controlCurve),
         padding: EdgeInsets.all(10 * s),
         decoration: BoxDecoration(
-          color: AethColors.sheetDescCard,
+          color: AethSurface.inset,
           borderRadius: BorderRadius.circular(14 * s),
           border: error ? Border.all(color: AethColors.statusDisconnected, width: 1.2) : null,
         ),
@@ -433,7 +433,7 @@ class _RuleRow extends StatelessWidget {
                               style: _t(s,
                                   size: 10,
                                   w: FontWeight.w400,
-                                  color: error ? AethColors.statusDisconnected : AethColors.textSecondary),
+                                  color: error ? AethColors.statusDisconnected : AethSurface.inkSecondary),
                             ),
                           ],
                         ],
@@ -453,7 +453,7 @@ class _RuleRow extends StatelessWidget {
                     onTap: onDelete,
                     child: Padding(
                       padding: EdgeInsets.all(4 * s),
-                      child: SvgGlyph(asset: AppAssets.iconClose, size: 18 * s, color: AethColors.textSecondary),
+                      child: SvgGlyph(asset: AppAssets.iconClose, size: 18 * s, color: AethSurface.inkSecondary),
                     ),
                   ),
                 ],
@@ -557,7 +557,7 @@ class _MiniSwitch extends StatelessWidget {
         child: Container(
           width: 16 * s,
           height: 16 * s,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: AethColors.textPrimary),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: AethSurface.ink),
         ),
       ),
     );
@@ -663,9 +663,9 @@ class _RuleEditorState extends State<_RuleEditor> {
               decoration: InputDecoration(
                 hintText: _ip ? strings.hybridIpHint : strings.hybridDomainHint,
                 hintTextDirection: TextDirection.ltr,
-                hintStyle: _t(s, size: 12, w: FontWeight.w400, color: AethColors.textSecondary),
+                hintStyle: _t(s, size: 12, w: FontWeight.w400, color: AethSurface.inkSecondary),
                 filled: true,
-                fillColor: AethColors.sheetDescCard,
+                fillColor: AethSurface.inset,
                 errorText: errText,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12 * s),
@@ -763,9 +763,9 @@ class _AppPickerPageState extends State<_AppPickerPage> {
                 style: _t(s, size: 13, w: FontWeight.w500),
                 decoration: InputDecoration(
                   hintText: strings.hybridSearchApps,
-                  hintStyle: _t(s, size: 12, w: FontWeight.w400, color: AethColors.textSecondary),
+                  hintStyle: _t(s, size: 12, w: FontWeight.w400, color: AethSurface.inkSecondary),
                   filled: true,
-                  fillColor: AethColors.sheetDescCard,
+                  fillColor: AethSurface.inset,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12 * s),
                     borderSide: BorderSide.none,
@@ -853,7 +853,7 @@ class _PickRow extends StatelessWidget {
         curve: ClampedCurve(recipe.controlCurve),
         padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 9 * s),
         decoration: BoxDecoration(
-          color: selected ? AethColors.accentConnected : AethColors.sheetDescCard,
+          color: selected ? AethColors.accentConnected : AethSurface.inset,
           borderRadius: BorderRadius.circular(14 * s),
         ),
         child: Directionality(
@@ -870,7 +870,7 @@ class _PickRow extends StatelessWidget {
                     Text(app.packageName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
+                        style: _t(s, size: 10, w: FontWeight.w400, color: AethSurface.inkSecondary)),
                   ],
                 ),
               ),
@@ -880,7 +880,7 @@ class _PickRow extends StatelessWidget {
                 child: selected
                     ? SvgPicture.asset(
                         AppAssets.iconTick,
-                        colorFilter: ColorFilter.mode(AethColors.textPrimary, BlendMode.srcIn),
+                        colorFilter: ColorFilter.mode(AethSurface.ink, BlendMode.srcIn),
                       )
                     : null,
               ),

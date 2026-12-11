@@ -77,10 +77,10 @@ class SettingPreviewPicker<T> extends StatelessWidget {
         return Container(
           key: ValueKey('preview-picker-$keyId'),
           decoration: BoxDecoration(
-            color: AethColors.cardDark,
+            color: AethSurface.card,
             borderRadius: BorderRadius.circular(43.5 * u),
-            border: Border.all(color: AethColors.hairline),
-            // Owner: settings cards carry NO shadow.
+            // UI polish 12-11 r2 — no stroke: the spec card shadow.
+            boxShadow: AethShadows.card,
           ),
           padding: EdgeInsets.fromLTRB(77 * u, 55 * u, 77 * u, 59 * u),
           alignment: Alignment.topCenter,
@@ -284,7 +284,7 @@ class ProtocolStylePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final from = AethColors.cardDark;
+    final from = AethSurface.card;
     final to = _tileColor;
     final h = _barFade(from: from, to: to);
     final v = _barFade(from: from, to: to, vertical: true);
@@ -321,7 +321,7 @@ class HomeLookStylePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final from = AethColors.cardDark;
+    final from = AethSurface.card;
     final to = _tileColor;
     final h = _barFade(from: from, to: to);
     final v = _barFade(from: from, to: to, vertical: true);

@@ -184,7 +184,7 @@ class _PresetRow extends StatelessWidget {
             SvgGlyph(
               asset: selected ? AppAssets.iconTickCircle : AppAssets.iconShield1,
               size: 20 * s,
-              color: selected ? AethColors.accentConnected : AethColors.textSecondary,
+              color: selected ? AethColors.accentConnected : AethSurface.inkSecondary,
             ),
           ],
         ),
@@ -214,7 +214,7 @@ class _ProfileRow extends StatelessWidget {
             asset: AppAssets.iconProfile1,
             size: 34 * s,
             glyph: 18 * s,
-            glyphColor: active ? AethColors.accentConnected : AethColors.textSecondary,
+            glyphColor: active ? AethColors.accentConnected : AethSurface.inkSecondary,
           ),
           SizedBox(width: 10 * s),
           Expanded(

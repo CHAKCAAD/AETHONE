@@ -42,7 +42,7 @@ class SettingInfoText extends StatelessWidget {
           fontWeight: FontWeight.w400,
           fontSize: 11,
           height: 1.7,
-          color: AethColors.textSecondary,
+          color: AethSurface.inkSecondary,
         ),
       ),
     );
@@ -69,7 +69,7 @@ class SettingLabel extends StatelessWidget {
           fontFamily: 'IRANYekanX',
           fontWeight: FontWeight.w600,
           fontSize: 12,
-          color: AethColors.textPrimary,
+          color: AethSurface.ink,
         ),
       ),
     );
@@ -101,7 +101,7 @@ TextStyle settingsTitleStyle(double s) => TextStyle(
   fontWeight: FontWeight.w600,
   fontSize: SettingsMetrics.titleSize * s,
   height: 1.35,
-  color: AethColors.textPrimary,
+  color: AethSurface.ink,
 );
 
 TextStyle settingsDescStyle(double s) => TextStyle(
@@ -109,7 +109,7 @@ TextStyle settingsDescStyle(double s) => TextStyle(
   fontWeight: FontWeight.w400,
   fontSize: SettingsMetrics.descSize * s,
   height: SettingsMetrics.descHeight,
-  color: AethColors.textSecondary,
+  color: AethSurface.inkSecondary,
 );
 
 /// The end-pointing ("deeper") chevron of the reading direction: › in LTR,
@@ -227,7 +227,7 @@ class SettingToggleRow extends StatelessWidget {
         icon: icon,
         iconColor: value
             ? AethColors.accentConnected
-            : AethColors.textSecondary,
+            : AethSurface.inkSecondary,
         title: title,
         description: description,
         trailing: AethSwitch(
@@ -292,13 +292,13 @@ class _AethSwitchState extends State<AethSwitch> {
     final light = AethThemeSync.light;
     final knobW = _pressed ? _knob + 7 : _knob;
     final trackOff = light
-        ? Color.lerp(AethColors.sheetDescCard, AethColors.textSecondary, 0.10)!
-        : AethColors.sheetDescCard;
+        ? Color.lerp(AethSurface.inset, AethSurface.inkSecondary, 0.10)!
+        : AethSurface.inset;
     final trackOn = AethColors.accentConnected;
     const white = Color(0xFFFFFFFF);
     final knobOff = light
         ? white
-        : Color.lerp(white, AethColors.textSecondary, 0.30)!;
+        : Color.lerp(white, AethSurface.inkSecondary, 0.30)!;
     return Semantics(
       toggled: on,
       enabled: enabled,
@@ -332,7 +332,7 @@ class _AethSwitchState extends State<AethSwitch> {
                 decoration: BoxDecoration(
                   color: on ? trackOn : trackOff,
                   borderRadius: BorderRadius.circular(AethSwitch.height / 2),
-                  border: Border.all(color: on ? trackOn : AethColors.hairline),
+                  border: Border.all(color: on ? trackOn : AethSurface.inputBorder),
                 ),
                 child: Stack(
                   children: [
@@ -354,7 +354,7 @@ class _AethSwitchState extends State<AethSwitch> {
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: AethColors.textSecondary.withValues(
+                                color: AethSurface.inkSecondary.withValues(
                                   alpha: 0.75,
                                 ),
                                 width: 1.6,
@@ -387,7 +387,7 @@ class _AethSwitchState extends State<AethSwitch> {
                                   ? AethColors.accentDeep.withValues(
                                       alpha: 0.18,
                                     )
-                                  : AethColors.hairline,
+                                  : AethSurface.inputBorder,
                             ),
                           ),
                           alignment: Alignment.center,
@@ -539,9 +539,9 @@ class _PillFace extends StatelessWidget {
               radius: 14 * s,
             ).copyWith(border: Border.all(color: const Color(0x00000000)))
           : BoxDecoration(
-              color: AethColors.sheetDescCard,
+              color: AethSurface.inset,
               borderRadius: BorderRadius.circular(14 * s),
-              border: Border.all(color: AethColors.hairline),
+              border: Border.all(color: AethSurface.inputBorder),
             ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -570,7 +570,7 @@ class _PillFace extends StatelessWidget {
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 fontSize: 13 * s,
                 height: 1.3,
-                color: selected ? AethColors.onAccent : AethColors.textPrimary,
+                color: selected ? AethColors.onAccent : AethSurface.ink,
               ),
             ),
           ),
@@ -651,9 +651,9 @@ class SettingSegmented<T> extends StatelessWidget {
         height: h,
         padding: inset ?? EdgeInsets.all(3 * s),
         decoration: BoxDecoration(
-          color: AethColors.sheetDescCard,
+          color: AethSurface.inset,
           borderRadius: BorderRadius.circular(trackRadius ?? 14 * s),
-          border: Border.all(color: AethColors.hairline),
+          border: Border.all(color: AethSurface.inputBorder),
         ),
         child: LayoutBuilder(
           builder: (context, c) {
@@ -705,7 +705,7 @@ class SettingSegmented<T> extends StatelessWidget {
                                   fontSize: fontSize ?? 13 * s,
                                   color: options[i].$1 == selected
                                       ? AethColors.onAccent
-                                      : AethColors.textPrimary,
+                                      : AethSurface.ink,
                                 ),
                                 child: Text(options[i].$2, maxLines: 1),
                               ),
@@ -759,13 +759,8 @@ BoxDecoration segmentPillDecoration(double s, {double? radius}) =>
     BoxDecoration(
       gradient: AethColors.accentConnectedGradient,
       borderRadius: BorderRadius.circular(radius ?? 11 * s),
-      boxShadow: [
-        BoxShadow(
-          color: AethColors.accentGlow,
-          blurRadius: 10,
-          offset: const Offset(0, 2),
-        ),
-      ],
+      // UI polish 12-11 r2 — the spec selected shadow (0 8 20 accent@.12).
+      boxShadow: AethShadows.selected(),
     );
 
 /// One option of a [SettingChoiceCards] group.
@@ -883,14 +878,20 @@ class _ChoiceCard<T> extends StatelessWidget {
           curve: ClampedCurve(curve),
           padding: EdgeInsets.fromLTRB(8 * s, 12 * s, 8 * s, 10 * s),
           decoration: BoxDecoration(
+            // UI polish 12-11 r2 — the spec tiles: unselected = a white
+            // tile with the soft row shadow (no stroke); selected = a 2px
+            // accent border + the soft accent shadow.
             color: selected
                 ? AethColors.accentContainer
-                : AethColors.sheetDescCard,
+                : AethSurface.card,
             borderRadius: BorderRadius.circular(16 * s),
             border: Border.all(
-              color: selected ? AethColors.accentBorder : AethColors.hairline,
-              width: selected ? 1.6 : 1,
+              color: selected
+                  ? AethColors.accent
+                  : AethColors.accent.withValues(alpha: 0),
+              width: AethShadows.selectedBorderWidth,
             ),
+            boxShadow: selected ? AethShadows.selected() : AethShadows.row,
           ),
           child: Stack(
             clipBehavior: Clip.none,
@@ -919,7 +920,7 @@ class _ChoiceCard<T> extends StatelessWidget {
                         colorFilter: ColorFilter.mode(
                           selected
                               ? AethColors.onAccent
-                              : AethColors.textPrimary,
+                              : AethSurface.ink,
                           BlendMode.srcIn,
                         ),
                       ),
@@ -938,7 +939,7 @@ class _ChoiceCard<T> extends StatelessWidget {
                         fontSize: 12.5 * s,
                         color: selected
                             ? AethColors.accentInk
-                            : AethColors.textPrimary,
+                            : AethSurface.ink,
                       ),
                     ),
                   ),
@@ -953,7 +954,7 @@ class _ChoiceCard<T> extends StatelessWidget {
                           fontFamily: 'IRANYekanX',
                           fontWeight: FontWeight.w400,
                           fontSize: 10 * s,
-                          color: AethColors.textSecondary,
+                          color: AethSurface.inkSecondary,
                         ),
                       ),
                     ),
@@ -973,7 +974,7 @@ class _ChoiceCard<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: AethColors.accentConnected,
                       shape: BoxShape.circle,
-                      border: Border.all(color: AethColors.cardDark, width: 2),
+                      border: Border.all(color: AethSurface.card, width: 2),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
@@ -1041,7 +1042,7 @@ class _SettingFieldState extends State<SettingField> {
               fontFamily: 'IRANYekanX',
               fontWeight: FontWeight.w600,
               fontSize: 12 * s,
-              color: AethColors.textPrimary,
+              color: AethSurface.ink,
             ),
           ),
           SizedBox(height: 8 * s),
@@ -1057,7 +1058,7 @@ class _SettingFieldState extends State<SettingField> {
               fontFamily: 'IRANYekanX',
               fontWeight: FontWeight.w400,
               fontSize: 12 * s,
-              color: AethColors.textPrimary,
+              color: AethSurface.ink,
             ),
             decoration: InputDecoration(
               hintText: widget.hint,
@@ -1065,10 +1066,10 @@ class _SettingFieldState extends State<SettingField> {
                 fontFamily: 'IRANYekanX',
                 fontWeight: FontWeight.w400,
                 fontSize: 12 * s,
-                color: AethColors.textSecondary,
+                color: AethSurface.inkSecondary,
               ),
               filled: true,
-              fillColor: AethColors.sheetDescCard,
+              fillColor: AethSurface.inset,
               contentPadding: EdgeInsets.symmetric(
                 horizontal: 12 * s,
                 vertical: 10 * s,
@@ -1142,7 +1143,7 @@ class SettingStepperRow extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   fontSize: 14 * s,
                   fontFeatures: const [FontFeature.tabularFigures()],
-                  color: AethColors.textPrimary,
+                  color: AethSurface.ink,
                 ),
               ),
             ),
@@ -1184,17 +1185,17 @@ class _StepButton extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: AethColors.sheetDescCard,
+            color: AethSurface.inset,
             borderRadius: BorderRadius.circular(SettingsMetrics.iconRadius),
-            border: Border.all(color: AethColors.hairline),
+            border: Border.all(color: AethSurface.inputBorder),
           ),
           child: Center(
             child: _IconGlyph(
               asset: asset,
               size: 16,
               color: enabled
-                  ? AethColors.textPrimary
-                  : AethColors.textSecondary,
+                  ? AethSurface.ink
+                  : AethSurface.inkSecondary,
             ),
           ),
         ),
@@ -1259,7 +1260,7 @@ class SettingNavRow extends StatelessWidget {
                 trailing = _IconGlyph(
                   asset: settingsChevronAsset(context),
                   size: 16 * s,
-                  color: AethColors.textSecondary,
+                  color: AethSurface.inkSecondary,
                 );
               }
               return SettingRowLayout(
@@ -1291,7 +1292,7 @@ class _IconGlyph extends StatelessWidget {
     return SvgGlyph(
       asset: asset,
       size: size,
-      color: color ?? AethColors.textPrimary,
+      color: color ?? AethSurface.ink,
     );
   }
 }
@@ -1317,7 +1318,7 @@ class SvgGlyph extends StatelessWidget {
       width: size,
       height: size,
       colorFilter: ColorFilter.mode(
-        color ?? AethColors.textPrimary,
+        color ?? AethSurface.ink,
         BlendMode.srcIn,
       ),
     );
@@ -1421,8 +1422,8 @@ class SettingFlagChoices<T> extends StatelessWidget {
                                   : FontWeight.w400,
                               fontSize: 11 * s,
                               color: selected == o.value
-                                  ? AethColors.textPrimary
-                                  : AethColors.textSecondary,
+                                  ? AethSurface.ink
+                                  : AethSurface.inkSecondary,
                             ),
                           ),
                         ],
@@ -1478,10 +1479,10 @@ class _GlyphChoiceDisc extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: selected ? null : AethColors.sheetDescCard,
+            color: selected ? null : AethSurface.inset,
             gradient: selected ? AethColors.accentConnectedGradient : null,
             border: Border.all(
-              color: selected ? const Color(0x00000000) : AethColors.hairline,
+              color: selected ? const Color(0x00000000) : AethSurface.inputBorder,
             ),
           ),
           alignment: Alignment.center,
@@ -1490,7 +1491,7 @@ class _GlyphChoiceDisc extends StatelessWidget {
             width: size * 0.46,
             height: size * 0.46,
             colorFilter: ColorFilter.mode(
-              selected ? AethColors.onAccent : AethColors.textSecondary,
+              selected ? AethColors.onAccent : AethSurface.inkSecondary,
               BlendMode.srcIn,
             ),
           ),
@@ -1618,7 +1619,7 @@ class SettingActionButton extends StatelessWidget {
                     width: 20 * s,
                     height: 20 * s,
                     child: ScanRings(
-                      color: AethColors.textPrimary,
+                      color: AethSurface.ink,
                       size: 20 * s,
                     ),
                   ),
@@ -1633,7 +1634,7 @@ class SettingActionButton extends StatelessWidget {
                           fontFamily: 'IRANYekanX',
                           fontWeight: FontWeight.w600,
                           fontSize: 12 * s,
-                          color: AethColors.textPrimary,
+                          color: AethSurface.ink,
                         ),
                       ),
                     ),
@@ -1647,7 +1648,7 @@ class SettingActionButton extends StatelessWidget {
                   fontFamily: 'IRANYekanX',
                   fontWeight: FontWeight.w700,
                   fontSize: 13 * s,
-                  color: AethColors.textPrimary,
+                  color: AethSurface.ink,
                 ),
               ),
       ),

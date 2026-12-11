@@ -22,9 +22,9 @@ abstract final class TrafficPalette {
   static Color get downLight => AethColors.accentLight;
   static const Color up = AethColors.pillRedFrom; // #FF5B5E
   static const Color upDeep = AethColors.statusDisconnected; // #EA2323
-  static Color get grid => AethColors.textSecondary.withValues(alpha: 0.12);
-  static Color get label => AethColors.textSecondary;
-  static Color get ink => AethColors.textPrimary;
+  static Color get grid => AethSurface.inkSecondary.withValues(alpha: 0.12);
+  static Color get label => AethSurface.inkSecondary;
+  static Color get ink => AethSurface.ink;
   static Color get tooltipBg =>
       AethThemeSync.light ? const Color(0xFF141C16) : const Color(0xFFF4F4F4);
   static Color get tooltipInk =>
@@ -37,7 +37,7 @@ abstract final class TrafficPalette {
         1 => up,
         2 => AethColors.accentDeep,
         3 => const Color(0xFFB3262B),
-        _ => AethColors.textSecondary.withValues(alpha: 0.5),
+        _ => AethSurface.inkSecondary.withValues(alpha: 0.5),
       };
 }
 
@@ -347,7 +347,7 @@ class _AreaPainter extends CustomPainter {
       for (final down in [true, false]) {
         final c = down ? TrafficPalette.down : TrafficPalette.up;
         final p = Offset(sx, y(_v(to, si, down)));
-        canvas.drawCircle(p, 4.5 * s, Paint()..color = AethColors.cardDark);
+        canvas.drawCircle(p, 4.5 * s, Paint()..color = AethSurface.card);
         canvas.drawCircle(p, 3 * s, Paint()..color = c);
       }
       final lines = [
@@ -745,7 +745,7 @@ class CompareBars extends StatelessWidget {
                     : _FlatBar(
                         value: v,
                         max: m,
-                        color: cur ? TrafficPalette.down : AethColors.textSecondary.withValues(alpha: 0.45),
+                        color: cur ? TrafficPalette.down : AethSurface.inkSecondary.withValues(alpha: 0.45),
                       ),
               ),
               SizedBox(width: 8 * s),

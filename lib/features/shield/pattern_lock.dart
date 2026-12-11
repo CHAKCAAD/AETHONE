@@ -284,8 +284,8 @@ class _PatternLockState extends State<PatternLock> with TickerProviderStateMixin
                     halo: _feedback == _PatternFeedback.error
                         ? AethColors.statusDisconnected.withValues(alpha: 0.16)
                         : AethColors.accentContainer,
-                    idle: AethColors.textSecondary.withValues(alpha: widget.enabled ? 0.55 : 0.25),
-                    track: AethColors.sheetDescCard,
+                    idle: AethSurface.inkSecondary.withValues(alpha: widget.enabled ? 0.55 : 0.25),
+                    track: AethSurface.inset,
                     pop: {for (final e in _pops.entries) e.key: e.value.value},
                     flash: _flash.isAnimating ? math.sin(_flash.value * math.pi) : 0,
                     s: s,

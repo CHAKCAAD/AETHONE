@@ -111,7 +111,7 @@ class AccentPicker extends StatelessWidget {
                     fontFamily: 'IRANYekanX',
                     fontSize: 12 * s,
                     fontWeight: FontWeight.w700,
-                    color: AethColors.textPrimary,
+                    color: AethSurface.ink,
                   ),
                 ),
               ),
@@ -125,7 +125,7 @@ class AccentPicker extends StatelessWidget {
                   fontFamily: 'IRANYekanX',
                   fontSize: 12 * s,
                   fontWeight: FontWeight.w500,
-                  color: AethColors.textSecondary,
+                  color: AethSurface.inkSecondary,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -221,13 +221,13 @@ class _AccentSwatchState extends State<AccentSwatch> {
                         : ringColor.withValues(alpha: 0),
                     width: 2,
                   ),
+                  // UI polish 12-11 r2 — the spec selected-row shadow in
+                  // the swatch's own colour (faded out when unselected).
                   boxShadow: [
-                    BoxShadow(
-                      color: widget.selected
-                          ? ringColor.withValues(alpha: 0.35)
-                          : ringColor.withValues(alpha: 0),
-                      blurRadius: 12,
-                    ),
+                    for (final b in AethShadows.selected(ringColor))
+                      widget.selected
+                          ? b
+                          : b.copyWith(color: b.color.withValues(alpha: 0)),
                   ],
                 ),
                 child: DecoratedBox(
@@ -291,8 +291,8 @@ class _AccentSwatchState extends State<AccentSwatch> {
                       ? FontWeight.w700
                       : FontWeight.w500,
                   color: widget.selected
-                      ? AethColors.textPrimary
-                      : AethColors.textSecondary,
+                      ? AethSurface.ink
+                      : AethSurface.inkSecondary,
                 ),
               ),
             ),
@@ -315,9 +315,9 @@ class AccentLivePreview extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
       decoration: BoxDecoration(
-        color: AethColors.sheetDescCard,
+        color: AethSurface.inset,
         borderRadius: BorderRadius.circular(16 * s),
-        border: Border.all(color: AethColors.hairline),
+        border: Border.all(color: AethSurface.inputBorder),
       ),
       child: Row(
         children: [
@@ -328,9 +328,7 @@ class AccentLivePreview extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: AethColors.accentConnectedGradient,
-              boxShadow: [
-                BoxShadow(color: AethColors.accentGlow, blurRadius: 16),
-              ],
+              boxShadow: AethShadows.primary(),
             ),
             child: Icon(
               Icons.power_settings_new_rounded,
@@ -403,9 +401,8 @@ class AccentLivePreview extends StatelessWidget {
                 Container(
                   height: 6 * s,
                   decoration: BoxDecoration(
-                    color: AethColors.speedTrack,
+                    color: AethSurface.track,
                     borderRadius: BorderRadius.circular(4 * s),
-                    border: Border.all(color: AethColors.hairline, width: 0.5),
                   ),
                   child: Row(
                     children: [
@@ -499,7 +496,7 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
     final textStyle = TextStyle(
       fontFamily: 'IRANYekanX',
       fontSize: 12 * s,
-      color: AethColors.textSecondary,
+      color: AethSurface.inkSecondary,
     );
     return Directionality(
       textDirection: appContentDirection(context),
@@ -519,7 +516,7 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
                 width: 40 * s,
                 height: 4 * s,
                 decoration: BoxDecoration(
-                  color: AethColors.hairline,
+                  color: AethSurface.radioBorder,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -538,7 +535,7 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
                       end: Alignment.bottomRight,
                       colors: [tones.light, tones.primary, tones.deep],
                     ),
-                    boxShadow: [BoxShadow(color: tones.glow, blurRadius: 14)],
+                    boxShadow: AethShadows.selected(tones.primary),
                   ),
                 ),
                 SizedBox(width: 14 * s),
@@ -549,7 +546,7 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
                       fontFamily: 'IRANYekanX',
                       fontWeight: FontWeight.w700,
                       fontSize: 16 * s,
-                      color: AethColors.textPrimary,
+                      color: AethSurface.ink,
                     ),
                   ),
                 ),
@@ -597,22 +594,22 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
               style: TextStyle(
                 fontFamily: 'IRANYekanX',
                 fontSize: 14 * s,
-                color: AethColors.textPrimary,
+                color: AethSurface.ink,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
               decoration: InputDecoration(
                 hintText: t.accentHexHint,
                 errorText: _hexValid ? null : t.accentHexInvalid,
                 filled: true,
-                fillColor: AethColors.sheetDescCard,
+                fillColor: AethSurface.inset,
                 isDense: true,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12 * s),
-                  borderSide: BorderSide(color: AethColors.hairline),
+                  borderSide: BorderSide(color: AethSurface.inputBorder),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12 * s),
-                  borderSide: BorderSide(color: AethColors.hairline),
+                  borderSide: BorderSide(color: AethSurface.inputBorder),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12 * s),
@@ -628,7 +625,7 @@ class _CustomAccentSheetState extends State<CustomAccentSheet> {
                     key: const ValueKey('accent-cancel'),
                     onPressed: () => Navigator.of(context).pop(),
                     style: TextButton.styleFrom(
-                      foregroundColor: AethColors.textSecondary,
+                      foregroundColor: AethSurface.inkSecondary,
                       minimumSize: Size.fromHeight(44 * s),
                     ),
                     child: Text(

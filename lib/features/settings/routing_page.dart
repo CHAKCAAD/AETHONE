@@ -295,20 +295,20 @@ class _AppPickerListState extends State<_AppPickerList> {
                 child: SvgGlyph(
                   asset: AppAssets.iconSearch,
                   size: 18 * s,
-                  color: AethColors.textSecondary,
+                  color: AethSurface.inkSecondary,
                 ),
               ),
               prefixIconConstraints: BoxConstraints(minWidth: 38 * s),
               filled: true,
-              fillColor: AethColors.sheetDescCard,
+              fillColor: AethSurface.inset,
               contentPadding: EdgeInsets.symmetric(vertical: 12 * s),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12 * s),
-                borderSide: BorderSide(color: AethColors.hairline),
+                borderSide: BorderSide(color: AethSurface.inputBorder),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12 * s),
-                borderSide: BorderSide(color: AethColors.hairline),
+                borderSide: BorderSide(color: AethSurface.inputBorder),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12 * s),
@@ -325,7 +325,7 @@ class _AppPickerListState extends State<_AppPickerList> {
               style: settingsDescStyle(s).copyWith(
                 fontWeight: FontWeight.w600,
                 color: picked.isEmpty
-                    ? AethColors.textSecondary
+                    ? AethSurface.inkSecondary
                     : AethColors.accentInk,
               ),
             ),
@@ -403,11 +403,20 @@ class _AppRow extends StatelessWidget {
                   ? AethColors.accentContainer
                   : const Color(0x00000000),
               borderRadius: BorderRadius.circular(14 * s),
+              // UI polish 12-11 r2 — the spec selected row: a 2px accent
+              // border + the soft accent shadow.
               border: Border.all(
+                width: AethShadows.selectedBorderWidth,
                 color: selected
-                    ? AethColors.accentBorder
+                    ? AethColors.accent
                     : const Color(0x00000000),
               ),
+              boxShadow: selected
+                  ? AethShadows.selected()
+                  : [
+                      for (final b in AethShadows.selected())
+                        b.copyWith(color: b.color.withValues(alpha: 0)),
+                    ],
             ),
             child: Row(
               children: [
@@ -462,7 +471,7 @@ class _AppRow extends StatelessWidget {
                       width: 1.6,
                       color: selected
                           ? AethColors.accentConnected
-                          : AethColors.textSecondary.withValues(alpha: 0.5),
+                          : AethSurface.radioBorder,
                     ),
                   ),
                   child: selected

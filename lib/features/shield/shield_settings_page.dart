@@ -144,7 +144,7 @@ class _ShieldSettingsPageState extends State<ShieldSettingsPage> {
               SettingRowLayout(
                 key: const ValueKey('shield-biometric-unavailable'),
                 icon: AppAssets.iconScan1,
-                iconColor: AethColors.textSecondary,
+                iconColor: AethSurface.inkSecondary,
                 title: t.fsBioTitle,
                 description: t.fsBioUnavailable(pin?.biometricAvailability ?? 'unavailable'),
               ),
