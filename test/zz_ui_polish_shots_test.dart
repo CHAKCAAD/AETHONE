@@ -4,7 +4,6 @@
 /// Writes PNGs under build/ui_polish_shots (git-ignored build dir).
 library;
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
