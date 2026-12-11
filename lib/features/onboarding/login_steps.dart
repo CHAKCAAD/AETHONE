@@ -93,9 +93,8 @@ class _StepBlockState extends State<_StepBlock>
       builder: (context, child) {
         final start = (widget.index * 0.11).clamp(0.0, 0.45);
         final end = math.min(1.0, start + 0.55);
-        final t = r.blockCurve.transform(
-          Interval(start, end).transform(_c.value),
-        );
+        final t =
+            r.blockCurve.transform(Interval(start, end).transform(_c.value));
         if (t >= 0.999) return child!;
         Widget node = child!;
         // EntranceFlavor.onboarding's rise boost (recipe rise ×1.3 + 6).
@@ -134,7 +133,7 @@ class _LoginTitle extends StatelessWidget {
       textDirection: appContentDirection(context),
       style: TextStyle(
         fontFamily: 'IRANYekanX',
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w500,
         fontSize: AethGeometry.loginTitleSize * s,
         color: AethColors.loginInk,
       ),
@@ -183,7 +182,7 @@ class LoginDescriptionBody extends StatelessWidget {
                   textDirection: appContentDirection(context),
                   style: TextStyle(
                     fontFamily: 'IRANYekanX',
-                    fontWeight: FontWeight.w400,
+                    fontWeight: FontWeight.w300,
                     fontSize: AethGeometry.loginDescSize * s,
                     height: AethGeometry.loginDescLineH,
                     color: AethColors.loginDescInk,
@@ -262,9 +261,7 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final size = AethGeometry.loginFlagSize * s;
     final fade = motionDuration(style, MotionDurations.quick);
-    final curve = style == MotionStyle.off
-        ? Curves.linear
-        : Curves.easeOutCubic;
+    final curve = style == MotionStyle.off ? Curves.linear : Curves.easeOutCubic;
     return Semantics(
       label: widget.keyId,
       button: true,
@@ -276,71 +273,55 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
           AethHaptics.tap();
           widget.onTap();
         },
-        // UI polish 12-11 — the picked flag also wears a soft accent
-        // ring (3 px off its rim), fading in/out with the colour swap.
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(end: widget.selected ? 1.0 : 0.0),
-          duration: fade,
-          curve: curve,
-          builder: (context, ring, child) => CustomPaint(
-            foregroundPainter: _FlagRingPainter(
-              t: ring,
-              color: AethColors.accent,
-              gap: 3 * s,
-              width: 2 * s,
-            ),
-            child: child,
-          ),
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: AnimatedBuilder(
-              animation: _pulse,
-              builder: (context, child) {
-                final bump = 0.07 * math.sin(math.pi * _pulse.value);
-                return bump == 0
-                    ? child!
-                    : Transform.scale(scale: 1 + bump, child: child!);
-              },
-              child: ClipOval(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // The B&W face (the frames' unselected state).
-                    AnimatedOpacity(
-                      duration: fade,
-                      curve: curve,
-                      opacity: widget.selected ? 0 : 1,
-                      child: Image.asset(
-                        AppAssets.loginFlagGray(widget.code),
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: AnimatedBuilder(
+            animation: _pulse,
+            builder: (context, child) {
+              final bump = 0.07 * math.sin(math.pi * _pulse.value);
+              return bump == 0
+                  ? child!
+                  : Transform.scale(scale: 1 + bump, child: child!);
+            },
+            child: ClipOval(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // The B&W face (the frames' unselected state).
+                  AnimatedOpacity(
+                    duration: fade,
+                    curve: curve,
+                    opacity: widget.selected ? 0 : 1,
+                    child: Image.asset(
+                      AppAssets.loginFlagGray(widget.code),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                  // The colored face — selected = رنگی.
+                  AnimatedOpacity(
+                    duration: fade,
+                    curve: curve,
+                    opacity: widget.selected ? 1 : 0,
+                    child: Image.asset(
+                      AppAssets.flag(widget.code),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                  // Round 27 — a hairline rim keeps the circle's edge on a
+                  // white card (a white flag band — Russia's — otherwise
+                  // dissolved into the card and read as a half disc).
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AethColors.hairline),
                       ),
                     ),
-                    // The colored face — selected = رنگی.
-                    AnimatedOpacity(
-                      duration: fade,
-                      curve: curve,
-                      opacity: widget.selected ? 1 : 0,
-                      child: Image.asset(
-                        AppAssets.flag(widget.code),
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                      ),
-                    ),
-                    // Round 27 — a hairline rim keeps the circle's edge on a
-                    // white card (a white flag band — Russia's — otherwise
-                    // dissolved into the card and read as a half disc).
-                    IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: AethColors.hairline),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -350,46 +331,11 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
   }
 }
 
-class _FlagRingPainter extends CustomPainter {
-  _FlagRingPainter({
-    required this.t,
-    required this.color,
-    required this.gap,
-    required this.width,
-  });
-
-  final double t;
-  final Color color;
-  final double gap;
-  final double width;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (t <= 0) return;
-    canvas.drawCircle(
-      size.center(Offset.zero),
-      size.shortestSide / 2 + gap + width / 2,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..color = color.withValues(alpha: color.a * t),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_FlagRingPainter old) =>
-      old.t != t || old.color != color || old.gap != gap || old.width != width;
-}
-
 /// The language step's five circles — us/tm/ir (row 1, pitch 81), ru/cn
 /// (row 2, pitch 85), bound LIVE to [ConnectionStore.appLocale] (the
 /// fresh-install default is 'fa', applied at restore).
 class LoginLanguageBody extends StatelessWidget {
-  const LoginLanguageBody({
-    super.key,
-    required this.store,
-    required this.title,
-  });
+  const LoginLanguageBody({super.key, required this.store, required this.title});
 
   final ConnectionStore store;
   final String title;
@@ -399,11 +345,11 @@ class LoginLanguageBody extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final current = store.appLocale ?? 'fa';
     LoginFlagButton flag(String code, String locale) => LoginFlagButton(
-      keyId: 'login-lang-$locale',
-      code: code,
-      selected: current == locale,
-      onTap: () => store.setAppLocale(locale),
-    );
+          keyId: 'login-lang-$locale',
+          code: code,
+          selected: current == locale,
+          onTap: () => store.setAppLocale(locale),
+        );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -488,11 +434,11 @@ class LoginRoutingBody extends StatelessWidget {
     // and survives restore, so what is ringed is what gets applied.
     final current = store.routingRegion;
     LoginFlagButton flag(String code) => LoginFlagButton(
-      keyId: 'login-route-$code',
-      code: code,
-      selected: current == code,
-      onTap: () => store.setRoutingRegion(code),
-    );
+          keyId: 'login-route-$code',
+          code: code,
+          selected: current == code,
+          onTap: () => store.setRoutingRegion(code),
+        );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -603,10 +549,8 @@ class _LoginGlowPreview extends StatelessWidget {
             AppAssets.iconOff,
             width: 36 * s,
             height: 36 * s,
-            colorFilter: const ColorFilter.mode(
-              Color(0xFFFFFFFF),
-              BlendMode.srcIn,
-            ),
+            colorFilter:
+                const ColorFilter.mode(Color(0xFFFFFFFF), BlendMode.srcIn),
           ),
         ],
       ),
@@ -656,26 +600,10 @@ class _LoginLogoMark extends StatelessWidget {
 /// The frames' plain luminance matrix — the unselected look-2 preview's
 /// B&W face (the look-1 gray is a FLAT tint, per its frame's vectors).
 const ColorFilter _loginGrayMatrix = ColorFilter.matrix(<double>[
-  0.299,
-  0.587,
-  0.114,
-  0,
-  0,
-  0.299,
-  0.587,
-  0.114,
-  0,
-  0,
-  0.299,
-  0.587,
-  0.114,
-  0,
-  0,
-  0,
-  0,
-  0,
-  1,
-  0,
+  0.299, 0.587, 0.114, 0, 0,
+  0.299, 0.587, 0.114, 0, 0,
+  0.299, 0.587, 0.114, 0, 0,
+  0, 0, 0, 1, 0,
 ]);
 
 /// One look option zone: the preview centred in its 120-tall band, the
@@ -773,13 +701,11 @@ class LoginLookBody extends StatelessWidget {
     // glyph box's right edge (272 + 51 = 323) — 263 wide on the frame.
     const rowLeft =
         (AethGeometry.loginLook2CenterX - AethGeometry.loginLookGroupSize / 2);
-    const midGap =
-        (AethGeometry.loginLook1CenterX -
+    const midGap = (AethGeometry.loginLook1CenterX -
         AethGeometry.loginLook2CenterX -
         AethGeometry.loginLookGroupSize / 2 -
         AethGeometry.loginLookGlyphBox / 2);
-    const rowW =
-        AethGeometry.loginLookGroupSize +
+    const rowW = AethGeometry.loginLookGroupSize +
         midGap +
         AethGeometry.loginLookGlyphBox;
     return Stack(

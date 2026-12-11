@@ -145,34 +145,14 @@ class _LoginFlowState extends State<LoginFlow> {
                           child: const SizedBox.expand(),
                         ),
                       ),
-                      // ---- UI polish 12-11: the step's content card ----
-                      // (static across steps — the body animates inside
-                      // it; white with the reference's soft shadow).
-                      Positioned(
-                        top: AethGeometry.loginCardTop * s,
-                        left: AethGeometry.loginCardInset * s,
-                        right: AethGeometry.loginCardInset * s,
-                        height:
-                            (AethGeometry.loginCardBottom -
-                                AethGeometry.loginCardTop) *
-                            s,
-                        child: DecoratedBox(
-                          key: const ValueKey('login-card'),
-                          decoration: BoxDecoration(
-                            color: AethColors.loginCard,
-                            borderRadius: BorderRadius.circular(
-                              AethGeometry.loginCardRadius * s,
-                            ),
-                            boxShadow: AethShadows.cardAt(1),
-                          ),
-                        ),
-                      ),
                       // ---- the step indicator, inside the notch ----
                       Positioned(
                         top: AethGeometry.loginIndicatorTop * s,
                         left: 0,
                         right: 0,
-                        child: Center(child: LoginStepIndicator(active: _step)),
+                        child: Center(
+                          child: LoginStepIndicator(active: _step),
+                        ),
                       ),
                       // ---- the per-step glyph tile ----
                       Positioned(
@@ -208,30 +188,31 @@ class _LoginFlowState extends State<LoginFlow> {
   Widget _buildBody(AppStrings strings, MotionStyle style) {
     final Widget body = switch (LoginStep.values[_step]) {
       LoginStep.welcome => LoginDescriptionBody(
-        title: strings.loginWelcomeTitle,
-        description: strings.loginWelcomeDesc,
-      ),
+          title: strings.loginWelcomeTitle,
+          description: strings.loginWelcomeDesc,
+        ),
       LoginStep.language => LoginLanguageBody(
-        store: widget.store,
-        title: strings.loginLanguageTitle,
-      ),
+          store: widget.store,
+          title: strings.loginLanguageTitle,
+        ),
       LoginStep.routing => LoginRoutingBody(
-        store: widget.store,
-        title: strings.loginRoutingTitle,
-      ),
+          store: widget.store,
+          title: strings.loginRoutingTitle,
+        ),
       LoginStep.look => LoginLookBody(
-        store: widget.store,
-        title: strings.loginLookTitle,
-      ),
+          store: widget.store,
+          title: strings.loginLookTitle,
+        ),
       LoginStep.done => LoginDescriptionBody(
-        title: strings.loginDoneTitle,
-        description: strings.loginDoneDesc,
-      ),
+          title: strings.loginDoneTitle,
+          description: strings.loginDoneDesc,
+        ),
     };
     final r = style.recipe;
     // Forward steps arrive FROM the reading direction's "next" — the
     // visual LEFT under Persian, the visual RIGHT under the LTR locales.
-    final sign = appContentDirection(context) == TextDirection.rtl ? -1.0 : 1.0;
+    final sign =
+        appContentDirection(context) == TextDirection.rtl ? -1.0 : 1.0;
     final travel = r.blockRise > 0 ? 1.0 : 0.0;
     final dx = (_forward ? 0.08 : -0.08) * sign * travel;
     final curve = style == MotionStyle.off ? Curves.linear : r.blockCurve;
@@ -244,10 +225,8 @@ class _LoginFlowState extends State<LoginFlow> {
           opacity: anim,
           child: SlideTransition(
             position: anim.drive(
-              Tween(
-                begin: Offset(dx, 0),
-                end: Offset.zero,
-              ).chain(CurveTween(curve: curve)),
+              Tween(begin: Offset(dx, 0), end: Offset.zero)
+                  .chain(CurveTween(curve: curve)),
             ),
             child: child,
           ),
@@ -255,17 +234,18 @@ class _LoginFlowState extends State<LoginFlow> {
         if (r.blockScaleFrom < 1) {
           node = ScaleTransition(
             scale: anim.drive(
-              Tween(
-                begin: r.blockScaleFrom,
-                end: 1.0,
-              ).chain(CurveTween(curve: curve)),
+              Tween(begin: r.blockScaleFrom, end: 1.0)
+                  .chain(CurveTween(curve: curve)),
             ),
             child: node,
           );
         }
         return node;
       },
-      child: KeyedSubtree(key: ValueKey('login-body-$_step'), child: body),
+      child: KeyedSubtree(
+        key: ValueKey('login-body-$_step'),
+        child: body,
+      ),
     );
   }
 
@@ -307,7 +287,7 @@ class _LoginFlowState extends State<LoginFlow> {
                     (AethGeometry.loginBtnNextLeft -
                         AethGeometry.loginBtnPrevLeft -
                         AethGeometry.loginBtnW) *
-                    s,
+                        s,
               ),
               LoginPillButton.trailing(
                 keyId: 'login-next',
@@ -327,10 +307,8 @@ class _LoginFlowState extends State<LoginFlow> {
         opacity: anim,
         child: SlideTransition(
           position: anim.drive(
-            Tween(
-              begin: const Offset(0, 0.06),
-              end: Offset.zero,
-            ).chain(CurveTween(curve: Curves.easeOutCubic)),
+            Tween(begin: const Offset(0, 0.06), end: Offset.zero)
+                .chain(CurveTween(curve: Curves.easeOutCubic)),
           ),
           child: child,
         ),
@@ -383,7 +361,14 @@ class _LoginSheetPainter extends CustomPainter {
       )
       ..lineTo(AethGeometry.loginNotchFlatRight * s, depth)
       // The right S-curve — the left one's mirror (the notch is centred).
-      ..cubicTo(280 * s, depth, 267 * s, 0, AethGeometry.loginNotchRight * s, 0)
+      ..cubicTo(
+        280 * s,
+        depth,
+        267 * s,
+        0,
+        AethGeometry.loginNotchRight * s,
+        0,
+      )
       ..lineTo(w - r, 0)
       // Top-right corner.
       ..quadraticBezierTo(w, 0, w, r)
@@ -414,9 +399,7 @@ class LoginStepIndicator extends StatelessWidget {
     final style = MotionScope.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final duration = motionDuration(style, MotionDurations.quick);
-    final curve = style == MotionStyle.off
-        ? Curves.linear
-        : Curves.easeOutCubic;
+    final curve = style == MotionStyle.off ? Curves.linear : Curves.easeOutCubic;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -425,8 +408,7 @@ class LoginStepIndicator extends StatelessWidget {
           AnimatedContainer(
             duration: duration,
             curve: curve,
-            width:
-                (i == active
+            width: (i == active
                     ? AethGeometry.loginIndicatorActiveW
                     : AethGeometry.loginIndicatorDotW) *
                 s,
@@ -461,30 +443,22 @@ class LoginIconBox extends StatelessWidget {
     final style = MotionScope.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final (asset, box) = switch (LoginStep.values[step]) {
-      LoginStep.welcome => (
-        AppAssets.iconFilter1,
-        AethGeometry.loginGlyphFilter1,
-      ),
+      LoginStep.welcome => (AppAssets.iconFilter1, AethGeometry.loginGlyphFilter1),
       LoginStep.language => (
-        AppAssets.iconWebsite,
-        AethGeometry.loginGlyphWebsite,
-      ),
+          AppAssets.iconWebsite,
+          AethGeometry.loginGlyphWebsite
+        ),
       LoginStep.routing => (AppAssets.iconRedo, AethGeometry.loginGlyphRedo),
       LoginStep.look => (AppAssets.iconPalette, AethGeometry.loginGlyphPalette),
       LoginStep.done => (AppAssets.iconFilter1, AethGeometry.loginGlyphFilter1),
     };
-    // UI polish 12-11 — the white badge floating on the card's edge:
-    // the raised soft shadow + the accent glyph (the reference's chips).
     return Container(
       key: const ValueKey('login-icon-box'),
       width: AethGeometry.loginIconBoxSize * s,
       height: AethGeometry.loginIconBoxSize * s,
       decoration: BoxDecoration(
-        color: AethColors.loginCard,
-        borderRadius: BorderRadius.circular(
-          AethGeometry.loginIconBoxRadius * s,
-        ),
-        boxShadow: AethShadows.raisedAt(1),
+        color: AethColors.loginBox,
+        borderRadius: BorderRadius.circular(AethGeometry.loginIconBoxRadius * s),
       ),
       child: Center(
         child: AnimatedSwitcher(
@@ -503,7 +477,10 @@ class LoginIconBox extends StatelessWidget {
             key: ValueKey('login-glyph-$step'),
             width: box * s,
             height: box * s,
-            colorFilter: ColorFilter.mode(AethColors.accent, BlendMode.srcIn),
+            colorFilter: const ColorFilter.mode(
+              Color(0xFF000000),
+              BlendMode.srcIn,
+            ),
           ),
         ),
       ),
@@ -559,28 +536,39 @@ class _LoginPillButtonState extends State<LoginPillButton> {
   Widget build(BuildContext context) {
     final style = MotionScope.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    // UI polish 12-11 — the reference's button language: the forward
-    // action («بعدی» / «بریم!») is the filled accent pill with its own
-    // soft accent glow; «قبلی» is the white pill with the small card
-    // shadow. Same 156×44 slots and chevron placement as before.
-    final primary = widget._variant != _PillVariant.leading;
-    final ink = primary ? AethColors.onAccent : AethColors.loginInk;
+    const ghost = Color(0x00F4F4F4);
+    // The measured gradients: the pair's pills fade toward the CENTRE
+    // (solid at their own outer edge), the single's is symmetric.
+    final Gradient gradient = switch (widget._variant) {
+      _PillVariant.single => const LinearGradient(
+          colors: [ghost, AethColors.loginBox, ghost],
+        ),
+      _PillVariant.leading => const LinearGradient(
+          colors: [AethColors.loginBox, ghost],
+        ),
+      _PillVariant.trailing => const LinearGradient(
+          colors: [ghost, AethColors.loginBox],
+        ),
+    };
     final Widget label = Text(
       widget.label,
       textDirection: appContentDirection(context),
       style: TextStyle(
         fontFamily: 'IRANYekanX',
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w400,
         fontSize: AethGeometry.loginBtnTextSize * s,
-        color: ink,
+        color: AethColors.loginInk,
       ),
     );
     Widget chevron(String asset) => SvgPicture.asset(
-      asset,
-      width: AethGeometry.loginBtnChevron * s,
-      height: AethGeometry.loginBtnChevron * s,
-      colorFilter: ColorFilter.mode(ink, BlendMode.srcIn),
-    );
+          asset,
+          width: AethGeometry.loginBtnChevron * s,
+          height: AethGeometry.loginBtnChevron * s,
+          colorFilter: const ColorFilter.mode(
+            AethColors.loginInk,
+            BlendMode.srcIn,
+          ),
+        );
     // The chevron rides the pill's OUTER end (measured on the frames:
     // glyph centres x≈52.5/226/347); the box gaps below land the GLYPH
     // where the frames put it (the 26-px box carries its own air).
@@ -589,11 +577,7 @@ class _LoginPillButtonState extends State<LoginPillButton> {
       case _PillVariant.single:
         content = Row(
           mainAxisSize: MainAxisSize.min,
-          children: [
-            label,
-            SizedBox(width: 3 * s),
-            chevron(AppAssets.iconRight2),
-          ],
+          children: [label, SizedBox(width: 3 * s), chevron(AppAssets.iconRight2)],
         );
       case _PillVariant.leading:
         content = Padding(
@@ -612,11 +596,7 @@ class _LoginPillButtonState extends State<LoginPillButton> {
           padding: EdgeInsets.only(right: 9 * s),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: [
-              label,
-              SizedBox(width: 4 * s),
-              chevron(AppAssets.iconRight2),
-            ],
+            children: [label, SizedBox(width: 4 * s), chevron(AppAssets.iconRight2)],
           ),
         );
     }
@@ -638,14 +618,8 @@ class _LoginPillButtonState extends State<LoginPillButton> {
             width: AethGeometry.loginBtnW * s,
             height: AethGeometry.loginBtnH * s,
             decoration: BoxDecoration(
-              color: primary ? null : AethColors.loginCard,
-              gradient: primary ? AethColors.accentConnectedGradient : null,
-              borderRadius: BorderRadius.circular(
-                AethGeometry.loginBtnH * s / 2,
-              ),
-              boxShadow: primary
-                  ? AethShadows.accentButton()
-                  : AethShadows.smallAt(1),
+              gradient: gradient,
+              borderRadius: BorderRadius.circular(AethGeometry.loginBtnRadius * s),
             ),
             child: Center(child: content),
           ),
