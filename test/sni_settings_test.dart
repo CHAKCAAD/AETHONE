@@ -175,13 +175,14 @@ void main() {
   });
 
   group('CoreSettings v1 → v2 migration', () {
-    test('a fresh object: reuse on, chatgpt.com, no peer, v2', () {
+    test('a fresh object: reuse on, chatgpt.com, no peer, v3', () {
       final c = CoreSettings();
       expect(c.reuseLastScan, isTrue);
       expect(c.masqueSni, 'chatgpt.com');
       expect(c.manualPeer, isEmpty);
       expect(c.chromeFingerprint, isFalse);
-      expect(c.toJson()['v'], 2);
+      expect(c.toJson()['v'], 3);
+      expect(c.masqueSnis, ['chatgpt.com']);
     });
 
     test('a v1 blob with the old empty SNI takes the new default; the '
@@ -264,7 +265,7 @@ void main() {
     });
 
     test('an unknown future version still falls back to the defaults', () {
-      expect(CoreSettings.fromJson({'v': 3, 'reuseLastScan': false}),
+      expect(CoreSettings.fromJson({'v': 99, 'reuseLastScan': false}),
           CoreSettings());
     });
   });
@@ -465,9 +466,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(probe.asked, ['grok.com']);
       expect(find.textContaining('سالم · 150'), findsOneWidget);
+      // Aether 2.5.0 — a tap ADDS the name to the --masque-sni list…
       await tester.tap(row);
       await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSni, 'grok.com');
+      expect(store.coreSettings.masqueSnis, ['chatgpt.com', 'grok.com']);
+      expect(store.coreSettings.masqueSni, 'chatgpt.com');
+      // …a second tap removes it, and the last name can never be removed.
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(store.coreSettings.masqueSnis, ['chatgpt.com']);
+      final first = find.byKey(const ValueKey('sni-row-chatgpt.com'));
+      await tester.ensureVisible(first);
+      await tester.pumpAndSettle();
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      expect(store.coreSettings.masqueSnis, ['chatgpt.com']);
+      expect(find.text('حداقل یک نام باید انتخاب بماند'), findsOneWidget);
     });
 
     testWidgets('custom: an IP is refused, a domain is applied', (
@@ -492,7 +506,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(apply);
       await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSni, 'my.example.org');
+      // Aether 2.5.0 — a valid custom name joins the list.
+      expect(store.coreSettings.masqueSnis, ['chatgpt.com', 'my.example.org']);
       expect(find.textContaining('فقط نام دامنه'), findsNothing);
       // The custom name heads the list, tagged.
       expect(

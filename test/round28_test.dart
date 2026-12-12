@@ -137,49 +137,41 @@ void main() {
   });
 
   group('native wiring', () {
-    test('the psiphon routing patch is applied after routes-reload in both '
-        'native builds', () {
+    test('routes-reload is applied in both native builds; the psiphon '
+        'routing patch is retired at Aether 2.5.0', () {
+      // Aether 2.5.0 routes the tor and psiphon ports itself (#180:
+      // psiphon.rs relay_to → socks::serve_connector with rules), which is
+      // what the round-28 patch added — it is gone, not re-ported.
+      expect(File('scripts/aether-psiphon-routing.patch').existsSync(), isFalse);
       for (final script in [
         'scripts/build_native.sh',
         'scripts/build_native_desktop.sh',
       ]) {
         final s = File(script).readAsStringSync();
-        final reload = s.indexOf('aether-routes-reload.patch');
-        final psiphon = s.indexOf('aether-psiphon-routing.patch');
-        expect(reload, greaterThan(0), reason: script);
-        expect(psiphon, greaterThan(reload), reason: script);
-        expect(
-          s,
-          contains('checkout -- aether/src/socks.rs aether/src/psiphon.rs'),
-          reason: script,
-        );
+        expect(s.indexOf('aether-routes-reload.patch'), greaterThan(0),
+            reason: script);
+        expect(s, isNot(contains('"\$SCRIPT_DIR/aether-psiphon-routing.patch"')),
+            reason: script);
+        expect(s, contains('checkout -- aether/src/socks.rs aether/src/psiphon.rs'),
+            reason: script);
       }
     });
 
-    test('the psiphon patch routes the user-facing socks listener only', () {
-      final patch = File('scripts/aether-psiphon-routing.patch')
-          .readAsStringSync();
-      expect(patch, contains('pub(crate) async fn forward_routed'));
-      expect(patch, contains('crate::socks::forward_routed(socks_listener'));
-      // the decision uses the shared, reloadable rule set and the core's own
-      // direct path (protected by the VPN's app-uid exclusion on Android)
-      expect(patch, contains('set.decide(host_of(&target), port)'));
-      expect(
-        patch,
-        contains('handle_direct(sock, target, port, Vec::new(), false)'),
-      );
-      // strictly sequential replay for goptlib: greeting, wait, request
-      final greet = patch.indexOf('remote.write_all(&[VER, 0x01, 0x00])');
-      final wait = patch.indexOf('remote.read_exact(&mut choice)');
-      final request = patch.indexOf('remote.write_all(&request)');
-      expect(greet, greaterThan(0));
-      expect(wait, greaterThan(greet));
-      expect(request, greaterThan(wait));
-      // the http proxy keeps the plain relay
-      expect(
-        patch,
-        isNot(contains('forward_routed(listener, "psiphon http proxy"')),
-      );
+    test('the route rules are rebuilt per session and read through the '
+        '2.5.0 settings table', () {
+      final patch =
+          File('scripts/aether-routes-reload.patch').readAsStringSync();
+      expect(patch, contains('fn routes() -> Arc<RuleSet>'));
+      expect(patch, contains('crate::settings::var("AETHER_ROUTES_FILE")'));
+      expect(patch, contains('decide_route(&routes(),'));
+    });
+
+    test('the routed psiphon front authenticates to psiphon under the gate',
+        () {
+      final patch =
+          File('scripts/aether-gate-routing-compat.patch').readAsStringSync();
+      expect(patch, contains('crate::loopback_gate::userinfo()'));
+      expect(patch, contains('Upstream::parse'));
     });
 
     test('Lantern: the adapter, the platform channel and the sidecar agree on '
