@@ -9,6 +9,23 @@ commit is proven in `evidence/protocol_surface_pinned_commit_v43.txt`.
 environment-only variables = **28 distinct** (machine recount, assertion-checked in
 `evidence/validation_v44_changes.txt`). Parser-arm table unchanged (113 arms).
 
+> **Aether v2.5.0 (branch `feature/aether-2.5.0`).** The build pin moved to
+> `88393a60b4976f334446ce59f125fa7426fa4ec7` (tag `v2.5.0`). The tables below
+> still describe 2.4.0 and were NOT regenerated; the arms AETHONE now passes
+> on top of them are:
+>
+> | flag | variable | AETHONE setting |
+> |---|---|---|
+> | `--handshake-via <CC\|url>` | `AETHER_HANDSHAKE_VIA` | Core page → «Handshake via» (HTTP/3 only) |
+> | `--nat64 <NL\|GB\|FI\|US>` | `AETHER_NAT64` | Core page → «GOOL exit location (NAT64)» (gool only; Auto = not passed) |
+> | `--masque-sni a,b,c` | `AETHER_MASQUE_SNI` | SNI page (several names, first sent first) |
+>
+> New in 2.5.0 but not exposed: `--opener` (`AETHER_OPENER`, default `auto` =
+> STUN + QUIC v2 opener on every HTTP/3 handshake), `--insecure`,
+> `--native-lib-dir`. Since 2.5.0 the CLI writes into `crate::settings`
+> (an in-memory table cleared per run, falling back to the process
+> environment), not into the environment itself.
+
 Reading rules:
 - **Line(L)** = line number in `aether/src/cli.rs` at the pinned commit (parser arm / USAGE text).
 - Every flag sets one environment variable (`set`), or adds to it (`append` = repeatable).

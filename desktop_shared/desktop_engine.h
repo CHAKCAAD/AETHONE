@@ -12,7 +12,7 @@
 // UNCHANGED on desktop — the whole point of the desktop round: same look,
 // same walk, same honest failures.
 //
-// Frozen pins (unchanged, N1/N8): aether @ d58f9d56 (libaether.so / aether.dll
+// Pins (N1/N8; aether bumped to v2.5.0 on feature/aether-2.5.0): aether @ 88393a60 (libaether.so / aether.dll
 // via its C API, called from DART through dart:ffi), zeptun @ 08a1ab05 (this
 // layer: zeptun_create_from_toml / _start / _stats / _stop / _destroy through
 // the vendored native/zeptun/include/zeptun.h), lyrebird fc105a03 + the
