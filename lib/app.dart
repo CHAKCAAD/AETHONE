@@ -8,6 +8,7 @@ import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'core/accent.dart';
+import 'core/app_activity.dart';
 import 'core/app_theme.dart';
 import 'core/palette_scope.dart';
 import 'core/design_tokens.dart';
@@ -110,6 +111,10 @@ class _AethoneAppState extends State<AethoneApp>
     // activity; pull it now and again on every resume (the singleTop
     // re-launch path while the app sat in the background).
     WidgetsBinding.instance.addObserver(this);
+    // r33 — a start already hidden (the --autostart tray launch) begins
+    // with the loops parked.
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null) AppActivity.onLifecycle(life);
     unawaited(_consumeQuickConnect());
   }
 
@@ -136,6 +141,9 @@ class _AethoneAppState extends State<AethoneApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // r33 — the desktop foreground truth (decorative loops + the steady-
+    // state trace cadence follow it; a no-op on Android).
+    AppActivity.onLifecycle(state);
     if (state == AppLifecycleState.resumed) {
       unawaited(_consumeQuickConnect());
     }

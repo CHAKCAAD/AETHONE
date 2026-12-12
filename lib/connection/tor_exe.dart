@@ -33,6 +33,8 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'core_settings.dart' show CoreLogLevel, TorLogLevel;
+
 /// The torrc inputs (pure data; [TorRc.build] renders them).
 class TorExeSettings {
   const TorExeSettings({
@@ -44,6 +46,7 @@ class TorExeSettings {
     this.exitCountry,
     this.upstreamUsername,
     this.upstreamPassword,
+    this.logLevel = 'notice',
   });
 
   /// tor.exe's own SOCKS listener (1820 — the torChain exit port).
@@ -66,6 +69,11 @@ class TorExeSettings {
   /// gate; null on Windows today — the gate is not armed there).
   final String? upstreamUsername;
   final String? upstreamPassword;
+
+  /// r33 — tor's own stdout log severity: `notice` (default — bootstrap
+  /// progress, warnings, errors), `info` (the user picked a debug log) or
+  /// `debug` (the user picked a TRACE Tor log). See [TorExe.torrcLogLevel].
+  final String logLevel;
 }
 
 /// The torrc renderer — pure and unit-tested (test/tor_exe_test.dart).
@@ -100,7 +108,7 @@ abstract final class TorRc {
     if (s.geoipFile != null) b.writeln('GeoIPFile ${quote(s.geoipFile!)}');
     if (s.geoip6File != null) b.writeln('GeoIPv6File ${quote(s.geoip6File!)}');
     b
-      ..writeln('Log notice stdout')
+      ..writeln('Log ${TorExe.normalizeLogLevel(s.logLevel)} stdout')
       ..writeln('ClientOnly 1')
       ..writeln('AvoidDiskWrites 1')
       // Chained over WARP: no bridges, no pluggable transports — the WARP
@@ -127,6 +135,38 @@ class TorBootstrap {
 }
 
 abstract final class TorExe {
+  /// r33 — the torrc `Log` severity for the user's log settings (owner:
+  /// «تو حالت Tor over WARP لاگ فقط لاگ WARP رو نشون میده»): the default
+  /// `info` app log keeps tor at `notice`; a DEBUG pick (core log level or
+  /// the Tor page's own Tor log level) raises it to `info`; only an
+  /// explicit TRACE Tor log level opens tor's very chatty `debug`.
+  static String torrcLogLevel({
+    required CoreLogLevel core,
+    required TorLogLevel tor,
+  }) {
+    if (tor == TorLogLevel.trace) return 'debug';
+    if (tor == TorLogLevel.debug || core != CoreLogLevel.info) return 'info';
+    return 'notice';
+  }
+
+  /// A torrc-safe severity (anything unknown falls back to `notice`).
+  static String normalizeLogLevel(String level) {
+    final l = level.trim().toLowerCase();
+    return const {'debug', 'info', 'notice', 'warn', 'err'}.contains(l)
+        ? l
+        : 'notice';
+  }
+
+  /// The EngineLogLine level of one core-log line: tor's own severity tag
+  /// (`[warn]`, `[err]`, `[info]`, `[debug]`) when it carries one, else
+  /// `info`.
+  static String levelOf(String line) {
+    if (line.contains('[err]')) return 'error';
+    if (line.contains('[warn]')) return 'warn';
+    if (line.contains('[debug]')) return 'debug';
+    return 'info';
+  }
+
   /// tor.exe's notice: `… [notice] Bootstrapped 15% (handshake_done): …`.
   static final RegExp _bootstrap = RegExp(
     r'Bootstrapped (\d{1,3})%(?: \(([^)]*)\))?:?\s*(.*)$',
@@ -323,7 +363,10 @@ class TorExeRunner {
   void _onLine(String raw) {
     final line = raw.trimRight();
     if (line.isEmpty) return;
-    _log('[tor.exe] $line');
+    // r33 — tor's OWN output is tagged `[tor]` (the supervisor's lines stay
+    // `[tor.exe] …`) so it reads apart from the WARP core's lines in the
+    // shared core log.
+    _log('[tor] $line');
     if (line.contains('[warn]') || line.contains('[err]')) {
       _lastWarn = line.substring(line.indexOf('['));
     }

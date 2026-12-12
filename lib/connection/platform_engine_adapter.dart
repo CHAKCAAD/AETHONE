@@ -57,6 +57,7 @@ import 'dart:io' show Directory, File, Platform, SocketException;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_activity.dart';
 import '../core/app_assets.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
@@ -2408,9 +2409,31 @@ class PlatformEngineAdapter implements EngineAdapter {
     return granted && !_stale(gen);
   }
 
+  /// r33 — while the desktop window is in the background the end-to-end
+  /// trace runs every Nth tick (5 s × 3 = 15 s in production).
+  static const int _backgroundTraceEvery = 3;
+  DateTime? _lastTraceAt;
+  bool _lastTraceWasBackground = false;
+
+  /// Whether this tick runs the full end-to-end trace (always in the
+  /// foreground and on Android; every [_backgroundTraceEvery] ticks on a
+  /// desktop whose window is hidden or unfocused).
+  bool _traceDue() {
+    final background = AppActivity.isDesktop && !AppActivity.foreground.value;
+    final last = _lastTraceAt;
+    final due = !background ||
+        last == null ||
+        DateTime.now().difference(last) >=
+            _statsInterval * _backgroundTraceEvery -
+                const Duration(milliseconds: 250);
+    if (due) _lastTraceWasBackground = background && last != null;
+    return due;
+  }
+
   void _startTicker(int gen) {
     _ticker?.cancel();
     _tickerGeneration = gen;
+    _lastTraceAt = null;
     _ticker = Timer.periodic(_statsInterval, (_) => _tick());
   }
 
@@ -2477,6 +2500,35 @@ class PlatformEngineAdapter implements EngineAdapter {
         return;
       }
     }
+
+    // r33 — the background cadence (desktop only, see AppActivity): while
+    // the window is hidden/unfocused nobody reads the ping/byte stats, so
+    // the end-to-end trace (a TLS request through the tunnel — and through
+    // a Tor circuit in the Tor modes) runs every [_backgroundTraceEvery]
+    // ticks instead of every tick. The core/tor.exe/Lantern liveness above
+    // still runs every tick, and a cheap loopback connect keeps the
+    // refused-listener rule on its original 2-tick clock.
+    if (!_traceDue()) {
+      var alive = false;
+      try {
+        alive = await TunnelProbe.isListenerReady(_activePort);
+      } catch (_) {
+        alive = false;
+      }
+      if (!alive) {
+        _probeStrikes++;
+        _degradedTicks = 0;
+        if (_probeStrikes >= 2) {
+          _probeStrikes = 0;
+          _emit(const EngineHealthProbeFailed());
+        }
+      } else {
+        _probeStrikes = 0;
+      }
+      return;
+    }
+    final traceWeight = _lastTraceWasBackground ? _backgroundTraceEvery : 1;
+    _lastTraceAt = DateTime.now();
 
     // 2. Real stats: zeptun counters (tunnel mode) + a fresh end-to-end
     //    probe for ping/exit-country.
@@ -2556,7 +2608,9 @@ class PlatformEngineAdapter implements EngineAdapter {
         }
       } else {
         _probeStrikes = 0;
-        _degradedTicks++;
+        // r33 — a background trace stands for the ticks it skipped, so the
+        // degraded budget keeps its ~60 s meaning at the slower cadence.
+        _degradedTicks += traceWeight;
         if (_degradedTicks >= _degradedTicksBudget) {
           _degradedTicks = 0;
           _emit(const EngineHealthProbeFailed());
@@ -2781,10 +2835,19 @@ class PlatformEngineAdapter implements EngineAdapter {
 
   /// One line into the core log the owner reads (Windows: the runner writes
   /// it to the captured stderr → core-log.txt), plus the structured event.
+  ///
+  /// r33 — on Windows the line goes ONLY through `appendCoreLog` (no
+  /// debugPrint: the runner's stdout is the same capture pipe, so a
+  /// release build could record the line twice). Tor's own output arrives
+  /// here tagged `[tor] …` by [TorExeRunner]; the supervisor's lines are
+  /// `[tor.exe] …`.
   void _coreLogLine(String line) {
-    debugPrint('aethone/engine: $line');
-    _emit(EngineLogLine('info', line));
-    if (!_windowsRouting) return;
+    final level = TorExe.levelOf(line);
+    _emit(EngineLogLine(level, line));
+    if (!_windowsRouting) {
+      debugPrint('aethone/engine: $line');
+      return;
+    }
     _channel
         .invokeMethod<void>('appendCoreLog', {'line': line})
         .catchError((Object _) {});
@@ -2955,6 +3018,10 @@ class PlatformEngineAdapter implements EngineAdapter {
       exitCountry: exitPick,
       upstreamUsername: creds?.username,
       upstreamPassword: creds?.password,
+      logLevel: TorExe.torrcLogLevel(
+        core: config.coreSettings.logLevel,
+        tor: config.coreSettings.torLog,
+      ),
     ));
     final torrcPath = '$dataDir${sep}torrc';
     final defaultsPath = '$dataDir${sep}torrc-defaults';

@@ -24,6 +24,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../core/app_activity.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/fx/spark_loader.dart';
@@ -112,7 +113,7 @@ class ScanRings extends StatefulWidget {
 }
 
 class _ScanRingsState extends State<ScanRings>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: MotionDurations.scanRings),
@@ -121,11 +122,20 @@ class _ScanRingsState extends State<ScanRings>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void onLoopGateChanged() => _sync();
+
+  void _sync() {
     // r27 — animations-off: a still mid-expansion frame, no repeat.
     if (MotionScope.of(context) == MotionStyle.off) {
       _controller
         ..stop()
         ..value = 0.5;
+    } else if (!loopsAllowed) {
+      _controller.stop(); // r33 — parked while the window is in background
     } else if (!_controller.isAnimating) {
       _controller.repeat();
     }

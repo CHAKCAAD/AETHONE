@@ -33,6 +33,7 @@ import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/core_log.dart';
 import '../../connection/transport_modes.dart';
+import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
 import '../../core/country_names.dart';
@@ -975,9 +976,20 @@ class _CoreLogPageState extends State<CoreLogPage> {
   bool _loading = true;
   Timer? _poll;
 
+  /// r33 — the log FOLLOWS its tail (owner: «تو حالت Tor over WARP لاگ
+  /// فقط لاگ WARP رو نشون میده»): the newest lines — tor.exe's `[tor] …`
+  /// output lands after the WARP leg's — sat below the fold of a 64 KB
+  /// text that always reopened at its TOP. The view now starts at the
+  /// bottom and keeps following new lines while the reader is at the
+  /// bottom; scrolling up pauses the follow until they come back down.
+  final ScrollController _scroll = ScrollController();
+  bool _follow = true;
+  bool _reading = false;
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _refresh();
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
   }
@@ -985,21 +997,53 @@ class _CoreLogPageState extends State<CoreLogPage> {
   @override
   void dispose() {
     _poll?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    final snapshot = await _reader.read();
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    _follow = p.pixels >= p.maxScrollExtent - 24;
+  }
+
+  void _jumpToTail() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  Future<void> _refresh({bool force = false}) async {
+    // r33 — no re-read while the desktop window is in the background (the
+    // page is not on screen) and never two reads in flight.
+    if (!force && !_loading && !AppActivity.foreground.value) return;
+    if (_reading) return;
+    _reading = true;
+    final CoreLogSnapshot snapshot;
+    try {
+      snapshot = await _reader.read();
+    } finally {
+      _reading = false;
+    }
     if (!mounted) return;
+    // r33 — an unchanged tail is not re-laid out (a 64 KB Text relayout
+    // every 2 s was the page's whole CPU cost on an idle session).
+    final changed = _loading ||
+        snapshot.totalBytes != _snapshot.totalBytes ||
+        snapshot.text != _snapshot.text;
+    if (!changed) return;
     setState(() {
       _snapshot = snapshot;
       _loading = false;
     });
+    if (_follow) _jumpToTail();
   }
 
   Future<void> _clear() async {
     await _reader.clear();
-    await _refresh();
+    _follow = true;
+    await _refresh(force: true);
   }
 
   Future<void> _copy() async {
@@ -1159,7 +1203,9 @@ class _CoreLogPageState extends State<CoreLogPage> {
                               )
                             : Scrollbar(
                                 key: const ValueKey('core-log-content'),
+                                controller: _scroll,
                                 child: SingleChildScrollView(
+                                  controller: _scroll,
                                   // The core's own lines are LTR (English +
                                   // timestamps); one line per log record.
                                   child: Directionality(

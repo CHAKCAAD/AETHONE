@@ -26,8 +26,10 @@ import 'package:aethone/connection/lantern_platform.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
+import 'package:aethone/core/app_activity.dart';
 import 'package:aethone/core/app_assets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
 const _channelName = 'aethone/engine';
@@ -828,6 +830,51 @@ void main() {
       expect(core.cancelled, [42]);
       expect(core.freed, [42]);
       expect(statesOf(events).last, VpnState.disconnected);
+    });
+
+    test(
+      'r33 desktop background: the trace runs every 3rd tick, liveness '
+      'every tick; foreground restores the per-tick trace', () async {
+      mockChannel();
+      final core = _FakeCore();
+      final adapter = PlatformEngineAdapter(coreFactory: () => core);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+          selectedCountryCode: 'de',
+        ),
+      );
+      AppActivity.debugDesktop = true;
+      try {
+        await adapter.connect();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final base = events.whereType<EngineStatsUpdated>().length;
+
+        AppActivity.onLifecycle(AppLifecycleState.inactive);
+        await adapter.debugTick(); // first tick of the ticker: traces
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        await adapter.debugTick(); // not due: listener check only
+        await adapter.debugTick();
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        expect(events.whereType<EngineHealthProbeFailed>(), isEmpty);
+
+        AppActivity.onLifecycle(AppLifecycleState.resumed);
+        await adapter.debugTick();
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 2);
+
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        AppActivity.debugDesktop = null;
+        AppActivity.foreground.value = true;
+      }
     });
 
     test(

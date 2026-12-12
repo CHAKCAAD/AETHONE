@@ -401,10 +401,20 @@ void HandleMethodCall(
   // «Tor over WARP» — a line from the Dart-supervised tor.exe into the core
   // log: the runner's stderr IS the capture pipe (InstallCoreLogCapture),
   // so the owner reads tor's bootstrap progress beside the core's lines.
+  // r33 — ONE write per line (line + '\n' in a single fwrite) so a tor
+  // line can never be split by a core record landing in the same pipe, and
+  // stdout is flushed first (the zeptun bridge's order) so the two FILE
+  // streams on the capture pipe never reorder around it. Embedded CR/LF
+  // are folded so one tor line stays one log line.
   if (name == "appendCoreLog") {
-    const std::string line = ArgString(args, "line");
+    std::string line = ArgString(args, "line");
+    for (char& ch : line) {
+      if (ch == '\r' || ch == '\n') ch = ' ';
+    }
     if (!line.empty()) {
-      fprintf(stderr, "%s\n", line.c_str());
+      line.push_back('\n');
+      fflush(stdout);
+      fwrite(line.data(), 1, line.size(), stderr);
       fflush(stderr);
     }
     result->Success();

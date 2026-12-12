@@ -183,6 +183,30 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // hosts never set it, which is exactly how they keep the legacy path.
   _putenv_s("AETHONE_DESKTOP_ENGINE", "1");
 
+  // r33 (CPU/RAM round) — the in-process core's tokio runtime size. aether.dll
+  // builds ONE static multi-thread runtime on its first FFI call
+  // (src/ffi.rs runtime(): Builder::new_multi_thread() with no
+  // worker_threads), so tokio 1.53 sizes it from TOKIO_WORKER_THREADS or,
+  // unset, from the logical CPU count: 16-32 workers on a typical desktop for
+  // a client that serves one user's sockets. Idle workers park, but under
+  // traffic every extra worker adds work-stealing wake-ups (CPU) and its own
+  // stack + per-worker queues (RAM). Half the logical CPUs, clamped to 2..4,
+  // matches what the WARP/MASQUE data plane actually uses; an explicit value
+  // already in the environment (a power user / support build) wins.
+  // Must run before Dart opens aether.dll — the runtime is created once.
+  {
+    wchar_t probe[8];
+    if (::GetEnvironmentVariableW(L"TOKIO_WORKER_THREADS", probe, 8) == 0) {
+      SYSTEM_INFO si{};
+      ::GetSystemInfo(&si);
+      DWORD workers = si.dwNumberOfProcessors / 2;
+      if (workers < 2) workers = 2;
+      if (workers > 4) workers = 4;
+      const std::wstring value = std::to_wstring(workers);
+      ::SetEnvironmentVariableW(L"TOKIO_WORKER_THREADS", value.c_str());
+    }
+  }
+
   // v4.36 — the desktop boot sequence, BEFORE any engine/Dart code runs:
   // the bounded core-log capture (the installCoreLogRedirect twin; the
   // embedded Rust core logs onto fd 2). The aether cdylib preload is a
