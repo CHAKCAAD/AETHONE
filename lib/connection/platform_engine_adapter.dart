@@ -1311,8 +1311,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   ) => (candidate: candidate, settings: settings);
 
   /// v4.34 — the tour plan: scorecard-ranked candidates, masque EXPANDED
-  /// into its two transports (the user's own pick first — the new default
-  /// is HTTP/2, owner round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»).
+  /// into its two transports (the user's own pick first — since 1.0.5 the
+  /// fresh default is HTTP/3; HTTP/2 is the Core-settings switch).
   List<({ProtocolId candidate, CoreSettings? settings})> _smartPlan(
     EngineConfigSource config,
   ) {

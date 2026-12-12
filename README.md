@@ -28,9 +28,10 @@
 ### تازه‌های نسخهٔ ۱.۰.۵
 
 - **هستهٔ Aether نسخهٔ ۲.۵.۰:** ایتن اکنون با Aether v2.5.0 کار می‌کند؛ مسیریابی Psiphon حالا در خود هسته (upstream) انجام می‌شود.
-- **دست‌دهی MASQUE روی HTTP/3:** تنظیم تازهٔ «دست‌دهی از طریق» با سه گزینهٔ خاموش، کشور (از طریق سایفون) و پروکسی دلخواه (socks5:// یا http://). دست‌دهی از همین مسیر انجام می‌شود، سپس اتصال با مهاجرت QUIC به مسیر مستقیم منتقل می‌شود و ترافیک با سرعت کامل مستقیم می‌رود. در حالت کشور، لوکیشن خروجی را مستقیم از چرخ لوکیشن صفحهٔ اصلی انتخاب کنید؛ روی HTTP/2 یا وقتی دست‌دهی خاموش یا پروکسی دلخواه است، چرخ قفل می‌شود و راهنمای کوتاهی نشان می‌دهد. (فقط IPv4؛ همراه با پروکسی بالادستی اعمال نمی‌شود.)
+- **دست‌دهی MASQUE روی HTTP/3:** تنظیم تازهٔ «دست‌دهی از طریق» با سه گزینهٔ خاموش، کشور (از طریق سایفون) و پروکسی دلخواه (socks5:// یا http://). دست‌دهی از همین مسیر انجام می‌شود، سپس اتصال با مهاجرت QUIC به مسیر مستقیم منتقل می‌شود و ترافیک با سرعت کامل مستقیم می‌رود. در حالت کشور، لوکیشن خروجی را مستقیم از چرخ لوکیشن صفحهٔ اصلی انتخاب کنید؛ روی HTTP/2 یا وقتی دست‌دهی خاموش یا پروکسی دلخواه است، چرخ قفل می‌شود. (فقط IPv4؛ همراه با پروکسی بالادستی اعمال نمی‌شود.)
 - **کشور خروجی GOOL:** انتخاب خروجی NAT64 — خودکار، هلند، بریتانیا، فنلاند یا آمریکا — از چرخ صفحهٔ اصلی یا در تنظیمات هسته با انتخاب‌گر پرچم‌دار.
 - **چند SNI برای MASQUE:** انتخاب تا ۶ نام؛ گزینهٔ «انتخاب همهٔ نام‌های سالم» نام‌های سالم را به ترتیب کمترین تأخیر انتخاب می‌کند.
+- **MASQUE اکنون به‌طور پیش‌فرض روی HTTP/3 است** (در صورت نیاز در تنظیمات هسته به HTTP/2 تغییر دهید).
 
 تغییرات دیگر این نسخه:
 
@@ -116,9 +117,10 @@ AETHONE brings multiple connectivity technologies and engines together behind on
 ### What's new in 1.0.5
 
 - **Aether core v2.5.0:** AETHONE now runs Aether v2.5.0; Psiphon routing is now handled upstream in the core itself.
-- **MASQUE HTTP/3 — "Handshake via":** a new setting with Off, Country (via Psiphon), or Custom proxy (socks5:// or http://). The handshake is made through that route, then QUIC connection migration moves the connection to your direct path at full speed. With Country, pick the exit location right from the home location wheel; the wheel is locked with a hint on HTTP/2 or when the handshake is Off or Custom proxy. (IPv4 only; not applied together with an upstream proxy.)
+- **MASQUE HTTP/3 — "Handshake via":** a new setting with Off, Country (via Psiphon), or Custom proxy (socks5:// or http://). The handshake is made through that route, then QUIC connection migration moves the connection to your direct path at full speed. With Country, pick the exit location right from the home location wheel; the wheel is locked on HTTP/2 or when the handshake is Off or Custom proxy. (IPv4 only; not applied together with an upstream proxy.)
 - **GOOL exit country:** choose the NAT64 exit — Auto, Netherlands, United Kingdom, Finland, or United States — from the home wheel or in Core settings with a flag-style picker.
 - **Multiple MASQUE SNIs:** select up to 6 names; "Pick all healthy names" selects the healthy ones ordered by latency.
+- **MASQUE now defaults to HTTP/3** (switch to HTTP/2 in Core settings if needed).
 
 Also in this release:
 
@@ -215,9 +217,10 @@ AETHONE объединяет несколько технологий и сете
 ### Что нового в версии 1.0.5
 
 - **Ядро Aether v2.5.0:** AETHONE теперь работает на Aether v2.5.0; маршрутизация Psiphon теперь выполняется в самом ядре (upstream).
-- **MASQUE HTTP/3 — «Рукопожатие через»:** новая настройка с вариантами «Выкл.», «Страна» (через Psiphon) и «Свой прокси» (socks5:// или http://). Рукопожатие проходит по выбранному пути, затем миграция соединения QUIC переводит его на ваш прямой путь на полной скорости. В режиме «Страна» выходную локацию можно выбрать прямо на колесе локаций главного экрана; на HTTP/2 или когда рукопожатие выключено или задан свой прокси, колесо заблокировано и показывает подсказку. (Только IPv4; не применяется вместе с upstream-прокси.)
+- **MASQUE HTTP/3 — «Рукопожатие через»:** новая настройка с вариантами «Выкл.», «Страна» (через Psiphon) и «Свой прокси» (socks5:// или http://). Рукопожатие проходит по выбранному пути, затем миграция соединения QUIC переводит его на ваш прямой путь на полной скорости. В режиме «Страна» выходную локацию можно выбрать прямо на колесе локаций главного экрана; на HTTP/2 или когда рукопожатие выключено или задан свой прокси, колесо заблокировано. (Только IPv4; не применяется вместе с upstream-прокси.)
 - **Страна выхода GOOL:** выбор выхода NAT64 — Авто, Нидерланды, Великобритания, Финляндия или США — на колесе главного экрана или в настройках ядра с выбором по флагам.
 - **Несколько SNI для MASQUE:** можно выбрать до 6 имён; «Выбрать все рабочие имена» отмечает рабочие имена в порядке задержки.
+- **MASQUE теперь по умолчанию использует HTTP/3** (при необходимости переключитесь на HTTP/2 в настройках ядра).
 
 Также в этом выпуске:
 
@@ -314,9 +317,10 @@ AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中
 ### 1.0.5 版本更新
 
 - **Aether 核心 v2.5.0：** AETHONE 现已使用 Aether v2.5.0；Psiphon 路由现在由核心本身（上游）处理。
-- **MASQUE HTTP/3 ——“握手经由”：** 新增设置，可选“关闭”、“国家”（经由 Psiphon）或“自定义代理”（socks5:// 或 http://）。握手经由所选路径完成，随后 QUIC 连接迁移将连接切换到你的直连路径，以全速传输。选择“国家”时，可直接在主页的位置转盘上选择出口位置；在 HTTP/2 下，或握手为“关闭”或“自定义代理”时，转盘会锁定并显示提示。（仅支持 IPv4；与上游代理同时设置时不生效。）
+- **MASQUE HTTP/3 ——“握手经由”：** 新增设置，可选“关闭”、“国家”（经由 Psiphon）或“自定义代理”（socks5:// 或 http://）。握手经由所选路径完成，随后 QUIC 连接迁移将连接切换到你的直连路径，以全速传输。选择“国家”时，可直接在主页的位置转盘上选择出口位置；在 HTTP/2 下，或握手为“关闭”或“自定义代理”时，转盘会锁定。（仅支持 IPv4；与上游代理同时设置时不生效。）
 - **GOOL 出口国家：** 可在主页转盘或核心设置中通过国旗选择器选择 NAT64 出口——自动、荷兰、英国、芬兰或美国。
 - **多个 MASQUE SNI：** 最多可选择 6 个名称；“选择所有可用名称”会按延迟顺序选中所有可用名称。
+- **MASQUE 现默认使用 HTTP/3**（如有需要，可在核心设置中切换为 HTTP/2）。
 
 本版本的其他改进：
 
@@ -413,9 +417,10 @@ AETHONE birnäçe birikme tehnologiýalaryny we hereketlendirijilerini ýeke-tä
 ### 1.0.5 wersiýadaky täzelikler
 
 - **Aether ýadrosy v2.5.0:** AETHONE indi Aether v2.5.0 bilen işleýär; Psiphon marşrutlaşdyrmasy indi ýadronyň özünde (upstream) ýerine ýetirilýär.
-- **MASQUE HTTP/3 — «Handshake arkaly»:** Öçük, Ýurt (Psiphon arkaly) ýa-da Öz proksiňiz (socks5:// ýa-da http://) görnüşli täze sazlama. Handshake saýlanan ýol arkaly geçýär, soňra QUIC birikme göçürilmesi birikmäni doly tizlikde siziň göni ýoluňyza geçirýär. Ýurt saýlananda çykış ýerini baş ekrandaky ýerleşiş tigirinden göni saýlap bolýar; HTTP/2-de ýa-da handshake Öçük ýa-da Öz proksiňiz bolanda tigir gulplanýar we gysga maslahat görkezýär. (Diňe IPv4; upstream proksi bilen bilelikde ulanylmaýar.)
+- **MASQUE HTTP/3 — «Handshake arkaly»:** Öçük, Ýurt (Psiphon arkaly) ýa-da Öz proksiňiz (socks5:// ýa-da http://) görnüşli täze sazlama. Handshake saýlanan ýol arkaly geçýär, soňra QUIC birikme göçürilmesi birikmäni doly tizlikde siziň göni ýoluňyza geçirýär. Ýurt saýlananda çykış ýerini baş ekrandaky ýerleşiş tigirinden göni saýlap bolýar; HTTP/2-de ýa-da handshake Öçük ýa-da Öz proksiňiz bolanda tigir gulplanýar. (Diňe IPv4; upstream proksi bilen bilelikde ulanylmaýar.)
 - **GOOL çykış ýurdy:** NAT64 çykyşyny — Awtomatik, Niderlandlar, Beýik Britaniýa, Finlýandiýa ýa-da ABŞ — baş ekranyň tigirinden ýa-da Ýadro sazlamalarynda baýdakly saýlaýjy bilen saýlaň.
 - **MASQUE üçin birnäçe SNI:** 6 sana çenli at saýlap bolýar; «Ähli sagdyn atlary saýla» sagdyn atlary gijikme tertibinde saýlaýar.
+- **MASQUE indi default HTTP/3 ulanýar** (gerek bolsa, Ýadro sazlamalarynda HTTP/2-ä geçiň).
 
 Bu wersiýadaky beýleki üýtgeşmeler:
 

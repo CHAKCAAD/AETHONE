@@ -640,13 +640,6 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     return MasqueWheelLock.none;
   }
 
-  /// The lock reason the home wheel shows as its hint (none when the
-  /// wheel is a selector or the protocol never selects a location).
-  MasqueWheelLock get wheelLockHint =>
-      effectiveProtocol == ProtocolId.masque
-          ? masqueWheelLock
-          : MasqueWheelLock.none;
-
   /// The «handshake via» country set — the Psiphon egress regions (live
   /// report, else the seed), with the current pick kept in front when it
   /// is a valid code outside that set. Shared by the Core page wheel and

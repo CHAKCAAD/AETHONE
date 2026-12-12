@@ -6,7 +6,6 @@ import 'dart:async';
 import 'package:aethone/app.dart';
 import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/connection_store.dart';
-import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:flutter/material.dart';
@@ -187,12 +186,6 @@ void main() {
     ConnectionStore.pingWarmup = const Duration(milliseconds: 500);
     final engine = _ProbeEngine()..answers.add(73);
     final store = ConnectionStore(engine: engine);
-    // Aether 2.5.0 — MASQUE on HTTP/2 shows its wheel-lock hint in the
-    // ping slot; HTTP/3 + handshake «country» keeps the plain «آفلاین».
-    store.updateCore((c) {
-      c.h2Transport = false;
-      c.handshakeViaMode = HandshakeViaMode.country;
-    });
     await tester.pumpWidget(_booth(HomeScreen(store: store)));
     await tester.pumpAndSettle();
     expect(find.text('آفلاین'), findsOneWidget);

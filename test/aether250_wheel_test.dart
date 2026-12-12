@@ -51,21 +51,26 @@ void main() {
     test('locked on HTTP/2, and on HTTP/3 unless the mode is country', () {
       final store = ConnectionStore(engine: _Engine());
       expect(store.selectedProtocol, ProtocolId.masque);
-      expect(store.coreSettings.h2Transport, isTrue);
+      // 1.0.5 — the fresh default is HTTP/3 (handshake still «off»).
+      expect(store.coreSettings.h2Transport, isFalse);
       expect(store.wheelSelectable, isFalse);
-      expect(store.wheelLockHint, MasqueWheelLock.needsHttp3);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsCountryMode);
+
+      store.updateCore((c) => c.h2Transport = true);
+      expect(store.wheelSelectable, isFalse);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsHttp3);
 
       store.updateCore((c) => c.h2Transport = false);
       expect(store.wheelSelectable, isFalse);
-      expect(store.wheelLockHint, MasqueWheelLock.needsCountryMode);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsCountryMode);
 
       store.updateCore((c) => c.handshakeViaMode = HandshakeViaMode.proxy);
       expect(store.wheelSelectable, isFalse);
-      expect(store.wheelLockHint, MasqueWheelLock.needsCountryMode);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsCountryMode);
 
       store.updateCore((c) => c.handshakeViaMode = HandshakeViaMode.country);
       expect(store.wheelSelectable, isTrue);
-      expect(store.wheelLockHint, MasqueWheelLock.none);
+      expect(store.masqueWheelLock, MasqueWheelLock.none);
       expect(store.wheelAllowedCodes, store.handshakeCountryCodes);
       expect(store.wheelAllowedCodes, containsAll(psiphonEgressRegions));
       expect(store.wheelAnchorCode, kDefaultHandshakeCountry);
@@ -88,14 +93,12 @@ void main() {
       expect(store.wheelSelectable, isFalse);
     });
 
-    test('other protocols keep their policy (no lock hint)', () {
+    test('other protocols keep their policy', () {
       final store = ConnectionStore(engine: _Engine());
       store.selectProtocol(ProtocolId.psiphonChain);
       expect(store.wheelSelectable, isTrue);
-      expect(store.wheelLockHint, MasqueWheelLock.none);
       store.selectProtocol(ProtocolId.wireguard);
       expect(store.wheelSelectable, isFalse);
-      expect(store.wheelLockHint, MasqueWheelLock.none);
     });
   });
 
@@ -106,7 +109,6 @@ void main() {
       expect(store.wheelSelectable, isTrue);
       expect(store.wheelAllowedCodes, ['auto', 'nl', 'gb', 'fi', 'us']);
       expect(store.wheelAnchorCode, 'auto');
-      expect(store.wheelLockHint, MasqueWheelLock.none);
 
       store.selectLocation('fi');
       expect(store.coreSettings.nat64Exit, Nat64Exit.fi);
@@ -151,18 +153,27 @@ void main() {
       );
     });
 
-    testWidgets('home: MASQUE on H3 + country is a selector (no hint); '
-        'handshake off shows the country hint', (tester) async {
+    testWidgets('home: MASQUE shows «آفلاین» (no lock hint) whether the '
+        'wheel is locked or a selector', (tester) async {
       await _surface(tester);
       final store = ConnectionStore(engine: _Engine());
-      store.updateCore((c) => c.h2Transport = false);
+      store.updateCore((c) => c.h2Transport = true);
       await tester.pumpWidget(_booth(HomeScreen(store: store)));
       await tester.pumpAndSettle();
-      expect(find.text('هندشیک: کشور را بزنید'), findsOneWidget);
+      expect(store.wheelSelectable, isFalse);
+      expect(find.text('آفلاین'), findsOneWidget);
+      expect(find.text('HTTP/3 only'), findsNothing);
+      expect(find.text('فقط با HTTP/3'), findsNothing);
+
+      store.updateCore((c) => c.h2Transport = false);
+      await tester.pumpAndSettle();
+      expect(store.wheelSelectable, isFalse);
+      expect(find.text('آفلاین'), findsOneWidget);
+      expect(find.text('هندشیک: کشور را بزنید'), findsNothing);
 
       store.updateCore((c) => c.handshakeViaMode = HandshakeViaMode.country);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('location-wheel-hint')), findsNothing);
+      expect(store.wheelSelectable, isTrue);
       expect(find.text('آفلاین'), findsOneWidget);
     });
   });

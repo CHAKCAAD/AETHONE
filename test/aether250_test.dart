@@ -31,6 +31,20 @@ String? valueOf(List<String> args, String flag) {
 CoreSettings h3() => CoreSettings()..h2Transport = false;
 
 void main() {
+  group('MASQUE transport default (1.0.5)', () {
+    test('fresh objects and blobs without the key take HTTP/3; a saved '
+        'pick is kept', () {
+      expect(CoreSettings().h2Transport, isFalse);
+      expect(CoreSettings.fromJson({'v': 3}).h2Transport, isFalse);
+      expect(CoreSettings.fromJson(<String, dynamic>{}).h2Transport, isFalse);
+      expect(CoreSettings.fromJson({'v': 3, 'h2Transport': true}).h2Transport,
+          isTrue);
+      expect(CoreSettings.fromJson({'v': 3, 'h2Transport': false}).h2Transport,
+          isFalse);
+      expect(build(core: CoreSettings()), isNot(contains('--h2')));
+    });
+  });
+
   group('handshake via', () {
     test('off by default: nothing passed', () {
       expect(build(core: h3()), isNot(contains('--handshake-via')));
@@ -70,7 +84,8 @@ void main() {
       final c = CoreSettings()
         ..handshakeViaMode = HandshakeViaMode.country
         ..handshakeViaCountry = 'de';
-      expect(c.h2Transport, isTrue); // the app default
+      expect(c.h2Transport, isFalse); // the app default (1.0.5: HTTP/3)
+      c.h2Transport = true;
       expect(build(core: c), isNot(contains('--handshake-via')));
       c.h2Transport = false;
       expect(build(core: c, protocol: ProtocolId.wireguard),

@@ -66,7 +66,6 @@ import 'package:flutter/services.dart';
 
 import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
-import '../../connection/core_settings.dart' show MasqueWheelLock;
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/fx/github_spark.dart';
@@ -284,13 +283,6 @@ class _HomeScreenState extends State<HomeScreen> {
           onPingTap: store.canRefreshPing ? store.refreshPing : null,
           exitCountryCode: store.exitCountryCode,
           onCountrySelected: store.selectLocation,
-          // Aether 2.5.0 — MASQUE's wheel picks the handshake-via region:
-          // locked (with the reason) unless HTTP/3 + «country».
-          lockedHint: switch (store.wheelLockHint) {
-            MasqueWheelLock.needsHttp3 => strings.wheelHintNeedsH3,
-            MasqueWheelLock.needsCountryMode => strings.wheelHintNeedsCountry,
-            MasqueWheelLock.none => null,
-          },
         );
 
         // v1.0.2 — the home tree reads the style through the scope too

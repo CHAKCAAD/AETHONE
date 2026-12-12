@@ -87,12 +87,9 @@ void main() {
     );
     expect(saturation.grayscale, isTrue);
     expect(find.byType(BackdropFilter), findsNothing);
-    // The disconnected ping slot — ping only when connected. Aether 2.5.0:
-    // MASQUE's wheel picks the handshake-via region, so on the default
-    // HTTP/2 transport the slot carries the lock reason instead of «آفلاین».
+    // The disconnected ping slot reads «آفلاین» — ping only when connected.
     expect(find.text('146 ms'), findsNothing);
-    expect(find.byKey(const ValueKey('location-wheel-hint')), findsOneWidget);
-    expect(find.text('فقط با HTTP/3'), findsOneWidget);
+    expect(find.text('آفلاین'), findsOneWidget);
   });
 
   testWidgets('after engine reports connected: متصل pill, ping, speed button', (

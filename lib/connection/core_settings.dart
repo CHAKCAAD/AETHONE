@@ -238,8 +238,10 @@ enum RoutingArea { iran, turkmenistan, russia, china, none }
 ///
 /// v4.34 — the APP defaults now deliberately DIFFER from the core's own
 /// on the two knobs the owner re-decreed (owner round 10):
-///  * [h2Transport] = true — «دیفالت مسک رو بزار روی HTTP2» (the core's
-///    own default is HTTP/3/QUIC; a fresh object now passes `--h2`);
+///  * [h2Transport] = false — 1.0.5: MASQUE defaults to HTTP/3 (QUIC),
+///    the core's own default, so a fresh object passes no `--h2` (the
+///    v4.34 HTTP/2 default is retired; HTTP/2 stays a Core-settings
+///    switch). A persisted `h2Transport` is kept as saved;
 ///  * [noize] = balanced — «پروفایل دیفالت حالت اغتشاش رو بزار روی
 ///    متعادل» (the core default carried `firewall` for MASQUE;
 ///    `balanced` is the mid-filtered-network pick).
@@ -264,7 +266,7 @@ class CoreSettings {
     // v4.34 — MASQUE's default transport is HTTP/2 over TCP (owner
     // round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»); H3/QUIC is
     // now the OPT-IN. Existing installs keep their persisted pick.
-    this.h2Transport = true,
+    this.h2Transport = false,
     this.quicV2 = true,
     // v2.1.0 — the custom-resolver field is RETIRED (the owner's
     // decree: DNS is gone from the app entirely). The core's own

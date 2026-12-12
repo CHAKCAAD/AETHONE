@@ -18,7 +18,7 @@
 ;     to remove its driver.
 ;
 ; Compiled by .github/workflows/windows-installer.yml:
-;   iscc /DAppVersion=1.0.4 /DAppBuild=5 /DSourceDir=<bundle>
+;   iscc /DAppVersion=1.0.5 /DAppBuild=6 /DSourceDir=<bundle>
 ;        /DRedistFile=<vc_redist.x64.exe> /DOutputDir=<dist> aethone.iss
 ; and, for the native Windows ARM64 build, by windows-installer-arm64.yml
 ; with /DAppArch=arm64 (/DRedistFile=<vc_redist.arm64.exe>). AppArch

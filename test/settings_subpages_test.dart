@@ -282,17 +282,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.coreSettings.reuseLastScan, isFalse);
 
-      // Expert reveals the advanced sections (QUIC v2 only under HTTP/3).
+      // Expert reveals the advanced sections (QUIC v2 only under HTTP/3 —
+      // the 1.0.5 default, so it shows; HTTP/2 hides it).
       await tester.ensureVisible(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
-      for (final k in expert.where((k) => k != 'toggle-quic-v2')) {
+      for (final k in expert) {
         expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,
             reason: k);
       }
+      store.updateCore((c) => c.h2Transport = true);
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('toggle-quic-v2'), skipOffstage: false),
           findsNothing);
+      store.updateCore((c) => c.h2Transport = false);
+      await tester.pumpAndSettle();
 
       final chrome = find.byKey(const ValueKey('toggle-chrome-fp'));
       await tester.ensureVisible(chrome);
@@ -701,22 +706,22 @@ void main() {
   });
 
   group('AetherArguments.coreArgs — the CLI folding', () {
-    test('a fresh CoreSettings carries EXACTLY the v4.34 app defaults '
-        '(HTTP/2 masque + balanced noize — owner round 10)', () {
+    test('a fresh CoreSettings carries EXACTLY the app defaults '
+        '(1.0.5: HTTP/3 masque + balanced noize)', () {
       final args = AetherArguments.coreArgs(
         CoreSettings(),
         ProtocolId.wireguard,
         null,
       );
-      // v4.34 — the app defaults deliberately differ from the core's own
-      // («دیفالت مسک رو بزار روی HTTP2» + «پروفایل دیفالت حالت اغتشاش رو
-      // بزار روی متعادل»); everything ELSE stays silent.
-      expect(args, contains('--h2'));
+      // 1.0.5 — MASQUE defaults to HTTP/3 (explicit --h3, never --h2);
+      // noize stays «متعادل» (v4.34); everything ELSE stays silent.
+      expect(args, isNot(contains('--h2')));
+      expect(args, contains('--h3'));
       expect(args, containsAllInOrder(['--noize', 'balanced']));
       // v1.1 — the MASQUE SNI is always explicit (app default chatgpt.com).
       expect(args, containsAllInOrder(['--masque-sni', 'chatgpt.com']));
       expect(args.where((a) => a.startsWith('--')).length, 3,
-          reason: 'only --h2 + --noize + --masque-sni ride a fresh object');
+          reason: 'only --h3 + --noize + --masque-sni ride a fresh object');
     });
 
     test('the balanced fragment profile folds size + delay', () {

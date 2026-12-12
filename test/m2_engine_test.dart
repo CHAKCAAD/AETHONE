@@ -2572,8 +2572,8 @@ void main() {
       final listener = await _FakeSocks5Server(
         refuseFirstN: 1,
         connectDelaysMs: const [
-          0, // #0 masque-H2 probe — REFUSED
-          250, 250, 250, // #1-3 masque-H3 (probe + 2 quality)
+          0, // #0 masque-H3 probe — REFUSED (1.0.5 default first)
+          250, 250, 250, // #1-3 masque-H2 (probe + 2 quality)
           0, 0, 0, // #4-6 wireguard
           250, 250, 250, // #7-9 gool
           250, 250, 250, // #10-12 mim
@@ -2615,7 +2615,7 @@ void main() {
           reason: 'only the winner emits Connected',
         );
 
-        // The plan: masque ×2 (the app-default H2 first, then H3) + the
+        // The plan: masque ×2 (the app-default H3 first — 1.0.5 — then H2) + the
         // other four candidates — six tour entries.
         final attempts = events.whereType<EngineSmartAttempt>().toList();
         final entries = attempts.where((e) => !e.measuring).toList();
@@ -2624,8 +2624,8 @@ void main() {
         expect(entries.first.candidate, ProtocolId.masque);
         expect(entries.first.attempt, 1);
         expect(entries.first.total, 6);
-        // masque-H2 died with its core — no measurement for IT; every
-        // later connector (masque-H3 included) was measured.
+        // the first masque (H3) died with its core — no measurement for IT;
+        // every later connector (masque-H2 included) was measured.
         expect(measuring.length, 5);
         expect(measuring.first.candidate, ProtocolId.masque);
 
@@ -2634,19 +2634,19 @@ void main() {
         final resolved = events.whereType<EngineSmartResolved>().single;
         expect(resolved.protocol, ProtocolId.wireguard);
 
-        // Every candidate really ran its own protocol: masque H2 first
-        // (the app default carries --h2), masque H3 second (no --h2),
+        // Every candidate really ran its own protocol: masque H3 first
+        // (the 1.0.5 app default, no --h2), masque H2 second (--h2),
         // wireguard third, and the winner's reconnect is the 7th start.
         expect(
           core.startedArgs.first,
           containsAllInOrder(['--protocol', 'masque']),
         );
-        expect(core.startedArgs.first, contains('--h2'));
+        expect(core.startedArgs.first.contains('--h2'), isFalse);
         expect(
           core.startedArgs[1],
           containsAllInOrder(['--protocol', 'masque']),
         );
-        expect(core.startedArgs[1].contains('--h2'), isFalse);
+        expect(core.startedArgs[1], contains('--h2'));
         expect(
           core.startedArgs[2],
           containsAllInOrder(['--protocol', 'wg']),
@@ -2654,8 +2654,8 @@ void main() {
         expect(core.startedArgs.last, containsAllInOrder(['--protocol', 'wg']),
             reason: 'the winner reconnects as the real session');
 
-        // The scorecard recorded both masque stories (an H2 failure + an
-        // H3 success) and every connector's success.
+        // The scorecard recorded both masque stories (an H3 failure + an
+        // H2 success) and every connector's success.
         final m = scorecard.scoreOf(ProtocolId.masque);
         expect(m.attempts, 2);
         expect(m.successes, 1);
