@@ -15,6 +15,10 @@
 #   * lantern-windows (r32): lantern.exe — the Lantern sidecar from the
 #     same pinned Radiance + socks-auth patch as Android, cross-built on
 #     ubuntu (scripts/build_lantern_windows.sh).
+#   * Tor over WARP (Windows): the official tor.exe + its geoip/geoip6 from
+#     the Tor Expert Bundle (version AND sha256 pinned below, verified
+#     fail-closed), staged beside aethone.exe — lib/connection/tor_exe.dart
+#     runs it as a separate process over the WARP leg's SOCKS listener.
 #   * installer: flutter build windows --release, the engines staged beside
 #     aethone.exe, the MSVC CRT staged APP-LOCAL from the build's own Visual
 #     Studio redist, a FAIL-CLOSED import audit (every DLL any bundled PE
@@ -56,6 +60,12 @@ env:
   # r32 Lantern — the sidecar's own pin (native/lanternbridge go.mod
   # `go 1.26.10`), identical to native-ci.yml / android-release-arm64.yml.
   LANTERN_GO_VERSION: "1.26.10"
+  # «Tor over WARP» on Windows — the official C Tor from the Tor Expert
+  # Bundle (latest stable at pin time: https://dist.torproject.org/torbrowser/
+  # 16.0.4/). The sha256 is the bundle's line in that directory's
+  # sha256sums-signed-build.txt; a mismatch fails the build.
+  TOR_EB_VERSION: "16.0.4"
+  TOR_EB_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9
 
 jobs:
   native-windows:
@@ -222,6 +232,35 @@ jobs:
           name: lantern-windows-x86_64
           path: lantern-out
 
+      # Fail-closed: pinned version, pinned sha256 (no "latest" lookup at
+      # build time). Only tor.exe, the two GeoIP files and tor's license
+      # notice are taken; the bundle's pluggable transports are not shipped.
+      - name: Fetch the Tor Expert Bundle (pinned version + sha256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="tor-expert-bundle-windows-x86_64-${TOR_EB_VERSION}.tar.gz"
+          url="https://dist.torproject.org/torbrowser/${TOR_EB_VERSION}/${name}"
+          # Relative paths only: Git Bash's GNU tar reads "D:\..." as a
+          # remote host spec.
+          mkdir -p tor-dl tor-out
+          # dist/ only keeps the current releases; an older pin lives on in
+          # the archive (same file — the sha256 below decides either way).
+          curl -sSfL --retry 3 --retry-delay 5 -o "tor-dl/$name" "$url" ||
+            curl -sSfL --retry 3 --retry-delay 5 -o "tor-dl/$name" \
+              "https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_EB_VERSION}/${name}"
+          actual="$(sha256sum "tor-dl/$name" | awk '{print $1}')"
+          if [ "$actual" != "$TOR_EB_SHA256" ]; then
+            echo "::error::Tor Expert Bundle sha256 mismatch: $actual != $TOR_EB_SHA256"
+            exit 1
+          fi
+          echo "Tor Expert Bundle ${TOR_EB_VERSION}: sha256 OK ($actual)"
+          tar -xzf "tor-dl/$name" -C tor-out
+          for f in tor/tor.exe data/geoip data/geoip6 docs/tor.txt; do
+            [ -s "tor-out/$f" ] || { echo "::error::$f missing from the Tor Expert Bundle"; exit 1; }
+          done
+          ls -la tor-out/tor tor-out/data
+
       - name: Build the Windows bundle + stage the engines
         shell: bash
         run: |
@@ -244,6 +283,13 @@ jobs:
           [ -f lantern-out/lantern.exe ] || { echo "::error::lantern.exe missing from the lantern artifact"; exit 1; }
           cp lantern-out/lantern.exe "$B/lantern.exe"
           cat lantern-out/manifest.json
+          # «Tor over WARP» — tor.exe beside aethone.exe (Paths().torBin =
+          # <exeDir>\tor.exe) and its GeoIP files under tor\ (tor_exe.dart).
+          cp tor-out/tor/tor.exe "$B/tor.exe"
+          mkdir -p "$B/tor"
+          cp tor-out/data/geoip  "$B/tor/geoip"
+          cp tor-out/data/geoip6 "$B/tor/geoip6"
+          cp tor-out/docs/tor.txt "$B/tor/LICENSE-tor.txt"
           cp LICENSE "$B/LICENSE.txt"
           cp THIRD_PARTY_NOTICES.md "$B/THIRD_PARTY_NOTICES.md"
 
@@ -366,9 +412,10 @@ jobs:
           audit "lyrebird.exe"                   nofma
           audit "psiphon.exe"                    nofma
           audit "lantern.exe"                    report
+          audit "tor.exe"                        report
           while IFS= read -r f; do
             case "$f" in
-              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|lantern.exe|data/app.so) ;;
+              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|lantern.exe|tor.exe|data/app.so) ;;
               *.dll)
                 # The app-local MSVC runtime (staged above) — report only.
                 case "$(basename "$f" | tr 'A-Z' 'a-z')" in
@@ -465,7 +512,7 @@ jobs:
           $dir = "C:\AethoneSmoke"
           $p = Start-Process $env:SETUP_EXE -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; Write-Host "::error::setup exit code $($p.ExitCode)"; exit 1 }
-          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
+          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "tor.exe", "tor\geoip", "tor\geoip6", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
             if (-not (Test-Path "$dir\$f")) { Write-Host "::error::installed file missing: $f"; exit 1 }
           }
           $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AETHONE\AETHONE.lnk"
@@ -508,7 +555,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $dir = "C:\AethoneSmoke"
-          Get-Process aethone, lantern -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process aethone, lantern, tor -ErrorAction SilentlyContinue | Stop-Process -Force
           $p = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Host "::error::uninstall exit code $($p.ExitCode)"; exit 1 }
           Start-Sleep -Seconds 3

@@ -1084,6 +1084,9 @@ const DesktopPaths& Paths() {
     cached.lyrebirdBin = cached.exeDir + "\\lyrebird.exe";
     cached.psiphonBin = cached.exeDir + "\\psiphon.exe";
     cached.lanternBin = cached.exeDir + "\\lantern.exe";
+    // «Tor over WARP» — the official C Tor runs as a separate process over
+    // the WARP leg's SOCKS listener (lib/connection/tor_exe.dart).
+    cached.torBin = cached.exeDir + "\\tor.exe";
     // The privilege helper is a Linux concept (Polkit); Windows keeps its
     // own requireAdministrator manifest model — both stay empty here.
 #else
@@ -2890,9 +2893,12 @@ int ReapChildCores() {
   // Only processes whose IMAGE PATH is one of OUR bundled binaries are
   // touched (never a user's own psiphon/tor install).
   const DesktopPaths& p = Paths();
-  const std::wstring ours[3] = {Utf8ToWide(p.psiphonBin),
+  // «Tor over WARP» — tor.exe joins the list: an orphan keeps 127.0.0.1:1820
+  // and its DataDirectory lock, and the next Tor over WARP start fails.
+  const std::wstring ours[4] = {Utf8ToWide(p.psiphonBin),
                                 Utf8ToWide(p.lyrebirdBin),
-                                Utf8ToWide(p.lanternBin)};
+                                Utf8ToWide(p.lanternBin),
+                                Utf8ToWide(p.torBin)};
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return 0;
   int killed = 0;
@@ -2905,7 +2911,8 @@ int ReapChildCores() {
     const std::wstring exe = pe.szExeFile;
     if (_wcsicmp(exe.c_str(), L"psiphon.exe") != 0 &&
         _wcsicmp(exe.c_str(), L"lyrebird.exe") != 0 &&
-        _wcsicmp(exe.c_str(), L"lantern.exe") != 0) {
+        _wcsicmp(exe.c_str(), L"lantern.exe") != 0 &&
+        _wcsicmp(exe.c_str(), L"tor.exe") != 0) {
       continue;
     }
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE |

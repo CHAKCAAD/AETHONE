@@ -34,6 +34,9 @@ struct DesktopPaths {
   std::string psiphonBin;   // (lyrebird / lyrebird.exe, psiphon / psiphon.exe)
   std::string lanternBin;   // r32: the Lantern sidecar (lantern.exe; Windows
                             // only ships it — Android has liblantern.so)
+  std::string torBin;       // Windows «Tor over WARP»: the official tor.exe
+                            // (Tor Expert Bundle) beside the executable; ""
+                            // elsewhere (Android/Linux keep in-process Tor)
   std::string helperBin;    // Linux: the bundled privilege helper ("" elsewhere)
   std::string helperPolicy; // Linux: its Polkit action file ("" elsewhere)
 };
@@ -277,8 +280,8 @@ void StopBypassRelay();
 // to delete its driver. Returns the process exit code.
 int RunUninstallCleanup();
 // r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
-// lantern.exe) processes running OUR bundled binaries (orphans of an
-// earlier session). Returns how many.
+// lantern.exe; Tor over WARP, tor.exe) processes running OUR bundled
+// binaries (orphans of an earlier session). Returns how many.
 int ReapChildCores();
 #endif
 

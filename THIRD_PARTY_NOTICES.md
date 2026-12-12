@@ -75,3 +75,18 @@ dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
   city-level estimate at best; AETHONE rounds it to 0.1° and always labels
   it "approximate (IP-based)". It is never persisted, logged or sent on.
 - Details: `docs/HOME_MAP_IP_LOCATION.md`.
+
+## Tor (Windows «Tor over WARP»)
+
+- Project: https://www.torproject.org/ — Tor Expert Bundle 16.0.4,
+  `tor-expert-bundle-windows-x86_64-16.0.4.tar.gz` from
+  https://dist.torproject.org/torbrowser/16.0.4/ (sha256 pinned and verified
+  in `.github/workflows/windows-installer.yml`).
+- License: 3-clause BSD (Tor) plus the bundled libraries' own licenses
+  (OpenSSL, libevent, zlib) — shipped verbatim as `tor\LICENSE-tor.txt`
+  (the bundle's `docs/tor.txt`) beside `tor.exe` in the Windows installer.
+- Shipped files: `tor.exe` and the GeoIP databases `tor\geoip`,
+  `tor\geoip6` (the bundle's `data/` directory; MaxMind/IPFire-derived data
+  under their own terms, see the Tor documentation). No pluggable transports
+  from the bundle are shipped: in this mode tor.exe rides the WARP leg's
+  loopback SOCKS listener and uses no bridges.

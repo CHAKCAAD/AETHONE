@@ -19,6 +19,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -213,6 +214,8 @@ void HandleMethodCall(
     SetStr(out, "lyrebirdPath", p.lyrebirdBin);
     SetStr(out, "psiphonPath", p.psiphonBin);
     SetStr(out, "lanternPath", p.lanternBin);
+    // «Tor over WARP» — the bundled tor.exe the Dart side supervises.
+    SetStr(out, "torPath", p.torBin);
     result->Success(flutter::EncodableValue(out));
     return;
   }
@@ -393,6 +396,18 @@ void HandleMethodCall(
     SetStr(out, "text", text);
     SetInt(out, "totalBytes", total);
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // «Tor over WARP» — a line from the Dart-supervised tor.exe into the core
+  // log: the runner's stderr IS the capture pipe (InstallCoreLogCapture),
+  // so the owner reads tor's bootstrap progress beside the core's lines.
+  if (name == "appendCoreLog") {
+    const std::string line = ArgString(args, "line");
+    if (!line.empty()) {
+      fprintf(stderr, "%s\n", line.c_str());
+      fflush(stderr);
+    }
+    result->Success();
     return;
   }
   if (name == "clearCoreLog") {
