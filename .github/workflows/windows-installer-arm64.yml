@@ -1,0 +1,571 @@
+# AETHONE — the native Windows ARM64 INSTALLER build (dispatch-only)
+# ---------------------------------------------------------------------------
+# The ARM64 twin of windows-installer.yml (which stays the x64 path and is
+# not changed by this file). Same pins, same scripts, same gates, adapted:
+#
+#   * native-windows-arm64 (windows-11-arm, native): aether.dll (Rust
+#     aarch64-pc-windows-msvc, +crt-static), zeptun.dll (zig
+#     aarch64-windows) + the pinned ARM64 wintun.dll, lyrebird.exe and
+#     psiphon.exe (Go GOARCH=arm64) — scripts/build_native_desktop.sh
+#     --arch arm64.
+#   * lantern-windows-arm64 (ubuntu): lantern.exe, GOARCH=arm64, pure Go —
+#     scripts/build_lantern_windows.sh --arch arm64.
+#   * installer (windows-11-arm): Flutter cannot cross-compile a Windows
+#     ARM64 bundle from x64, so `flutter build windows` runs natively on the
+#     ARM64 runner (Flutter cloned at the pinned tag: flutter-action has no
+#     windows-arm64 archive). The ARM64 MSVC CRT ships app-local, the signed
+#     vc_redist.arm64.exe is bundled, the import audit runs unchanged, the
+#     x86 ISA audit is replaced by a PE machine-type audit (ARM64 for every
+#     PE we build; tor.exe is x64 by design — see TOR_EB_* below), then
+#     aethone.iss /DAppArch=arm64 -> aethone-<ver>-windows-arm64-setup.exe.
+#   * smoke: silent install/uninstall on the ARM64 runner; launch probe
+#     report-only.
+#   * attach-to-release (only when attach_to_release is set): uploads the
+#     arm64 setup exe + SHA256SUMS-arm64.txt to an EXISTING release (waits
+#     up to ~40 min for it to appear — the x64 run creates it). It never
+#     creates a release or tag, never clobbers an asset and never changes
+#     the prerelease flag. Only this job has contents: write.
+# ---------------------------------------------------------------------------
+name: Windows installer (arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Attach the arm64 installer to this EXISTING release tag (e.g. v1.0.4-windows). Empty = artifact only."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # ---------- frozen source pins — identical to native-ci.yml (N1/N8) ----------
+  AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
+  AETHER_SHA:   d58f9d568083129ce2c767c85054021eb3ee6a38   # v2.4.0 (2026-10-24)
+  ZEPTUN_REPO:  https://github.com/Noisemux/zeptun.git
+  ZEPTUN_SHA:   08a1ab05aab315b7872ed582c52b7c230930d05d   # 1.1.3
+  PSIPHON_FORK_REPO: https://github.com/CluvexStudio/psiphon-tunnel-core.git
+  PSIPHON_FORK_SHA:  2956a96b56fe09b99e72a8eb4bed3e79d29e3543
+  # ---------- exact tool pins — identical to native-ci.yml ----------
+  RUST_VERSION: "1.99.1"
+  GO_VERSION:   "1.26.3"
+  ZIG_VERSION:  "0.16.0"
+  ZIG_SHA256_X86_64_WINDOWS: 68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e
+  # ziglang.org/download/index.json "0.16.0"."aarch64-windows".shasum (pinned 2026-12-12)
+  ZIG_SHA256_AARCH64_WINDOWS: aee38316ee4111717900f45dd3130145c39289e105541d737eb8c5ed653c78ef
+  FLUTTER_VERSION: "3.47.9"
+  # r32 Lantern — the sidecar's own pin (native/lanternbridge go.mod
+  # `go 1.26.10`), identical to native-ci.yml / android-release-arm64.yml.
+  LANTERN_GO_VERSION: "1.26.10"
+  # «Tor over WARP» on Windows — the official C Tor from the Tor Expert
+  # Bundle (latest stable at pin time: https://dist.torproject.org/torbrowser/
+  # 16.0.4/). The sha256 is the bundle's line in that directory's
+  # sha256sums-signed-build.txt; a mismatch fails the build.
+  TOR_EB_VERSION: "16.0.4"
+  TOR_EB_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9
+  # The Tor Project publishes NO Windows ARM64 Expert Bundle: the arm64
+  # installer ships the SAME pinned x86_64 tor.exe, which Windows 11 on ARM
+  # runs under x64 emulation (Prism). Every other PE in the bundle is ARM64.
+  # Flutter's ARM64 bundle output directory.
+  BUNDLE: build/windows/arm64/runner/Release
+
+jobs:
+  native-windows-arm64:
+    name: "Native engines (windows-arm64)"
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      SRC_CACHE: ${{ github.workspace }}/.srccache
+      OUT_DIR: ${{ github.workspace }}/out/desktop-windows-arm64
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Restore source caches (frozen SHAs)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.SRC_CACHE }}
+          key: srccache-arm64-${{ env.AETHER_SHA }}-${{ env.ZEPTUN_SHA }}-${{ env.PSIPHON_FORK_SHA }}
+
+      - name: Install Rust toolchain (exact pin — aarch64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch stable @ 2026-10-31
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-pc-windows-msvc
+
+      - name: Install Go toolchain (exact pin)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Install Zig toolchain (exact pin + sha256, aarch64-windows zip)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $prefix = "$env:RUNNER_TEMP/.tools/zig"
+          $url = "https://ziglang.org/download/$env:ZIG_VERSION/zig-aarch64-windows-$env:ZIG_VERSION.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/zig.zip"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP/zig.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:ZIG_SHA256_AARCH64_WINDOWS) {
+            Write-Host "::error::zig zip sha256 mismatch: $hash"
+            exit 1
+          }
+          if (Test-Path $prefix) { Remove-Item -Recurse -Force $prefix }
+          Expand-Archive "$env:RUNNER_TEMP/zig.zip" -DestinationPath "$env:RUNNER_TEMP/.tools"
+          Get-ChildItem "$env:RUNNER_TEMP/.tools" -Directory -Filter "zig-*" |
+            ForEach-Object { Get-ChildItem $_ | Move-Item -Destination $prefix }
+          & "$prefix/zig.exe" version
+
+      - name: Build the desktop native components (windows-arm64)
+        shell: bash
+        env:
+          ZIG: ${{ runner.temp }}/.tools/zig/zig.exe
+        run: |
+          set -euo pipefail
+          bash scripts/build_native_desktop.sh \
+            --os windows \
+            --arch arm64 \
+            --src-cache "$SRC_CACHE" \
+            --out "$OUT_DIR"
+
+      - name: Upload native artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-windows-arm64
+          path: ${{ env.OUT_DIR }}
+          retention-days: 3
+          if-no-files-found: error
+
+  lantern-windows-arm64:
+    name: "Lantern sidecar (windows-arm64)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain (Lantern pin)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+
+      - name: Build lantern.exe (socks-auth patch, windows/arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_lantern_windows.sh --arch arm64 --out out/lantern-windows
+
+      - name: Upload Lantern artifact (windows-arm64)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lantern-windows-arm64
+          path: out/lantern-windows
+          retention-days: 3
+          if-no-files-found: error
+
+  installer:
+    name: "Windows installer (arm64)"
+    needs: [native-windows-arm64, lantern-windows-arm64]
+    runs-on: windows-11-arm
+    timeout-minutes: 75
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # subosito/flutter-action resolves the windows x64 archive only; on the
+      # ARM64 runner the SDK is cloned at the pinned tag and `flutter
+      # --version` bootstraps the host's (windows-arm64) Dart SDK itself.
+      - name: Install Flutter (exact pin, git tag, windows-arm64 host)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/flutter"
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$dest"
+          echo "$dest/bin" >> "$GITHUB_PATH"
+          "$dest/bin/flutter" --disable-analytics || true
+          "$dest/bin/flutter" --version
+
+      - name: Toolchain proof (fail-closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version
+          actual="$(flutter --version | awk '/^Flutter /{print $2}')"
+          [ "$actual" = "$FLUTTER_VERSION" ] || { echo "::error::flutter $actual != pinned $FLUTTER_VERSION"; exit 1; }
+          echo "host: PROCESSOR_ARCHITECTURE=${PROCESSOR_ARCHITECTURE:-?} PROCESSOR_ARCHITEW6432=${PROCESSOR_ARCHITEW6432:-}"
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Download the native engines
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-windows-arm64
+          path: native-out
+
+      - name: Download the Lantern sidecar
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lantern-windows-arm64
+          path: lantern-out
+
+      # Fail-closed: pinned version, pinned sha256 (no "latest" lookup at
+      # build time). Only tor.exe, the two GeoIP files and tor's license
+      # notice are taken; the bundle's pluggable transports are not shipped.
+      - name: Fetch the Tor Expert Bundle (pinned version + sha256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="tor-expert-bundle-windows-x86_64-${TOR_EB_VERSION}.tar.gz"
+          url="https://dist.torproject.org/torbrowser/${TOR_EB_VERSION}/${name}"
+          # Relative paths only: Git Bash's GNU tar reads "D:\..." as a
+          # remote host spec.
+          mkdir -p tor-dl tor-out
+          # dist/ only keeps the current releases; an older pin lives on in
+          # the archive (same file — the sha256 below decides either way).
+          curl -sSfL --retry 3 --retry-delay 5 -o "tor-dl/$name" "$url" ||
+            curl -sSfL --retry 3 --retry-delay 5 -o "tor-dl/$name" \
+              "https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_EB_VERSION}/${name}"
+          actual="$(sha256sum "tor-dl/$name" | awk '{print $1}')"
+          if [ "$actual" != "$TOR_EB_SHA256" ]; then
+            echo "::error::Tor Expert Bundle sha256 mismatch: $actual != $TOR_EB_SHA256"
+            exit 1
+          fi
+          echo "Tor Expert Bundle ${TOR_EB_VERSION}: sha256 OK ($actual)"
+          tar -xzf "tor-dl/$name" -C tor-out
+          for f in tor/tor.exe data/geoip data/geoip6 docs/tor.txt; do
+            [ -s "tor-out/$f" ] || { echo "::error::$f missing from the Tor Expert Bundle"; exit 1; }
+          done
+          ls -la tor-out/tor tor-out/data
+
+      - name: Build the Windows bundle + stage the engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="native-out"
+          flutter build windows --release
+          B="$BUNDLE"
+          [ -f "$B/aethone.exe" ] || { echo "::error::aethone.exe missing under $B (Flutter did not produce an ARM64 bundle)"; find build/windows -maxdepth 3 -type d || true; exit 1; }
+          for f in aether/aether.dll zeptun/zeptun.dll zeptun/wintun.dll zeptun/wintun-LICENSE.txt aether/pt/lyrebird.exe aether/pt/psiphon-tunnel-core.exe; do
+            [ -f "$SRC/$f" ] || { echo "::error::$f missing from the native artifact"; exit 1; }
+          done
+          cat "$SRC/manifest.json"
+          cp "$SRC/aether/aether.dll"                 "$B/aether.dll"
+          cp "$SRC/zeptun/zeptun.dll"                 "$B/zeptun.dll"
+          cp "$SRC/zeptun/wintun.dll"                 "$B/wintun.dll"
+          cp "$SRC/zeptun/wintun-LICENSE.txt"         "$B/wintun-LICENSE.txt"
+          cp "$SRC/aether/pt/lyrebird.exe"            "$B/lyrebird.exe"
+          cp "$SRC/aether/pt/psiphon-tunnel-core.exe" "$B/psiphon.exe"
+          [ -f lantern-out/lantern.exe ] || { echo "::error::lantern.exe missing from the lantern artifact"; exit 1; }
+          cp lantern-out/lantern.exe "$B/lantern.exe"
+          cat lantern-out/manifest.json
+          # tor.exe is the x86_64 Expert Bundle build (no ARM64 build exists);
+          # it runs under Windows-on-ARM x64 emulation.
+          cp tor-out/tor/tor.exe "$B/tor.exe"
+          mkdir -p "$B/tor"
+          cp tor-out/data/geoip  "$B/tor/geoip"
+          cp tor-out/data/geoip6 "$B/tor/geoip6"
+          cp tor-out/docs/tor.txt "$B/tor/LICENSE-tor.txt"
+          cp LICENSE "$B/LICENSE.txt"
+          cp THIRD_PARTY_NOTICES.md "$B/THIRD_PARTY_NOTICES.md"
+
+      # The ARM64 MSVC runtime beside aethone.exe, from the VS install that
+      # linked it, plus the matching signed vc_redist.arm64.exe.
+      - name: Stage the app-local MSVC runtime (ARM64) + vc_redist.arm64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $B = $env:BUNDLE
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $vs) { $vs = & $vswhere -latest -products * -property installationPath }
+          if (-not $vs) { Write-Host "::error::no Visual Studio with the C++ ARM64 tools"; exit 1 }
+          $ver = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -TotalCount 1).Trim()
+          $redistRoot = "$vs\VC\Redist\MSVC\$ver"
+          $crt = Get-ChildItem "$redistRoot\arm64" -Directory -Filter "Microsoft.VC14*.CRT" | Select-Object -First 1
+          if (-not $crt) { Write-Host "::error::no Microsoft.VC14*.CRT under $redistRoot\arm64"; exit 1 }
+          Write-Host "MSVC redist $ver -> $($crt.FullName)"
+          Copy-Item "$($crt.FullName)\*.dll" $B
+          foreach ($must in @("msvcp140.dll", "vcruntime140.dll")) {
+            if (-not (Test-Path "$B\$must")) { Write-Host "::error::$must was not staged"; exit 1 }
+          }
+          # vcruntime140_1.dll (x64 EH4 only) does not exist for ARM64 — not required.
+          New-Item -ItemType Directory -Force -Path redist | Out-Null
+          $vcr = "$redistRoot\vc_redist.arm64.exe"
+          if (-not (Test-Path $vcr)) {
+            Write-Host "vc_redist.arm64.exe not in the VS install — downloading Microsoft's permalink"
+            Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.arm64.exe" -OutFile "redist\vc_redist.arm64.exe"
+          } else {
+            Copy-Item $vcr "redist\vc_redist.arm64.exe"
+          }
+          $sig = Get-AuthenticodeSignature "redist\vc_redist.arm64.exe"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Microsoft Corporation") {
+            Write-Host "::error::vc_redist.arm64.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+            exit 1
+          }
+          Write-Host "vc_redist.arm64.exe: $((Get-Item redist\vc_redist.arm64.exe).VersionInfo.FileVersion), signed by $($sig.SignerCertificate.Subject)"
+          "VS_INSTALL=$vs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import audit (every PE dependency resolves without the VC++ redist)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $B = (Resolve-Path $env:BUNDLE).Path
+          # windows-11-arm: the ARM64-hosted dumpbin first, any other host as fallback
+          $dumpbin = @(Get-ChildItem "$env:VS_INSTALL\VC\Tools\MSVC\*\bin\Hostarm64\arm64\dumpbin.exe" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$env:VS_INSTALL\VC\Tools\MSVC\*\bin\Host*\*\dumpbin.exe" -ErrorAction SilentlyContinue) | Where-Object { $_ } | Select-Object -First 1
+          if (-not $dumpbin) { Write-Host "::error::dumpbin not found"; exit 1 }
+          $bundle = @{}
+          Get-ChildItem $B -Recurse -File | ForEach-Object { $bundle[$_.Name.ToLower()] = $true }
+          $vcFamily = '^(msvcp140.*|vcruntime140.*|concrt140|vccorlib140|vcomp140|ucrtbased|msvcp\d+d|vcruntime\d+d)\.dll$'
+          $sys = "$env:SystemRoot\System32"
+          $fail = $false
+          $pes = Get-ChildItem $B -Recurse -File | Where-Object { $_.Extension -in ".exe", ".dll" }
+          foreach ($pe in $pes) {
+            $out = & $dumpbin.FullName /nologo /dependents $pe.FullName
+            $deps = $out | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+            foreach ($d in $deps) {
+              $n = $d.ToLower()
+              if ($bundle.ContainsKey($n)) { $how = "bundle" }
+              elseif ($n -match '^(api|ext)-ms-win-') { $how = "apiset" }
+              elseif ($n -match $vcFamily) { $how = "MISSING (VC runtime not app-local)" }
+              elseif (Test-Path "$sys\$d") { $how = "system" }
+              elseif ($pe.Name.ToLower() -eq "dartjni.dll" -and $n -eq "jvm.dll") {
+                # package:jni (transitive, Android-only) ships dartjni.dll on Windows
+                # too; it is loaded only when Dart opens a JVM, which AETHONE never
+                # does on Windows, so jvm.dll is never resolved at runtime.
+                $how = "allowed (Android-only JNI bridge, never loaded on Windows)"
+              }
+              else { $how = "MISSING" }
+              Write-Host ("[imports] {0} -> {1}: {2}" -f $pe.Name, $d, $how)
+              if ($how -like "MISSING*") {
+                Write-Host "::error::$($pe.Name) imports $d which resolves nowhere on a clean Windows ($how)"
+                $fail = $true
+              }
+            }
+          }
+          if ($fail) { exit 1 }
+          Write-Host "Import audit PASS: $($pes.Count) PEs; every import is in the bundle, an API set or a Windows system DLL"
+
+      # Replaces the x86_64 ISA audit (meaningless on ARM64): every PE we
+      # build must be an ARM64 image (IMAGE_FILE_MACHINE_ARM64 0xAA64);
+      # tor.exe must be the x64 Expert Bundle build (0x8664, emulated);
+      # the app-local CRT and anything else is reported. Read straight from
+      # the PE header — no tool dependency.
+      - name: PE machine-type audit (ARM64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $B = (Resolve-Path $env:BUNDLE).Path
+          function Get-Machine($path) {
+            $fs = [System.IO.File]::OpenRead($path)
+            try {
+              $br = New-Object System.IO.BinaryReader($fs)
+              if ($br.ReadUInt16() -ne 0x5A4D) { return "not-PE" }
+              $fs.Seek(0x3C, 'Begin') | Out-Null
+              $off = $br.ReadInt32()
+              $fs.Seek($off + 4, 'Begin') | Out-Null
+              return ('{0:X4}' -f $br.ReadUInt16())
+            } finally { $fs.Dispose() }
+          }
+          $mustArm64 = @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "lyrebird.exe", "psiphon.exe", "lantern.exe")
+          $fail = $false
+          foreach ($f in $mustArm64) {
+            if (-not (Test-Path "$B\$f")) { Write-Host "::error::PE audit: expected file missing: $f"; $fail = $true; continue }
+            $m = Get-Machine "$B\$f"
+            Write-Host "[pe-machine] $f : $m (policy: AA64)"
+            if ($m -ne "AA64") { Write-Host "::error::$f is machine $m, not ARM64 (AA64)"; $fail = $true }
+          }
+          $t = Get-Machine "$B\tor.exe"
+          Write-Host "[pe-machine] tor.exe : $t (policy: 8664 — x64 Tor Expert Bundle, runs emulated)"
+          if ($t -ne "8664") { Write-Host "::warning::tor.exe machine $t (expected the pinned x64 build)" }
+          Get-ChildItem $B -Recurse -File | Where-Object { $_.Extension -in ".exe", ".dll" } |
+            Where-Object { $mustArm64 -notcontains $_.Name -and $_.Name -ne "tor.exe" } | ForEach-Object {
+              $m = Get-Machine $_.FullName
+              Write-Host "[pe-machine] $($_.Name) : $m (report)"
+              if ($m -ne "AA64") { Write-Host "::warning::$($_.Name) is machine $m, not ARM64" }
+            }
+          if ($fail) { exit 1 }
+          Write-Host "PE machine audit PASS"
+
+      - name: Bundle path-length guard (<= 150 chars, ASCII only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $B = (Resolve-Path $env:BUNDLE).Path
+          $max = 150
+          $files = Get-ChildItem -LiteralPath $B -Recurse -File -Force
+          $bad = @()
+          $longest = 0
+          foreach ($f in $files) {
+            $rel = $f.FullName.Substring($B.Length).TrimStart('\', '/')
+            if ($rel.Length -gt $longest) { $longest = $rel.Length }
+            if ($rel.Length -gt $max -or $rel -match '[^\x20-\x7E]' -or $rel -match '%[0-9A-Fa-f]{2}') {
+              $bad += ("{0,4}  {1}" -f $rel.Length, $rel)
+            }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Host "Offending bundle paths (length  relative path):"
+            $bad | ForEach-Object { Write-Host $_ }
+            Write-Host "::error::$($bad.Count) bundle path(s) exceed $max chars or are not plain ASCII (percent-encoded asset names) - move the asset under assets/ with a short ASCII name"
+            exit 1
+          }
+          Write-Host "Path guard PASS: $($files.Count) files, longest relative path $longest chars (limit $max)"
+
+      - name: Build the installer (Inno Setup, arm64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $p) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $p) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc -or -not (Test-Path $iscc)) { Write-Host "::error::ISCC.exe not available"; exit 1 }
+          $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)\s*$' | Select-Object -First 1
+          if (-not $line) { Write-Host "::error::cannot parse the pubspec version"; exit 1 }
+          $appVersion = $line.Matches[0].Groups[1].Value
+          $appBuild = $line.Matches[0].Groups[2].Value
+          $src = (Resolve-Path $env:BUNDLE).Path
+          $redist = (Resolve-Path "redist/vc_redist.arm64.exe").Path
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $out = (Resolve-Path dist).Path
+          & $iscc "/DAppVersion=$appVersion" "/DAppBuild=$appBuild" "/DAppArch=arm64" "/DSourceDir=$src" "/DRedistFile=$redist" "/DOutputDir=$out" "windows\installer\aethone.iss"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::ISCC failed ($LASTEXITCODE)"; exit 1 }
+          $setup = Get-ChildItem dist -Filter "aethone-$appVersion-windows-arm64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { Write-Host "::error::no arm64 installer produced"; exit 1 }
+          "SETUP_EXE=$($setup.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "run_id=${{ github.run_id }}" | Set-Content dist/BUILD_INFO-arm64.txt
+          "commit=${{ github.sha }}" | Add-Content dist/BUILD_INFO-arm64.txt
+          "ref=${{ github.ref }}" | Add-Content dist/BUILD_INFO-arm64.txt
+          "app_version=$appVersion+$appBuild" | Add-Content dist/BUILD_INFO-arm64.txt
+          "arch=arm64 (native ARM64 bundle; tor.exe x64 under emulation)" | Add-Content dist/BUILD_INFO-arm64.txt
+          "flutter=${{ env.FLUTTER_VERSION }}" | Add-Content dist/BUILD_INFO-arm64.txt
+          "recorded_at=$(Get-Date -AsUTC -Format 'yyyy-MM-ddTHH:mm:ssZ')" | Add-Content dist/BUILD_INFO-arm64.txt
+          Get-FileHash $setup.FullName -Algorithm SHA256 | ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } | Set-Content dist/SHA256SUMS-arm64.txt
+          Get-Content dist/SHA256SUMS-arm64.txt
+
+      - name: Upload the installer (workflow artifact)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aethone-windows-arm64-installer-r${{ github.run_number }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Smoke — silent install, files + shortcuts + uninstall entry
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "C:\AethoneSmoke"
+          $p = Start-Process $env:SETUP_EXE -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; Write-Host "::error::setup exit code $($p.ExitCode)"; exit 1 }
+          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "msvcp140.dll", "tor.exe", "tor\geoip", "tor\geoip6", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
+            if (-not (Test-Path "$dir\$f")) { Write-Host "::error::installed file missing: $f"; exit 1 }
+          }
+          $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AETHONE\AETHONE.lnk"
+          if (-not (Test-Path $lnk)) { Write-Host "::error::Start Menu shortcut missing: $lnk"; exit 1 }
+          $desk = "$env:PUBLIC\Desktop\AETHONE.lnk"
+          if (-not (Test-Path $desk)) { Write-Host "::error::desktop shortcut missing: $desk"; exit 1 }
+          $un = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" | Where-Object { $_.PSChildName -like "{5E2B9C4A-7D31-4F8E-A6B2-1C9D3E7F0A54}*" }
+          if (-not $un) { Write-Host "::error::no Apps & features entry"; exit 1 }
+          $v = (Get-ItemProperty $un.PSPath).DisplayVersion
+          Write-Host "installed: $dir, Apps & features DisplayVersion=$v"
+          $fv = (Get-Item "$dir\aethone.exe").VersionInfo
+          Write-Host "aethone.exe FileVersion=$($fv.FileVersion) ProductVersion=$($fv.ProductVersion)"
+
+      # Report-only: a hosted runner is not the owner's desktop (no real
+      # user session guarantees, no network policy) — this proves the exe
+      # LOADS (no missing-DLL 0xc0000135) and stays up; failures are shown,
+      # never hidden, but do not block the artifact above.
+      - name: Smoke — launch probe (report-only)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dir = "C:\AethoneSmoke"
+          $proc = Start-Process "$dir\aethone.exe" -PassThru
+          Start-Sleep -Seconds 20
+          $proc.Refresh()
+          $log = "$env:APPDATA\aethone\logs\core-log.txt"
+          if (Test-Path $log) { Write-Host "--- core-log.txt (tail) ---"; Get-Content $log -Tail 40 }
+          $crash = "$env:APPDATA\aethone\logs\crash-log.txt"
+          if (Test-Path $crash) { Write-Host "--- crash-log.txt ---"; Get-Content $crash }
+          if ($proc.HasExited) {
+            Write-Host ("::warning::aethone.exe exited after launch, code 0x{0:X8}" -f $proc.ExitCode)
+            exit 1
+          }
+          Write-Host "aethone.exe alive after 20 s (pid $($proc.Id))"
+          Stop-Process -Id $proc.Id -Force
+          Start-Sleep -Seconds 2
+
+      - name: Smoke — silent uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "C:\AethoneSmoke"
+          Get-Process aethone, lantern, tor -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "::error::uninstall exit code $($p.ExitCode)"; exit 1 }
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\aethone.exe") { Write-Host "::error::aethone.exe still present after uninstall"; exit 1 }
+          $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AETHONE\AETHONE.lnk"
+          if (Test-Path $lnk) { Write-Host "::error::Start Menu shortcut left behind"; exit 1 }
+          Write-Host "uninstall PASS"
+
+  # Attach to an EXISTING release only (owner: beside the x64 pre-release).
+  attach-to-release:
+    name: Attach arm64 installer to an existing release
+    needs: [installer]
+    if: ${{ inputs.attach_to_release != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - name: Download the installer artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: aethone-windows-arm64-installer-r${{ github.run_number }}
+          path: dist
+      - name: Wait for the release, then upload (no create, no clobber)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.attach_to_release }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "::error::invalid tag name: $TAG"; exit 1; }
+          ls -la dist
+          setup="$(ls dist/aethone-*-windows-arm64-setup.exe | head -1)"
+          [ -n "$setup" ] && [ -f dist/SHA256SUMS-arm64.txt ] || { echo "::error::arm64 installer or SHA256SUMS-arm64.txt missing"; exit 1; }
+          # The x64 run creates the release; wait up to ~40 min for it.
+          found=0
+          for i in $(seq 1 40); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft >/dev/null 2>&1; then
+              found=1; break
+            fi
+            echo "release $TAG not there yet (attempt $i/40) — waiting 60 s"
+            sleep 60
+          done
+          [ "$found" = 1 ] || { echo "::error::release $TAG did not appear within ~40 min — nothing uploaded"; exit 1; }
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          gh release upload "$TAG" "$setup" dist/SHA256SUMS-arm64.txt --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name]'

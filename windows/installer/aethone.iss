@@ -20,6 +20,9 @@
 ; Compiled by .github/workflows/windows-installer.yml:
 ;   iscc /DAppVersion=1.0.4 /DAppBuild=5 /DSourceDir=<bundle>
 ;        /DRedistFile=<vc_redist.x64.exe> /DOutputDir=<dist> aethone.iss
+; and, for the native Windows ARM64 build, by windows-installer-arm64.yml
+; with /DAppArch=arm64 (/DRedistFile=<vc_redist.arm64.exe>). AppArch
+; defaults to x64, which leaves the x64 installer exactly as before.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -32,6 +35,18 @@
 #endif
 #ifndef RedistFile
   #define RedistFile ""
+#endif
+#ifndef AppArch
+  #define AppArch "x64"
+#endif
+#if AppArch == "arm64"
+  #define ArchAllowed "arm64"
+  #define RedistName "vc_redist.arm64.exe"
+  #define RuntimesKey "arm64"
+#else
+  #define ArchAllowed "x64compatible"
+  #define RedistName "vc_redist.x64.exe"
+  #define RuntimesKey "x64"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
@@ -53,12 +68,12 @@ DefaultDirName={autopf}\AETHONE
 DefaultGroupName=AETHONE
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchAllowed}
+ArchitecturesInstallIn64BitMode={#ArchAllowed}
 ; Windows 10 1809+ (the runner's manifest targets Windows 10/11).
 MinVersion=10.0.17763
 OutputDir={#OutputDir}
-OutputBaseFilename=aethone-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=aethone-{#AppVersion}-windows-{#AppArch}-setup
 SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\aethone.exe
 UninstallDisplayName=AETHONE
@@ -128,7 +143,7 @@ Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; GroupDescription: "{cm
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #if RedistFile != ""
-Source: "{#RedistFile}"; DestDir: "{tmp}"; DestName: "vc_redist.x64.exe"; Flags: deleteafterinstall; Check: VCRedistNeeded
+Source: "{#RedistFile}"; DestDir: "{tmp}"; DestName: "{#RedistName}"; Flags: deleteafterinstall; Check: VCRedistNeeded
 #endif
 
 [Icons]
@@ -138,7 +153,7 @@ Name: "{autodesktop}\AETHONE"; Filename: "{app}\aethone.exe"; WorkingDir: "{app}
 
 [Run]
 #if RedistFile != ""
-Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "{cm:VCRedistStatus}"; Flags: waituntilterminated; Check: VCRedistNeeded
+Filename: "{tmp}\{#RedistName}"; Parameters: "/install /quiet /norestart"; StatusMsg: "{cm:VCRedistStatus}"; Flags: waituntilterminated; Check: VCRedistNeeded
 #endif
 ; Round 32 — the owner's real install ended with "Unable to execute file
 ; ... CreateProcess failed; code 740. The requested operation requires
@@ -167,7 +182,7 @@ var
   Installed: Cardinal;
 begin
   Result := True;
-  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) then
+  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\{#RuntimesKey}', 'Installed', Installed) then
     Result := Installed <> 1;
 end;
 

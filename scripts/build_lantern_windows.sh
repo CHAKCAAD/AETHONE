@@ -19,13 +19,22 @@
 set -euo pipefail
 
 OUT=""
+# --arch amd64 (default, byte-identical behaviour to every earlier round) or
+# arm64 (the native Windows ARM64 installer: GOARCH=arm64, no GOAMD64, no
+# amd64 FMA floor — FMADD is baseline ARMv8 and nothing to gate).
+ARCH="amd64"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
+    --arch) ARCH="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$OUT" ] || { echo "usage: $0 --out <dir>" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: $0 --out <dir> [--arch amd64|arm64]" >&2; exit 2; }
+case "$ARCH" in
+  amd64|arm64) ;;
+  *) echo "--arch must be amd64 or arm64" >&2; exit 2 ;;
+esac
 
 die() { echo "FATAL: $*" >&2; exit 1; }
 
@@ -52,7 +61,9 @@ patch_go_math_exp_floor() {
     die "math FMA floor: unexpected $exp_asm layout"
   fi
 }
-patch_go_math_exp_floor
+if [ "$ARCH" = "amd64" ]; then
+  patch_go_math_exp_floor
+fi
 
 TAGS="novpn,with_gvisor,with_quic,with_wireguard,with_utls,with_grpc"
 LDFLAGS="-s -w -checklinkname=0"
@@ -86,13 +97,20 @@ echo "[radiance] socks-auth patch applied ($(sha256sum "$RAD_PATCH" | cut -c1-16
 go test "$MODFILE" -tags="$TAGS" ./cmd/lanternsidecar
 # The Windows-only files vet for the target (report-only: the build below
 # is the gate; a vet finding is surfaced as a CI warning).
-env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet "$MODFILE" -tags="$TAGS" ./cmd/lanternsidecar \
-  || echo "::warning::go vet (windows/amd64) reported findings in cmd/lanternsidecar"
+env GOOS=windows GOARCH="$ARCH" CGO_ENABLED=0 go vet "$MODFILE" -tags="$TAGS" ./cmd/lanternsidecar \
+  || echo "::warning::go vet (windows/$ARCH) reported findings in cmd/lanternsidecar"
 
+if [ "$ARCH" = "amd64" ]; then
 echo "== building lantern.exe (windows/amd64, GOAMD64=v1, CGO off)"
 env GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 \
   go build "$MODFILE" -trimpath -tags="$TAGS" -ldflags="$LDFLAGS" \
     -o "$OUT/lantern.exe" ./cmd/lanternsidecar
+else
+echo "== building lantern.exe (windows/arm64, CGO off)"
+env GOOS=windows GOARCH=arm64 CGO_ENABLED=0 \
+  go build "$MODFILE" -trimpath -tags="$TAGS" -ldflags="$LDFLAGS" \
+    -o "$OUT/lantern.exe" ./cmd/lanternsidecar
+fi
 [ -s "$OUT/lantern.exe" ] || die "lantern.exe missing after go build"
 head -c 2 "$OUT/lantern.exe" | grep -q 'MZ' || die "lantern.exe is not a PE image"
 
@@ -100,7 +118,7 @@ sha=$(sha256sum "$OUT/lantern.exe" | cut -d' ' -f1)
 cat > "$OUT/manifest.json" <<EOF
 {
   "os": "windows",
-  "arch": "amd64",
+  "arch": "$ARCH",
   "component": "lantern-sidecar",
   "radiance": "$(sed -n 's/^\trequire github.com\/getlantern\/radiance //p; s/^require github.com\/getlantern\/radiance //p' go.mod | head -1)",
   "radiance_patch_sha256": "$(sha256sum "$RAD_PATCH" | cut -d' ' -f1)",

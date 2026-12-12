@@ -21,6 +21,12 @@
 #
 # Usage:
 #   build_native_desktop.sh --os linux|windows --src-cache DIR --out DIR
+#                           [--arch x86_64|arm64]
+#   --arch arm64 (windows only, the native ARM64 installer leg): Rust
+#   aarch64-pc-windows-msvc (+crt-static, the same fix aether's config.toml
+#   pins for x86_64), Go GOARCH=arm64 (no GOAMD64, no amd64 FMA floor/gate —
+#   FMADD is baseline ARMv8), zig -Dtarget=aarch64-windows, the arm64
+#   wintun.dll. The default x86_64 path is unchanged.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,10 +57,11 @@ PT_PATCHED_CRLF_SHA256="fd0d9aba0d2fc838a84f2ad1d8278e2b47786d4405007624b76c7fca
 # legs (build_native.sh) are untouched — different script, different
 # architectures, no x86-64 in sight.
 
-OS=""; SRC_CACHE=""; OUT=""
+OS=""; SRC_CACHE=""; OUT=""; ARCH="x86_64"
 while [ $# -gt 0 ]; do
   case "$1" in
     --os) OS="$2"; shift 2 ;;
+    --arch) ARCH="$2"; shift 2 ;;
     --src-cache) SRC_CACHE="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -66,6 +73,10 @@ done
 case "$OS" in
   linux|windows) ;;
   *) echo "--os must be linux or windows" >&2; exit 2 ;;
+esac
+case "$OS/$ARCH" in
+  linux/x86_64|windows/x86_64|windows/arm64) ;;
+  *) echo "--arch must be x86_64 (or arm64 with --os windows)" >&2; exit 2 ;;
 esac
 die() { echo "FATAL: $*" >&2; exit 1; }
 require_file() { [ -f "$1" ] || die "expected build output missing: $1"; }
@@ -110,6 +121,14 @@ if [ "$OS" = "windows" ]; then
   # that located the artifacts; the hosted msvc run built the same layout.
   ZLIB_DIR="bin"
   RUST_TARGET="x86_64-pc-windows-msvc"
+  if [ "$ARCH" = "arm64" ]; then
+    GOARCH=arm64
+    RUST_TARGET="aarch64-pc-windows-msvc"
+    # aether's .cargo/config.toml pins +crt-static for x86_64-pc-windows-msvc
+    # only; the per-target env var adds the same flag for aarch64 without
+    # touching RUSTFLAGS (which would clobber the config file).
+    export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+  fi
 else
   LIBAETHER="libaether.so"
   LIBZEPTUN="libzeptun.so"
@@ -119,7 +138,9 @@ export GOOS GOARCH
 # v4.36k: exported at script scope so the vendored pt-build.sh inherits it
 # for lyrebird — it sets GOOS/GOARCH/GOARM/CGO_ENABLED but never GOAMD64,
 # so an inherited v1 is the effective floor (and beats any go-env default).
+if [ "$ARCH" = "x86_64" ]; then
 export GOAMD64=v1
+fi
 
 # v4.40 — THE PRE-FMA FLOOR FOR THE GO ENGINES (defense in depth, the
 # honest record): Go's amd64 ASSEMBLY math.Exp (math.archExp) carries an
@@ -147,9 +168,13 @@ patch_go_math_exp_floor() {
     die "math FMA floor: $exp_asm does not carry 'const haveArchExp = true' — the Go toolchain layout changed; refusing to build FMA-unsafe engines"
   fi
 }
-patch_go_math_exp_floor
+if [ "$ARCH" = "x86_64" ]; then
+  patch_go_math_exp_floor
+fi
+ZIG_TARGET_ARGS=()
+if [ "$ARCH" = "arm64" ]; then ZIG_TARGET_ARGS=(-Dtarget=aarch64-windows); fi
 
-echo "== build_native_desktop: os=$OS rust-target=$RUST_TARGET zig=$("$ZIG" version) =="
+echo "== build_native_desktop: os=$OS arch=$ARCH rust-target=$RUST_TARGET zig=$("$ZIG" version) =="
 mkdir -p "$SRC_CACHE" "$OUT"
 
 clone_pin() { # repo sha dir
@@ -198,7 +223,7 @@ git -C "$ZEPTUN_SRC" checkout -- .
   # records — followed by a clean abort. A tunnel bug becomes a readable
   # failure instead of a silent crash; the per-packet bounds-check cost is
   # the price of diagnosability on the beta channel.
-  "$ZIG" build -Doptimize=ReleaseSafe -Dcpu=baseline
+  "$ZIG" build -Doptimize=ReleaseSafe -Dcpu=baseline ${ZIG_TARGET_ARGS[@]+"${ZIG_TARGET_ARGS[@]}"}
 )
 ZLIB="$ZEPTUN_SRC/zig-out/$ZLIB_DIR/$LIBZEPTUN"
 require_file "$ZLIB"
@@ -210,7 +235,7 @@ if [ "$OS" = "windows" ]; then
   # src/device/wintun.zig: LOAD_LIBRARY_SEARCH_APPLICATION_DIR). Vendored by
   # the frozen fetch_wintun.sh (pinned version + sha256; falls back to the
   # committed third-part tree when present).
-  ( cd "$ZEPTUN_SRC" && sh scripts/fetch_wintun.sh amd64 "$OUT/zeptun" )
+  ( cd "$ZEPTUN_SRC" && sh scripts/fetch_wintun.sh "$([ "$ARCH" = arm64 ] && echo arm64 || echo amd64)" "$OUT/zeptun" )
   require_file "$OUT/zeptun/wintun.dll"
 fi
 
@@ -572,6 +597,7 @@ clone_pin "$PSIPHON_FORK_REPO" "$PSIPHON_FORK_SHA" "$PSIPHON_SRC"
   # v4.36k: GOAMD64=v1 restated explicitly (the script-scope export already
   # carries it — this line is the self-documenting proof at the build site).
   export GOOS="$GOOS" GOARCH="$GOARCH" GOARM="" GOAMD64=v1 CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local
+  [ "$ARCH" = "x86_64" ] || unset GOAMD64
   mkdir -p "$OUT/aether/pt"
   go build -trimpath -ldflags "-s -w" -o "$OUT/aether/pt/psiphon-tunnel-core$EXE" ./ConsoleClient
   [ -f "$OUT/aether/pt/psiphon-tunnel-core$EXE" ] || die "psiphon-tunnel-core missing after go build"
@@ -597,8 +623,10 @@ go_fma_gate() { # file
   fi
   echo "[fma-gate] $f: 0 vfmadd/vfmsub sites (pre-FMA CPUs safe)"
 }
+if [ "$ARCH" = "x86_64" ]; then
 go_fma_gate "$OUT/aether/pt/lyrebird$EXE"
 go_fma_gate "$OUT/aether/pt/psiphon-tunnel-core$EXE"
+fi
 
 # ------------------------------------------------- x86 ISA gate (linux, fail-closed) ----
 # v4.36k: glibc enforces the ELF's GNU_PROPERTY 'x86 ISA needed' note at
@@ -640,7 +668,7 @@ MANIFEST="$OUT/manifest.json"
 {
   echo '{'
   echo "  \"os\": \"$OS\","
-  echo "  \"arch\": \"x86_64\","
+  echo "  \"arch\": \"$ARCH\","
   echo "  \"pins\": {"
   echo "    \"aether\": \"$AETHER_SHA\","
   echo "    \"zeptun\": \"$ZEPTUN_SHA\","
