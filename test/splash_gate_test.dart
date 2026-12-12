@@ -131,8 +131,10 @@ void main() {
     expect(find.byKey(const ValueKey('splash-surface')), findsNothing);
   });
 
-  testWidgets('the kill-switch (animations off): no splash layer at all',
-      (tester) async {
+  // r33 (owner) — animations-off keeps the 2 s MINIMUM (a pause, not
+  // motion) and only drops the fade: the overlay is cut away at once.
+  testWidgets('the kill-switch (animations off): the splash holds its '
+      'minimum, then is cut (no fade)', (tester) async {
     final store = ConnectionStore(engine: _IdleEngine());
     store.setAnimationsEnabled(false);
     await tester.pumpWidget(
@@ -146,8 +148,13 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(find.byKey(const ValueKey('splash-surface')), findsOneWidget);
+    expect(find.text('first-screen'), findsOneWidget); // mounted beneath
+    await tester.pump(const Duration(milliseconds: 1990));
+    expect(find.byKey(const ValueKey('splash-surface')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump();
     expect(find.byKey(const ValueKey('splash-surface')), findsNothing);
-    expect(find.text('first-screen'), findsOneWidget);
   });
 
   testWidgets('while the beat plays the child beneath stays tappable '

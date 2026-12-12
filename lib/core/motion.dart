@@ -13,13 +13,11 @@
 ///                     ~12 % overshoot) with scale — blocks pop out of
 ///                     86 %, routes spring out of 88 %, deep bouncy
 ///                     presses.
-///  حداقلی    MINIMAL  — short fades only: no rise, no zoom, no slide; the
-///                     settings container transform becomes a cross-fade.
+///  حداقلی    MINIMAL  — short fades only: no rise, no zoom, no slide.
 ///  خاموش     OFF      — the master kill-switch: everything lands
 ///                     instantly (colour/text status feedback is KEPT).
 ///
-/// The page routes ([aethPageRoute]), the settings container transform
-/// (container_transform.dart), the block cascades ([motionCascade]), the
+/// The page routes ([aethPageRoute]), the block cascades ([motionCascade]), the
 /// small controls ([MotionScope]) and the home fx all read their tempo and
 /// curve from [MotionRecipe].
 ///
@@ -98,13 +96,9 @@ final class MotionRecipe {
     this.circleSelectMs = 380,
     this.circleSelectGrow = 0.10,
     this.circleSelectPush = 8,
-    // ---- Round 26 — the route + container-transform tokens. ----
+    // ---- Round 26 — the route tokens. ----
     this.pageMs = 400,
     this.pageReverseMs = 300,
-    this.containerMs = 450,
-    this.containerReverseMs = 350,
-    this.containerCurve = Curves.easeInOutCubicEmphasized,
-    this.containerMorph = true,
   });
 
   /// State transitions (logo rotation, colour changes, button rise).
@@ -227,19 +221,11 @@ final class MotionRecipe {
   final double circleSelectGrow;
   final double circleSelectPush;
 
-  // ---- Round 26 — routes + the settings container transform. ----
+  // ---- Round 26 — routes. ----
 
   /// The pushed page's enter / exit tempo (ms; 0 = an instant cut).
   final int pageMs;
   final int pageReverseMs;
-
-  /// The settings container transform (a tapped category card grows into
-  /// its sub-page): tempo and curve. [containerMorph] = false keeps the
-  /// geometry still and only cross-fades (BLINK's "short fades only").
-  final int containerMs;
-  final int containerReverseMs;
-  final Curve containerCurve;
-  final bool containerMorph;
 }
 
 /// Round 26 — the curve vocabulary the four personalities are built from.
@@ -343,9 +329,6 @@ extension MotionStyleX on MotionStyle {
       rippleMs: 3900,
       pageMs: 400,
       pageReverseMs: 300,
-      containerMs: 450,
-      containerReverseMs: 350,
-      containerCurve: AethCurves.emphasized,
     ),
 
     // SMOOTH — long decelerating fades and slides: everything glides
@@ -389,9 +372,6 @@ extension MotionStyleX on MotionStyle {
       circleSelectPush: 10,
       pageMs: 640,
       pageReverseMs: 480,
-      containerMs: 680,
-      containerReverseMs: 520,
-      containerCurve: AethCurves.longDecelerate,
     ),
 
     // DYNAMIC — springy overshoot with scale: blocks POP out of 86 %
@@ -435,13 +415,10 @@ extension MotionStyleX on MotionStyle {
       circleSelectPush: 7,
       pageMs: 560,
       pageReverseMs: 300,
-      containerMs: 600,
-      containerReverseMs: 340,
-      containerCurve: AethCurves.springSoft,
     ),
 
     // MINIMAL — short fades only: no rise, no zoom, no slide, no
-    // overshoot; the container transform becomes a plain cross-fade.
+    // overshoot.
     MotionStyle.minimal => const MotionRecipe(
       stateCurve: Curves.easeOut,
       blockRise: 0,
@@ -479,10 +456,6 @@ extension MotionStyleX on MotionStyle {
       circleSelectPush: 2,
       pageMs: 160,
       pageReverseMs: 120,
-      containerMs: 180,
-      containerReverseMs: 140,
-      containerCurve: Curves.easeOut,
-      containerMorph: false,
     ),
 
     // The kill-switch state: identity everywhere, zero durations.
@@ -523,10 +496,6 @@ extension MotionStyleX on MotionStyle {
       circleSelectPush: 0,
       pageMs: 0,
       pageReverseMs: 0,
-      containerMs: 0,
-      containerReverseMs: 0,
-      containerCurve: Curves.linear,
-      containerMorph: false,
     ),
   };
 }
@@ -649,6 +618,13 @@ abstract final class MotionDurations {
   /// after it (both style-scaled).
   static const int splashIntro = 460;
   static const int splashOut = 360;
+
+  /// r33 (owner) — the splash's MINIMUM time on screen, measured from the
+  /// moment it first appears (Android: the native launch screen; Windows:
+  /// the first frame): the real load time counts toward it — the splash
+  /// shows max(2 s, load time), never 2 s on top. NOT style-scaled and
+  /// kept under animations-off (only the fade-out is motion).
+  static const int splashMinVisible = 2000;
 }
 
 /// Round 29 — the location wheel's selection ring is drawn PER FLAG and

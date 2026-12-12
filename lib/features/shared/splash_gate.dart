@@ -26,7 +26,8 @@
 ///    whole splash fades while the tile eases up ~6 %, revealing the
 ///    already-built app.
 ///
-/// The master kill-switch ([MotionStyle.off]) mounts no overlay at all.
+/// The master kill-switch ([MotionStyle.off]) keeps the minimum hold (r33)
+/// but drops the intro and the fade: the overlay is cut away after it.
 /// The overlay is [IgnorePointer]-wrapped and the child stays mounted.
 library;
 
@@ -46,10 +47,44 @@ import '../../l10n/app_strings.dart';
 /// the root (see `AethoneApp.home`); the overlay unmounts itself when its
 /// clock completes and never returns for the life of the process.
 class SplashGate extends StatefulWidget {
-  const SplashGate({super.key, required this.store, required this.child});
+  const SplashGate({
+    super.key,
+    required this.store,
+    required this.child,
+    this.minVisible = const Duration(
+      milliseconds: MotionDurations.splashMinVisible,
+    ),
+  });
 
   final ConnectionStore store;
   final Widget child;
+
+  /// r33 (owner) — the minimum time the splash is on screen, counted from
+  /// [markShown]: max(2 s, load time), never 2 s on top.
+  final Duration minVisible;
+
+  static Stopwatch? _shownClock;
+
+  /// Stamps the moment the splash became visible BEFORE the gate mounted
+  /// (Android: main() — the native launch screen is already showing). The
+  /// first stamp wins. Unstamped (Windows, the tests), the clock starts at
+  /// the gate's own first frame.
+  static void markShown() {
+    _shownClock ??= Stopwatch()..start();
+  }
+
+  /// How long the splash has been visible already (zero before a stamp).
+  static Duration get shownFor => _shownClock?.elapsed ?? Duration.zero;
+
+  /// The hold still owed: max(0, [min] - [alreadyShown]).
+  @visibleForTesting
+  static Duration remainingHold(Duration min, Duration alreadyShown) {
+    final left = min - alreadyShown;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  @visibleForTesting
+  static void debugResetShown() => _shownClock = null;
 
   @override
   State<SplashGate> createState() => _SplashGateState();
@@ -67,9 +102,13 @@ class _SplashGateState extends State<SplashGate>
   /// Guards the one-time arm (didChangeDependencies can re-fire).
   bool _armed = false;
 
-  /// The hold, in ms (the composition's entrance plays INSIDE it). NOT
+  /// The hold, in ms (the composition's entrance plays INSIDE it): the
+  /// minimum-visible time still owed when the gate mounted. NOT
   /// style-scaled — it is a pause, not motion.
-  static const int _holdMs = MotionDurations.splashHold;
+  int _holdMs = 0;
+
+  /// Animations off: no intro, no fade — the overlay is cut after the hold.
+  bool _cut = false;
 
   /// The tile's gentle rise while the splash fades out.
   static const double _exitScale = 0.06;
@@ -84,23 +123,29 @@ class _SplashGateState extends State<SplashGate>
     // The style needs MediaQuery (the reduce-motion clamp), so it resolves
     // here rather than initState.
     final style = widget.store.effectiveMotionStyle(context);
-    if (style == MotionStyle.off) {
-      _done = true; // the kill-switch: no splash layer at all
+    _cut = style == MotionStyle.off;
+    _holdMs = SplashGate.remainingHold(
+      widget.minVisible,
+      SplashGate.shownFor,
+    ).inMilliseconds;
+    _intro = _cut
+        ? Duration.zero
+        : motionDuration(style, MotionDurations.splashIntro);
+    final out = _cut
+        ? Duration.zero
+        : motionDuration(style, MotionDurations.splashOut);
+    final total = Duration(milliseconds: _holdMs) + out;
+    if (_holdMs <= 0 || total <= Duration.zero) {
+      _done = true; // the minimum already passed while loading — no beat
       return;
     }
-    _intro = motionDuration(style, MotionDurations.splashIntro);
-    final out = motionDuration(style, MotionDurations.splashOut);
-    _clock =
-        AnimationController(
-            vsync: this,
-            duration: const Duration(milliseconds: _holdMs) + out,
-          )
-          ..addStatusListener((status) {
-            if (status == AnimationStatus.completed) {
-              setState(() => _done = true);
-            }
-          })
-          ..forward();
+    _clock = AnimationController(vsync: this, duration: total)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _done = true);
+        }
+      })
+      ..forward();
   }
 
   @override
@@ -137,11 +182,13 @@ class _SplashGateState extends State<SplashGate>
                         ).transform(v),
                       );
                 // [holdEnd, 1]: the reveal.
-                final exit = Interval(
-                  holdEnd,
-                  1,
-                  curve: Curves.easeInOut,
-                ).transform(v);
+                final exit = _cut || holdEnd >= 1
+                    ? 0.0
+                    : Interval(
+                        holdEnd,
+                        1,
+                        curve: Curves.easeInOut,
+                      ).transform(v);
                 return AnnotatedRegion<SystemUiOverlayStyle>(
                   // The field is a dark brand blue in both modes.
                   value: SystemUiOverlayStyle.light,

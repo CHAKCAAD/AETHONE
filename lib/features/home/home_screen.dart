@@ -87,6 +87,7 @@ import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
 import 'widgets/location_header.dart';
 import 'widgets/pattern_sides.dart';
+import 'widgets/proxy_address_chip.dart';
 import 'widgets/top_bar.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -401,6 +402,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           layered: true,
                         ),
                         failureCaption(context, s),
+                        // r33 (owner) — proxy mode: the local address
+                        // (127.0.0.1:port) under the status pill, tap to
+                        // copy.
+                        ProxyAddressChip(
+                          address: store.visibleProxyAddress,
+                          style: style,
+                        ),
                         SizedBox(height: AethGeometry.gapPillToPanel * s),
                         Padding(
                           padding: EdgeInsets.symmetric(
@@ -430,6 +438,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
+                        // r33 (owner) — proxy mode: the local address
+                        // (127.0.0.1:port) under the status pill, tap to
+                        // copy (the owner's later request; round 25 kept
+                        // this spot empty).
+                        ProxyAddressChip(
+                          address: store.visibleProxyAddress,
+                          style: style,
+                        ),
                         // Owner round 25: NOTHING sits under the status
                         // pill on look 2 (the map caption chip and its
                         // permission action are gone; the map pin stays).

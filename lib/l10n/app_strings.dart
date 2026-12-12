@@ -187,6 +187,10 @@ class AppStrings {
   String get coreLogCopy => _v['coreLogCopy']!;
   String get coreLogClear => _v['coreLogClear']!;
   String get coreLogCopied => _v['coreLogCopied']!;
+  // r33 — the home screen's local proxy address (proxy mode).
+  String get proxyAddressCopy => _v['proxyAddressCopy']!;
+  String proxyAddressCopied(String address) =>
+      _v['proxyAddressCopied']!.replaceAll('{address}', address);
   String get coreLogEmpty => _v['coreLogEmpty']!;
   String coreLogSize(int bytes) =>
       _v['coreLogSize']!.replaceAll('@b', '$bytes');
@@ -362,7 +366,7 @@ class AppStrings {
   // r32 — the Windows title bar's control tooltips (window_chrome.dart).
   String get windowMinimize => _v['windowMinimize']!;
   String get windowHideToTray => _v['windowHideToTray']!;
-  String get windowQuit => _v['windowQuit']!;
+  String get windowClose => _v['windowClose']!;
 
   // v4.40 — the login auto-start (general settings)
   String get secAutoStart => _v['secAutoStart']!;
@@ -775,6 +779,8 @@ class AppStrings {
       'coreLogCopy': 'کپی لاگ',
       'coreLogClear': 'پاک کردن',
       'coreLogCopied': 'لاگ کپی شد',
+      'proxyAddressCopy': 'کپی آدرس پروکسی',
+      'proxyAddressCopied': 'آدرس پروکسی کپی شد: {address}',
       'coreLogEmpty': 'لاگی ثبت نشده است — متصل شوید',
       'coreLogSize': 'حجم لاگ: @b بایت',
       // ---- v4.22 settings sub-pages ----
@@ -897,7 +903,7 @@ class AppStrings {
       'closeDialogCancel': 'انصراف',
       'windowMinimize': 'کوچک کردن',
       'windowHideToTray': 'رفتن به سینی سیستم',
-      'windowQuit': 'خروج کامل',
+      'windowClose': 'بستن',
       'secAutoStart': 'شروع خودکار',
       'autoStartTitle': 'اجرا با روشن شدن سیستم',
       'autoStartDesc': 'برنامه هنگام ورود به سیستم به‌صورت خودکار اجرا شود.',
@@ -1184,6 +1190,8 @@ class AppStrings {
       'coreLogCopy': 'Copy log',
       'coreLogClear': 'Clear',
       'coreLogCopied': 'Log copied',
+      'proxyAddressCopy': 'Copy proxy address',
+      'proxyAddressCopied': 'Proxy address copied: {address}',
       'coreLogEmpty': 'No log recorded yet — connect first',
       'coreLogSize': 'Log size: @b bytes',
       // ---- v4.22 settings sub-pages ----
@@ -1307,7 +1315,7 @@ class AppStrings {
       'closeDialogCancel': 'Cancel',
       'windowMinimize': 'Minimize',
       'windowHideToTray': 'Hide to system tray',
-      'windowQuit': 'Quit AETHONE',
+      'windowClose': 'Close',
       'secAutoStart': 'Auto-start',
       'autoStartTitle': 'Launch at sign-in',
       'autoStartDesc': 'Start AETHONE automatically when you sign in to the system.',
@@ -1591,6 +1599,8 @@ class AppStrings {
       'coreLogCopy': 'Копировать лог',
       'coreLogClear': 'Очистить',
       'coreLogCopied': 'Лог скопирован',
+      'proxyAddressCopy': 'Копировать адрес прокси',
+      'proxyAddressCopied': 'Адрес прокси скопирован: {address}',
       'coreLogEmpty': 'Лог пока пуст — сначала подключитесь',
       'coreLogSize': 'Размер лога: @b байт',
       // ---- v4.22 settings sub-pages ----
@@ -1713,7 +1723,7 @@ class AppStrings {
       'closeDialogCancel': 'Отмена',
       'windowMinimize': 'Свернуть',
       'windowHideToTray': 'Свернуть в системный трей',
-      'windowQuit': 'Выйти из AETHONE',
+      'windowClose': 'Закрыть',
       'secAutoStart': 'Автозапуск',
       'autoStartTitle': 'Запускать при входе в систему',
       'autoStartDesc': 'AETHONE запускается автоматически при входе в систему.',
@@ -1997,6 +2007,8 @@ class AppStrings {
       'coreLogCopy': '复制日志',
       'coreLogClear': '清空',
       'coreLogCopied': '日志已复制',
+      'proxyAddressCopy': '复制代理地址',
+      'proxyAddressCopied': '代理地址已复制：{address}',
       'coreLogEmpty': '暂无日志 — 请先连接',
       'coreLogSize': '日志大小：@b 字节',
       // ---- v4.22 settings sub-pages ----
@@ -2119,7 +2131,7 @@ class AppStrings {
       'closeDialogCancel': '取消',
       'windowMinimize': '最小化',
       'windowHideToTray': '最小化到系统托盘',
-      'windowQuit': '退出 AETHONE',
+      'windowClose': '关闭',
       'secAutoStart': '自动启动',
       'autoStartTitle': '随系统登录启动',
       'autoStartDesc': '登录系统时自动运行 AETHONE。',
@@ -2410,6 +2422,8 @@ class AppStrings {
       'coreLogCopy': 'Logy göçür',
       'coreLogClear': 'Arassala',
       'coreLogCopied': 'Log göçürildi',
+      'proxyAddressCopy': 'Proksi salgysyny göçür',
+      'proxyAddressCopied': 'Proksi salgysy göçürildi: {address}',
       'coreLogEmpty': 'Heniz log ýok — ilki birikdiriň',
       'coreLogSize': 'Logyň ululygy: @b baýt',
       // ---- v4.22 settings sub-pages ----
@@ -2535,7 +2549,7 @@ class AppStrings {
       'closeDialogCancel': 'Ýatyr',
       'windowMinimize': 'Kiçelt',
       'windowHideToTray': 'Sistema treýinde gizle',
-      'windowQuit': 'AETHONE-den çyk',
+      'windowClose': 'Ýap',
       'secAutoStart': 'Awtomatiki başlama',
       'autoStartTitle': 'Ulgama girende açylsyn',
       'autoStartDesc': 'Sistemä gireniňizde AETHONE awtomatiki açylýar.',

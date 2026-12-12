@@ -112,7 +112,11 @@ void main() {
       await tester.pumpWidget(_booth(ConnectionSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      // Tunnel mode default is proxy — flip to tunnel.
+      // r33 — the factory default is the VPN tunnel; flip to proxy and
+      // back.
+      expect(store.connectionMode, ConnectionMode.tunnel);
+      await tester.tap(find.byKey(const ValueKey('conn-mode-proxy')));
+      await tester.pumpAndSettle();
       expect(store.connectionMode, ConnectionMode.proxy);
       await tester.tap(find.byKey(const ValueKey('conn-mode-tunnel')));
       await tester.pumpAndSettle();
@@ -315,7 +319,7 @@ void main() {
       await tester.pumpWidget(_booth(LanguageSettingsPage(store: store)));
       await tester.pumpAndSettle();
 
-      expect(store.appLocale, isNull); // follow system
+      expect(store.appLocale, 'fa'); // r33 — the factory default
       await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
       expect(store.appLocale, 'en');

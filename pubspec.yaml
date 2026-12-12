@@ -28,6 +28,14 @@ dependencies:
   # انتخاب های تنظیمات رو یادش نمیمونه»). Storage: Android
   # SharedPreferences via the first-party plugin.
   shared_preferences: 2.5.3
+  # ---- r33 (Windows: settings / onboarding lost across restarts) ----
+  # The Windows prefs store is replaced by an ATOMIC writer
+  # (lib/connection/durable_prefs_store.dart) at the SAME file the stock
+  # plugin uses: the store interface + the plugin's own support-dir
+  # resolver. Both were already resolved transitively — pinned to the
+  # versions in pubspec.lock (no new code enters the build).
+  shared_preferences_platform_interface: 2.4.2
+  path_provider_windows: 2.3.0
   # ---- v6 (the «صفحه ورود» redesign) ----
   # The new first-run login's top section is the owner's own 6-second
   # app-icon mockup video, looping INFINITELY («به صورت بی نهایت نمایش

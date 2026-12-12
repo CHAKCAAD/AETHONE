@@ -9,10 +9,11 @@
 /// into the OS caption (drag to move, snap, the right-click system menu,
 /// double-click). This widget therefore only:
 ///
-///  * draws the bar: the brand mark + «AETHONE» on the start side, the
-///    controls on the end side (mirrored in RTL — the quit button sits at
-///    the far LEFT in Persian, like an RTL Windows), the page background as
-///    its surface so the bar and the page read as one sheet;
+///  * draws the bar: an empty drag area on the start side (r33 — the owner
+///    dropped the brand mark and the «AETHONE» title), the controls on the
+///    end side (mirrored in RTL — the close button sits at the far LEFT in
+///    Persian, like an RTL Windows), the page background as its surface so
+///    the bar and the page read as one sheet;
 ///  * reports its caption geometry (physical px) whenever it changes, so
 ///    the native hit test knows where the drag area and the buttons are;
 ///  * tells the runner the app's resolved light/dark (the Windows 11 border
@@ -23,19 +24,17 @@
 ///  * minimise — SW_MINIMIZE;
 ///  * hide to tray — the tray icon takes over (no dialog: the user picked
 ///    the tray); with no notification area it minimises instead;
-///  * quit — the real exit, no dialog (the user picked quit, not the
-///    ambiguous X): the same path as the close dialog's «full close».
-///    Alt+F4 / the taskbar's «Close window» still send WM_CLOSE → the
-///    owner's close dialog (or the remembered pick), exactly as before.
+///  * close (X) — r33 (owner): follows the General-settings close pick
+///    exactly like the native close path (Alt+F4 / the taskbar's «Close
+///    window» → WM_CLOSE): the remembered tray / quit pick, else the
+///    owner's ask-dialog. See [WindowChromeBar.requestClose].
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_strings.dart';
-import 'app_assets.dart';
 import 'app_theme.dart';
-import 'brand_svg.dart';
 import 'design_tokens.dart';
 import 'motion.dart';
 
@@ -60,9 +59,6 @@ abstract final class WindowChromeChannel {
   /// true = hidden to the tray; false = no tray, minimised instead.
   static Future<bool?> hideToTray() => _invoke<bool>('hideToTray');
 
-  /// The real quit (engines, OS proxy and relay down, then the exit).
-  static Future<void> quit() => _invoke<void>('quit');
-
   /// WM_CLOSE — the owner's close flow decides (dialog / remembered pick).
   static Future<void> close() => _invoke<void>('close');
 
@@ -73,7 +69,7 @@ abstract final class WindowChromeChannel {
 }
 
 /// Which control a [WindowChromeBar] button is.
-enum WindowChromeAction { minimize, tray, quit }
+enum WindowChromeAction { minimize, tray, close }
 
 class WindowChromeBar extends StatefulWidget {
   const WindowChromeBar({super.key, this.motionStyle});
@@ -85,6 +81,26 @@ class WindowChromeBar extends StatefulWidget {
 
   /// null = MotionScope / the platform's reduce-motion switch.
   final MotionStyle? motionStyle;
+
+  /// r33 (owner, item 1) — the close (X) button's decision: the SAME one
+  /// the native close path (WM_CLOSE / Alt+F4 / the taskbar's «Close
+  /// window») takes — the remembered General-settings pick (tray / quit)
+  /// or the ask-dialog. [DesktopWindowBridge.bind] installs its own
+  /// handler here; with no handler (the split second before bind, a test
+  /// host) the button posts WM_CLOSE, which the runner routes into that
+  /// very same Dart decision. It NEVER quits directly any more.
+  static Future<void> Function()? onCloseRequested;
+
+  /// The close button's action (public so a test can drive it).
+  static Future<Object?> requestClose() async {
+    final handler = onCloseRequested;
+    if (handler != null) {
+      await handler();
+      return null;
+    }
+    await WindowChromeChannel.close();
+    return null;
+  }
 
   /// The caption payload the runner's hit test reads — pure, unit-tested:
   /// the bar height and the button rects (left, top, right, bottom), all in
@@ -197,38 +213,11 @@ class _WindowChromeBarState extends State<WindowChromeBar> {
         key: const ValueKey('window-chrome-bar'),
         height: WindowChromeBar.height,
         color: AethColors.bgScreen,
+        // r33 (owner) — no brand mark, no «AETHONE» title: the bar is the
+        // drag area plus the three controls on the end side.
         padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
         child: Row(
           children: [
-            ExcludeSemantics(
-              child: Opacity(
-                opacity: _active ? 1 : 0.6,
-                // Deliberately not const: a canonicalized const would skip
-                // the accent re-map on a palette tick (see AethBrandLockup).
-                // ignore: prefer_const_constructors
-                child: BrandSvg(AppAssets.brandMark, width: 16, height: 16),
-              ),
-            ),
-            const SizedBox(width: 8),
-            ExcludeSemantics(
-              child: Text(
-                'AETHONE',
-                key: const ValueKey('window-chrome-title'),
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  // The bar sits ABOVE the navigator (MaterialApp.builder):
-                  // no Material → no inherited text style; never let the
-                  // framework's missing-Material underline show.
-                  decoration: TextDecoration.none,
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w700,
-                  fontSize: 11.5,
-                  letterSpacing: 1.4,
-                  height: 1,
-                  color: ink,
-                ),
-              ),
-            ),
             const Spacer(),
             _ChromeButton(
               key: _keys[WindowChromeAction.minimize],
@@ -249,12 +238,12 @@ class _WindowChromeBarState extends State<WindowChromeBar> {
             ),
             const SizedBox(width: 2),
             _ChromeButton(
-              key: _keys[WindowChromeAction.quit],
-              action: WindowChromeAction.quit,
-              tooltip: strings.windowQuit,
+              key: _keys[WindowChromeAction.close],
+              action: WindowChromeAction.close,
+              tooltip: strings.windowClose,
               ink: ink,
               style: style,
-              onPressed: WindowChromeChannel.quit,
+              onPressed: WindowChromeBar.requestClose,
             ),
           ],
         ),
@@ -287,11 +276,11 @@ class _ChromeButtonState extends State<_ChromeButton> {
   bool _hover = false;
   bool _down = false;
 
-  bool get _danger => widget.action == WindowChromeAction.quit;
+  bool get _danger => widget.action == WindowChromeAction.close;
 
   @override
   Widget build(BuildContext context) {
-    // The wash: the text ink at 8 % (12 % pressed) — the quit button turns
+    // The wash: the text ink at 8 % (12 % pressed) — the close button turns
     // the app's own red status colour with a white glyph. Rounded, never a
     // shadow (house rule for round buttons).
     final Color wash;
@@ -354,6 +343,7 @@ class _ChromeButtonState extends State<_ChromeButton> {
               ),
               alignment: Alignment.center,
               child: CustomPaint(
+                key: ValueKey('window-chrome-glyph-${widget.action.name}'),
                 size: const Size(10, 10),
                 painter: _GlyphPainter(widget.action, glyph),
               ),
@@ -404,7 +394,7 @@ class _GlyphPainter extends CustomPainter {
             ..lineTo(w, h * 0.7),
           p,
         );
-      case WindowChromeAction.quit:
+      case WindowChromeAction.close:
         canvas.drawLine(Offset.zero, Offset(w, h), p);
         canvas.drawLine(Offset(w, 0), Offset(0, h), p);
     }

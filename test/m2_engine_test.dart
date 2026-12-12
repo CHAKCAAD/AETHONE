@@ -26,8 +26,10 @@ import 'package:aethone/connection/lantern_platform.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
+import 'package:aethone/core/app_activity.dart';
 import 'package:aethone/core/app_assets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
 const _channelName = 'aethone/engine';
@@ -971,6 +973,51 @@ void main() {
     });
 
     test(
+      'r33 desktop background: the trace runs every 3rd tick, liveness '
+      'every tick; foreground restores the per-tick trace', () async {
+      mockChannel();
+      final core = _FakeCore();
+      final adapter = PlatformEngineAdapter(coreFactory: () => core);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+          selectedCountryCode: 'de',
+        ),
+      );
+      AppActivity.debugDesktop = true;
+      try {
+        await adapter.connect();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final base = events.whereType<EngineStatsUpdated>().length;
+
+        AppActivity.onLifecycle(AppLifecycleState.inactive);
+        await adapter.debugTick(); // first tick of the ticker: traces
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        await adapter.debugTick(); // not due: listener check only
+        await adapter.debugTick();
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        expect(events.whereType<EngineHealthProbeFailed>(), isEmpty);
+
+        AppActivity.onLifecycle(AppLifecycleState.resumed);
+        await adapter.debugTick();
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 2);
+
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        AppActivity.debugDesktop = null;
+        AppActivity.foreground.value = true;
+      }
+    });
+
+    test(
       'v4.21 per-family location: a psiphon pick pins --psiphon-region; '
       'AUTO passes no flag (the core\'s own choice)', () async {
       mockChannel();
@@ -1180,6 +1227,161 @@ void main() {
         PlatformEngineAdapter.debugWindowsRouting = null;
       }
     });
+
+    // ---- Windows «Tor over WARP» (Se7en-Pro pattern, tor.exe) ----------
+    test(
+      'Windows torChain: aether runs WARP only (no --tor), tor.exe rides '
+      'the WARP SOCKS port and serves the Tor port; disconnect kills it',
+      () async {
+        const off = 43000; // displaced: 44819 = WARP, 44820 = Tor
+        final warp = await _FakeSocks5Server().startOn(1819 + off);
+        _FakeSocks5Server? torListener;
+        final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
+        final torExe = File('${tmp.path}/tor.exe')..writeAsStringSync('');
+        Directory('${tmp.path}/tor').createSync();
+        File('${tmp.path}/tor/geoip').writeAsStringSync('');
+        File('${tmp.path}/tor/geoip6').writeAsStringSync('');
+        _FakeTorProcess? proc;
+        List<String>? torArgs;
+        final calls = <String>[];
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        PlatformEngineAdapter.debugTorStarter = (exe, args) async {
+          expect(exe, torExe.path);
+          torArgs = args;
+          final p = proc = _FakeTorProcess();
+          torListener = await _FakeSocks5Server().startOn(1820 + off);
+          p.emit('[notice] Bootstrapped 0% (starting): Starting');
+          p.emit('[notice] Bootstrapped 15% (onehop_create): Establishing '
+              'an encrypted directory connection');
+          p.emit('[notice] Bootstrapped 100% (done): Done');
+          return p;
+        };
+        mockChannel(
+          onCall: calls.add,
+          paths: () => <String, Object?>{
+            'filesDir': tmp.path,
+            'nativeLibraryDir': tmp.path,
+            'torPath': torExe.path,
+          },
+        );
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(
+            coreFactory: () => core,
+            portOffset: off,
+          );
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(
+            selectedProtocol: ProtocolId.torChain,
+            torLocation: 'de',
+            coreSettings: CoreSettings(
+              torBridges: TorBridgePolicy.custom,
+              torBridgeLines: 'obfs4 192.0.2.1:443 FP cert=x iat-mode=0',
+            ),
+          ));
+          await adapter.connect();
+          await pumpEventQueue();
+          expect(statesOf(events).last, VpnState.connected);
+
+          // aether: the plain WARP leg — none of the in-process Tor args.
+          final args = core.startedArgs.single;
+          expect(args, containsAllInOrder(['--bind', '127.0.0.1:1819']));
+          expect(args, contains('--protocol'));
+          for (final a in [
+            '--tor',
+            '--tor-pt',
+            '--tor-dir',
+            '--tor-bridge',
+            '--no-tor-bridges',
+          ]) {
+            expect(args, isNot(contains(a)), reason: a);
+          }
+
+          // tor.exe: its own torrc over the WARP port, serving the Tor port.
+          expect(torArgs!.first, '-f');
+          expect(torArgs, contains('--defaults-torrc'));
+          final torrc = File(torArgs![1]).readAsStringSync();
+          expect(torrc, contains('SocksPort 127.0.0.1:${1820 + off}\n'));
+          expect(torrc, contains('Socks5Proxy 127.0.0.1:${1819 + off}\n'));
+          expect(torrc, contains('ExitNodes {de}\n'));
+          expect(torrc, contains('UseBridges 0\n'));
+          expect(torrc, isNot(contains('obfs4')));
+          expect(torrc, contains('DataDirectory "${tmp.path}/aether/tor-exe"'));
+          // the bootstrap progress reached the owner's core log.
+          expect(calls, contains('appendCoreLog'));
+          expect(
+            events.whereType<EngineLogLine>().map((e) => e.message),
+            contains(contains('Bootstrapped 15%')),
+          );
+
+          await adapter.disconnect();
+          await pumpEventQueue();
+          expect(proc!.killed, isTrue);
+        } finally {
+          PlatformEngineAdapter.debugWindowsRouting = null;
+          PlatformEngineAdapter.debugTorStarter = null;
+          await warp.dispose();
+          await torListener?.dispose();
+          tmp.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'Windows torChain: a tor.exe that never bootstraps fails the walk '
+      'honestly (torBootstrapFailed) after its stall retry',
+      () async {
+        const off = 43100;
+        final warp = await _FakeSocks5Server().startOn(1819 + off);
+        final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
+        final torExe = File('${tmp.path}/tor.exe')..writeAsStringSync('');
+        final procs = <_FakeTorProcess>[];
+        PlatformEngineAdapter.debugWindowsRouting = true;
+        PlatformEngineAdapter.debugTorStall = const Duration(milliseconds: 400);
+        PlatformEngineAdapter.debugTorBudget = const Duration(seconds: 3);
+        PlatformEngineAdapter.debugTorStarter = (exe, args) async {
+          final p = _FakeTorProcess();
+          procs.add(p);
+          p.emit('[notice] Bootstrapped 15% (handshake_done): Handshake '
+              'with a relay done');
+          return p;
+        };
+        mockChannel(
+          paths: () => <String, Object?>{
+            'filesDir': tmp.path,
+            'nativeLibraryDir': tmp.path,
+            'torPath': torExe.path,
+          },
+        );
+        try {
+          final core = _FakeCore();
+          final adapter = PlatformEngineAdapter(
+            coreFactory: () => core,
+            portOffset: off,
+          );
+          final events = <EngineEvent>[];
+          adapter.events.listen(events.add);
+          adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.torChain));
+          await adapter.connect();
+          await pumpEventQueue();
+          expect(statesOf(events).last, VpnState.failed);
+          final failed = events.whereType<EngineStateChanged>().last;
+          expect(failed.errorCode, 'torBootstrapFailed');
+          expect(failed.message, contains('stuck at 15%'));
+          expect(procs, hasLength(2), reason: 'one restart after the stall');
+          expect(procs.every((p) => p.killed), isTrue);
+          expect(core.cancelled, isNotEmpty, reason: 'WARP leg torn down');
+        } finally {
+          PlatformEngineAdapter.debugWindowsRouting = null;
+          PlatformEngineAdapter.debugTorStarter = null;
+          PlatformEngineAdapter.debugTorStall = null;
+          PlatformEngineAdapter.debugTorBudget = null;
+          await warp.dispose();
+          tmp.deleteSync(recursive: true);
+        }
+      },
+    );
 
     // ---- Round 32 routing (Iran profile) ------------------------------
     test(
@@ -2544,6 +2746,9 @@ void mockChannel({
   // r32 Lantern — every method the switch below does not know (lanternStart
   // / lanternStatus / lanternControl / lanternStop, reapChildCores, ...).
   FutureOr<Object?> Function(MethodCall call)? onOther,
+  // Windows «Tor over WARP» — a `paths` answer with real (temp) dirs and the
+  // runner's torPath; null keeps the Android-shaped default.
+  Map<String, Object?> Function()? paths,
 }) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel(_channelName), (call) async {
@@ -2554,6 +2759,7 @@ void mockChannel({
                 (call.arguments as Map?)?['tunnel'] as bool? ?? false;
             return loopbackGate?.call(tunnel);
           case 'paths':
+            if (paths != null) return paths();
             return <String, Object?>{
               'filesDir': '/data/test/files',
               'nativeLibraryDir': '/data/test/lib',
@@ -2787,6 +2993,38 @@ class _FakeSocks5Server {
       await reader.cancel();
       socket.destroy();
     }
+  }
+}
+
+/// Windows «Tor over WARP» — a stand-in tor.exe: lines on stdout, an exit
+/// code on kill.
+class _FakeTorProcess implements Process {
+  final StreamController<List<int>> _out = StreamController<List<int>>();
+  final StreamController<List<int>> _err = StreamController<List<int>>();
+  final Completer<int> _exit = Completer<int>();
+  bool killed = false;
+
+  void emit(String line) => _out.add(utf8.encode('$line\n'));
+
+  @override
+  Stream<List<int>> get stdout => _out.stream;
+  @override
+  Stream<List<int>> get stderr => _err.stream;
+  @override
+  IOSink get stdin => IOSink(StreamController<List<int>>().sink);
+  @override
+  int get pid => 4242;
+  @override
+  Future<int> get exitCode => _exit.future;
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    killed = true;
+    if (!_exit.isCompleted) {
+      _exit.complete(-1);
+      unawaited(_out.close());
+      unawaited(_err.close());
+    }
+    return true;
   }
 }
 

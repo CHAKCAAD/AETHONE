@@ -665,10 +665,32 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     notifyListeners();
   }
 
-  /// v4.16 — «حالت اتصال» (تونل/پروکسی). Default proxy per the sheet frame;
-  /// the engine consumes it (M2 — see [ConnectionMode]).
+  /// r33 (owner, item 5) — the local proxy address the CURRENT session
+  /// serves (set by the engine once the port is fixed — 127.0.0.1:1819,
+  /// 1820 for Tor over WARP, …); null when no session holds one.
+  ProxyEndpoint? proxyEndpoint;
+
+  /// The «127.0.0.1:port» the home screen shows under the connect button:
+  /// only in PROXY mode, only while connecting/connected with a known port.
+  String? get visibleProxyAddress {
+    final ep = proxyEndpoint;
+    if (ep == null || connectionMode != ConnectionMode.proxy) return null;
+    final st = state;
+    if (st != VpnState.connected &&
+        st != VpnState.connecting &&
+        st != VpnState.reconnecting) {
+      return null;
+    }
+    return '${ep.host}:${ep.port}';
+  }
+
+  /// v4.16 — «حالت اتصال» (تونل/پروکسی); the engine consumes it (M2 — see
+  /// [ConnectionMode]). r33 (owner): the factory default is the VPN
+  /// TUNNEL — the same pick the fresh-install restore always seeded, now
+  /// also the store's own value so no failed/partial restore can ever
+  /// surface proxy as a «default».
   @override
-  ConnectionMode connectionMode = ConnectionMode.proxy;
+  ConnectionMode connectionMode = ConnectionMode.tunnel;
 
   void setConnectionMode(ConnectionMode mode) {
     if (connectionMode == mode) return;
@@ -752,7 +774,14 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// Turkmenistan tile); the SHELL maps it onto the English Material
   /// locale — AppStrings carries the tk→en fallback (documented gap until
   /// native Turkmen review + flutter_localizations coverage).
-  String? appLocale;
+  ///
+  /// r33 (owner): the factory value is Persian ('fa') — the fresh-install
+  /// restore always seeded it; the store now starts there too, so the
+  /// applied locale and the onboarding's language pick can never disagree
+  /// (a failed restore used to leave null → the English system locale
+  /// while the picker showed Iran). null stays a valid user pick
+  /// («system»).
+  String? appLocale = 'fa';
 
   static const Set<String> supportedLocaleCodes = {'fa', 'en', 'ru', 'zh', 'tk'};
 
@@ -876,7 +905,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// (SMART scorecard, live egress sets) are ENGINE data, not settings —
   /// they survive untouched.
   void resetToDefaults() {
-    appLocale = null;
+    // r33 — the factory language / mode follow the fresh-install defaults.
+    appLocale = 'fa';
     homeLook = HomeLook.one;
     protocolPickerStyle = ProtocolPickerStyle.tiles;
     animationStyle = MotionStyle.dynamic;
@@ -889,7 +919,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     selectedProtocol = ProtocolId.auto;
 
     protocolModeSmart = false;
-    connectionMode = ConnectionMode.proxy;
+    connectionMode = ConnectionMode.tunnel;
     selectedCountryCode = null;
     coreSettings = CoreSettings();
     notifyListeners();
@@ -1009,6 +1039,10 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   // ---- engine event mapping ----
 
   void _onEvent(EngineEvent event) {
+    // r33 — a log line changes no store field: notifying for it rebuilt
+    // every store listener (the whole home screen, the tray sync) once per
+    // core/tor line — dozens of times a second during a Tor bootstrap.
+    if (event is EngineLogLine) return;
     switch (event) {
       case EngineStateChanged(
         state: final eventState,
@@ -1042,9 +1076,10 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         if (state == VpnState.connected) {
           _apply(VpnState.reconnecting);
         }
-      case EngineEndpointChanged():
-        // TODO(M2): track active endpoint for the ActiveTransportSession.
-        break;
+      case EngineEndpointChanged(:final endpoint):
+        // r33 (owner, item 5) — the live session's local proxy address
+        // (proxy mode): the home screen shows / copies it.
+        proxyEndpoint = endpoint;
       case EngineStatsUpdated(
         :final pingMs,
         :final downBytes,
@@ -1128,7 +1163,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
           smartAttempt = null;
         }
       case EngineLogLine():
-        break; // structured logging lands with the diagnostics page
+        break; // handled above (no state — no notify)
     }
     notifyListeners();
   }
@@ -1143,6 +1178,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         message: '${_machine.current} → $next refused by the state machine',
       );
       return;
+    }
+    if (next == VpnState.disconnected || next == VpnState.disconnecting) {
+      proxyEndpoint = null; // the session's listener is going away
     }
     if (next == VpnState.disconnected || next == VpnState.connecting) {
       // Leaving/never-reaching connected ⇒ no stale ping/exit data.
@@ -1180,6 +1218,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void _fail({String? errorCode, String? message}) {
     lastErrorCode = errorCode;
     lastErrorMessage = message;
+    proxyEndpoint = null;
     // A failed session has no exit anymore (the map never shows a stale
     // point once the tunnel is gone).
     exitLocation = null;

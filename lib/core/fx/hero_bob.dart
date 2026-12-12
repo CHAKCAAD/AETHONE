@@ -29,6 +29,7 @@ import 'package:flutter/material.dart';
 
 import '../design_tokens.dart';
 import '../motion.dart';
+import '../app_activity.dart';
 
 /// Lifts [child] up and back down in a quick cycle while [active].
 class HeroBob extends StatefulWidget {
@@ -57,7 +58,7 @@ class HeroBob extends StatefulWidget {
 }
 
 class _HeroBobState extends State<HeroBob>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   /// One full cycle: up-swing → rest → down-swing → rest. The swing/rest
   /// split rides the spark march's own cadence (420/240 ms base).
   late final AnimationController _cycle = AnimationController(vsync: this);
@@ -88,8 +89,12 @@ class _HeroBobState extends State<HeroBob>
     super.dispose();
   }
 
+  @override
+  void onLoopGateChanged() => _sync();
+
   void _sync() {
-    final run = widget.active && widget.style != MotionStyle.off;
+    final run =
+        loopsAllowed && widget.active && widget.style != MotionStyle.off;
     if (run) {
       _cycle.duration = motionDuration(widget.style, _cycleMs);
       if (!_cycle.isAnimating) _cycle.repeat();

@@ -37,6 +37,7 @@ import 'package:flutter/material.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
+import '../../../core/app_activity.dart';
 
 class PatternSides extends StatefulWidget {
   const PatternSides({
@@ -71,7 +72,7 @@ class PatternSides extends StatefulWidget {
 }
 
 class _PatternSidesState extends State<PatternSides>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   late final AnimationController _sway = AnimationController(
     vsync: this,
     duration: Duration(milliseconds: widget.style.recipe.swayPeriodMs),
@@ -95,8 +96,12 @@ class _PatternSidesState extends State<PatternSides>
     }
   }
 
+  @override
+  void onLoopGateChanged() => _sync();
+
   void _sync() {
-    final run = widget.active && widget.style != MotionStyle.off;
+    final run =
+        loopsAllowed && widget.active && widget.style != MotionStyle.off;
     if (run) {
       if (!_sway.isAnimating) _sway.repeat();
     } else {

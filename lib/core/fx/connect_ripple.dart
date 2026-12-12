@@ -40,6 +40,7 @@ import 'package:flutter/material.dart';
 import '../../connection/connection_state.dart';
 import '../design_tokens.dart';
 import '../motion.dart';
+import '../app_activity.dart';
 
 /// The breathing concentric family behind look 2's connect button while
 /// the engine walks. [size] is the OUTER box (the halo band); the rings
@@ -68,7 +69,7 @@ class ConnectRipple extends StatefulWidget {
 }
 
 class _ConnectRippleState extends State<ConnectRipple>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   late final AnimationController _clock = AnimationController(vsync: this);
 
   @override
@@ -97,9 +98,13 @@ class _ConnectRippleState extends State<ConnectRipple>
       s == VpnState.connecting ||
       s == VpnState.reconnecting;
 
+  @override
+  void onLoopGateChanged() => _retune();
+
   void _retune() {
     final periodMs = widget.style.recipe.connectMarchMs;
-    final run = _isWalk(widget.state) &&
+    final run = loopsAllowed &&
+        _isWalk(widget.state) &&
         widget.style != MotionStyle.off &&
         periodMs > 0;
     if (run) {

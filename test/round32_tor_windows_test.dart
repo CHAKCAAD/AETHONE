@@ -95,8 +95,8 @@ void main() {
       }
     });
 
-    test('torChain keeps its lyrebird PT and tor dir, Windows paths verbatim '
-        '(JSON-encoded to the core; no torrc, no quoting layer)', () {
+    test('in-process torChain (the builder default — Android/Linux) keeps '
+        'its lyrebird PT and tor dir, Windows-style paths verbatim', () {
       final args = AetherArguments.build(
         protocol: ProtocolId.masque,
         chain: ProtocolId.torChain,
@@ -119,6 +119,41 @@ void main() {
           '--tor-dir',
           r'C:\Users\Ünïcode User\AppData\Roaming\aethone/aether/tor-state',
         ]),
+      );
+    });
+  });
+
+  group('Tor over WARP on Windows: aether is the WARP leg only', () {
+    test('externalTor torChain: no --tor, no tor PT / --tor-dir; 1819 bound',
+        () {
+      final args = AetherArguments.build(
+        protocol: ProtocolId.masque,
+        chain: ProtocolId.torChain,
+        filesDir: r'C:\Users\Ünïcode User\AppData\Roaming\aethone',
+        nativeLibraryDir: r'C:\Program Files\AETHONE',
+        lyrebirdPath: r'C:\Program Files\AETHONE\lyrebird.exe',
+        externalTor: true,
+      );
+      expect(args, isNot(contains('--tor')));
+      expect(args, isNot(contains('--tor-pt')));
+      expect(args, isNot(contains('--tor-dir')));
+      expect(args, isNot(contains('--upstream')));
+      expect(args, containsAllInOrder(['--bind', '127.0.0.1:1819']));
+      expect(args, containsAllInOrder(['--protocol', 'masque']));
+      // and the Windows walk is the one that asks for it.
+      expect(
+        AetherArguments.usesExternalTor(
+          windows: true,
+          overlay: ProtocolId.torChain,
+        ),
+        isTrue,
+      );
+      expect(
+        AetherArguments.usesExternalTor(
+          windows: false,
+          overlay: ProtocolId.torChain,
+        ),
+        isFalse,
       );
     });
   });

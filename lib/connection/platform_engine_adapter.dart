@@ -52,11 +52,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, SocketException;
+import 'dart:io' show Directory, File, Platform, SocketException;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_activity.dart';
 import '../core/app_assets.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
@@ -70,6 +71,7 @@ import 'engine.dart';
 import 'hybrid_routing.dart';
 import 'lantern_platform.dart';
 import 'smart_scorecard.dart';
+import 'tor_exe.dart';
 import 'tunnel_probe.dart';
 import 'transport_modes.dart';
 
@@ -140,6 +142,35 @@ class AetherArguments {
           overlay == ProtocolId.torReverse ||
           overlay == ProtocolId.psiphonReverse);
 
+  /// «Tor over WARP» on Windows — the Se7en-Pro pattern: aether runs the
+  /// WARP leg ONLY (no `--tor`, no tor PT / state dir / bridge args) and
+  /// the official C Tor (tor.exe, beside aethone.exe) rides its 1819 SOCKS
+  /// listener as a separate process, serving the torChain exit port 1820
+  /// (see tor_exe.dart for the why: the in-process arti stalled at 15% on
+  /// Windows). Every other platform and every other mode keeps the core's
+  /// own in-process Tor exactly as before.
+  static bool usesExternalTor({
+    required bool windows,
+    required ProtocolId? overlay,
+  }) =>
+      windows && overlay == ProtocolId.torChain;
+
+  /// `args` without the core's tor-family bridge switches (each
+  /// `--tor-bridge` with its line, and `--no-tor-bridges`) — the external
+  /// tor.exe takes no bridges when chained over WARP.
+  static List<String> withoutTorBridgeArgs(List<String> args) {
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == '--tor-bridge') {
+        i++; // skip its value too
+        continue;
+      }
+      if (args[i] == '--no-tor-bridges') continue;
+      out.add(args[i]);
+    }
+    return out;
+  }
+
   /// Round 32 routing (Iran profile) — `args` without any
   /// `--route-direct <list>` pair. On a Windows tunnel the user's own
   /// [direct] list reaches the native front instead (startVpn's
@@ -177,8 +208,14 @@ class AetherArguments {
     String? psiphonPath,
     String? loopbackGateFile,
     bool routeDirectInCore = true,
+    bool externalTor = false,
   }) {
     final overlay = chain;
+    // Windows «Tor over WARP» (see [usesExternalTor]): the core runs the
+    // plain WARP leg; tor.exe supplies the Tor half on 1820.
+    final inProcessTor =
+        overlay != null && overlay.isTor &&
+        !(externalTor && overlay == ProtocolId.torChain);
     final modeId = effectiveMode(protocol, overlay);
     final mode = TransportModes.byId(modeId);
     final args = <String>[
@@ -220,7 +257,7 @@ class AetherArguments {
     if (overlay != null) {
       switch (overlay) {
         case ProtocolId.torChain:
-          args.add('--tor');
+          if (inProcessTor) args.add('--tor');
         case ProtocolId.torReverse:
           args.add('--tor-reverse');
         case ProtocolId.torOnly:
@@ -247,7 +284,7 @@ class AetherArguments {
     // (bridges.rs L32-52); arti uses only the methods the binary itself
     // reports over the PT protocol, so an over-claim costs one failed
     // bridge, never a fake exit.
-    if (overlay != null && overlay.isTor) {
+    if (inProcessTor) {
       // v4.36 — the desktop runners resolve the binary's own name
       // (lyrebird / lyrebird.exe beside the executable); Android keeps the
       // jniLibs name verbatim (liblyrebird.so, extractNativeLibs).
@@ -305,10 +342,13 @@ class AetherArguments {
     // — `--h2` + `--noize balanced`, owner round 10 — which must never leak
     // into a null-core build; the adapter always passes the store's layer).
     if (core != null) {
+      final folded = routeDirectInCore
+          ? coreArgs(core, protocol, overlay)
+          : withoutRouteDirect(coreArgs(core, protocol, overlay));
       args.addAll(
-        routeDirectInCore
-            ? coreArgs(core, protocol, overlay)
-            : withoutRouteDirect(coreArgs(core, protocol, overlay)),
+        overlay != null && overlay.isTor && !inProcessTor
+            ? withoutTorBridgeArgs(folded)
+            : folded,
       );
     }
     // Family Shield 2.1 — the loopback accept gate (tunnel mode with the
@@ -1379,6 +1419,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       tunnel: tunnel,
       overlay: overlay,
     );
+    // «Tor over WARP» on Windows: aether = WARP leg only, tor.exe on top
+    // (Se7en-Pro pattern; see tor_exe.dart). 1820 stays the session port
+    // (_activePort above), now served by tor.exe — the system proxy, zeptun
+    // and the hybrid policy are handed exactly the ports they had before.
+    final externalTor = AetherArguments.usesExternalTor(
+      windows: _windowsRouting,
+      overlay: overlay,
+    );
 
     // Lantern ships as the Android sidecar (liblantern.so in jniLibs) and,
     // since round 32, as lantern.exe beside aethone.exe on Windows (the
@@ -1603,6 +1651,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // no platform (tests)
         }
         if (_stale(gen)) return false;
+        _emitProxyEndpoint(modeId, mode.tcpOnly);
       }
     } else {
       // --- 2. Aether in-process (embedded core, architecture B+).
@@ -1624,6 +1673,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // cleanup above, exactly like the fresh arg list re-sets its selects.
       if (overlay != null &&
           overlay.isTor &&
+          !externalTor &&
           config.coreSettings.torLog != TorLogLevel.info) {
         setAetherEnvVar('AETHER_TOR_LOG', config.coreSettings.torLog.name);
       }
@@ -1635,7 +1685,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       //    walk's own budget widens with it (see readyBudget) so the app
       //    never fails a psiphon the core itself is still given time to
       //    bring up.
-      if (overlay != null && overlay.isTor) {
+      if (overlay != null && overlay.isTor && !externalTor) {
         if (config.coreSettings.torDirectSecs != 75) {
           setAetherEnvVar(
             'AETHER_TOR_DIRECT_SECS',
@@ -1740,6 +1790,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           psiphonPath: paths.psiphonPath,
           loopbackGateFile: gateFile,
           routeDirectInCore: coreDirect,
+          externalTor: externalTor,
         )..addAll(
           relayPort == null
               ? const <String>[]
@@ -1771,8 +1822,29 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // no platform (tests) — nothing to hold
         }
         if (_stale(gen)) return false;
+        _emitProxyEndpoint(modeId, mode.tcpOnly);
       }
 
+      // --- 2T. Windows «Tor over WARP»: WARP leg ready on 1819 (listener +
+      // SOCKS5 greeting + a real egress probe), THEN tor.exe over it until
+      // «Bootstrapped 100%». The shared listener wait + end-to-end probe
+      // below then gate Connected on 1820 exactly like every other mode.
+      if (externalTor) {
+        final torFailure = await _bringUpExternalTor(
+          gen,
+          leg: leg,
+          config: config,
+          filesDir: paths.filesDir,
+          torPath: paths.torPath,
+          windowEnd: windowEnd,
+        );
+        if (_stale(gen)) return false;
+        if (torFailure != null) {
+          await _hardCleanup();
+          fail(torFailure.$1, torFailure.$2);
+          return false;
+        }
+      }
     }
 
     // --- 3. Wait for the SOCKS listener of the SELECTED mode (no fallback,
@@ -2072,6 +2144,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// the listener wait and the probe-retry loop.
   String? _pollCoreOnce() {
     if (_lanternActive && _lanternFailure != null) return _lanternFailure;
+    // Windows «Tor over WARP»: tor.exe is half of the session — its exit
+    // after bootstrap fails the walk / session like a core exit.
+    final torFailure = _torExe?.exitFailure;
+    if (torFailure != null) return torFailure;
+    return _pollAetherJobOnce();
+  }
+
+  /// The aether job's own liveness (the WARP leg under an external tor.exe
+  /// is followed through this alone).
+  String? _pollAetherJobOnce() {
     final jobId = _jobId;
     final core = _core;
     if (core == null || jobId == null) return null;
@@ -2255,6 +2337,20 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   // ---- helpers -------------------------------------------------------------
 
+  /// r33 (owner, item 5) — PROXY mode: the local address the session
+  /// serves (127.0.0.1:[_activePort] — 1819 for the plain WARP modes, 1820
+  /// for Tor over WARP, 1821 psiphon, …), reported as soon as it is fixed
+  /// so the home screen can show and copy it while connecting/connected.
+  void _emitProxyEndpoint(ProtocolId modeId, bool tcpOnly) {
+    _emit(EngineEndpointChanged(ProxyEndpoint(
+      modeId: modeId,
+      host: '127.0.0.1',
+      port: _activePort,
+      supportsUdp: !tcpOnly,
+      isReady: false,
+    )));
+  }
+
   void _emit(EngineEvent event) {
     if (!_controller.isClosed) _controller.add(event);
   }
@@ -2315,6 +2411,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       nativeLibraryDir: raw['nativeLibraryDir'] as String? ?? '',
       lyrebirdPath: raw['lyrebirdPath'] as String?,
       psiphonPath: raw['psiphonPath'] as String?,
+      torPath: raw['torPath'] as String?,
     );
   }
 
@@ -2351,10 +2448,32 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     return granted && !_stale(gen);
   }
 
+  /// r33 — while the desktop window is in the background the end-to-end
+  /// trace runs every Nth tick (5 s × 3 = 15 s in production).
+  static const int _backgroundTraceEvery = 3;
+  DateTime? _lastTraceAt;
+  bool _lastTraceWasBackground = false;
+
+  /// Whether this tick runs the full end-to-end trace (always in the
+  /// foreground and on Android; every [_backgroundTraceEvery] ticks on a
+  /// desktop whose window is hidden or unfocused).
+  bool _traceDue() {
+    final background = AppActivity.isDesktop && !AppActivity.foreground.value;
+    final last = _lastTraceAt;
+    final due = !background ||
+        last == null ||
+        DateTime.now().difference(last) >=
+            _statsInterval * _backgroundTraceEvery -
+                const Duration(milliseconds: 250);
+    if (due) _lastTraceWasBackground = background && last != null;
+    return due;
+  }
+
   void _startTicker(int gen) {
     _ticker?.cancel();
     _tickerGeneration = gen;
     _tickCount = 0;
+    _lastTraceAt = null;
     _ticker = Timer.periodic(_statsInterval, (_) => _tick());
   }
 
@@ -2428,6 +2547,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       }
     }
 
+    // 1T. Windows «Tor over WARP» — tor.exe liveness.
+    final torFailure = _torExe?.exitFailure;
+    if (torFailure != null) {
+      await _onEngineDied('engineClosed', torFailure);
+      return;
+    }
+
     // 1L. Lantern sidecar liveness (no Aether job in a Lantern session).
     if (_lanternActive) {
       final failure = _lanternFailure ?? await _lanternExitReason();
@@ -2436,6 +2562,35 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         return;
       }
     }
+
+    // r33 — the background cadence (desktop only, see AppActivity): while
+    // the window is hidden/unfocused nobody reads the ping/byte stats, so
+    // the end-to-end trace (a TLS request through the tunnel — and through
+    // a Tor circuit in the Tor modes) runs every [_backgroundTraceEvery]
+    // ticks instead of every tick. The core/tor.exe/Lantern liveness above
+    // still runs every tick, and a cheap loopback connect keeps the
+    // refused-listener rule on its original 2-tick clock.
+    if (!_traceDue()) {
+      var alive = false;
+      try {
+        alive = await TunnelProbe.isListenerReady(_activePort);
+      } catch (_) {
+        alive = false;
+      }
+      if (!alive) {
+        _probeStrikes++;
+        _degradedTicks = 0;
+        if (_probeStrikes >= 2) {
+          _probeStrikes = 0;
+          _emit(const EngineHealthProbeFailed());
+        }
+      } else {
+        _probeStrikes = 0;
+      }
+      return;
+    }
+    final traceWeight = _lastTraceWasBackground ? _backgroundTraceEvery : 1;
+    _lastTraceAt = DateTime.now();
 
     // 2. Real stats: zeptun counters (tunnel mode) + a fresh end-to-end
     //    probe for ping/exit-country.
@@ -2546,7 +2701,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         }
       } else {
         _probeStrikes = 0;
-        _degradedTicks++;
+        // r33 — a background trace stands for the ticks it skipped, so the
+        // degraded budget keeps its ~60 s meaning at the slower cadence.
+        _degradedTicks += traceWeight;
         if (_degradedTicks >= _degradedTicksBudget) {
           _degradedTicks = 0;
           _emit(const EngineHealthProbeFailed());
@@ -2593,6 +2750,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// (or the grace ran out), so a slow abort can no longer leak a live job
   /// with bound listeners into the "disconnected" state.
   Future<void> _hardCleanup() async {
+    // Windows «Tor over WARP» — tor.exe goes down first (it rides the WARP
+    // leg the job cancel below tears down).
+    final tor = _torExe;
+    _torExe = null;
+    if (tor != null) {
+      await tor.stop();
+      _coreLogLine('[tor.exe] stopped');
+    }
     // r31 — the Windows bypass relay dies with the session it served.
     if (_bypassRelayActive) {
       _bypassRelayActive = false;
@@ -2746,6 +2911,255 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// Returns the secret file the core flag points at (null = no gate) and
   /// sets the credentials the app's own SOCKS probes use. A platform that
   /// does not know the call (tests, desktop) means no gate.
+  // ------------------------------------------- Windows «Tor over WARP» ----
+
+  /// The live tor.exe supervisor of this session (Windows torChain only).
+  TorExeRunner? _torExe;
+
+  /// Test seam: how tor.exe is started (null = Process.start).
+  @visibleForTesting
+  static TorProcessStarter? debugTorStarter;
+
+  /// Test seam: the tor.exe inner budget / stall guard (null = 200 s / 75 s).
+  @visibleForTesting
+  static Duration? debugTorBudget;
+  @visibleForTesting
+  static Duration? debugTorStall;
+
+  /// One line into the core log the owner reads (Windows: the runner writes
+  /// it to the captured stderr → core-log.txt), plus the structured event.
+  ///
+  /// r33 — on Windows the line goes ONLY through `appendCoreLog` (no
+  /// debugPrint: the runner's stdout is the same capture pipe, so a
+  /// release build could record the line twice). Tor's own output arrives
+  /// here tagged `[tor] …` by [TorExeRunner]; the supervisor's lines are
+  /// `[tor.exe] …`.
+  void _coreLogLine(String line) {
+    final level = TorExe.levelOf(line);
+    _emit(EngineLogLine(level, line));
+    if (!_windowsRouting) {
+      debugPrint('aethone/engine: $line');
+      return;
+    }
+    _channel
+        .invokeMethod<void>('appendCoreLog', {'line': line})
+        .catchError((Object _) {});
+  }
+
+  /// Windows «Tor over WARP» (Se7en-Pro ChainedEngine): the outer WARP leg
+  /// must be serving 1819 — listener up, a raw SOCKS5 greeting answered
+  /// `05 00`, and a real egress probe through it — before tor.exe starts
+  /// with `Socks5Proxy 127.0.0.1:1819`; then tor.exe must reach
+  /// «Bootstrapped 100%» inside its own budget (200 s, stall guard 75 s →
+  /// one restart). Returns null when Tor is ready on 1820, else the
+  /// (code, detail) the walk fails with. tor.exe dials loopback only, so no
+  /// TUN loop exists: the WARP leg underneath keeps going to the excluded
+  /// Cloudflare CIDRs exactly as in every plain mode.
+  Future<(String, String)?> _bringUpExternalTor(
+    int gen, {
+    required ProtocolId leg,
+    required EngineConfigSource config,
+    required String filesDir,
+    required String? torPath,
+    DateTime? windowEnd,
+  }) async {
+    final warpPort = TransportModes.wireguard.socksEndpoint.port + portOffset;
+    final torPort = _activePort;
+    _coreLogLine(
+      '[tor.exe] Tor over WARP (Windows): WARP leg first on '
+      '127.0.0.1:$warpPort, then the official tor.exe over it on '
+      '127.0.0.1:$torPort',
+    );
+
+    // 1. the outer listener (following the core: its own failure wins).
+    final listening = await _waitForListenerFollowingCore(
+      gen,
+      warpPort,
+      timeout: _remainingUntil(windowEnd) ?? _listenerBudget,
+    );
+    if (_stale(gen)) return null;
+    if (!listening) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'engineStartTimeout',
+              'the WARP leg did not serve 127.0.0.1:$warpPort within '
+                  '$_listenerBudget',
+            );
+    }
+
+    // 2. the SOCKS5 greeting gate, polled every 500 ms within the outer
+    // budget (the WARP leg's own scan-aware ready budget).
+    final outerBudget = _remainingUntil(windowEnd) ??
+        readyBudget(leg, scanSpeed: config.scanSpeed);
+    final outerEnd = DateTime.now().add(outerBudget);
+    var greeted = false;
+    while (DateTime.now().isBefore(outerEnd)) {
+      if (_stale(gen)) return null;
+      if (await TorExe.socks5GreetingOk(warpPort)) {
+        greeted = true;
+        break;
+      }
+      final failure = _pollAetherJobOnce();
+      if (failure != null) return ('coreExited', failure);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (_stale(gen)) return null;
+    if (!greeted) {
+      return (
+        'endToEndProbeFailed',
+        'the WARP leg on 127.0.0.1:$warpPort never answered a SOCKS5 '
+            'greeting within ${outerBudget.inSeconds} s',
+      );
+    }
+
+    // 3. a real egress check through the WARP leg (cloudflare trace).
+    final left = outerEnd.difference(DateTime.now());
+    final warp = await _probeUntilReadyFollowingCore(
+      gen,
+      warpPort,
+      budget: left > const Duration(seconds: 1)
+          ? left
+          : const Duration(seconds: 1),
+      deadline: windowEnd,
+    );
+    if (_stale(gen)) return null;
+    if (warp == null) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'endToEndProbeFailed',
+              'the WARP leg under Tor carried no traffic through '
+                  '127.0.0.1:$warpPort within ${outerBudget.inSeconds} s'
+                  '${_probeLastErrorKind == null ? '' : ' — last attempt: $_probeLastErrorKind'}',
+            );
+    }
+    _coreLogLine(
+      '[tor.exe] WARP leg ready (exit ${warp.exitIp ?? '?'}, '
+      '${warp.pingMs} ms) — starting tor.exe',
+    );
+
+    // 4. tor.exe + its generated torrc.
+    final sep = Platform.pathSeparator;
+    final exe = torPath ??
+        '${File(Platform.resolvedExecutable).parent.path}${sep}tor.exe';
+    if (!File(exe).existsSync()) {
+      return (
+        'torExeMissing',
+        'tor.exe is not installed beside aethone.exe ($exe) — reinstall '
+            'AETHONE',
+      );
+    }
+    final exeDir = File(exe).parent.path;
+    String? dataDir;
+    try {
+      final base = Platform.isWindows ? filesDir.replaceAll('/', sep) : filesDir;
+      final preferred = Directory('$base${sep}aether${sep}tor-exe')
+        ..createSync(recursive: true);
+      dataDir = TorExe.asciiSafePath(preferred.path);
+      if (dataDir == null) {
+        // A non-ASCII profile path without an 8.3 alias: tor.exe's ANSI
+        // file APIs cannot open it — use the machine-wide app data dir
+        // (the app runs elevated, so it is writable).
+        final pd = Platform.environment['ProgramData'] ?? r'C:\ProgramData';
+        final fallback = Directory('$pd${sep}AETHONE${sep}tor-exe')
+          ..createSync(recursive: true);
+        dataDir = TorExe.asciiSafePath(fallback.path);
+      }
+    } catch (e) {
+      return ('torExeFailed', 'the tor.exe data directory failed: $e');
+    }
+    if (dataDir == null) {
+      return (
+        'torExeFailed',
+        'no ASCII-safe directory for tor.exe data (profile path has no 8.3 '
+            'alias)',
+      );
+    }
+    String? geo(String name) {
+      final f = File('$exeDir${sep}tor$sep$name');
+      return f.existsSync() ? TorExe.asciiSafePath(f.path) : null;
+    }
+
+    final geoip = geo('geoip');
+    final geoip6 = geo('geoip6');
+    final exitPick = TorRc.exitCountryCode(_nonAuto(config.torLocation));
+    if (exitPick != null && geoip == null) {
+      _coreLogLine(
+        '[tor.exe] exit country ${exitPick.toUpperCase()} ignored: the '
+        'GeoIP file is missing',
+      );
+    } else if (exitPick != null) {
+      _coreLogLine(
+        '[tor.exe] exit pinned to ${exitPick.toUpperCase()} '
+        '(ExitNodes, StrictNodes 1)',
+      );
+    }
+    if (config.coreSettings.torBridges == TorBridgePolicy.custom) {
+      _coreLogLine(
+        '[tor.exe] custom Tor bridges are ignored in Tor over WARP: tor.exe '
+        'rides the WARP leg directly',
+      );
+    }
+    final creds = TunnelProbe.sessionCredentials;
+    final torrc = TorRc.build(TorExeSettings(
+      socksPort: torPort,
+      upstreamSocksPort: warpPort,
+      dataDir: dataDir,
+      geoipFile: geoip,
+      geoip6File: geoip6,
+      exitCountry: exitPick,
+      upstreamUsername: creds?.username,
+      upstreamPassword: creds?.password,
+      logLevel: TorExe.torrcLogLevel(
+        core: config.coreSettings.logLevel,
+        tor: config.coreSettings.torLog,
+      ),
+    ));
+    final torrcPath = '$dataDir${sep}torrc';
+    final defaultsPath = '$dataDir${sep}torrc-defaults';
+    try {
+      File(torrcPath).writeAsStringSync(torrc, flush: true);
+      File(defaultsPath).writeAsStringSync('', flush: true);
+    } catch (e) {
+      return ('torExeFailed', 'the torrc could not be written: $e');
+    }
+    if (_stale(gen)) return null;
+
+    final runner = _torExe = TorExeRunner(
+      executable: exe,
+      arguments: TorExe.commandArgs(
+        torrcPath: torrcPath,
+        defaultsPath: defaultsPath,
+      ),
+      log: _coreLogLine,
+      starter: debugTorStarter,
+      stallTimeout: debugTorStall ?? const Duration(seconds: 75),
+    );
+    var budget = debugTorBudget ?? TorExeRunner.defaultBudget;
+    final remaining = _remainingUntil(windowEnd);
+    if (remaining != null && remaining < budget) budget = remaining;
+    var listenerMisses = 0;
+    final failure = await runner.run(
+      cancelled: () => _stale(gen),
+      outerFailure: () async {
+        final job = _pollAetherJobOnce();
+        if (job != null) return job;
+        if (await TunnelProbe.isListenerReady(warpPort)) {
+          listenerMisses = 0;
+          return null;
+        }
+        return ++listenerMisses >= 2
+            ? 'the WARP listener 127.0.0.1:$warpPort stopped accepting'
+            : null;
+      },
+      budget: budget,
+    );
+    if (_stale(gen)) return null;
+    if (failure != null) return ('torBootstrapFailed', failure);
+    return null;
+  }
+
   Future<String?> _armLoopbackGate(bool tunnel) async {
     TunnelProbe.sessionCredentials = null;
     try {
@@ -3302,6 +3716,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (_stale(gen)) return;
       _emitState(VpnState.starting);
       _emitState(VpnState.connecting);
+      if (mode == ConnectionMode.proxy) {
+        _emit(EngineEndpointChanged(ProxyEndpoint(
+          modeId: ProtocolId.auto, // a resumed session: only the port is known
+          host: '127.0.0.1',
+          port: port,
+          supportsUdp: false,
+          isReady: true,
+        )));
+      }
       _emit(statsEvent(result));
       _emitExitLocation(result);
       _emitState(VpnState.connected);
@@ -3335,6 +3758,7 @@ class _PlatformPaths {
     required this.nativeLibraryDir,
     this.lyrebirdPath,
     this.psiphonPath,
+    this.torPath,
   });
 
   final String filesDir;
@@ -3345,6 +3769,10 @@ class _PlatformPaths {
   /// arg strings stay exactly as before).
   final String? lyrebirdPath;
   final String? psiphonPath;
+
+  /// Windows «Tor over WARP»: the bundled tor.exe (null elsewhere and on an
+  /// older runner — the adapter then looks beside the executable).
+  final String? torPath;
 }
 
 /// v4.34 — a connected candidate of the SMART tour: which tile ran, which

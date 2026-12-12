@@ -27,6 +27,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/design_tokens.dart';
+import '../core/window_chrome.dart';
 import '../l10n/app_strings.dart';
 import 'connection_state.dart';
 import 'connection_store.dart';
@@ -71,9 +72,14 @@ abstract final class DesktopWindowChannel {
 }
 
 class DesktopWindowBridge {
-  DesktopWindowBridge(this._store);
+  DesktopWindowBridge(this._store, {this.beforeQuit});
 
   final ConnectionStore _store;
+
+  /// r33 — runs before the real quit (the settings snapshot is forced to
+  /// disk; the runner ends the process right after window.quit). Bounded:
+  /// a stuck disk never holds the quit for more than 2 s.
+  final Future<void> Function()? beforeQuit;
 
   static const MethodChannel _channel = MethodChannel('aethone/engine');
 
@@ -89,8 +95,17 @@ class DesktopWindowBridge {
   void bind() {
     if (!_isDesktop) return;
     PlatformEngineAdapter.onWindowCloseRequested = _onCloseRequested;
+    // r33 (owner, item 1) — the custom title bar's X takes the SAME
+    // decision as WM_CLOSE (the remembered pick or the ask-dialog); it
+    // used to call the runner's explicit quit and ignored the setting.
+    WindowChromeBar.onCloseRequested = _onCloseRequested;
     PlatformEngineAdapter.onTrayToggleConnection = _onTrayToggle;
   }
+
+  /// The close decision (public for the tests: the custom title bar and
+  /// the native WM_CLOSE both land here).
+  @visibleForTesting
+  Future<void> debugCloseRequested() => _onCloseRequested();
 
   Future<void> _onCloseRequested() async {
     if (_dialogOpen) return;
@@ -145,6 +160,14 @@ class DesktopWindowBridge {
   }
 
   Future<void> _quit() async {
+    final flush = beforeQuit;
+    if (flush != null) {
+      try {
+        await flush().timeout(const Duration(seconds: 2));
+      } catch (e) {
+        debugPrint('desktop-window: settings flush before quit failed ($e)');
+      }
+    }
     try {
       await _channel.invokeMethod<void>('window.quit');
     } on MissingPluginException {
