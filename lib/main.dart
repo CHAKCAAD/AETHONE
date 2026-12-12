@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
@@ -7,10 +8,12 @@ import 'connection/connection_state.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_tray.dart';
 import 'connection/desktop_window.dart';
+import 'connection/durable_prefs_store.dart';
 import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
 import 'connection/smart_scorecard.dart';
+import 'features/shared/splash_gate.dart';
 
 /// v2.1.0 — the cold-start half of the tile/widget quick-connect: asks
 /// the activity once whether the launch intent carried the flag (the
@@ -27,6 +30,11 @@ Future<void> _takeQuickConnectAsk(ConnectionStore store) async {
 }
 
 Future<void> main() async {
+  // r33 — the splash's minimum-visible clock (2 s, load time included):
+  // on Android the native launch screen is ALREADY on glass when main()
+  // runs, so the count starts here. Windows shows its window with the
+  // first Flutter frame — the gate starts the clock itself there.
+  if (Platform.isAndroid) SplashGate.markShown();
   // The ConnectionStore is constructed with the (first) app widget and its
   // platform adapter registers the aethone/engine MethodChannel handler right
   // away — the binding must exist before that (M2).
@@ -36,6 +44,11 @@ Future<void> main() async {
   // the user's settings are restored BEFORE the first frame, so the cold
   // start renders the remembered protocol/mode/country/etc. — never a flash
   // of the defaults — and every later change is saved (debounced).
+  // r33 — Windows: the atomic, self-healing prefs store replaces the
+  // plugin's in-place writer BEFORE anything opens the prefs (a kill
+  // mid-write used to corrupt the file and lose every setting — the
+  // onboarding re-ran on each start). No-op on Android.
+  DurablePrefsStore.installOnWindows();
   final store = ConnectionStore();
   final persistence = SettingsPersistence();
   await persistence.restore(store);
@@ -63,7 +76,7 @@ Future<void> main() async {
   // v4.40 — the desktop window/tray bridge (owner round 15): the close
   // button's ask-dialog, the remembered pick, and the tray menu's toggle
   // entry. No-op on Android.
-  DesktopWindowBridge(store).bind();
+  DesktopWindowBridge(store, beforeQuit: persistence.flush).bind();
   // r31 — the Windows tray menu follows the app's palette, language and
   // connection state (owner: the tray colours were wrong). No-op elsewhere.
   DesktopTraySync(store).bind();

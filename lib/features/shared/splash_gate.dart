@@ -16,8 +16,16 @@
 ///
 /// The beat: the glyph HOLDS still (the handoff frame), then the field
 /// fades while the glyph eases up ~6 %, revealing the already-built app.
-/// The master kill-switch ([MotionStyle.off]) mounts no overlay at all.
 /// The overlay is [IgnorePointer]-wrapped and the child stays mounted.
+///
+/// r33 (owner: the app became ready so fast the splash was never seen) —
+/// the splash stays up for at least [MotionDurations.splashMinVisible]
+/// (2 s) measured from when it FIRST appeared ([SplashGate.markShown]:
+/// main() stamps it on Android, where the native launch screen is already
+/// on glass; on Windows the window first shows with the gate's own first
+/// frame). Load time counts toward the minimum — max(2 s, load), never
+/// 2 s added on top. Animations-off keeps the minimum (it is a pause, not
+/// motion) and only drops the fade: the overlay is cut away instantly.
 library;
 
 import 'dart:ui' as ui;
@@ -34,10 +42,43 @@ import '../../core/motion.dart';
 /// the root (see `AethoneApp.home`); the overlay unmounts itself when its
 /// clock completes and never returns for the life of the process.
 class SplashGate extends StatefulWidget {
-  const SplashGate({super.key, required this.store, required this.child});
+  const SplashGate({
+    super.key,
+    required this.store,
+    required this.child,
+    this.minVisible = const Duration(
+      milliseconds: MotionDurations.splashMinVisible,
+    ),
+  });
 
   final ConnectionStore store;
   final Widget child;
+
+  /// The minimum time the splash is on screen, counted from [markShown].
+  final Duration minVisible;
+
+  static Stopwatch? _shownClock;
+
+  /// Stamps the moment the splash became visible BEFORE the gate mounted
+  /// (Android: main() — the native launch screen is already showing). The
+  /// first stamp wins. Unstamped (Windows, the tests), the clock starts at
+  /// the gate's own first frame.
+  static void markShown() {
+    _shownClock ??= Stopwatch()..start();
+  }
+
+  /// How long the splash has been visible already (zero before a stamp).
+  static Duration get shownFor => _shownClock?.elapsed ?? Duration.zero;
+
+  /// The hold still owed: max(0, [min] - [alreadyShown]).
+  @visibleForTesting
+  static Duration remainingHold(Duration min, Duration alreadyShown) {
+    final left = min - alreadyShown;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  @visibleForTesting
+  static void debugResetShown() => _shownClock = null;
 
   @override
   State<SplashGate> createState() => _SplashGateState();
@@ -55,9 +96,13 @@ class _SplashGateState extends State<SplashGate>
   /// Guards the one-time arm (didChangeDependencies can re-fire).
   bool _armed = false;
 
-  /// The hold, in ms: the beat's still centre. NOT style-scaled — it is a
-  /// pause, not motion; only the fade-out rides the style's own tempo.
-  static const int _holdMs = MotionDurations.splashHold;
+  /// The hold, in ms: the beat's still centre (the minimum-visible time
+  /// still owed when the gate mounted). NOT style-scaled — it is a pause,
+  /// not motion; only the fade-out rides the style's own tempo.
+  int _holdMs = 0;
+
+  /// Animations off: no fade — the overlay is cut away after the hold.
+  bool _cut = false;
 
   /// The glyph's gentle rise while the field fades out.
   static const double _exitScale = 0.06;
@@ -70,21 +115,26 @@ class _SplashGateState extends State<SplashGate>
     // The style needs MediaQuery (the reduce-motion clamp), so it resolves
     // here rather than initState.
     final style = widget.store.effectiveMotionStyle(context);
-    if (style == MotionStyle.off) {
-      _done = true; // the kill-switch: no splash layer at all
+    _cut = style == MotionStyle.off;
+    _holdMs = SplashGate.remainingHold(
+      widget.minVisible,
+      SplashGate.shownFor,
+    ).inMilliseconds;
+    final fade = _cut
+        ? Duration.zero
+        : motionDuration(style, MotionDurations.quick);
+    final total = Duration(milliseconds: _holdMs) + fade;
+    if (total <= Duration.zero) {
+      _done = true; // the minimum already passed while loading — no beat
       return;
     }
-    final fade = motionDuration(style, MotionDurations.quick);
-    _clock = AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: _holdMs) + fade,
-        )
-        ..addStatusListener((status) {
-          if (status == AnimationStatus.completed) {
-            setState(() => _done = true);
-          }
-        })
-        ..forward();
+    _clock = AnimationController(vsync: this, duration: total)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _done = true);
+        }
+      })
+      ..forward();
   }
 
   @override
@@ -110,8 +160,10 @@ class _SplashGateState extends State<SplashGate>
               builder: (context, _) {
                 // [0, holdEnd): perfectly still — the native frame.
                 // [holdEnd, 1]: the field fades, the glyph eases up.
-                final exit = Interval(holdEnd, 1, curve: Curves.easeInOut)
-                    .transform(clock.value);
+                final exit = _cut || holdEnd >= 1
+                    ? 0.0
+                    : Interval(holdEnd, 1, curve: Curves.easeInOut)
+                        .transform(clock.value);
                 return AnnotatedRegion<SystemUiOverlayStyle>(
                   // White face: dark glyphs; dark face: light glyphs —
                   // never the login's own light style leaking through.

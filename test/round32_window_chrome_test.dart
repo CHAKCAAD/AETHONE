@@ -8,10 +8,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aethone/app.dart';
+import 'package:aethone/connection/connection_state.dart' show CloseBehavior;
 import 'package:aethone/connection/connection_store.dart';
+import 'package:aethone/connection/desktop_window.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/speed_test.dart';
 import 'package:aethone/core/app_theme.dart';
+import 'package:aethone/core/brand_svg.dart';
 import 'package:aethone/core/design_tokens.dart';
 import 'package:aethone/core/desktop_frame.dart';
 import 'package:aethone/core/motion.dart';
@@ -268,31 +271,23 @@ void main() {
   });
 
   group('r32 direction, strings, tooltips', () {
-    testWidgets('LTR: quit is the right-most control; RTL (fa) mirrors it '
+    testWidgets('LTR: close is the right-most control; RTL (fa) mirrors it '
         'to the far left', (t) async {
       _size(t, const Size(362, 820));
       await t.pumpWidget(_framed(const SizedBox.expand(), locale: 'en'));
       final minL = t.getRect(_button(WindowChromeAction.minimize));
       final trayL = t.getRect(_button(WindowChromeAction.tray));
-      final closeL = t.getRect(_button(WindowChromeAction.quit));
+      final closeL = t.getRect(_button(WindowChromeAction.close));
       expect(minL.left < trayL.left && trayL.left < closeL.left, isTrue);
       expect(closeL.right, closeTo(362 - 4, 0.5));
-      final titleL = t.getRect(
-        find.byKey(const ValueKey('window-chrome-title')),
-      );
-      expect(titleL.left < minL.left, isTrue);
 
       await t.pumpWidget(_framed(const SizedBox.expand(), locale: 'fa'));
       await t.pump();
       final minR = t.getRect(_button(WindowChromeAction.minimize));
       final trayR = t.getRect(_button(WindowChromeAction.tray));
-      final closeR = t.getRect(_button(WindowChromeAction.quit));
+      final closeR = t.getRect(_button(WindowChromeAction.close));
       expect(closeR.left < trayR.left && trayR.left < minR.left, isTrue);
       expect(closeR.left, closeTo(4, 0.5));
-      final titleR = t.getRect(
-        find.byKey(const ValueKey('window-chrome-title')),
-      );
-      expect(titleR.left > minR.left, isTrue);
     });
 
     for (final lang in ['fa', 'en', 'ru', 'zh', 'tk']) {
@@ -304,7 +299,7 @@ void main() {
         final labels = {
           WindowChromeAction.minimize: s.windowMinimize,
           WindowChromeAction.tray: s.windowHideToTray,
-          WindowChromeAction.quit: s.windowQuit,
+          WindowChromeAction.close: s.windowClose,
         };
         for (final e in labels.entries) {
           final text = e.value;
@@ -315,7 +310,7 @@ void main() {
             isSemantics(label: text, isButton: true, hasTapAction: true),
           );
         }
-        expect({s.windowMinimize, s.windowHideToTray, s.windowQuit}.length, 3);
+        expect({s.windowMinimize, s.windowHideToTray, s.windowClose}.length, 3);
         semantics.dispose();
       });
     }
@@ -337,8 +332,8 @@ void main() {
   });
 
   group('r32 the controls drive the runner', () {
-    testWidgets('minimise / tray / quit → their channel calls; caption + '
-        'theme reported', (t) async {
+    testWidgets('minimise / tray / close → their channel calls; caption + '
+        'theme reported (no bridge: close posts WM_CLOSE)', (t) async {
       final calls = _recordChannel();
       _size(t, const Size(362, 820), dpr: 1.25);
       _palette(light: true);
@@ -350,21 +345,74 @@ void main() {
       expect(args['height'], 40); // 32 logical @125 %
       final ex = (args['exclude'] as List).cast<List>();
       expect(ex, hasLength(3));
-      final close = t.getRect(_button(WindowChromeAction.quit));
+      final close = t.getRect(_button(WindowChromeAction.close));
       expect(ex.any((r) => r[2] == (close.right * 1.25).round()), isTrue);
       expect(calls.where((c) => c.method == 'setDark').last.arguments, isFalse);
 
       calls.clear();
       await t.tap(_button(WindowChromeAction.minimize));
       await t.tap(_button(WindowChromeAction.tray));
-      await t.tap(_button(WindowChromeAction.quit));
+      await t.tap(_button(WindowChromeAction.close));
       await t.pump();
       expect(calls.map((c) => c.method).where((m) => m != 'setCaption'), [
         'minimize',
         'hideToTray',
-        'quit',
+        'close',
       ]);
     });
+
+    // r33 (owner, item 1) — the custom X follows the General-settings close
+    // pick EXACTLY like the native close path: it runs the bridge's own
+    // decision (remembered tray / quit, else the ask-dialog) and never
+    // calls the runner's explicit `quit`.
+    for (final pick in CloseBehavior.values) {
+      testWidgets('r33: the X follows the close setting — ${pick.name}',
+          (t) async {
+        final chrome = _recordChannel();
+        final engine = <MethodCall>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const engineChannel = MethodChannel('aethone/engine');
+        messenger.setMockMethodCallHandler(engineChannel, (call) async {
+          engine.add(call);
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(engineChannel, null),
+        );
+        var flushed = 0;
+        final store = ConnectionStore(engine: _Engine())
+          ..setCloseBehavior(pick);
+        final bridge = DesktopWindowBridge(
+          store,
+          beforeQuit: () async => flushed++,
+        );
+        WindowChromeBar.onCloseRequested = bridge.debugCloseRequested;
+        addTearDown(() => WindowChromeBar.onCloseRequested = null);
+
+        _size(t, const Size(362, 820));
+        await t.pumpWidget(_framed(const SizedBox.expand(), locale: 'en'));
+        await t.pump();
+        chrome.clear();
+        await t.tap(_button(WindowChromeAction.close));
+        await t.pump();
+
+        // Never the old direct quit on the chrome channel.
+        expect(chrome.map((c) => c.method), isNot(contains('quit')));
+        switch (pick) {
+          case CloseBehavior.tray:
+            expect(engine.map((c) => c.method), ['window.hide']);
+            expect(flushed, 0);
+          case CloseBehavior.close:
+            expect(engine.map((c) => c.method), ['window.quit']);
+            expect(flushed, 1, reason: 'settings flushed before the quit');
+          case CloseBehavior.ask:
+            // The ask-dialog opens (no root navigator in this harness →
+            // the bridge waits for the next click: nothing is sent).
+            expect(engine, isEmpty);
+        }
+      });
+    }
 
     testWidgets('the caption is re-reported when the language flips the '
         'buttons to the other side', (t) async {
@@ -385,7 +433,7 @@ void main() {
     testWidgets('no runner (tests / Android): taps are harmless', (t) async {
       _size(t, const Size(362, 820));
       await t.pumpWidget(_framed(const SizedBox.expand()));
-      await t.tap(_button(WindowChromeAction.quit));
+      await t.tap(_button(WindowChromeAction.close));
       await t.pump();
       expect(t.takeException(), isNull);
     });
@@ -403,25 +451,28 @@ void main() {
             find.byKey(const ValueKey('window-chrome-bar')),
           );
           expect(bar.color, AethColors.bgScreen);
-          final title = t.widget<Text>(
-            find.byKey(const ValueKey('window-chrome-title')),
-          );
-          expect(title.style!.color, AethColors.textSecondary);
         },
       );
     }
 
-    testWidgets('the title never shows the missing-Material underline '
-        '(the bar sits above the navigator)', (t) async {
+    // r33 (owner, item 6) — no app logo and no app name in the bar: only
+    // the drag area and the three controls.
+    testWidgets('r33: no logo, no title in the bar', (t) async {
       _size(t, const Size(362, 820));
       await t.pumpWidget(_framed(const SizedBox.expand(), locale: 'en'));
-      final rich = t.widget<RichText>(
-        find.descendant(
-          of: find.byKey(const ValueKey('window-chrome-title')),
-          matching: find.byType(RichText),
-        ),
+      final bar = find.byKey(const ValueKey('window-chrome-bar'));
+      expect(find.byKey(const ValueKey('window-chrome-title')), findsNothing);
+      expect(
+        find.descendant(of: bar, matching: find.text('AETHONE')),
+        findsNothing,
       );
-      expect(rich.text.style?.decoration, TextDecoration.none);
+      expect(
+        find.descendant(of: bar, matching: find.byType(BrandSvg)),
+        findsNothing,
+      );
+      for (final a in WindowChromeAction.values) {
+        expect(_button(a), findsOneWidget);
+      }
     });
 
     testWidgets('app.dart wires the app motion style into the frame', (
@@ -436,7 +487,7 @@ void main() {
       );
     });
 
-    testWidgets('quit hover turns the app red; no shadow on any control', (
+    testWidgets('close hover turns the app red; no shadow on any control', (
       t,
     ) async {
       _size(t, const Size(362, 820));
@@ -444,14 +495,14 @@ void main() {
       final g = await t.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(g.removePointer);
       await g.addPointer(location: Offset.zero);
-      await g.moveTo(t.getCenter(_button(WindowChromeAction.quit)));
+      await g.moveTo(t.getCenter(_button(WindowChromeAction.close)));
       await t.pump(const Duration(milliseconds: 300));
       for (final a in WindowChromeAction.values) {
         final box = t.widget<AnimatedContainer>(_button(a));
         final d = box.decoration! as BoxDecoration;
         expect(d.boxShadow, isNull);
         expect(d.borderRadius, isNotNull);
-        if (a == WindowChromeAction.quit) {
+        if (a == WindowChromeAction.close) {
           expect(d.color, AethColors.statusDisconnected);
         }
       }
@@ -459,14 +510,16 @@ void main() {
       await t.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('an inactive window dims the title (onWindowState)', (t) async {
+    testWidgets('an inactive window dims the controls (onWindowState)',
+        (t) async {
       _size(t, const Size(362, 820));
       await t.pumpWidget(_framed(const SizedBox.expand()));
-      Color ink() => t
-          .widget<Text>(find.byKey(const ValueKey('window-chrome-title')))
-          .style!
-          .color!;
-      final before = ink();
+      CustomPainter glyph() => t
+          .widget<CustomPaint>(
+            find.byKey(const ValueKey('window-chrome-glyph-minimize')),
+          )
+          .painter!;
+      final before = glyph();
       Future<void> send(bool active) async {
         await t.binding.defaultBinaryMessenger.handlePlatformMessage(
           WindowChromeChannel.channel.name,
@@ -479,9 +532,10 @@ void main() {
       }
 
       await send(false);
-      expect(ink().a, lessThan(before.a));
+      final inactive = glyph();
+      expect(inactive.shouldRepaint(before), isTrue);
       await send(true);
-      expect(ink(), before);
+      expect(glyph().shouldRepaint(before), isFalse);
     });
 
     testWidgets('animations off → the hover wash is an instant cut', (t) async {
@@ -496,7 +550,7 @@ void main() {
         _framed(const SizedBox.expand(), motion: () => MotionStyle.standard),
       );
       expect(
-        t.widget<AnimatedContainer>(_button(WindowChromeAction.quit)).duration,
+        t.widget<AnimatedContainer>(_button(WindowChromeAction.close)).duration,
         greaterThan(Duration.zero),
       );
     });
@@ -520,7 +574,7 @@ void main() {
         ),
       );
       expect(
-        t.widget<AnimatedContainer>(_button(WindowChromeAction.quit)).duration,
+        t.widget<AnimatedContainer>(_button(WindowChromeAction.close)).duration,
         Duration.zero,
       );
     });

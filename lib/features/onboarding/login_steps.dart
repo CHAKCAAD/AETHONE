@@ -331,9 +331,18 @@ class _LoginFlagButtonState extends State<LoginFlagButton>
   }
 }
 
+/// The app-owned language code MaterialApp is rendering right now ('fa',
+/// 'en', 'ru', 'zh', 'tk') — the same resolution [AppStrings.of] uses: no
+/// locale reads as Persian, an unknown one as English.
+String appliedLocaleCode(BuildContext context) {
+  final code = Localizations.maybeLocaleOf(context)?.languageCode;
+  if (code == null) return 'fa';
+  return ConnectionStore.supportedLocaleCodes.contains(code) ? code : 'en';
+}
+
 /// The language step's five circles — us/tm/ir (row 1, pitch 81), ru/cn
 /// (row 2, pitch 85), bound LIVE to [ConnectionStore.appLocale] (the
-/// fresh-install default is 'fa', applied at restore).
+/// factory default is 'fa'; null = the applied system locale).
 class LoginLanguageBody extends StatelessWidget {
   const LoginLanguageBody({super.key, required this.store, required this.title});
 
@@ -343,7 +352,12 @@ class LoginLanguageBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final current = store.appLocale ?? 'fa';
+    // r33 (owner) — the circle shown picked is ALWAYS the language the
+    // app is actually rendering: the store's pick, else (null = follow
+    // the system) the locale MaterialApp resolved. The old `?? 'fa'`
+    // fallback highlighted Iran while an English UI was applied, and the
+    // user had to tap Iran again to get Persian.
+    final current = store.appLocale ?? appliedLocaleCode(context);
     LoginFlagButton flag(String code, String locale) => LoginFlagButton(
           keyId: 'login-lang-$locale',
           code: code,

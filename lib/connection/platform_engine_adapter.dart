@@ -1615,6 +1615,7 @@ class PlatformEngineAdapter implements EngineAdapter {
           // no platform (tests)
         }
         if (_stale(gen)) return false;
+        _emitProxyEndpoint(modeId, mode.tcpOnly);
       }
     } else {
       // --- 2. Aether in-process (embedded core, architecture B+).
@@ -1785,6 +1786,7 @@ class PlatformEngineAdapter implements EngineAdapter {
           // no platform (tests) — nothing to hold
         }
         if (_stale(gen)) return false;
+        _emitProxyEndpoint(modeId, mode.tcpOnly);
       }
 
       // --- 2T. Windows «Tor over WARP»: WARP leg ready on 1819 (listener +
@@ -2294,6 +2296,20 @@ class PlatformEngineAdapter implements EngineAdapter {
   }
 
   // ---- helpers -------------------------------------------------------------
+
+  /// r33 (owner, item 5) — PROXY mode: the local address the session
+  /// serves (127.0.0.1:[_activePort] — 1819 for the plain WARP modes, 1820
+  /// for Tor over WARP, 1821 psiphon, …), reported as soon as it is fixed
+  /// so the home screen can show and copy it while connecting/connected.
+  void _emitProxyEndpoint(ProtocolId modeId, bool tcpOnly) {
+    _emit(EngineEndpointChanged(ProxyEndpoint(
+      modeId: modeId,
+      host: '127.0.0.1',
+      port: _activePort,
+      supportsUdp: !tcpOnly,
+      isReady: false,
+    )));
+  }
 
   void _emit(EngineEvent event) {
     if (!_controller.isClosed) _controller.add(event);
@@ -3540,6 +3556,15 @@ class PlatformEngineAdapter implements EngineAdapter {
       if (_stale(gen)) return;
       _emitState(VpnState.starting);
       _emitState(VpnState.connecting);
+      if (mode == ConnectionMode.proxy) {
+        _emit(EngineEndpointChanged(ProxyEndpoint(
+          modeId: ProtocolId.auto, // a resumed session: only the port is known
+          host: '127.0.0.1',
+          port: port,
+          supportsUdp: false,
+          isReady: true,
+        )));
+      }
       _emit(statsEvent(result));
       _emitExitLocation(result);
       _emitState(VpnState.connected);

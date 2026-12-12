@@ -567,7 +567,8 @@ void main() {
       await persistence.restore(store);
 
       expect(store.selectedProtocol, ProtocolId.masque); // v1.0.1 default
-      expect(store.connectionMode, ConnectionMode.proxy);
+      // r33 — the store default is the VPN tunnel.
+      expect(store.connectionMode, ConnectionMode.tunnel);
       // v1.0.2 — the out-of-range value falls back to the constructor
       // default, turbo (5) again (the owner's default).
       expect(store.scanSpeed, 5);
@@ -583,7 +584,8 @@ void main() {
 
       // v4.21 — the single knob + the per-family locations round-trip.
       store.selectProtocol(ProtocolId.torOnly);
-      store.setConnectionMode(ConnectionMode.tunnel);
+      // r33 — tunnel is the default now: round-trip the NON-default proxy.
+      store.setConnectionMode(ConnectionMode.proxy);
       store.setScanSpeed(3);
       store.selectCountry('nl');
       store.psiphonLocation = 'de';
@@ -595,7 +597,7 @@ void main() {
       await persistence.restore(fresh);
       expect(fresh.selectedProtocol, ProtocolId.torOnly);
       expect(fresh.effectiveProtocol, ProtocolId.torOnly);
-      expect(fresh.connectionMode, ConnectionMode.tunnel);
+      expect(fresh.connectionMode, ConnectionMode.proxy);
       expect(fresh.scanSpeed, 3);
       expect(fresh.selectedCountryCode, 'nl');
       expect(fresh.psiphonLocation, 'de');

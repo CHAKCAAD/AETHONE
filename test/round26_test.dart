@@ -11,13 +11,13 @@ import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/settings_persistence.dart';
 import 'package:aethone/core/app_assets.dart' show ProtocolId;
 import 'package:aethone/core/app_theme.dart' show AethThemePick;
-import 'package:aethone/core/container_transform.dart';
 import 'package:aethone/core/motion.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/widgets/bottom_panel.dart';
 import 'package:aethone/features/settings/appearance_page.dart';
 import 'package:aethone/features/settings/preview_picker.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
+import 'package:aethone/features/settings/subpage_frame.dart' show SettingsIconBox;
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -340,7 +340,6 @@ void main() {
     test('smooth = long decelerating fades/slides (no zoom, no overshoot)',
         () {
       expect(smo.pageMs, greaterThan(std.pageMs));
-      expect(smo.containerMs, greaterThan(std.containerMs));
       expect(smo.blockRise, greaterThan(std.blockRise));
       expect(smo.blockScaleFrom, 1.0);
       expect(smo.pageSlide.dy, greaterThan(std.pageSlide.dy));
@@ -371,7 +370,6 @@ void main() {
       expect(min.blockScaleFrom, 1.0);
       expect(min.pageSlide, Offset.zero);
       expect(min.pageScaleFrom, 1.0);
-      expect(min.containerMorph, isFalse);
       expect(min.pageMs, lessThan(std.pageMs ~/ 2));
     });
 
@@ -386,9 +384,7 @@ void main() {
     test('off = instant everywhere', () {
       expect(off.pageMs, 0);
       expect(off.pageReverseMs, 0);
-      expect(off.containerMs, 0);
       expect(off.controlMs, 0);
-      expect(off.containerMorph, isFalse);
       expect(aethPageRoute<void>(
         style: MotionStyle.off,
         builder: (_) => const SizedBox(),
@@ -399,16 +395,14 @@ void main() {
       for (final st in MotionStyle.values) {
         final r = aethPageRoute<void>(style: st, builder: (_) => const SizedBox());
         expect(r.transitionDuration.inMilliseconds, st.recipe.pageMs);
-        final c = aethContainerRoute<void>(
-          style: st,
-          builder: (_) => const SizedBox(),
-        );
-        expect(c.transitionDuration.inMilliseconds, st.recipe.containerMs);
       }
     });
   });
 
-  group('settings container transform', () {
+  // r33 (owner, item 8) — the round-26 container transform and its icon
+  // flight are REMOVED: a category opens through the plain page route, and
+  // no Hero rides the settings rows or the sub-page header.
+  group('settings sections open as a plain page (no icon flight)', () {
     Future<ConnectionStore> settings(WidgetTester t, MotionStyle style) async {
       _phone(t, h: 1300);
       final store = ConnectionStore(engine: _Engine())..setMotionStyle(style);
@@ -417,31 +411,43 @@ void main() {
       return store;
     }
 
-    testWidgets('a category grows out of its row (standard)', (t) async {
+    testWidgets('no Hero anywhere — on the page or mid-transition',
+        (t) async {
       await settings(t, MotionStyle.standard);
+      expect(find.byType(Hero), findsNothing);
       final row = find.byKey(const ValueKey('settings-cat-look'));
-      final rowRect = t.getRect(row);
+      final rowIcon = t.getRect(
+        find.descendant(of: row, matching: find.byType(SettingsIconBox)),
+      );
       await t.tap(row);
       await t.pump();
       await t.pump(const Duration(milliseconds: 60));
-      final frame = find.byType(ContainerTransformFrame);
-      expect(frame, findsOneWidget);
-      // Early in the flight the card is still near the row's size.
-      final clip = t.getRect(
-        find.descendant(of: frame, matching: find.byType(ClipRRect)).first,
-      );
-      expect(clip.height, lessThan(874 * 0.9));
-      expect(clip.height, greaterThanOrEqualTo(rowRect.height - 1));
-      await t.pumpAndSettle();
-      expect(find.byType(AppearanceSettingsPage), findsOneWidget);
-      // At rest the frame is identity (full screen, the page intact).
+      expect(find.byType(Hero), findsNothing);
+      // Nothing flies: the row's own icon box is still where it was.
       expect(
         t.getRect(
-          find.descendant(of: frame, matching: find.byType(ClipRRect)).first,
+          find.descendant(of: row, matching: find.byType(SettingsIconBox)),
         ),
-        const Rect.fromLTWH(0, 0, 402, 1300),
+        rowIcon,
       );
+      await t.pumpAndSettle();
+      expect(find.byType(AppearanceSettingsPage), findsOneWidget);
+      expect(find.byType(Hero), findsNothing);
       expect(t.takeException(), isNull);
+    });
+
+    testWidgets('the route is the app page route (the style tempo)',
+        (t) async {
+      await settings(t, MotionStyle.standard);
+      await t.tap(find.byKey(const ValueKey('settings-cat-look')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 16));
+      final route = ModalRoute.of(
+        t.element(find.byType(AppearanceSettingsPage)),
+      )! as PageRouteBuilder<void>;
+      expect(route.transitionDuration.inMilliseconds,
+          MotionStyle.standard.recipe.pageMs);
+      await t.pumpAndSettle();
     });
 
     testWidgets('animations off ⇒ an instant cut', (t) async {
@@ -452,21 +458,19 @@ void main() {
       await t.pump();
       await t.pump();
       expect(find.byType(AppearanceSettingsPage), findsOneWidget);
-      expect(find.byType(ContainerTransformFrame), findsNothing);
     });
 
-    testWidgets('minimal ⇒ a cross-fade only (no morph)', (t) async {
+    testWidgets('minimal ⇒ a cross-fade only', (t) async {
       await settings(t, MotionStyle.minimal);
       await t.tap(find.byKey(const ValueKey('settings-cat-look')));
       await t.pump();
       await t.pump(const Duration(milliseconds: 40));
-      expect(find.byType(ContainerTransformFrame), findsNothing);
       await t.pumpAndSettle();
       expect(find.byType(AppearanceSettingsPage), findsOneWidget);
     });
 
     for (final st in [MotionStyle.smooth, MotionStyle.dynamic]) {
-      testWidgets('${st.name}: the transform lands cleanly', (t) async {
+      testWidgets('${st.name}: the page opens and pops cleanly', (t) async {
         await settings(t, st);
         await t.tap(find.byKey(const ValueKey('settings-cat-general')));
         await t.pumpAndSettle();

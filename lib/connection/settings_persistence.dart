@@ -5,9 +5,11 @@
 ///
 ///  * restore() runs BEFORE runApp — the cold start renders with the
 ///    user's values, never a flash of the defaults;
-///  * attach() subscribes to the store and debounces saves (200 ms) —
-///    notify storms during the connect walk never translate into
-///    write bursts;
+///  * attach() subscribes to the store and debounces saves (200 ms, capped
+///    at 1 s under a notify storm) — notify storms during the connect walk
+///    never translate into write bursts; r33: the critical choices
+///    (onboarding, language, mode, close behaviour, theme) save at once,
+///    and [flush] forces the snapshot to disk on quit;
 ///  * every restored value is VALIDATED against its enum/range — a stale
 ///    or hand-edited prefs file can only fall back to the built-in
 ///    defaults, never crash the startup.
@@ -35,6 +37,7 @@ import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'connection_store.dart';
 import 'core_settings.dart';
+import 'durable_prefs_store.dart';
 import 'egress_locations.dart';
 import 'transport_modes.dart';
 
@@ -374,11 +377,18 @@ class SettingsPersistence {
           store.homeLook = HomeLook.two;
         }
       }
-      _restored = true;
     } catch (e) {
       // Persistence must never block the app: with a broken storage the
       // store simply runs on its defaults.
       debugPrint('SettingsPersistence.restore failed: $e');
+    } finally {
+      // r33 — a restore that failed part-way (a damaged prefs file, an
+      // unexpected value type) must NOT disable saving for the whole
+      // session: before, `_restored` stayed false and every later change
+      // — the finished onboarding included — was silently never written,
+      // so the next start showed the onboarding again.
+      _restored = true;
+      _lastCritical = _criticalSignature(store);
     }
   }
 
@@ -403,13 +413,67 @@ class SettingsPersistence {
     _store = null;
   }
 
+  /// r33 — the choices a restart must NEVER lose (the onboarding flag,
+  /// the language, the connection mode, the close behaviour, the theme
+  /// pick): a change to any of them saves RIGHT AWAY, not after the
+  /// debounce — a quit / kill / shutdown seconds later still keeps it.
+  static String _criticalSignature(ConnectionStore s) => [
+        s.onboardingComplete,
+        s.appLocale,
+        s.connectionMode.name,
+        s.closeBehavior.name,
+        s.themePick.name,
+        s.animationsEnabled,
+      ].join('|');
+
+  String? _lastCritical;
+
+  /// When the oldest still-unsaved change happened (the debounce cap).
+  DateTime? _pendingSince;
+
+  /// The debounce never starves: a notify storm (the connect walk, a
+  /// fast stats tick) that keeps re-arming the 200 ms timer still saves
+  /// at least once per [_maxSaveDelay].
+  static const Duration _saveDebounceDelay = Duration(milliseconds: 200);
+  static const Duration _maxSaveDelay = Duration(seconds: 1);
+
   void _scheduleSave() {
     if (!_restored) return; // never echo the pre-restore frame back
+    final store = _store;
+    if (store == null) return;
+    final critical = _criticalSignature(store);
+    if (critical != _lastCritical) {
+      _lastCritical = critical;
+      _saveDebounce?.cancel();
+      _saveDebounce = null;
+      _pendingSince = null;
+      unawaited(save(store));
+      return;
+    }
+    final now = DateTime.now();
+    _pendingSince ??= now;
+    if (_saveDebounce != null &&
+        now.difference(_pendingSince!) >= _maxSaveDelay) {
+      return; // the armed timer fires now-ish — do not push it out again
+    }
     _saveDebounce?.cancel();
-    _saveDebounce = Timer(const Duration(milliseconds: 200), () {
-      final store = _store;
-      if (store != null) save(store);
+    _saveDebounce = Timer(_saveDebounceDelay, () {
+      _saveDebounce = null;
+      _pendingSince = null;
+      final s = _store;
+      if (s != null) save(s);
     });
+  }
+
+  /// r33 — writes the CURRENT store snapshot now and forces it to disk
+  /// (the quit path awaits this before the runner ends the process).
+  Future<void> flush() async {
+    _saveDebounce?.cancel();
+    _saveDebounce = null;
+    _pendingSince = null;
+    final store = _store;
+    if (store != null) await save(store);
+    DurablePrefsStore.flushInstalled();
   }
 
   /// Immediate, synchronous-with-store snapshot writer (used by the

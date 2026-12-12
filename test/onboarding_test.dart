@@ -102,10 +102,10 @@ void main() {
       expect(find.byKey(const ValueKey('login-prev')), findsOneWidget);
       expect(find.byKey(const ValueKey('login-next')), findsOneWidget);
 
-      // A fresh in-memory store follows the system (null) — the frame's
-      // own display default is 'fa' (the restore's fresh-install pick);
-      // tapping a flag commits the override the moment it lands.
-      expect(store.appLocale, isNull);
+      // r33 — a fresh store starts on Persian (the factory default) and
+      // the frame shows exactly that; tapping a flag commits the override
+      // the moment it lands.
+      expect(store.appLocale, 'fa');
       await tester.tap(find.byKey(const ValueKey('login-lang-tk')));
       await tester.pumpAndSettle();
       expect(store.appLocale, 'tk');
