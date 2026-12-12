@@ -319,6 +319,34 @@ else:
         "implementation; no source was changed."
     )
 
+# AETHONE 1.0.5 — windows-arm64: the runner's CMake/MSVC run x64-hosted, so
+# CMake reports an AMD64 processor and BoringSSL wires its x86_64 asm objects
+# into the aarch64 link (LNK1181 aes-gcm-avx2-x86_64-apple.obj). Build
+# BoringSSL without asm on aarch64 Windows only (same choice boring-sys makes
+# for Visual Studio cross builds). Fail-closed like the enum fix above.
+arm_old = """            boringssl_cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+        }
+    }
+
+    if config.host == config.target {"""
+arm_new = """            boringssl_cmake.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+        }
+        // AETHONE: no BoringSSL asm on aarch64 Windows (x64-hosted CMake).
+        if config.target_arch == "aarch64" {
+            boringssl_cmake.define("OPENSSL_NO_ASM", "YES");
+        }
+    }
+
+    if config.host == config.target {"""
+if source.count(arm_old) == 1:
+    source = source.replace(arm_old, arm_new, 1)
+    path.write_text(source, encoding="utf-8")
+    print("Windows-arm64 no-asm patch: APPLIED")
+elif source.count(arm_new) == 1:
+    print("Windows-arm64 no-asm patch: ALREADY_APPLIED")
+else:
+    raise SystemExit("FATAL: boring-sys 5.3.0 windows CRT block did not match; no-asm patch refused.")
+
 before = hashlib.sha256(source.encode("utf-8")).hexdigest()
 after = hashlib.sha256(source.encode("utf-8")).hexdigest()
 print(f"boring-sys source: {path}")
