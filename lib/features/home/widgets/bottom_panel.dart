@@ -37,6 +37,7 @@ import '../../shared/circle_selector.dart';
 import '../../shared/hyper_text.dart';
 import '../../shared/protocol_glyph.dart';
 import 'glow_pill.dart';
+import '../../../core/app_activity.dart';
 
 class BottomPanel extends StatelessWidget {
   const BottomPanel({
@@ -992,7 +993,7 @@ class _FabRhythm extends StatefulWidget {
 }
 
 class _FabRhythmState extends State<_FabRhythm>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   late final AnimationController _c = AnimationController(vsync: this);
 
   @override
@@ -1007,9 +1008,12 @@ class _FabRhythmState extends State<_FabRhythm>
     if (old.state != widget.state || old.style != widget.style) _retune();
   }
 
+  @override
+  void onLoopGateChanged() => _retune();
+
   void _retune() {
     final r = widget.style.recipe;
-    final ms = switch (widget.state) {
+    final ms = !loopsAllowed ? 0 : switch (widget.state) {
       VpnState.connecting => r.connectMarchMs,
       VpnState.reconnecting => r.connectSeekMs,
       VpnState.waitingForPermissions => r.connectHoldMs,

@@ -21,6 +21,7 @@ import '../../../l10n/app_strings.dart';
 import 'home_map_controller.dart';
 import 'home_map_state.dart';
 import 'world_map_data.dart';
+import '../../../core/app_activity.dart';
 
 /// A camera: the world-unit point shown at the anchor + the horizontal
 /// span (world units) the box shows.
@@ -86,7 +87,7 @@ class HomeMapLayer extends StatefulWidget {
 }
 
 class _HomeMapLayerState extends State<HomeMapLayer>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, LoopGate {
   late final AnimationController _cam = AnimationController(vsync: this);
   late final AnimationController _pulse = AnimationController(
     vsync: this,
@@ -145,9 +146,15 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     setState(() {});
   }
 
+  @override
+  void onLoopGateChanged() => _syncPulse();
+
   void _syncPulse() {
     final s = widget.controller.state;
-    final want = s.hasPoint && !s.transitional && _style != MotionStyle.off;
+    final want = loopsAllowed &&
+        s.hasPoint &&
+        !s.transitional &&
+        _style != MotionStyle.off;
     if (want && !_pulse.isAnimating) {
       _pulse.repeat();
     } else if (!want && _pulse.isAnimating) {

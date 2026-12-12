@@ -50,6 +50,7 @@ import '../../../core/motion.dart';
 import '../../../core/motion_widgets.dart';
 import '../../../l10n/app_strings.dart';
 import 'connect_core.dart';
+import '../../../core/app_activity.dart';
 
 /// One concentric layer of a glow group.
 class LayerSpec {
@@ -738,7 +739,7 @@ class ConnectButtonGlow extends StatefulWidget {
 /// and round 24 — owns the WALK breath clock that pulses the button's
 /// own layers while the engine walks.
 class _ConnectButtonGlowState extends State<ConnectButtonGlow>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoopGate {
   /// The round-23 CSS's own state tints for the outer/mid layers:
   /// rgba(47,248,177,α) connected / rgba(234,35,35,α) disconnected (the
   /// α rides in [LayerSpec.opacity]).
@@ -784,13 +785,18 @@ class _ConnectButtonGlowState extends State<ConnectButtonGlow>
       s == VpnState.connecting ||
       s == VpnState.reconnecting;
 
+  @override
+  void onLoopGateChanged() => _retuneWalk();
+
   void _retuneWalk() {
     final effective =
         widget.state ??
         (widget.connected ? VpnState.connected : VpnState.disconnected);
     final periodMs = widget.style.recipe.connectMarchMs;
-    final run =
-        _isWalk(effective) && widget.style != MotionStyle.off && periodMs > 0;
+    final run = loopsAllowed &&
+        _isWalk(effective) &&
+        widget.style != MotionStyle.off &&
+        periodMs > 0;
     if (run) {
       _walk.duration = Duration(milliseconds: periodMs);
       if (!_walk.isAnimating) _walk.repeat();

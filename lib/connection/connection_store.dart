@@ -907,6 +907,10 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   // ---- engine event mapping ----
 
   void _onEvent(EngineEvent event) {
+    // r33 — a log line changes no store field: notifying for it rebuilt
+    // every store listener (the whole home screen, the tray sync) once per
+    // core/tor line — dozens of times a second during a Tor bootstrap.
+    if (event is EngineLogLine) return;
     switch (event) {
       case EngineStateChanged(
         state: final eventState,
@@ -1011,7 +1015,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
           smartAttempt = null;
         }
       case EngineLogLine():
-        break; // structured logging lands with the diagnostics page
+        break; // handled above (no state — no notify)
     }
     notifyListeners();
   }

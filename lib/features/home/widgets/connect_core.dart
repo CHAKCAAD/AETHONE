@@ -44,6 +44,7 @@ import '../../../connection/connection_state.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
+import '../../../core/app_activity.dart';
 
 /// The per-state accent — ONE mapping so the pill, the button, the FAB and
 /// the halo can never disagree. Honest: green only when REALLY connected.
@@ -118,7 +119,7 @@ class ConnectHalo extends StatefulWidget {
 }
 
 class _ConnectHaloState extends State<ConnectHalo>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, LoopGate {
   /// The ambient loop — the march / seek / hold / ripple phase.
   late final AnimationController _loop = AnimationController(vsync: this);
 
@@ -154,10 +155,18 @@ class _ConnectHaloState extends State<ConnectHalo>
     super.dispose();
   }
 
+  // r33 — a gate flip re-evaluates the loops only (previous == null: no
+  // state edge, so no one-shot fires).
+  @override
+  void onLoopGateChanged() => _retune(null);
+
   void _retune(VpnState? previous) {
     final r = widget.style.recipe;
     final state = widget.state;
     final off = widget.style == MotionStyle.off;
+    // r33 — the decorative loops park while the desktop window is not in
+    // the foreground (see AppActivity); the one-shots below are untouched.
+    final parked = !loopsAllowed;
     // The spark-loader handoff: look 1 parks the walk loops entirely.
     final walkHidden =
         widget.hideWalkStates && _isWalkState(state);
@@ -167,7 +176,7 @@ class _ConnectHaloState extends State<ConnectHalo>
     final auraHidden = widget.hideConnectedAura && state == VpnState.connected;
 
     // --- the ambient loop: which states keep one running? ---
-    final loopMs = walkHidden || auraHidden
+    final loopMs = walkHidden || auraHidden || parked
         ? 0
         : switch (state) {
             VpnState.connecting => r.connectMarchMs,
@@ -187,6 +196,7 @@ class _ConnectHaloState extends State<ConnectHalo>
     // (and only while the aura still paints — v8a parks it otherwise). ---
     if (state == VpnState.connected &&
         !off &&
+        !parked &&
         !auraHidden &&
         r.heroBreathAmp > 0) {
       _breath.duration = Duration(milliseconds: r.heroBreathMs);
