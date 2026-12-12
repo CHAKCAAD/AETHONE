@@ -32,15 +32,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 # The pin the employer accepted for the PATCHED pt-build.sh content (LF).
-PT_PATCHED_SHA256="3fbee02f78a4613a1452c32037c78c9d3a51ea4cb84edd8c4ebe808c023c4b88"
+PT_PATCHED_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
 # v4.36e: the pristine pt-build.sh @ AETHER d58f9d56 — the exact derivation
 # base of pt-build-pin.patch. The desktop legs verify the clone against this
 # pin before installing the vendored patched copy (fail-closed on drift).
-PT_PRISTINE_SHA256="78eb66356edd92e6cd847637afa65022a595b30b81fd50ed69dba8960c0ab052"
+PT_PRISTINE_SHA256="2d5284d6457c8e8efc38f05c7cc7dd1abd238bedeea938a13b310aed9ce3b8b2"
 # v4.36f: the CRLF variant of the PATCHED content — the state the git-apply
 # era could leave in a restored cache (proven on the runner in run 42189918027:
 # the v4.36b postimage). Recognized and replaced from the blob; never trusted.
-PT_PATCHED_CRLF_SHA256="fd0d9aba0d2fc838a84f2ad1d8278e2b47786d4405007624b76c7fcab1e74a49"
+PT_PATCHED_CRLF_SHA256="f6df7b2fd67010b0325ee512cdbdc5e4e6a71f1d4e2da551b4bae30b1c953db8"
 
 # v4.36k — THE x86-64 FLOOR (owner report: the desktop bundles die on
 # weaker CPUs with glibc's 'Fatal glibc error: CPU ISA level is lower than
@@ -96,7 +96,7 @@ sha256_of() {
 }
 
 : "${AETHER_REPO:=https://github.com/CluvexStudio/Aether.git}"
-: "${AETHER_SHA:=d58f9d568083129ce2c767c85054021eb3ee6a38}"
+: "${AETHER_SHA:=88393a60b4976f334446ce59f125fa7426fa4ec7}"   # Aether v2.5.0
 : "${ZEPTUN_REPO:=https://github.com/Noisemux/zeptun.git}"
 : "${ZEPTUN_SHA:=08a1ab05aab315b7872ed582c52b7c230930d05d}"
 : "${PSIPHON_FORK_REPO:=https://github.com/CluvexStudio/psiphon-tunnel-core.git}"
@@ -243,27 +243,20 @@ fi
 echo "== [2/4] aether @ $AETHER_SHA (cargo, host target, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
-# Round 28 — the same two recorded core patches as build_native.sh (the core
-# is the same in-process library on desktop): the per-session route-rule
-# reload (aether-routes-reload.patch) and the routed Psiphon listener
-# (aether-psiphon-routing.patch, on top of it). Both touched files are reset
-# first, so a restored source cache never double-applies.
-for p in aether-routes-reload.patch aether-psiphon-routing.patch; do
-  [ -f "$SCRIPT_DIR/$p" ] || die "aether patch not found: $SCRIPT_DIR/$p"
-done
+# The recorded routes-reload core patch, as build_native.sh (the core is the
+# same in-process library on desktop). Aether v2.5.0 routes the psiphon port
+# itself (#180), so the round-28 aether-psiphon-routing.patch is retired.
+# socks.rs is reset first, so a restored source cache never double-applies.
+[ -f "$SCRIPT_DIR/aether-routes-reload.patch" ] || die "aether patch not found: $SCRIPT_DIR/aether-routes-reload.patch"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs
 # On the Windows runner actions/checkout leaves autocrlf=true, so the committed
 # .patch files land with CRLF while the pinned clone is raw LF (clone_pin):
-# git apply then rejects every hunk. Feed LF-normalised copies instead.
+# git apply then rejects every hunk. Feed an LF-normalised copy instead.
 AETHER_PATCH_TMP="$(mktemp -d)"
-for p in aether-routes-reload.patch aether-psiphon-routing.patch; do
-  tr -d '\r' < "$SCRIPT_DIR/$p" > "$AETHER_PATCH_TMP/$p"
-done
+tr -d '\r' < "$SCRIPT_DIR/aether-routes-reload.patch" > "$AETHER_PATCH_TMP/aether-routes-reload.patch"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-routes-reload.patch" \
   || die "aether routes patch does not apply to $AETHER_SHA"
-git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-psiphon-routing.patch" \
-  || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
-echo "[aether] routes-reload + psiphon-routing patches applied"
+echo "[aether] routes-reload patch applied"
 (
   cd "$AETHER_SRC/aether"
   # The boring-sys 5.3.0 enum-name fix (identical to build_native.sh — the

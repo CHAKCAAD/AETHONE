@@ -74,6 +74,41 @@ const List<String> kMasqueSniPresets = [
   kCoreDefaultMasqueSni,
 ];
 
+/// Aether 2.5.0 — `--masque-sni` takes a comma list (sni.rs parse: the
+/// names are tried in order, a scan tries about one gateway in four with
+/// another name of the list and the run keeps the one that answered). The
+/// app caps the list so a scan still spends most of its probes on the
+/// user's first pick.
+const int kMaxMasqueSnis = 6;
+
+/// Aether 2.5.0 — the gool exit countries of `--nat64` (cli.rs: «a public
+/// NAT64 in NL, GB, FI or US»; nat64.rs). [auto] passes nothing (the
+/// core's own automatic choice).
+enum Nat64Exit { auto, nl, gb, fi, us }
+
+/// Aether 2.5.0 — `--handshake-via` (handoff.rs parse): off, a two-letter
+/// region (Psiphon starts there for the HTTP/3 handshake, then QUIC
+/// connection migration moves the traffic to the direct path — the exit
+/// stays in that region), or the user's own `socks5://` / `http://` proxy.
+/// HTTP/3 only (handoff.rs NeedsHttp3).
+enum HandshakeViaMode { off, country, proxy }
+
+/// The default region the «handshake via» country picker opens on
+/// (cli.rs USAGE: «from Iran, DE does»).
+const String kDefaultHandshakeCountry = 'de';
+
+/// Mirrors handoff.rs parse + upstream.rs Upstream::parse closely enough to
+/// refuse typos before a connect: `socks5://host:port` / `socks5h://…` /
+/// `http://host:port`, optional `user:pass@`.
+bool isValidHandshakeProxy(String raw) {
+  final v = raw.trim();
+  final m = RegExp(r'^(socks5h?|socks|http)://(?:[^@/\s]+@)?([^@/\s:]+|\[[0-9a-fA-F:]+\]):(\d{1,5})/?$')
+      .firstMatch(v);
+  if (m == null) return false;
+  final port = int.parse(m.group(3)!);
+  return port >= 1 && port <= 65535;
+}
+
 /// Lower-cased, trimmed, without the trailing root dot (RFC 6066 SNI).
 String normalizeSni(String raw) {
   var v = raw.trim().toLowerCase();
@@ -199,7 +234,7 @@ class CoreSettings {
     // v1.1 (SNI round) — the core's own default name (www.cloudflare.com)
     // is now blocked for masque-h2 on several Iranian networks; the APP
     // default moves to [kDefaultMasqueSni] (chatgpt.com).
-    this.masqueSni = kDefaultMasqueSni,
+    List<String>? masqueSnis,
     // v1.1 — scan reuse: true ⇒ `--quick-reconnect` (verify + reuse the
     // last working gateway), false ⇒ `--no-quick-reconnect` (fresh scan
     // on every connect). Both are explicit, so the core never asks stdin.
@@ -249,7 +284,11 @@ class CoreSettings {
     this.routeBlock = '',
     this.routeDirect = '',
     this.expertRevealed = false,
-  });
+    this.handshakeViaMode = HandshakeViaMode.off,
+    this.handshakeViaCountry = kDefaultHandshakeCountry,
+    this.handshakeViaProxy = '',
+    this.nat64Exit = Nat64Exit.auto,
+  }) : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni];
 
   // ---- TLS ClientHello fragmentation (the owner's headline section) ----
   FragmentPreset fragmentPreset;
@@ -271,9 +310,32 @@ class CoreSettings {
   /// true ⇒ `--tls-verify`: pin the MASQUE gateway certificate.
   bool tlsVerify;
 
-  /// The server name of the MASQUE handshakes (`--masque-sni`, always
-  /// passed explicitly — see [effectiveMasqueSni]).
-  String masqueSni;
+  /// Aether 2.5.0 — the server names of the MASQUE handshakes, in the
+  /// user's order (`--masque-sni a,b,c`, always passed explicitly — see
+  /// [effectiveMasqueSnis]). Never empty in practice; the first entry is
+  /// the primary name.
+  List<String> masqueSnis;
+
+  /// The primary (first) MASQUE server name. Setting it replaces the
+  /// whole list with that one name (the pre-2.5.0 single-name model).
+  String get masqueSni => masqueSnis.isEmpty ? kDefaultMasqueSni : masqueSnis.first;
+  set masqueSni(String v) => masqueSnis = <String>[v];
+
+  // ---- Aether 2.5.0: HTTP/3 handshake hand-off + gool NAT64 exit ----
+
+  /// `--handshake-via` mode; only folded on HTTP/3 (see
+  /// [AetherArguments.handshakeViaValue]).
+  HandshakeViaMode handshakeViaMode;
+
+  /// The lower-case region for [HandshakeViaMode.country] (it is also the
+  /// exit country: the adapter pins `--exit-loc` to it).
+  String handshakeViaCountry;
+
+  /// The user's own proxy URL for [HandshakeViaMode.proxy].
+  String handshakeViaProxy;
+
+  /// `--nat64` for gool (auto = nothing passed).
+  Nat64Exit nat64Exit;
 
   /// v1.1 — true ⇒ `--tls-cert-compression brotli --tls-alps new`: the two
   /// extensions real Chrome sends that the core leaves out by default, so
@@ -423,15 +485,47 @@ class CoreSettings {
   /// domain, else the app default. Always explicit on the arg list so a
   /// leftover `AETHER_MASQUE_SNI` (the SNI health test sets it in-process)
   /// can never outlive a connect.
-  String get effectiveMasqueSni =>
-      isValidSni(masqueSni) ? normalizeSni(masqueSni) : kDefaultMasqueSni;
+  String get effectiveMasqueSni => effectiveMasqueSnis.first;
+
+  /// Aether 2.5.0 — the valid, normalized, de-duplicated names in the
+  /// user's order (capped at [kMaxMasqueSnis]); the app default when none
+  /// survives. `--masque-sni` carries them comma-joined.
+  List<String> get effectiveMasqueSnis {
+    final out = <String>[];
+    for (final raw in masqueSnis) {
+      if (!isValidSni(raw)) continue;
+      final n = normalizeSni(raw);
+      if (!out.contains(n)) out.add(n);
+      if (out.length == kMaxMasqueSnis) break;
+    }
+    return out.isEmpty ? <String>[kDefaultMasqueSni] : out;
+  }
+
+  /// The `--handshake-via` value this layer asks for, before the
+  /// transport/protocol gating of the adapter: null = off or invalid.
+  String? get handshakeViaSetting {
+    switch (handshakeViaMode) {
+      case HandshakeViaMode.off:
+        return null;
+      case HandshakeViaMode.country:
+        final c = handshakeViaCountry.trim().toLowerCase();
+        return RegExp(r'^[a-z]{2}$').hasMatch(c) ? c.toUpperCase() : null;
+      case HandshakeViaMode.proxy:
+        final p = handshakeViaProxy.trim();
+        return isValidHandshakeProxy(p) ? p : null;
+    }
+  }
 
   // ---- serialization (one JSON blob; unknown/missing keys fall back) ----
 
   /// Blob format version. v2 (SNI round) retired the fingerprint/perf/
   /// keepalive keys and made [masqueSni] always explicit; v1 blobs are
   /// migrated by [fromJson].
-  static const int blobVersion = 2;
+  ///
+  /// v3 (Aether 2.5.0) — [masqueSnis] (a list) replaces the single
+  /// `masqueSni`, plus the handshake-via and NAT64 keys. A v2 blob's
+  /// `masqueSni` seeds the list; v1 keeps its own migration.
+  static const int blobVersion = 3;
 
   Map<String, dynamic> toJson() => {
         'v': blobVersion,
@@ -442,6 +536,8 @@ class CoreSettings {
         'chromeFingerprint': chromeFingerprint,
         'reuseLastScan': reuseLastScan,
         'manualPeer': manualPeer,
+        'masqueSnis': masqueSnis,
+        // Kept for a downgrade to a pre-2.5.0 build (it reads this key).
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
         'quicV2': quicV2,
@@ -471,6 +567,10 @@ class CoreSettings {
         'routeBlock': routeBlock,
         'routeDirect': routeDirect,
         'expertRevealed': expertRevealed,
+        'handshakeViaMode': handshakeViaMode.name,
+        'handshakeViaCountry': handshakeViaCountry,
+        'handshakeViaProxy': handshakeViaProxy,
+        'nat64Exit': nat64Exit.name,
       };
 
   /// Parses a persisted blob; a malformed/old blob returns the built-in
@@ -479,7 +579,9 @@ class CoreSettings {
     if (raw is! Map) return CoreSettings();
     final m = raw.cast<String, dynamic>();
     final version = m['v'];
-    if (version != 1 && version != blobVersion) return CoreSettings();
+    if (version != 1 && version != 2 && version != blobVersion) {
+      return CoreSettings();
+    }
     final s = CoreSettings();
     T? pickEnum<T extends Enum>(Iterable<T> values, Object? v) {
       if (v is! String) return null;
@@ -510,10 +612,22 @@ class CoreSettings {
     // several networks. A v1 value that was really in effect (custom TLS
     // on, a valid domain) is kept; anything else takes the new app
     // default. A v2 blob carries the user's explicit pick.
-    final rawSni = m['masqueSni'];
-    if (rawSni is String && isValidSni(rawSni)) {
-      final inEffect = version == blobVersion || m['tlsCustom'] == true;
-      if (inEffect) s.masqueSni = normalizeSni(rawSni);
+    // v3 (Aether 2.5.0) — the list; invalid entries are dropped, an empty
+    // result falls back to the v2 single key, then to the app default.
+    final rawList = m['masqueSnis'];
+    final fromList = <String>[
+      if (version == blobVersion && rawList is List)
+        for (final e in rawList)
+          if (e is String && isValidSni(e)) normalizeSni(e),
+    ];
+    if (fromList.isNotEmpty) {
+      s.masqueSnis = fromList.toSet().take(kMaxMasqueSnis).toList();
+    } else {
+      final rawSni = m['masqueSni'];
+      if (rawSni is String && isValidSni(rawSni)) {
+        final inEffect = version != 1 || m['tlsCustom'] == true;
+        if (inEffect) s.masqueSni = normalizeSni(rawSni);
+      }
     }
     if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
@@ -570,6 +684,18 @@ class CoreSettings {
     if (m['routeBlock'] is String) s.routeBlock = m['routeBlock'];
     if (m['routeDirect'] is String) s.routeDirect = m['routeDirect'];
     if (m['expertRevealed'] is bool) s.expertRevealed = m['expertRevealed'];
+    // Aether 2.5.0 keys (absent from v1/v2 blobs → the defaults: off/auto).
+    s.handshakeViaMode =
+        pickEnum(HandshakeViaMode.values, m['handshakeViaMode']) ??
+        s.handshakeViaMode;
+    final hvc = m['handshakeViaCountry'];
+    if (hvc is String && RegExp(r'^[a-z]{2}$').hasMatch(hvc.toLowerCase())) {
+      s.handshakeViaCountry = hvc.toLowerCase();
+    }
+    if (m['handshakeViaProxy'] is String) {
+      s.handshakeViaProxy = (m['handshakeViaProxy'] as String).trim();
+    }
+    s.nat64Exit = pickEnum(Nat64Exit.values, m['nat64Exit']) ?? s.nat64Exit;
     return s;
   }
 

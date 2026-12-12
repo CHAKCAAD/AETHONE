@@ -183,7 +183,8 @@ if [ -z "${PT_LYREBIRD_PROOF_FILE:-}" ]; then
 fi
 
 src=""
-if git clone --quiet "$repo" "$work/lyrebird" 2>/dev/null; then
+if git clone --quiet "$repo" "$work/lyrebird" 2>/dev/null &&
+    git -C "$work/lyrebird" checkout --quiet "$commit" 2>/dev/null; then
     src="$work/lyrebird"
     # AETHONE (N8 pin hardening, applied by scripts/pt-build-pin.patch):
     # a failed checkout must abort the build — silently continuing on the
@@ -207,7 +208,8 @@ if git clone --quiet "$repo" "$work/lyrebird" 2>/dev/null; then
         "$module" "$commit" "$head_commit" > "$PT_LYREBIRD_PROOF_FILE"
     echo "pt-build: source-origin proof (git) -> $PT_LYREBIRD_PROOF_FILE" >&2
 else
-    echo "pt-build: cannot reach gitlab, taking the go module proxy instead" >&2
+    echo "pt-build: cannot get $commit from gitlab, taking the go module proxy's copy of it instead" >&2
+    rm -rf "$work/lyrebird"
     # AETHONE (N8): the proxy URL embeds the pinned pseudo-version; assert
     # that it really does, so a future edit of $version can never bypass the
     # pin silently.
@@ -310,8 +312,17 @@ mkdir -p "$out"
 
 (
     cd "$src"
-    export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0
-    go build -trimpath -ldflags "-s -w" -o "$out/lyrebird$ext" ./cmd/lyrebird
+    if [ "$goos" = "android" ]; then
+        if [ -z "${CC:-}" ]; then
+            echo "pt-build: GOOS=android requires CC (Android NDK clang)" >&2
+            exit 2
+        fi
+        export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=1
+        go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0" -o "$out/lyrebird$ext" ./cmd/lyrebird
+    else
+        export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0
+        go build -trimpath -ldflags "-s -w" -o "$out/lyrebird$ext" ./cmd/lyrebird
+    fi
     if [ -n "$licensedir" ]; then
         go_notices lyrebird ./cmd/lyrebird "$licensedir/lyrebird-THIRD-PARTY-NOTICES.txt"
     fi

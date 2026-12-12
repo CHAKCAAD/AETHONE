@@ -388,6 +388,18 @@ class SniTester extends ChangeNotifier {
     return pick?.sni;
   }
 
+  /// Aether 2.5.0 — every healthy name, fastest first (the core takes a
+  /// list: `--masque-sni a,b,c`), capped at [limit]. Empty when none is
+  /// healthy.
+  List<String> healthyRanked({int limit = kMaxMasqueSnis}) {
+    final healthy = _results.values
+        .where((r) => r.health == SniHealth.healthy)
+        .toList()
+      ..sort((a, b) =>
+          (a.latencyMs ?? 1 << 30).compareTo(b.latencyMs ?? 1 << 30));
+    return [for (final r in healthy.take(limit)) r.sni];
+  }
+
   Future<void> testOne(String sni, CoreSettings core) => testAll([sni], core);
 
   /// Tests [names] in order, one at a time; a second call while busy is

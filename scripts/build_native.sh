@@ -95,7 +95,7 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 #         official Go-client (GOSUMDB) signed-record verification + zip
 #         identity check on the proxy path (employer review of v4.1, item 2).
 #         Pin fc105a03c0e0 unchanged (N8).
-PT_PATCHED_SHA256="3fbee02f78a4613a1452c32037c78c9d3a51ea4cb84edd8c4ebe808c023c4b88"
+PT_PATCHED_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
 
 ABI=""; RUST_TARGET=""; GOARCH=""; GOARM=""; API_LEVEL=""; SRC_CACHE=""; OUT=""
 while [ $# -gt 0 ]; do
@@ -117,7 +117,7 @@ die() { echo "FATAL: $*" >&2; exit 1; }
 require_file() { [ -f "$1" ] || die "expected build output missing: $1"; }
 
 : "${AETHER_REPO:=https://github.com/CluvexStudio/Aether.git}"
-: "${AETHER_SHA:=d58f9d568083129ce2c767c85054021eb3ee6a38}"
+: "${AETHER_SHA:=88393a60b4976f334446ce59f125fa7426fa4ec7}"   # Aether v2.5.0
 : "${ZEPTUN_REPO:=https://github.com/Noisemux/zeptun.git}"
 : "${ZEPTUN_SHA:=08a1ab05aab315b7872ed582c52b7c230930d05d}"
 : "${PSIPHON_FORK_REPO:=https://github.com/CluvexStudio/psiphon-tunnel-core.git}"
@@ -204,43 +204,33 @@ echo "[zeptun $ABI] exported: libzeptun.so libzeptun-jni.so libzeptun.a (interme
 echo "== [2/4] aether @ $AETHER_SHA (cargo-ndk --platform $API_LEVEL, features tor) =="
 AETHER_SRC="$SRC_CACHE/aether"
 clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
-# Two independent patch lines meet on the pinned aether tree and are applied in
-# this fixed order (verified to apply cleanly in both orders on $AETHER_SHA):
-#   1. round 27/28 routing — routes-reload + psiphon-routing (socks.rs, psiphon.rs)
+# Aether v2.5.0 — the recorded AETHONE patch line on the pinned tree, applied
+# in this fixed order (verified on $AETHER_SHA):
+#   1. routes-reload (socks.rs) — the per-session route-rule rebuild;
 #   2. Family Shield 2.1 — the loopback accept gate (cli.rs, exitloc.rs, lib.rs,
-#      loopback_gate.rs, psiphon.rs, socks.rs)
-#   3. gate x routing compat — the routed Psiphon front authenticates its replay
-#      to Psiphon's own listener with the session secret when the gate is armed
-#      (scripts/aether-gate-routing-compat.patch)
+#      loopback_gate.rs, carrier.rs, handoff.rs, psiphon.rs, socks.rs);
+#   3. gate x routing compat (psiphon.rs) — the routed Psiphon front dials
+#      Psiphon's own listener with the session secret when the gate is armed.
+# The round-28 aether-psiphon-routing.patch is RETIRED: Aether 2.5.0 itself
+# applies --route-block/--route-direct on the tor and psiphon ports (#180;
+# psiphon.rs relay_to → socks::serve_connector with rules), which is exactly
+# what that patch added.
 # Every touched file is reset first so a restored cache never double-applies.
-# Round 27 — the routing audit: AETHONE's recorded patch on the pinned
-# socks.rs (scripts/aether-routes-reload.patch). The core runs in-process and
-# outlives one session; upstream cached the route rules in a OnceLock, so the
-# FIRST session's routing area / route lists stayed in force until the app
-# process died. The patch rebuilds the rule set whenever AETHER_ROUTE_BLOCK,
-# AETHER_ROUTE_DIRECT or AETHER_ROUTES_FILE change. Only that one file is
-# reset first (the pt-build.sh pin patch below keeps its own cached-tree
-# handling), so a restored cache never double-applies.
+# Round 27 — the routing audit: upstream caches the route rules in a OnceLock,
+# but the core runs in-process and outlives one session, so the FIRST
+# session's routing area / route lists stayed in force until the app process
+# died. The patch rebuilds the rule set whenever AETHER_ROUTE_BLOCK,
+# AETHER_ROUTE_DIRECT or AETHER_ROUTES_FILE change (read through
+# crate::settings since 2.5.0).
 AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
 [ -f "$AETHER_ROUTES_PATCH" ] || die "aether routes patch not found: $AETHER_ROUTES_PATCH"
-# Round 28 — the routing area reaches the Psiphon modes too
-# (scripts/aether-psiphon-routing.patch, applied ON TOP of the routes-reload
-# patch): the listener the user dials in Psiphon only / AETHER -> PSIPHON was
-# a raw relay into psiphon-tunnel-core; it now reads the socks5 request,
-# sends direct-rule targets out directly, refuses block-rule ones and hands
-# the rest to Psiphon with a strictly sequential handshake. It touches
-# socks.rs and psiphon.rs, so both are reset first.
-AETHER_PSIPHON_ROUTING_PATCH="$SCRIPT_DIR/aether-psiphon-routing.patch"
-[ -f "$AETHER_PSIPHON_ROUTING_PATCH" ] || die "aether psiphon routing patch not found: $AETHER_PSIPHON_ROUTING_PATCH"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs \
-  aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs
+  aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs \
+  aether/src/carrier.rs aether/src/handoff.rs
 rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
   || die "aether routes patch does not apply to $AETHER_SHA"
 echo "[aether] routes-reload patch applied ($(sha256sum "$AETHER_ROUTES_PATCH" | cut -c1-16))"
-git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PSIPHON_ROUTING_PATCH" \
-  || die "aether psiphon routing patch does not apply to $AETHER_SHA + routes-reload"
-echo "[aether] psiphon-routing patch applied ($(sha256sum "$AETHER_PSIPHON_ROUTING_PATCH" | cut -c1-16))"
 # Family Shield phase 2.1 — the loopback accept gate (own-process check on every
 # loopback listener, session secret on the socks5 server for the Psiphon child,
 # Psiphon config with LocalProxyAuthLoopback): scripts/aether-loopback-gate.patch,

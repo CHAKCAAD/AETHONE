@@ -312,7 +312,17 @@ class AetherArguments {
     // liblyrebird.so here — lyrebird is Tor's obfs4 PT, NOT the psiphon
     // client; fixed in v4.19 (owner device test: «از کارکرد تور و سایفون
     // مطمن نیستم»).
-    if (overlay != null && overlay.isPsiphon) {
+    // Aether 2.5.0 — `--handshake-via <region>` starts Psiphon in that
+    // region for the HTTP/3 handshake (handoff.rs open_region_helper →
+    // psiphon::start_for_region), so the plain MASQUE/gool/mim session
+    // needs the psiphon binary + its state dir too (handoff check_setting
+    // refuses a region without a psiphon binary).
+    final handshakeVia = core == null ? null : handshakeViaValue(core, protocol, overlay);
+    final handshakeRegion =
+        handshakeVia != null && RegExp(r'^[A-Z]{2}$').hasMatch(handshakeVia)
+            ? handshakeVia
+            : null;
+    if ((overlay != null && overlay.isPsiphon) || handshakeRegion != null) {
       // v4.36 — same desktop resolution as the tor PT above; Android keeps
       // libpsiphon.so verbatim.
       final psiphon = psiphonPath ?? '$nativeLibraryDir/libpsiphon.so';
@@ -326,7 +336,13 @@ class AetherArguments {
     //  * WARP-exit modes → --exit-loc (allow-list policy, exitloc.rs);
     //  * Psiphon-exit modes → --psiphon-region (lyrebird egress region);
     //  * Tor exits are what they are — passing a pin would be a lie.
-    final country = countryCode?.trim().toUpperCase();
+    //  * Aether 2.5.0 — with `--handshake-via <region>` the exit IS that
+    //    region (the handshake is made there and QUIC migration keeps the
+    //    exit), so `--exit-loc` is pinned to it instead of the wheel pick
+    //    (the core would default it to the region anyway; an explicit
+    //    different pick would only make the policy refuse the tunnel).
+    final country =
+        (handshakeRegion ?? countryCode)?.trim().toUpperCase();
     if (country != null && country.length == 2) {
       if (mode.exitKind == ExitKind.warp) {
         args.addAll(['--exit-loc', country]);
@@ -466,7 +482,18 @@ class AetherArguments {
     // several networks, so the app default is kDefaultMasqueSni; and the
     // SNI health test plants AETHER_MASQUE_SNI in-process, which an
     // explicit flag always overrides. Harmless on WireGuard (no TLS).
-    a.addAll(['--masque-sni', core.effectiveMasqueSni]);
+    // Aether 2.5.0 — a comma list (sni.rs parse): the first name is sent
+    // first, the scan tries the others on some gateways and keeps the one
+    // that answers for the next start.
+    a.addAll(['--masque-sni', core.effectiveMasqueSnis.join(',')]);
+
+    // -- Aether 2.5.0 `--handshake-via` (HTTP/3 only, see
+    // [handshakeViaValue]) and gool's `--nat64` exit country.
+    final via = handshakeViaValue(core, leg, overlay);
+    if (via != null) a.addAll(['--handshake-via', via]);
+    if (leg == ProtocolId.gool && core.nat64Exit != Nat64Exit.auto) {
+      a.addAll(['--nat64', core.nat64Exit.name.toUpperCase()]);
+    }
 
     // -- v1.1 TLS: the fingerprint customizer is retired (every switch only
     // moved the ClientHello away from the Chrome one the core mimics).
@@ -533,6 +560,36 @@ class AetherArguments {
     }
 
     return a;
+  }
+
+  /// Aether 2.5.0 — the `--handshake-via` value for this session, or null.
+  /// Only where the core can honor it (handoff.rs check_setting /
+  /// check_protocol): HTTP/3 selected, a WARP leg that carries an HTTP/3
+  /// MASQUE hop (MASQUE, gool, mim — never WireGuard/gool-classic), no
+  /// Tor/Psiphon family overlay (reverse modes force HTTP/2; the chain and
+  /// only modes run Psiphon/Tor themselves), not IPv6-only, and — for a
+  /// proxy — no `--upstream` (ProxyWithUpstream). Anything else passes
+  /// nothing, so the core never refuses to start over it.
+  static String? handshakeViaValue(
+    CoreSettings core,
+    ProtocolId leg,
+    ProtocolId? overlay,
+  ) {
+    final value = core.handshakeViaSetting;
+    if (value == null) return null;
+    if (core.h2Transport) return null;
+    if (overlay != null) return null;
+    final carriesH3 = leg == ProtocolId.masque ||
+        leg == ProtocolId.auto ||
+        leg == ProtocolId.gool ||
+        leg == ProtocolId.mim;
+    if (!carriesH3) return null;
+    if (core.ipVersion == IpVersion.v6) return null;
+    if (core.handshakeViaMode == HandshakeViaMode.proxy &&
+        core.upstreamProxy.trim().isNotEmpty) {
+      return null;
+    }
+    return value;
   }
 
   /// v4.31 — the family-leg setting → the [ProtocolId] the arg builder

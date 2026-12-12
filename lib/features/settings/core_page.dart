@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../connection/core_settings.dart';
+import '../../../connection/egress_locations.dart' show EgressLocations;
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
@@ -68,7 +69,10 @@ class CoreSettingsPage extends StatelessWidget {
                   icon: AppAssets.iconSearch,
                   title: strings.sniRowTitle,
                   description: strings.sniRowDesc,
-                  trailingValue: core.effectiveMasqueSni,
+                  // Aether 2.5.0 — several names: the first, then «+N».
+                  trailingValue: core.effectiveMasqueSnis.length > 1
+                      ? '${core.effectiveMasqueSni} ${strings.sniMore(core.effectiveMasqueSnis.length - 1)}'
+                      : core.effectiveMasqueSni,
                   onTap: () => Navigator.of(context).push(
                     aethPageRoute<void>(
                       style: store.effectiveMotionStyle(context),
@@ -155,6 +159,41 @@ class CoreSettingsPage extends StatelessWidget {
             ),
           ),
 
+          // ---- Aether 2.5.0 — MASQUE H3: «handshake via» (only while
+          // HTTP/3 is selected: handoff.rs refuses it on HTTP/2). The
+          // country pick IS the MASQUE H3 exit location: the adapter pins
+          // --exit-loc to it (AetherArguments.build). ----
+          if (!core.h2Transport) ..._handshakeVia(context, strings, s, core),
+
+          // ---- Aether 2.5.0 — GOOL: the NAT64 exit country (--nat64) ----
+          SizedBox(height: 24 * s),
+          SubSectionHeading(
+            icon: AppAssets.iconLocation,
+            title: strings.secNat64,
+          ),
+          const SubSectionGap.headingToCard(),
+          SubSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingPills<Nat64Exit>(
+                  keyId: 'nat64',
+                  options: [
+                    (Nat64Exit.auto, strings.nat64Auto),
+                    (Nat64Exit.nl, 'NL'),
+                    (Nat64Exit.gb, 'GB'),
+                    (Nat64Exit.fi, 'FI'),
+                    (Nat64Exit.us, 'US'),
+                  ],
+                  selected: core.nat64Exit,
+                  onSelect: (v) => store.updateCore((c) => c.nat64Exit = v),
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(strings.nat64Desc),
+              ],
+            ),
+          ),
+
           // ---- Section: TLS fragmentation (the Iran profiles) ----
           SizedBox(height: 24 * s),
           SubSectionHeading(icon: AppAssets.iconCrop1, title: strings.secFragment),
@@ -178,6 +217,14 @@ class CoreSettingsPage extends StatelessWidget {
                 ),
                 const SubSectionDivider(),
                 SettingInfoText(fragDesc),
+                // Audit (Aether 2.5.0 fragment.rs / masque_h2.rs /
+                // account.rs): the fragmenter wraps the HTTP/2 TCP dial
+                // and the WARP API calls only — say so instead of
+                // implying it reaches HTTP/3.
+                if (core.fragmentPreset != FragmentPreset.off) ...[
+                  const SubSectionDivider(),
+                  SettingInfoText(strings.fragH3Note),
+                ],
                 if (core.fragmentPreset == FragmentPreset.custom) ...[
                   const SubSectionDivider(),
                   SettingField(
@@ -233,6 +280,97 @@ class CoreSettingsPage extends StatelessWidget {
         ];
       },
     );
+  }
+
+  /// Aether 2.5.0 — the «handshake via» section (HTTP/3 only).
+  List<Widget> _handshakeVia(
+    BuildContext context,
+    AppStrings strings,
+    double s,
+    CoreSettings core,
+  ) {
+    final mode = core.handshakeViaMode;
+    final proxy = core.handshakeViaProxy.trim();
+    final proxyBad = mode == HandshakeViaMode.proxy &&
+        proxy.isNotEmpty &&
+        !isValidHandshakeProxy(proxy);
+    final regions = store.livePsiphonRegions ?? psiphonEgressRegions;
+    final picked = core.handshakeViaCountry.toLowerCase();
+    final codes = [
+      if (!regions.contains(picked) && EgressLocations.sanitizeCodes([picked]) != null)
+        picked,
+      ...regions,
+    ];
+    return [
+      SizedBox(height: 24 * s),
+      SubSectionHeading(
+        icon: AppAssets.iconLocation,
+        title: strings.secHandshakeVia,
+      ),
+      const SubSectionGap.headingToCard(),
+      SubSectionCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SettingPills<HandshakeViaMode>(
+              keyId: 'handshake-via',
+              options: [
+                (HandshakeViaMode.off, strings.hvOff),
+                (HandshakeViaMode.country, strings.hvCountry),
+                (HandshakeViaMode.proxy, strings.hvProxy),
+              ],
+              selected: mode,
+              onSelect: (v) => store.updateCore((c) => c.handshakeViaMode = v),
+            ),
+            const SubSectionDivider(),
+            SettingInfoText(switch (mode) {
+              HandshakeViaMode.off => strings.hvOffDesc,
+              HandshakeViaMode.country => strings.hvCountryDesc,
+              HandshakeViaMode.proxy => strings.hvProxyDesc,
+            }),
+            if (mode == HandshakeViaMode.country) ...[
+              const SubSectionDivider(),
+              SettingLabel(strings.hvLocationLabel),
+              const SizedBox(height: 10),
+              SettingsLocationWheel(
+                // The same Psiphon egress set the Psiphon page offers (the
+                // live report once one arrived, else the seed): the
+                // handshake starts Psiphon in that region.
+                codes: codes,
+                selected: picked,
+                onSelect: (code) => store.updateCore(
+                  (c) => c.handshakeViaCountry = code.toLowerCase(),
+                ),
+              ),
+            ],
+            if (mode == HandshakeViaMode.proxy) ...[
+              const SubSectionDivider(),
+              SettingField(
+                keyId: 'handshake-proxy',
+                label: strings.hvProxyLabel,
+                hint: strings.hvProxyHint,
+                initial: core.handshakeViaProxy,
+                onChanged: (v) =>
+                    store.updateCore((c) => c.handshakeViaProxy = v.trim()),
+              ),
+              if (proxyBad) ...[
+                const SubSectionDivider(),
+                SettingInfoText(strings.hvProxyInvalid),
+              ],
+              if (core.upstreamProxy.trim().isNotEmpty) ...[
+                const SubSectionDivider(),
+                SettingInfoText(strings.hvUpstreamConflict),
+              ],
+            ],
+            if (mode != HandshakeViaMode.off &&
+                core.ipVersion == IpVersion.v6) ...[
+              const SubSectionDivider(),
+              SettingInfoText(strings.hvIpv6Conflict),
+            ],
+          ],
+        ),
+      ),
+    ];
   }
 
   /// The expert-only sections.

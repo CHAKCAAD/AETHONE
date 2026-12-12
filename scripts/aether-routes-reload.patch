@@ -1,8 +1,8 @@
 diff --git a/aether/src/socks.rs b/aether/src/socks.rs
-index 46cbf5f..9fd9e82 100644
+index 60ffbe5..c4b8b3a 100644
 --- a/aether/src/socks.rs
 +++ b/aether/src/socks.rs
-@@ -58,10 +58,38 @@ pub fn set_gateway_proxy(address: &str) {
+@@ -112,10 +112,39 @@ pub fn set_gateway_proxy(address: &str) {
      }
  }
  
@@ -12,7 +12,8 @@ index 46cbf5f..9fd9e82 100644
 +// the first session's rules for the life of the process: a routing-area or
 +// route-list change (or a first connect made before a profile was picked)
 +// never reached later sessions. The rule set is now keyed by the three
-+// route inputs and rebuilt whenever one of them changes between sessions.
++// route inputs (read through crate::settings, as RuleSet::from_env does)
++// and rebuilt whenever one of them changes between sessions.
 +type RoutesKey = (Option<String>, Option<String>, Option<String>);
 +
 +static ROUTES: std::sync::Mutex<Option<(RoutesKey, Arc<RuleSet>)>> =
@@ -20,9 +21,9 @@ index 46cbf5f..9fd9e82 100644
 +
 +fn routes_key() -> RoutesKey {
 +    (
-+        std::env::var("AETHER_ROUTE_BLOCK").ok(),
-+        std::env::var("AETHER_ROUTE_DIRECT").ok(),
-+        std::env::var("AETHER_ROUTES_FILE").ok(),
++        crate::settings::var("AETHER_ROUTE_BLOCK").ok(),
++        crate::settings::var("AETHER_ROUTE_DIRECT").ok(),
++        crate::settings::var("AETHER_ROUTES_FILE").ok(),
 +    )
 +}
  
@@ -43,36 +44,13 @@ index 46cbf5f..9fd9e82 100644
 +    set
  }
  
- fn host_of(target: &Target) -> Host<'_> {
-@@ -851,7 +879,7 @@ async fn handle_connect(
+ pub(crate) fn routes_given() -> bool {
+@@ -930,7 +959,7 @@ async fn admit(mut sock: TcpStream, target: &Target, port: u16) -> Result<Option
          }
      }
  
--    match decide_route(routes(), &target, named.as_deref(), port) {
-+    match decide_route(&routes(), &target, named.as_deref(), port) {
+-    match decide_route(routes(), target, named.as_deref(), port) {
++    match decide_route(&routes(), target, named.as_deref(), port) {
          Action::Block => {
              log::debug!("[route] block tcp {target}:{port}");
              if !replied {
-@@ -988,6 +1016,22 @@ where
-         ));
-     }
- 
-+    // AETHONE patch: the route rules (routing area + the user's block/direct
-+    // lists) apply on connector listeners too, i.e. the Tor family's own
-+    // socks5 port, which upstream relayed without consulting them.
-+    match routes().decide(host_of(&target), port) {
-+        Action::Block => {
-+            log::debug!("[route] block tcp {target}:{port}");
-+            let _ = reply(&mut sock, REP_NOT_ALLOWED).await;
-+            return Ok(());
-+        }
-+        Action::Direct => {
-+            log::debug!("[route] direct tcp {target}:{port}");
-+            return handle_direct(sock, target, port, Vec::new(), false).await;
-+        }
-+        Action::Proxy => {}
-+    }
-+
-     let host = match &target {
-         Target::Domain(name) => name.clone(),
-         Target::Ip(ip) => ip.to_string(),

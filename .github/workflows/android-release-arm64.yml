@@ -35,7 +35,7 @@ concurrency:
 env:
   # ---------- frozen source pins — identical to native-ci.yml (N1/N8) ----------
   AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
-  AETHER_SHA:   d58f9d568083129ce2c767c85054021eb3ee6a38   # v2.4.0 (2026-10-24)
+  AETHER_SHA:   88393a60b4976f334446ce59f125fa7426fa4ec7   # v2.5.0 (2026-12-12)
   ZEPTUN_REPO:  https://github.com/Noisemux/zeptun.git
   ZEPTUN_SHA:   08a1ab05aab315b7872ed582c52b7c230930d05d   # 1.1.3
   PSIPHON_FORK_REPO: https://github.com/CluvexStudio/psiphon-tunnel-core.git

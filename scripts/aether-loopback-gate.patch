@@ -1,8 +1,27 @@
+diff --git a/aether/src/carrier.rs b/aether/src/carrier.rs
+index 6a9eaf2..7158942 100644
+--- a/aether/src/carrier.rs
++++ b/aether/src/carrier.rs
+@@ -70,7 +70,13 @@ pub(crate) async fn until_core_end(
+ }
+ 
+ pub(crate) fn carrier_upstream(name: &str, socks: SocketAddr) -> Result<String> {
+-    let setting = format!("socks5://{socks}");
++    // AETHONE Family Shield: Psiphon's listener demands the session secret under the loopback gate.
++    let userinfo = if name == "psiphon" {
++        crate::loopback_gate::userinfo().unwrap_or_default()
++    } else {
++        String::new()
++    };
++    let setting = format!("socks5://{userinfo}{socks}");
+     upstream::Upstream::parse(&setting).map_err(|e| {
+         AetherError::from(CarrierError::Undialable {
+             name: name.to_string(),
 diff --git a/aether/src/cli.rs b/aether/src/cli.rs
-index 2349ed3..5f8b4c0 100644
+index 6dceffa..7c6d26c 100644
 --- a/aether/src/cli.rs
 +++ b/aether/src/cli.rs
-@@ -45,6 +45,8 @@ Connection:
+@@ -77,6 +77,8 @@ Connection:
    --stats-secs <n>         how often to log that line (default 60)
    --quick-reconnect        auto-accept reconnecting with the last known working gateway
    --no-quick-reconnect     always scan fresh, ignore any saved last-connection gateway
@@ -11,7 +30,7 @@ index 2349ed3..5f8b4c0 100644
    -4                       scan/connect over IPv4 only (default)
    -6                       scan/connect over IPv6 only
    --dual                   scan/connect over both IPv4 and IPv6
-@@ -431,6 +433,7 @@ Environment variables:
+@@ -504,6 +506,7 @@ Environment variables:
                                     working (check.torproject.org:443)
    AETHER_TOR_LOG                   how loud tor is: info, debug or trace
    AETHER_QUICK_RECONNECT           1 or 0, for --quick-reconnect
@@ -19,7 +38,7 @@ index 2349ed3..5f8b4c0 100644
    AETHER_IP                        --ip: v4, v6 or both
    AETHER_PEER                      --peer
    AETHER_WG_PEER                   --wg-peer
-@@ -616,6 +619,9 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
+@@ -693,6 +696,9 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
              "--stats-secs" => set("AETHER_STATS_SECS", next_value!()),
              "--quick-reconnect" => set("AETHER_QUICK_RECONNECT", "1"),
              "--no-quick-reconnect" => set("AETHER_QUICK_RECONNECT", "0"),
@@ -30,10 +49,10 @@ index 2349ed3..5f8b4c0 100644
              "-4" => set("AETHER_IP", "v4"),
              "-6" => set("AETHER_IP", "v6"),
 diff --git a/aether/src/exitloc.rs b/aether/src/exitloc.rs
-index 4995a4c..69c2721 100644
+index 06e2d73..f099ff4 100644
 --- a/aether/src/exitloc.rs
 +++ b/aether/src/exitloc.rs
-@@ -164,9 +164,20 @@ pub async fn report(stack: &StackHandle, what: &str) -> Option<Exit> {
+@@ -178,9 +178,20 @@ pub async fn report(stack: &StackHandle, what: &str) -> Option<Exit> {
  }
  
  pub async fn report_through_socks(proxy: SocketAddr, what: &str) -> Option<Exit> {
@@ -55,39 +74,55 @@ index 4995a4c..69c2721 100644
          .build()
          .ok()?;
  
+diff --git a/aether/src/handoff.rs b/aether/src/handoff.rs
+index 5439748..a8067c4 100644
+--- a/aether/src/handoff.rs
++++ b/aether/src/handoff.rs
+@@ -542,7 +542,12 @@ async fn open_carrier(cfg: &TunnelConfig) -> Result<Carrier> {
+     });
+     tasks.push(socks_task.abort_handle());
+     Ok(Carrier {
+-        url: format!("socks5://{outer_addr}"),
++        // AETHONE Family Shield: the Psiphon child is another process, so under the loopback gate
++        // it dials this socks5 listener with the session secret.
++        url: format!(
++            "socks5://{}{outer_addr}",
++            crate::loopback_gate::userinfo().unwrap_or_default()
++        ),
+         tunnel,
+         _ctrl: ctrl_tx,
+         _tasks: tasks,
+@@ -566,7 +571,11 @@ async fn open_region_helper(cfg: &TunnelConfig, region: &str) -> Result<Helper>
+     log::info!("[*] [handoff] starting psiphon in {region} for the handshake");
+     let running = crate::psiphon::start_for_region(&state, psiphon_upstream, region).await?;
+     let address = crate::socks::dialable(running.socks);
+-    let upstream = Upstream::parse(&format!("socks5://{address}"))?;
++    // AETHONE Family Shield: Psiphon's listener demands the session secret under the loopback gate.
++    let upstream = Upstream::parse(&format!(
++        "socks5://{}{address}",
++        crate::loopback_gate::userinfo().unwrap_or_default()
++    ))?;
+     log::info!("[+] [handoff] psiphon in {region} is up on {address}");
+     Ok(Helper {
+         upstream,
 diff --git a/aether/src/lib.rs b/aether/src/lib.rs
-index 898e17c..17fc7d4 100644
+index 1629a11..33db375 100644
 --- a/aether/src/lib.rs
 +++ b/aether/src/lib.rs
-@@ -14,6 +14,7 @@ pub mod ffi;
- pub mod fragment;
+@@ -15,6 +15,7 @@ pub mod fragment;
+ pub mod handoff;
  pub mod https;
  pub mod lastconn;
 +pub mod loopback_gate;
  pub mod masque;
  pub mod masque_h2;
- pub mod netstack;
-@@ -2772,7 +2773,13 @@ type TunnelExit = tokio::task::JoinHandle<Result<()>>;
- /// `socks`. Checked as the setting is read: one set aside as unusable would have the tunnel, and
- /// a registration, dial out around the carrier, straight out, so it ends aether instead.
- fn carrier_upstream(name: &str, socks: SocketAddr) -> Result<String> {
--    let setting = format!("socks5://{socks}");
-+    // AETHONE Family Shield: Psiphon's listener demands the session secret under the loopback gate.
-+    let userinfo = if name == "psiphon" {
-+        crate::loopback_gate::userinfo().unwrap_or_default()
-+    } else {
-+        String::new()
-+    };
-+    let setting = format!("socks5://{userinfo}{socks}");
-     upstream::Upstream::parse(&setting).map_err(|e| {
-         AetherError::Other(format!(
-             "{name} listens on {socks}, which the tunnel cannot be dialled through ({}); \
+ mod modes;
 diff --git a/aether/src/loopback_gate.rs b/aether/src/loopback_gate.rs
 new file mode 100644
-index 0000000..9b25ad3
+index 0000000..c27db68
 --- /dev/null
 +++ b/aether/src/loopback_gate.rs
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,511 @@
 +//! AETHONE Family Shield — loopback accept gate (phase 2.1).
 +//!
 +//! On Android loopback traffic never crosses the VpnService TUN, so any app on the device could
@@ -153,7 +188,9 @@ index 0000000..9b25ad3
 +    if let Some(p) = TEST_GATE.with(|g| g.borrow().clone()) {
 +        return Some(p);
 +    }
-+    let raw = std::env::var_os(ENV)?;
++    // Aether 2.5.0: the CLI writes its settings into crate::settings (which still falls back to
++    // the process environment), no longer into the environment itself.
++    let raw = crate::settings::var(ENV).ok()?;
 +    if raw.is_empty() {
 +        return None;
 +    }
@@ -598,10 +635,10 @@ index 0000000..9b25ad3
 +    }
 +}
 diff --git a/aether/src/psiphon.rs b/aether/src/psiphon.rs
-index 313d4ce..0934c79 100644
+index 80f5732..6816072 100644
 --- a/aether/src/psiphon.rs
 +++ b/aether/src/psiphon.rs
-@@ -647,6 +647,28 @@ fn build_config(
+@@ -713,6 +713,28 @@ fn build_config_in(
          }
      }
  
@@ -611,7 +648,7 @@ index 313d4ce..0934c79 100644
 +    // unauthenticated while the gate is armed.
 +    if crate::loopback_gate::armed().is_some() {
 +        let Some(secret) = crate::loopback_gate::secret() else {
-+            return Err(AetherError::Other(
++            return Err(crate::error::AetherError::Other(
 +                "the loopback gate is armed but its session secret is unreadable; psiphon is not \
 +                 started with an unauthenticated listener"
 +                    .into(),
@@ -627,10 +664,10 @@ index 313d4ce..0934c79 100644
 +        map.insert("LocalProxyAuthLoopback".into(), serde_json::Value::from(true));
 +    }
 +
-     if let Some(code) = region() {
+     if let Some(code) = egress.map(str::to_string).or_else(region) {
          log::info!("[*] psiphon is asked to leave from {code}");
          map.insert("EgressRegion".into(), serde_json::Value::from(code));
-@@ -682,6 +704,8 @@ pub struct Running {
+@@ -760,6 +782,8 @@ pub struct Running {
      child: Child,
      pub socks: SocketAddr,
      pub http: Option<SocketAddr>,
@@ -639,45 +676,18 @@ index 313d4ce..0934c79 100644
  }
  
  impl Running {
-@@ -814,6 +838,13 @@ pub async fn start(
-     let mut socks_port: Option<u16> = None;
+@@ -925,6 +949,10 @@ async fn start_in(
      let mut http_port: Option<u16> = None;
      let mut tunnelled = false;
+     let mut early_output = EarlyOutput::default();
 +    // AETHONE Family Shield: Psiphon's socks5 listener is declared to the app the moment Psiphon
 +    // reports it listening, not once it has a tunnel: it is a loopback listener from that moment,
 +    // and the app's status must see (and probe) every one of them while it exists.
 +    let mut early_declared: Option<crate::loopback_gate::Declared> = None;
-+    // AETHONE: the first line Psiphon wrote that is no notice (a Go runtime crash prints its
-+    // "fatal error: ..." there), named when it stops before it is ready.
-+    let mut first_raw: Option<String> = None;
  
      let deadline = tokio::time::Instant::now() + ready_timeout();
  
-@@ -826,9 +857,10 @@ pub async fn start(
-             }
-             Ok(Err(e)) => return Err(AetherError::Other(format!("psiphon: {e}"))),
-             Ok(Ok(None)) => {
--                return Err(AetherError::Other(
--                    "psiphon stopped before it was ready".into(),
--                ))
-+                return Err(AetherError::Other(match first_raw {
-+                    Some(raw) => format!("psiphon stopped before it was ready: {raw}"),
-+                    None => "psiphon stopped before it was ready".into(),
-+                }))
-             }
-             Ok(Ok(Some(line))) => line,
-         };
-@@ -837,6 +869,9 @@ pub async fn start(
-             Ok(notice) => notice,
-             Err(_) => {
-                 log::debug!("[psiphon] {line}");
-+                if first_raw.is_none() && !line.trim().is_empty() {
-+                    first_raw = Some(line.chars().take(200).collect());
-+                }
-                 continue;
-             }
-         };
-@@ -848,6 +883,17 @@ pub async fn start(
+@@ -959,6 +987,17 @@ async fn start_in(
                      .get("port")
                      .and_then(|p| p.as_u64())
                      .map(|p| p as u16);
@@ -695,7 +705,7 @@ index 313d4ce..0934c79 100644
              }
              "ListeningHttpProxyPort" => {
                  http_port = notice
-@@ -890,13 +936,21 @@ pub async fn start(
+@@ -1001,7 +1040,14 @@ async fn start_in(
          }
      });
  
@@ -710,6 +720,8 @@ index 313d4ce..0934c79 100644
 +    })
  }
  
+ #[derive(Default)]
+@@ -1051,7 +1097,8 @@ fn format_early_exit_detail(status: Option<std::process::ExitStatus>, lines: &[&
  fn announce(proxy: SocketAddr, what: &'static str) {
      let proxy = crate::socks::dialable(proxy);
      tokio::spawn(async move {
@@ -719,7 +731,7 @@ index 313d4ce..0934c79 100644
      });
  }
  
-@@ -957,7 +1011,10 @@ pub async fn run_chain(through: SocketAddr, state: PathBuf) -> Result<()> {
+@@ -1112,7 +1159,10 @@ pub async fn run_chain(through: SocketAddr, state: PathBuf) -> Result<()> {
          &state,
          BEHIND_HELD,
          http.as_ref().map(|_| BEHIND_HELD),
@@ -732,10 +744,10 @@ index 313d4ce..0934c79 100644
      )
      .await?;
 diff --git a/aether/src/socks.rs b/aether/src/socks.rs
-index 46cbf5f..86effc5 100644
+index c4b8b3a..976c88a 100644
 --- a/aether/src/socks.rs
 +++ b/aether/src/socks.rs
-@@ -231,6 +231,16 @@ where
+@@ -354,6 +354,16 @@ where
      Fut: Future<Output = ()> + Send + 'static,
  {
      let listener = listener.borrow();
@@ -752,7 +764,7 @@ index 46cbf5f..86effc5 100644
      let limit = Arc::new(Semaphore::new(max));
      let mut clients = tokio::task::JoinSet::new();
      let mut last_accept_warning: Option<std::time::Instant> = None;
-@@ -264,6 +274,15 @@ where
+@@ -387,6 +397,15 @@ where
                          return Err(error.into());
                      }
                  };
@@ -768,7 +780,7 @@ index 46cbf5f..86effc5 100644
                  enable_keepalive(&sock);
                  let client = serve_one(sock, peer);
                  clients.spawn(async move {
-@@ -481,6 +500,12 @@ async fn handshake(sock: &mut TcpStream) -> Result<()> {
+@@ -601,6 +620,12 @@ async fn handshake(sock: &mut TcpStream) -> Result<()> {
      let nmethods = prefix[1] as usize;
      let mut methods = vec![0u8; nmethods];
      sock.read_exact(&mut methods).await?;
@@ -781,7 +793,7 @@ index 46cbf5f..86effc5 100644
      sock.write_all(&[VER, 0x00]).await?;
      Ok(())
  }
-@@ -1353,7 +1378,12 @@ fn expected_udp_source(control_peer: SocketAddr, requested: &Target) -> IpAddr {
+@@ -1555,7 +1580,12 @@ fn expected_udp_source(control_peer: SocketAddr, requested: &Target) -> IpAddr {
  fn udp_source_allowed(expected_ip: IpAddr, latched: Option<SocketAddr>, from: SocketAddr) -> bool {
      match latched {
          Some(known) => known == from,

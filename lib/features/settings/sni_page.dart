@@ -44,6 +44,10 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
   bool _draftBad = false;
   bool _noneHealthy = false;
 
+  /// Aether 2.5.0 — the last toggle that could not be applied (removing
+  /// the only name / going past the cap); shown under the list.
+  String? _listNote;
+
   void _onTester() {
     if (mounted) setState(() {});
   }
@@ -57,18 +61,44 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
     super.dispose();
   }
 
-  void _select(String sni) {
-    widget.store.updateCore((c) => c.masqueSni = normalizeSni(sni));
+  /// Aether 2.5.0 — a tap adds the name to the list (`--masque-sni`
+  /// takes several) or removes it; the list never goes empty and never
+  /// past [kMaxMasqueSnis].
+  void _toggle(String sni, AppStrings t) {
+    final name = normalizeSni(sni);
+    final current = widget.store.coreSettings.effectiveMasqueSnis;
+    if (current.contains(name)) {
+      if (current.length == 1) {
+        setState(() => _listNote = t.sniLastOne);
+        return;
+      }
+      setState(() => _listNote = null);
+      widget.store.updateCore(
+        (c) => c.masqueSnis = [for (final n in current) if (n != name) n],
+      );
+      return;
+    }
+    if (current.length >= kMaxMasqueSnis) {
+      setState(() => _listNote = t.sniLimit(kMaxMasqueSnis));
+      return;
+    }
+    setState(() => _listNote = null);
+    widget.store.updateCore((c) => c.masqueSnis = [...current, name]);
   }
 
-  void _applyDraft() {
+  void _applyDraft(AppStrings t) {
     final ok = isValidSni(_draft);
     setState(() => _draftBad = !ok);
-    if (ok) _select(_draft);
+    if (!ok) return;
+    final name = normalizeSni(_draft);
+    if (!widget.store.coreSettings.effectiveMasqueSnis.contains(name)) {
+      _toggle(name, t);
+    }
   }
 
-  List<String> _names(String current) => [
-        if (!kMasqueSniPresets.contains(current)) current,
+  List<String> _names(List<String> selected) => [
+        for (final n in selected)
+          if (!kMasqueSniPresets.contains(n)) n,
         ...kMasqueSniPresets,
       ];
 
@@ -100,8 +130,8 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
       subtitle: t.sniPageSub,
       children: () {
         final core = store.coreSettings;
-        final current = core.effectiveMasqueSni;
-        final names = _names(current);
+        final selected = core.effectiveMasqueSnis;
+        final names = _names(selected);
         return [
           // ---- Health test ----
           SubSectionHeading(icon: AppAssets.iconScan1, title: t.sniSecTest),
@@ -130,14 +160,18 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                 else
                   SettingActionButton(
                     keyId: 'sni-pick-best',
-                    label: t.sniPickBest,
+                    // Aether 2.5.0 — every healthy name, fastest first.
+                    label: t.sniPickHealthy,
                     onTap: () {
-                      final best = _tester.best();
-                      if (best == null) {
+                      final healthy = _tester.healthyRanked();
+                      if (healthy.isEmpty) {
                         setState(() => _noneHealthy = true);
                       } else {
-                        setState(() => _noneHealthy = false);
-                        _select(best);
+                        setState(() {
+                          _noneHealthy = false;
+                          _listNote = null;
+                        });
+                        widget.store.updateCore((c) => c.masqueSnis = healthy);
                       }
                     },
                   ),
@@ -159,7 +193,7 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                   keyId: 'sni-custom',
                   label: t.sniCustomLabel,
                   hint: t.sniCustomHint,
-                  initial: kMasqueSniPresets.contains(current) ? '' : current,
+                  initial: '',
                   onChanged: (v) => setState(() {
                     _draft = v;
                     _draftBad = false;
@@ -169,7 +203,7 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                 SettingActionButton(
                   keyId: 'sni-custom-apply',
                   label: t.sniCustomApply,
-                  onTap: _applyDraft,
+                  onTap: () => _applyDraft(t),
                 ),
                 if (_draftBad) ...[
                   const SubSectionDivider(),
@@ -199,16 +233,21 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                         ? t.sniCustomTag
                         : null,
                     status: _status(t, _tester.resultOf(names[i])),
-                    selected: names[i] == current,
+                    selected: selected.contains(names[i]),
+                    order: selected.length > 1 && selected.contains(names[i])
+                        ? selected.indexOf(names[i]) + 1
+                        : null,
                     testLabel: t.sniTest,
                     testEnabled: !_tester.busy,
-                    onSelect: () => _select(names[i]),
+                    onSelect: () => _toggle(names[i], t),
                     onTest: () => _tester.testOne(names[i], core),
                   ),
                 ],
               ],
             ),
           ),
+          SizedBox(height: 10 * s),
+          SettingInfoText(_listNote ?? t.sniMultiDesc),
           SizedBox(height: 16 * s),
           SettingInfoText(t.appliesNextConnect),
         ];
@@ -224,6 +263,7 @@ class _SniRow extends StatelessWidget {
     required this.tag,
     required this.status,
     required this.selected,
+    this.order,
     required this.testLabel,
     required this.testEnabled,
     required this.onSelect,
@@ -234,6 +274,10 @@ class _SniRow extends StatelessWidget {
   final String? tag;
   final String status;
   final bool selected;
+
+  /// Aether 2.5.0 — the 1-based position in the `--masque-sni` list when
+  /// several names are selected (the first is sent first).
+  final int? order;
   final String testLabel;
   final bool testEnabled;
   final VoidCallback onSelect;
@@ -256,7 +300,11 @@ class _SniRow extends StatelessWidget {
             iconColor: selected ? null : AethColors.textSecondary,
             title: sni,
             titleMaxLines: 1,
-            description: tag == null ? status : '$tag · $status',
+            description: [
+              if (order != null) '#$order',
+              ?tag,
+              status,
+            ].join(' · '),
             trailing: GestureDetector(
               key: ValueKey('sni-test-$sni'),
               behavior: HitTestBehavior.opaque,

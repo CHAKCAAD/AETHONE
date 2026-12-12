@@ -1,6 +1,6 @@
-# AETHONE — pt-build-pin.patch v4 (N8 pin hardening + source-origin proof)
+# AETHONE — pt-build-pin.patch v5 (N8 pin hardening + source-origin proof)
 # Applied by scripts/build_native.sh to the FROZEN Aether pt-build.sh
-# @ d58f9d568083129ce2c767c85054021eb3ee6a38. The patched file is
+# @ 88393a60b4976f334446ce59f125fa7426fa4ec7 (Aether v2.5.0). The patched file is
 # sha256-verified (PT_PATCHED_SHA256 in build_native.sh) before use.
 #
 # v4 (employer review of bundle v3, fix #3):
@@ -29,11 +29,18 @@
 #     this code path stays NOT TESTED until the first real CI run.
 #   * git path: unchanged. Pin: unchanged (N8).
 #
+# v5 (Aether v2.5.0 bump): rebased onto the v2.5.0 pt-build.sh, which now
+#   requires clone AND checkout of the pin before taking the git path (a
+#   failed checkout falls through to the sumdb-verified proxy path, never to
+#   an unpinned default branch) and adds a CGO/PIE branch for GOOS=android.
+#   AETHONE still builds lyrebird with GOOS=linux (static, CGO_ENABLED=0),
+#   so that branch is unused here. Pin: unchanged (N8, fc105a03c0e0).
+#
 diff --git a/pt-build.sh b/pt-build.sh
-index af491d3..7e52a5b 100644
+index 136dbc3..aee73e3 100755
 --- a/pt-build.sh
 +++ b/pt-build.sh
-@@ -156,14 +156,137 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
+@@ -156,14 +156,139 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
  work="$(mktemp -d)"
  trap 'rm -rf "$work"' EXIT
  
@@ -64,10 +71,9 @@ index af491d3..7e52a5b 100644
 +fi
 +
  src=""
- if git clone --quiet "$repo" "$work/lyrebird" 2>/dev/null; then
+ if git clone --quiet "$repo" "$work/lyrebird" 2>/dev/null &&
+     git -C "$work/lyrebird" checkout --quiet "$commit" 2>/dev/null; then
      src="$work/lyrebird"
--    git -C "$src" checkout --quiet "$commit" 2>/dev/null ||
--        echo "pt-build: pinned commit is gone, using the default branch" >&2
 +    # AETHONE (N8 pin hardening, applied by scripts/pt-build-pin.patch):
 +    # a failed checkout must abort the build — silently continuing on the
 +    # default branch would build unpinned code. HEAD must also really be
@@ -90,7 +96,8 @@ index af491d3..7e52a5b 100644
 +        "$module" "$commit" "$head_commit" > "$PT_LYREBIRD_PROOF_FILE"
 +    echo "pt-build: source-origin proof (git) -> $PT_LYREBIRD_PROOF_FILE" >&2
  else
-     echo "pt-build: cannot reach gitlab, taking the go module proxy instead" >&2
+     echo "pt-build: cannot get $commit from gitlab, taking the go module proxy's copy of it instead" >&2
+     rm -rf "$work/lyrebird"
 -    curl -fsSL "https://proxy.golang.org/$module/@v/$version.zip" -o "$work/lyrebird.zip"
 +    # AETHONE (N8): the proxy URL embeds the pinned pseudo-version; assert
 +    # that it really does, so a future edit of $version can never bypass the

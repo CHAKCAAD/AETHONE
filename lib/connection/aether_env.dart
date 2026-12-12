@@ -20,7 +20,7 @@
 /// THE FIX: before EVERY `aether_core_start`, the adapter clears every
 /// `AETHER_*` variable the pinned core can read (the full inventory below
 /// was extracted mechanically from `grep -rhoE 'AETHER_[A-Z0-9_]+'` over
-/// aether/src at the pin — 137 names; 138 with the phase 2.1 loopback-gate patch). The fresh arg list then re-sets
+/// aether/src at the pin — 137 names; 138 with the phase 2.1 loopback-gate patch; 144 at Aether v2.5.0, which adds AETHER_CONFIG_DIR, AETHER_HANDSHAKE_VIA, AETHER_INSECURE, AETHER_NAT64, AETHER_NATIVE_LIB_DIR and AETHER_OPENER. Since 2.5.0 the core's CLI writes its settings into an in-memory table that is cleared per run (settings.rs fresh()), so this env sweep is now defense in depth for the variables the app plants itself). The fresh arg list then re-sets
 /// exactly the variables the selected mode needs. `unsetenv` is called
 /// through bionic libc (`DynamicLibrary.process()`), because Dart's
 /// `Platform.environment` is read-only and cannot touch the native
@@ -47,6 +47,7 @@ const List<String> aetherEnvVars = <String>[
   'AETHER_API_HOST',
   'AETHER_API_SNI',
   'AETHER_CONFIG',
+  'AETHER_CONFIG_DIR',
   'AETHER_DISABLE_EXTENSION_PERMUTATION',
   'AETHER_DISABLE_GREASE',
   'AETHER_DISABLE_OCSP_STAPLING',
@@ -70,7 +71,9 @@ const List<String> aetherEnvVars = <String>[
   'AETHER_GOOL_INNER',
   'AETHER_GOOL_MODE',
   'AETHER_HALF_CLOSE_SECS',
+  'AETHER_HANDSHAKE_VIA',
   'AETHER_HTTP_PROXY',
+  'AETHER_INSECURE',
   'AETHER_IP',
   'AETHER_IRONCLAD_PORT',
   'AETHER_LOG_LEVEL',
@@ -97,9 +100,12 @@ const List<String> aetherEnvVars = <String>[
   'AETHER_MIM_INNER_PEER',
   'AETHER_MIM_OUTER_PEER',
   'AETHER_MIM_PEERS',
+  'AETHER_NAT64',
+  'AETHER_NATIVE_LIB_DIR',
   'AETHER_NETSTACK_TCP_RX',
   'AETHER_NETSTACK_TCP_TX',
   'AETHER_NOIZE',
+  'AETHER_OPENER',
   'AETHER_PEER',
   'AETHER_PERF_PROFILE',
   'AETHER_PROBE_ATTEMPTS',
