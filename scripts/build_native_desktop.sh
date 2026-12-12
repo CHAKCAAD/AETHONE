@@ -199,6 +199,9 @@ clone_pin "$ZEPTUN_REPO" "$ZEPTUN_SHA" "$ZEPTUN_SRC"
 # v1.1.0 — desktop ships the PRISTINE pin: a restored source cache may hold
 # the Android hybrid-routing patch (build_native.sh); reset it.
 git -C "$ZEPTUN_SRC" checkout -- .
+# Also drop files the patch ADDS (untracked, e.g. src/flow/shield.zig): a
+# cache saved after a successful apply keeps them and the re-apply fails.
+git -C "$ZEPTUN_SRC" clean -fdq -e zig-out
 (
   cd "$ZEPTUN_SRC"
   rm -rf zig-out

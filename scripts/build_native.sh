@@ -156,6 +156,9 @@ clone_pin "$ZEPTUN_REPO" "$ZEPTUN_SHA" "$ZEPTUN_SRC"
 ZEPTUN_PATCH="$SCRIPT_DIR/zeptun-hybrid-routing.patch"
 [ -f "$ZEPTUN_PATCH" ] || die "zeptun routing patch not found: $ZEPTUN_PATCH"
 git -C "$ZEPTUN_SRC" checkout -- .
+# Also drop files the patch ADDS (untracked, e.g. src/flow/shield.zig): a
+# cache saved after a successful apply keeps them and the re-apply fails.
+git -C "$ZEPTUN_SRC" clean -fdq -e zig-out
 git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH" \
   || die "zeptun routing patch does not apply to $ZEPTUN_SHA"
 echo "[zeptun] hybrid routing patch applied ($(sha256sum "$ZEPTUN_PATCH" | cut -c1-16))"
