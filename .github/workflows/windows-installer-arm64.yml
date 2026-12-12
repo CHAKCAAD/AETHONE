@@ -105,15 +105,22 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: Install Zig toolchain (exact pin + sha256, aarch64-windows zip)
+      # 1.0.5 — the native aarch64-windows zig 0.16.0 host binary segfaults
+      # (exit 139) on `zig build` on windows-11-arm (runs 48972365704,
+      # 49014389936). Zig is a cross-compiler: the SAME pinned 0.16.0
+      # x86_64-windows host (native-ci's sha) runs under the runner's x64
+      # emulation and still emits aarch64-windows (-Dtarget=aarch64-windows
+      # in build_native_desktop.sh), so zeptun.dll stays ARM64 (the PE
+      # machine-type audit below still gates it).
+      - name: Install Zig toolchain (exact pin + sha256, x86_64-windows host cross-compiling to aarch64)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $prefix = "$env:RUNNER_TEMP/.tools/zig"
-          $url = "https://ziglang.org/download/$env:ZIG_VERSION/zig-aarch64-windows-$env:ZIG_VERSION.zip"
+          $url = "https://ziglang.org/download/$env:ZIG_VERSION/zig-x86_64-windows-$env:ZIG_VERSION.zip"
           Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/zig.zip"
           $hash = (Get-FileHash "$env:RUNNER_TEMP/zig.zip" -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne $env:ZIG_SHA256_AARCH64_WINDOWS) {
+          if ($hash -ne $env:ZIG_SHA256_X86_64_WINDOWS) {
             Write-Host "::error::zig zip sha256 mismatch: $hash"
             exit 1
           }
