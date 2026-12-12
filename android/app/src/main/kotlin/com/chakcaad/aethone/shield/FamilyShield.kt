@@ -129,6 +129,7 @@ object FamilyShield {
         if (!cfg.enabled) {
             clearNative()
             runtime = null
+            stopFlusher()
             return StartPlan(active = false)
         }
         val profile = cfg.activeProfileId?.let { repo.profile(it) }
@@ -179,6 +180,7 @@ object FamilyShield {
         if (reason == "revoked" && runtime != null) events.record("vpn_revoked")
         flowUids.clear()
         flush()
+        stopFlusher()
     }
 
     private fun clearNative() {
@@ -206,6 +208,8 @@ object FamilyShield {
                 // snapshot is cleared and nothing is enforced any more
                 clearNative()
                 runtime = null
+                flush()
+                stopFlusher()
             }
             return null
         }
@@ -334,18 +338,42 @@ object FamilyShield {
         }
     }
 
+    /// 2.5.0 battery round — the event flusher lives ONLY while an armed
+    /// shield session runs: started by [prepareStart] when the shield arms,
+    /// stopped by [onTunnelDown] and by a live disable ([applyLive]). The
+    /// old flusher was never stopped: once the shield had armed a single
+    /// session, a thread woke every 15 s for the rest of the process life
+    /// (the VPN / core-hold foreground services keep it alive) and ran a
+    /// SQLite config read + a DELETE on protection_events each time — even
+    /// with the tunnel down and the shield switched off.
     @Synchronized private fun startFlusher() {
         if (flusher != null) return
         flusher = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "aethone-shield-events").apply { isDaemon = true } }
             .also { it.scheduleWithFixedDelay({ flush() }, 15, 15, TimeUnit.SECONDS) }
     }
 
+    @Synchronized private fun stopFlusher() {
+        val f = flusher ?: return
+        flusher = null
+        f.shutdown()
+    }
+
+    /// Last retention prune (wall clock): the prune is a SQLite DELETE, at
+    /// most once an hour, never on a flush that wrote nothing.
+    @Volatile private var lastPruneAt = 0L
+    private const val PRUNE_EVERY_MS = 3_600_000L
+
     fun flush() {
         val repo = store ?: return
         try {
-            events.flush { rows -> repo.addEvents(rows) }
-            val days = repo.config().retentionDays.coerceIn(1, 365)
-            repo.pruneEvents(System.currentTimeMillis() - days * 86_400_000L)
+            var wrote = false
+            events.flush { rows -> repo.addEvents(rows); wrote = true }
+            val now = System.currentTimeMillis()
+            if (wrote && now - lastPruneAt >= PRUNE_EVERY_MS) {
+                lastPruneAt = now
+                val days = repo.config().retentionDays.coerceIn(1, 365)
+                repo.pruneEvents(now - days * 86_400_000L)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "event flush failed (kept for the next batch)", t)
         }

@@ -92,6 +92,7 @@ object ShieldChannel {
                 val err = FamilyShield.applyLive(app)
                 // enabling with no lists yet: fetch them now (through the tunnel)
                 if (method == "setEnabled" && args["enabled"] == true) ShieldLists.onShieldEnabled(app)
+                if (method == "setEnabled" && args["enabled"] == false) ShieldLists.onShieldDisabled()
                 r + mapOf("applied" to (err ?: "ok"))
             } else r
         }

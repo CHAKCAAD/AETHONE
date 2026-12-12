@@ -128,16 +128,46 @@ object ShieldLists {
     // ------------------------------------------------------------ schedule
 
     /// Any tunnel (shielded or not) is up and its core serves SOCKS5 on [port].
+    /// 2.5.0 battery round — the list schedule runs only while the shield
+    /// is ENABLED: with it off nothing is armed (the old schedule woke the
+    /// lists thread 20 s after every tunnel start and every 6 h after, only
+    /// to read the config and return). [onShieldEnabled] arms it when the
+    /// shield is switched on during a live tunnel.
     fun onTunnelUp(context: Context, port: Int) {
         val app = context.applicationContext
         tunnelPort = port
-        preload(app)
         synchronized(this) {
             periodic?.cancel(false)
+            periodic = null
             retry?.cancel(false)
             retry = null
             retryStep = 0
+        }
+        exec.execute {
+            val enabled = try { FamilyShield.repo(app).config().enabled } catch (_: Throwable) { false }
+            if (enabled) {
+                preload(app)
+                armSchedule(app)
+            }
+        }
+    }
+
+    private fun armSchedule(app: Context) {
+        synchronized(this) {
+            if (tunnelPort == 0 || periodic != null) return
             periodic = exec.scheduleWithFixedDelay({ maybeUpdate(app, "schedule") }, FIRST_CHECK_MS, CHECK_EVERY_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /// The shield was switched off: drop the schedule (the caches stay on
+    /// disk; the in-memory lists are released at the next process start).
+    fun onShieldDisabled() {
+        synchronized(this) {
+            periodic?.cancel(false)
+            periodic = null
+            retry?.cancel(false)
+            retry = null
+            retryStep = 0
         }
     }
 
@@ -172,6 +202,7 @@ object ShieldLists {
     fun onShieldEnabled(context: Context) {
         val app = context.applicationContext
         exec.execute {
+            armSchedule(app)
             loadIfNeeded(app)
             val db = FamilyShield.categoryDb
             if (db.domains.isEmpty() && db.exactDomains.isEmpty()) maybeUpdate(app, "enabled-empty-db")

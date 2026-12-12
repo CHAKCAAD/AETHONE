@@ -19,8 +19,9 @@
 ///    TLS request through the tunnel) runs at a slower cadence while the
 ///    stats it feeds are not on screen.
 ///
-/// Android keeps its pre-r33 behaviour: [track] only listens on desktop
-/// hosts, so both flags stay true there.
+/// Android keeps its pre-r33 decorative-loop behaviour ([foreground]
+/// stays true there); 2.5.0 adds [AppActivity.mobileVisible], which only
+/// slows the connected trace cadence while the phone UI is backgrounded.
 library;
 
 import 'dart:io' show Platform;
@@ -44,9 +45,21 @@ abstract final class AppActivity {
       ((Platform.isWindows || Platform.isLinux) &&
           Platform.environment['AETHONE_DESKTOP_ENGINE'] == '1');
 
+  /// 2.5.0 battery round — true while the app's UI is on screen on a
+  /// MOBILE host (resumed or merely inactive — a system dialog such as the
+  /// VPN consent, the notification shade). False once it is paused/hidden
+  /// (home button, screen off). The decorative [foreground] gate keeps its
+  /// desktop-only rule; this flag only slows the connected trace cadence
+  /// while nobody can see its numbers.
+  static final ValueNotifier<bool> mobileVisible = ValueNotifier<bool>(true);
+
   /// Feeds one lifecycle state (the root widget's observer calls this).
   static void onLifecycle(AppLifecycleState state) {
-    if (!isDesktop) return;
+    if (!isDesktop) {
+      mobileVisible.value = state == AppLifecycleState.resumed ||
+          state == AppLifecycleState.inactive;
+      return;
+    }
     foreground.value = state == AppLifecycleState.resumed;
   }
 

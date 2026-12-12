@@ -1014,6 +1014,53 @@ void main() {
       } finally {
         AppActivity.debugDesktop = null;
         AppActivity.foreground.value = true;
+        AppActivity.mobileVisible.value = true;
+      }
+    });
+
+    test(
+      '2.5.0 mobile background: the trace runs every 6th tick while the '
+      'phone UI is paused; resume restores the per-tick trace', () async {
+      mockChannel();
+      final core = _FakeCore();
+      final adapter = PlatformEngineAdapter(coreFactory: () => core);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+          selectedCountryCode: 'de',
+        ),
+      );
+      AppActivity.debugDesktop = false;
+      try {
+        await adapter.connect();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        final base = events.whereType<EngineStatsUpdated>().length;
+
+        AppActivity.onLifecycle(AppLifecycleState.paused);
+        await adapter.debugTick(); // first tick: traces
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        for (var i = 0; i < 4; i++) {
+          await adapter.debugTick(); // not due: listener check only
+        }
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 1);
+        expect(events.whereType<EngineHealthProbeFailed>(), isEmpty);
+
+        AppActivity.onLifecycle(AppLifecycleState.resumed);
+        await adapter.debugTick();
+        await pumpEventQueue();
+        expect(events.whereType<EngineStatsUpdated>().length, base + 2);
+
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        AppActivity.debugDesktop = null;
+        AppActivity.mobileVisible.value = true;
       }
     });
 

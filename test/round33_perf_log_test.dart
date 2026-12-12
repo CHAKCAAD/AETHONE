@@ -76,6 +76,19 @@ void main() {
     tearDown(() {
       AppActivity.debugDesktop = null;
       AppActivity.foreground.value = true;
+      AppActivity.mobileVisible.value = true;
+    });
+
+    test('2.5.0 mobile: paused/hidden clears mobileVisible, inactive keeps '
+        'it (system dialogs), resumed restores it', () {
+      AppActivity.debugDesktop = false;
+      AppActivity.onLifecycle(AppLifecycleState.inactive);
+      expect(AppActivity.mobileVisible.value, isTrue);
+      AppActivity.onLifecycle(AppLifecycleState.paused);
+      expect(AppActivity.mobileVisible.value, isFalse);
+      expect(AppActivity.loopsAllowed, isTrue); // decorative gate unchanged
+      AppActivity.onLifecycle(AppLifecycleState.resumed);
+      expect(AppActivity.mobileVisible.value, isTrue);
     });
 
     test('Android/test hosts: lifecycle never gates', () {

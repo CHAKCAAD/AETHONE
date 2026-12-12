@@ -2532,21 +2532,34 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// r33 — while the desktop window is in the background the end-to-end
   /// trace runs every Nth tick (5 s × 3 = 15 s in production).
   static const int _backgroundTraceEvery = 3;
+
+  /// 2.5.0 battery round — the MOBILE background cadence: while the app is
+  /// in the background (screen off, another app in front) the end-to-end
+  /// trace — a TLS request through the tunnel every 5 s, all day long —
+  /// runs every 6th tick (30 s). The core liveness poll and the loopback
+  /// listener check still run every tick.
+  static const int _mobileBackgroundTraceEvery = 6;
   DateTime? _lastTraceAt;
-  bool _lastTraceWasBackground = false;
+  int _lastTraceEvery = 1;
 
   /// Whether this tick runs the full end-to-end trace (always in the
-  /// foreground and on Android; every [_backgroundTraceEvery] ticks on a
-  /// desktop whose window is hidden or unfocused).
+  /// foreground; every [_backgroundTraceEvery] ticks on a desktop whose
+  /// window is hidden or unfocused, every [_mobileBackgroundTraceEvery]
+  /// ticks on a phone whose UI is in the background).
   bool _traceDue() {
-    final background = AppActivity.isDesktop && !AppActivity.foreground.value;
+    final desktop = AppActivity.isDesktop;
+    final background = desktop
+        ? !AppActivity.foreground.value
+        : !AppActivity.mobileVisible.value;
+    final every = desktop ? _backgroundTraceEvery : _mobileBackgroundTraceEvery;
     final last = _lastTraceAt;
     final due = !background ||
         last == null ||
         DateTime.now().difference(last) >=
-            _statsInterval * _backgroundTraceEvery -
-                const Duration(milliseconds: 250);
-    if (due) _lastTraceWasBackground = background && last != null;
+            _statsInterval * every - const Duration(milliseconds: 250);
+    if (due) {
+      _lastTraceEvery = background && last != null ? every : 1;
+    }
     return due;
   }
 
@@ -2670,7 +2683,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       }
       return;
     }
-    final traceWeight = _lastTraceWasBackground ? _backgroundTraceEvery : 1;
+    final traceWeight = _lastTraceEvery;
     _lastTraceAt = DateTime.now();
 
     // 2. Real stats: zeptun counters (tunnel mode) + a fresh end-to-end
