@@ -18,7 +18,6 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../connection/core_settings.dart';
-import '../../../connection/egress_locations.dart' show EgressLocations;
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
@@ -176,17 +175,14 @@ class CoreSettingsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SettingPills<Nat64Exit>(
-                  keyId: 'nat64',
-                  options: [
-                    (Nat64Exit.auto, strings.nat64Auto),
-                    (Nat64Exit.nl, 'NL'),
-                    (Nat64Exit.gb, 'GB'),
-                    (Nat64Exit.fi, 'FI'),
-                    (Nat64Exit.us, 'US'),
-                  ],
-                  selected: core.nat64Exit,
-                  onSelect: (v) => store.updateCore((c) => c.nat64Exit = v),
+                // 2.5.0 — the same flag wheel as the «handshake via»
+                // country picker (and the home wheel while GOOL is the
+                // protocol — both write the same setting).
+                SettingsLocationWheel(
+                  key: const ValueKey('nat64-wheel'),
+                  codes: nat64WheelCodes,
+                  selected: nat64WheelCode(core.nat64Exit),
+                  onSelect: store.setNat64ExitCode,
                 ),
                 const SubSectionDivider(),
                 SettingInfoText(strings.nat64Desc),
@@ -294,13 +290,9 @@ class CoreSettingsPage extends StatelessWidget {
     final proxyBad = mode == HandshakeViaMode.proxy &&
         proxy.isNotEmpty &&
         !isValidHandshakeProxy(proxy);
-    final regions = store.livePsiphonRegions ?? psiphonEgressRegions;
     final picked = core.handshakeViaCountry.toLowerCase();
-    final codes = [
-      if (!regions.contains(picked) && EgressLocations.sanitizeCodes([picked]) != null)
-        picked,
-      ...regions,
-    ];
+    // The same set the home wheel offers for MASQUE (kept in sync).
+    final codes = store.handshakeCountryCodes;
     return [
       SizedBox(height: 24 * s),
       SubSectionHeading(
@@ -338,9 +330,7 @@ class CoreSettingsPage extends StatelessWidget {
                 // handshake starts Psiphon in that region.
                 codes: codes,
                 selected: picked,
-                onSelect: (code) => store.updateCore(
-                  (c) => c.handshakeViaCountry = code.toLowerCase(),
-                ),
+                onSelect: store.setHandshakeViaCountry,
               ),
             ],
             if (mode == HandshakeViaMode.proxy) ...[

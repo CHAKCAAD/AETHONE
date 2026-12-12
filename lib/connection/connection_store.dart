@@ -575,6 +575,17 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void selectLocation(String code) {
     if (_operationInFlight) return;
     final effective = effectiveProtocol;
+    // Aether 2.5.0 — MASQUE H3 «handshake via» country / gool NAT64 exit:
+    // the home wheel writes the core setting the Core page edits.
+    if (effective == ProtocolId.gool) {
+      setNat64ExitCode(code);
+      return;
+    }
+    if (effective == ProtocolId.masque) {
+      if (masqueWheelLock != MasqueWheelLock.none) return;
+      setHandshakeViaCountry(code);
+      return;
+    }
     if (effective.isPsiphon) {
       if (psiphonLocation == code) return;
       psiphonLocation = code;
@@ -596,6 +607,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// the classic ایران default, never the AUTO sentinel).
   String get wheelAnchorCode {
     final effective = effectiveProtocol;
+    if (effective == ProtocolId.gool) return nat64WheelCode(coreSettings.nat64Exit);
+    if (effective == ProtocolId.masque &&
+        masqueWheelLock == MasqueWheelLock.none) {
+      return coreSettings.handshakeViaCountry.toLowerCase();
+    }
     if (effective.isPsiphon) return psiphonLocation;
     if (effective.isTor) return torLocation;
     if (effective.isLantern) return lanternLocation;
@@ -606,8 +622,61 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// tor families are real selectors (owner: «در حالت تور انتخاب لوکیشن
   /// باید فعال باشه»), everything else keeps the plain display band
   /// (v4.15 #3 hide rule).
-  bool get wheelSelectable =>
-      LocationWheelPolicy.selectable(effectiveProtocol);
+  bool get wheelSelectable => switch (effectiveProtocol) {
+        ProtocolId.gool => true,
+        ProtocolId.masque => masqueWheelLock == MasqueWheelLock.none,
+        final id => LocationWheelPolicy.selectable(id),
+      };
+
+  /// Aether 2.5.0 — why the home wheel is locked for MASQUE: the wheel
+  /// picks the `--handshake-via` region, which the core honours only on
+  /// HTTP/3 (handoff.rs NeedsHttp3) and only in the «country» mode.
+  MasqueWheelLock get masqueWheelLock {
+    final c = coreSettings;
+    if (c.h2Transport) return MasqueWheelLock.needsHttp3;
+    if (c.handshakeViaMode != HandshakeViaMode.country) {
+      return MasqueWheelLock.needsCountryMode;
+    }
+    return MasqueWheelLock.none;
+  }
+
+  /// The lock reason the home wheel shows as its hint (none when the
+  /// wheel is a selector or the protocol never selects a location).
+  MasqueWheelLock get wheelLockHint =>
+      effectiveProtocol == ProtocolId.masque
+          ? masqueWheelLock
+          : MasqueWheelLock.none;
+
+  /// The «handshake via» country set — the Psiphon egress regions (live
+  /// report, else the seed), with the current pick kept in front when it
+  /// is a valid code outside that set. Shared by the Core page wheel and
+  /// the home wheel so both always offer the same flags.
+  List<String> get handshakeCountryCodes {
+    final regions = livePsiphonRegions ?? psiphonEgressRegions;
+    final picked = coreSettings.handshakeViaCountry.toLowerCase();
+    return [
+      if (!regions.contains(picked) &&
+          EgressLocations.sanitizeCodes([picked]) != null)
+        picked,
+      ...regions,
+    ];
+  }
+
+  /// Writes the «handshake via» region (lowercase alpha-2) — from the home
+  /// wheel or the Core page.
+  void setHandshakeViaCountry(String code) {
+    final c = code.trim().toLowerCase();
+    if (c.length != 2 || c == LocationWheelPolicy.autoCode) return;
+    if (coreSettings.handshakeViaCountry == c) return;
+    updateCore((s) => s.handshakeViaCountry = c);
+  }
+
+  /// Writes gool's NAT64 exit from a wheel code ('auto' | nl | gb | fi | us).
+  void setNat64ExitCode(String code) {
+    final next = nat64ExitFromCode(code);
+    if (next == null || coreSettings.nat64Exit == next) return;
+    updateCore((s) => s.nat64Exit = next);
+  }
 
   /// The allowed wheel entries for the current protocol — family modes
   /// carry the AUTO entry first; null = the whole flag manifest (plain
@@ -618,7 +687,17 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// Tor exit countries from Onionoo ([liveTorExitCountries]); the
   /// policy falls back to the standing seeds (psiphonEgressRegions /
   /// torExitCountrySnapshot) when no live set has arrived yet.
-  List<String>? get wheelAllowedCodes =>
+  List<String>? get wheelAllowedCodes {
+    final effective = effectiveProtocol;
+    if (effective == ProtocolId.gool) return nat64WheelCodes;
+    if (effective == ProtocolId.masque &&
+        masqueWheelLock == MasqueWheelLock.none) {
+      return handshakeCountryCodes;
+    }
+    return _familyAllowedCodes;
+  }
+
+  List<String>? get _familyAllowedCodes =>
       LocationWheelPolicy.allowedCodes(
         effectiveProtocol,
         psiphonRegions: livePsiphonRegions,

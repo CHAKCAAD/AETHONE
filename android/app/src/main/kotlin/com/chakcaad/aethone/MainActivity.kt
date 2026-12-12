@@ -96,9 +96,13 @@ class MainActivity : FlutterActivity() {
 
         @Volatile
         private var pendingQuickConnect: Boolean = false
+
+        /// True between the consent dialog's launch and its answer
+        /// (process-wide: survives an activity recreation).
+        @Volatile
+        private var awaitingVpnConsent: Boolean = false
     }
 
-    private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -698,14 +702,48 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// 2.5.0 permission fix — the reply is sent AT ONCE ({needsPermission:
+    /// true}) and the user's answer arrives later as the `permission`
+    /// tunnel event. The old bridge parked the reply until the dialog
+    /// closed and emitted the event BEFORE resolving it, so Dart (still
+    /// awaiting the reply) had no listener armed and then waited forever on
+    /// «waiting for permission». [awaitingVpnConsent] also lets [onResume]
+    /// re-check the consent in case the activity result never reaches this
+    /// instance (activity recreated while the system dialog was up).
     private fun prepareVpn(result: MethodChannel.Result) {
-        val intent = VpnService.prepare(this)
+        val intent = try {
+            VpnService.prepare(this)
+        } catch (e: Exception) {
+            Log.w(TAG, "VpnService.prepare threw", e)
+            result.success(mapOf("needsPermission" to true, "granted" to false))
+            return
+        }
         if (intent == null) {
+            awaitingVpnConsent = false
             result.success(mapOf("needsPermission" to false))
             return
         }
-        pendingPermissionResult = result
-        startActivityForResult(intent, REQ_VPN_PERMISSION)
+        awaitingVpnConsent = true
+        result.success(mapOf("needsPermission" to true))
+        try {
+            startActivityForResult(intent, REQ_VPN_PERMISSION)
+        } catch (e: Exception) {
+            Log.w(TAG, "VPN consent dialog failed to open", e)
+            awaitingVpnConsent = false
+            EngineBridge.emit(mapOf("event" to "permission", "granted" to false))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (awaitingVpnConsent) {
+            val prepared = try { VpnService.prepare(this) == null } catch (_: Exception) { false }
+            if (prepared) {
+                awaitingVpnConsent = false
+                Log.i(TAG, "VPN permission granted (resume re-check)")
+                EngineBridge.emit(mapOf("event" to "permission", "granted" to true))
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -721,9 +759,8 @@ class MainActivity : FlutterActivity() {
         if (requestCode == REQ_VPN_PERMISSION) {
             val granted = resultCode == RESULT_OK
             Log.i(TAG, "VPN permission granted=$granted")
+            awaitingVpnConsent = false
             EngineBridge.emit(mapOf("event" to "permission", "granted" to granted))
-            pendingPermissionResult?.success(mapOf("needsPermission" to true))
-            pendingPermissionResult = null
             return
         }
         super.onActivityResult(requestCode, resultCode, data)

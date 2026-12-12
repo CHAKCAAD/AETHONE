@@ -2477,12 +2477,24 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// v4.26 — generation-aware: a cancel during the dialog aborts the wait,
   /// and a walk that was superseded reports nothing.
   Future<bool> _ensureVpnPermission(int gen) async {
+    // 2.5.0 permission fix — the answer slot is armed BEFORE the platform
+    // call. The older Android bridge held the `prepareVpn` reply until the
+    // consent dialog closed and emitted the `permission` event FIRST, so
+    // the event landed while no completer existed and the walk then waited
+    // on a fresh one that nothing would ever complete (the UI stuck on
+    // «waiting for permission» until the 180 s budget ran out). An early
+    // answer now completes this slot and is consumed below.
+    final permissionAnswer = Completer<bool>();
+    _permissionAnswer = permissionAnswer;
     final Map<Object?, Object?> answer;
     try {
       answer =
           await _channel.invokeMethod<Map<Object?, Object?>>('prepareVpn') ??
           const {};
     } on MissingPluginException {
+      if (identical(_permissionAnswer, permissionAnswer)) {
+        _permissionAnswer = null;
+      }
       if (!_stale(gen)) {
         _emitFail(
           'platformBridgeMissing',
@@ -2491,17 +2503,29 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       }
       return false;
     }
-    if (_stale(gen)) return false;
-    if (answer['needsPermission'] != true) return true;
+    if (_stale(gen) || answer['needsPermission'] != true) {
+      if (identical(_permissionAnswer, permissionAnswer)) {
+        _permissionAnswer = null;
+      }
+      return !_stale(gen) && answer['needsPermission'] != true;
+    }
 
-    _emitState(VpnState.waitingForPermissions);
-    final permissionAnswer = Completer<bool>();
-    _permissionAnswer = permissionAnswer;
+    // A bridge that resolves the reply with the user's answer itself.
+    final inline = answer['granted'];
+    if (inline is bool && !permissionAnswer.isCompleted) {
+      permissionAnswer.complete(inline);
+    }
+
+    if (!permissionAnswer.isCompleted) {
+      _emitState(VpnState.waitingForPermissions);
+    }
     final granted = await permissionAnswer.future.timeout(
       _permissionBudget,
       onTimeout: () => false,
     );
-    _permissionAnswer = null;
+    if (identical(_permissionAnswer, permissionAnswer)) {
+      _permissionAnswer = null;
+    }
     return granted && !_stale(gen);
   }
 

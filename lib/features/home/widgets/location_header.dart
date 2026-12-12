@@ -88,7 +88,14 @@ class LocationHeader extends StatefulWidget {
     this.viewportWidth,
     this.pingLoading = false,
     this.onPingTap,
+    this.lockedHint,
   });
+
+  /// Aether 2.5.0 — a short reason shown in the ping slot (instead of
+  /// «آفلاین») while the band is LOCKED and disconnected — e.g. MASQUE,
+  /// whose wheel picks the handshake region only on HTTP/3 + «country».
+  /// null = the plain offline readout.
+  final String? lockedHint;
 
   /// UI polish 12-11 — a ping sample is in flight (the post-connect
   /// warm-up sample or a tap refresh): the slot shows the skeleton /
@@ -603,6 +610,8 @@ class _LocationHeaderState extends State<LocationHeader> {
     // code — never the Persian spelling under a non-Persian tongue.
     final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
     final nameText = countryName(_selected, locale: languageCode) ?? '';
+    final lockedHint =
+        !connected && !widget.selectable ? widget.lockedHint : null;
 
     // Ping slot: green «146 ms» when measured, «آفلاین» in the theme ink
     // when disconnected (owner CSS «حالت قطع»: #141C16, w400/15), empty
@@ -787,6 +796,29 @@ class _LocationHeaderState extends State<LocationHeader> {
                                 semanticsLabel: widget.pingLoading
                                     ? strings.pingMeasuring
                                     : strings.pingRefresh,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (lockedHint != null)
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: AethGeometry.locationSideGap * s,
+                            ),
+                            child: Text(
+                              lockedHint,
+                              key: const ValueKey('location-wheel-hint'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: pingStyle.copyWith(
+                                fontSize: 11 * s,
+                                height: 1.1,
+                                color: AethColors.textPrimary
+                                    .withValues(alpha: 0.7),
                               ),
                             ),
                           ),

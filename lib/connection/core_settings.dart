@@ -86,6 +86,26 @@ const int kMaxMasqueSnis = 6;
 /// core's own automatic choice).
 enum Nat64Exit { auto, nl, gb, fi, us }
 
+/// The NAT64 exits as wheel codes ('auto' + lowercase alpha-2), in the
+/// order the home wheel and the Core page picker offer them.
+const List<String> nat64WheelCodes = <String>['auto', 'nl', 'gb', 'fi', 'us'];
+
+/// [Nat64Exit] → its wheel code ('auto' = the core's own choice).
+String nat64WheelCode(Nat64Exit e) => e.name;
+
+/// A wheel code → [Nat64Exit]; null for anything that is not one.
+Nat64Exit? nat64ExitFromCode(String code) {
+  final c = code.trim().toLowerCase();
+  for (final e in Nat64Exit.values) {
+    if (e.name == c) return e;
+  }
+  return null;
+}
+
+/// Aether 2.5.0 — why the home location wheel is locked for MASQUE (it
+/// picks the `--handshake-via` region: HTTP/3 + the «country» mode only).
+enum MasqueWheelLock { none, needsHttp3, needsCountryMode }
+
 /// Aether 2.5.0 — `--handshake-via` (handoff.rs parse): off, a two-letter
 /// region (Psiphon starts there for the HTTP/3 handshake, then QUIC
 /// connection migration moves the traffic to the direct path — the exit

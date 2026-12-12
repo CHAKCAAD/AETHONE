@@ -1980,6 +1980,67 @@ void main() {
       expect(failure.errorCode, 'vpnPermissionDenied');
     });
 
+    test(
+      '2.5.0 permission fix: a grant that lands BEFORE the prepareVpn reply '
+      '(the old bridge order) still continues the walk — no stall on '
+      '«waiting for permission»', () async {
+      var vpnStarted = false;
+      mockChannel(
+        prepareVpn: () async {
+          // The old Android bridge: the event first, then the reply.
+          await emitTunnelEvent({'event': 'permission', 'granted': true});
+          return <String, Object?>{'needsPermission': true};
+        },
+        onStartVpn: (_) => vpnStarted = true,
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ),
+      );
+
+      unawaited(adapter.connect());
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await pumpEventQueue();
+      expect(vpnStarted, isTrue);
+      expect(
+        events
+            .whereType<EngineStateChanged>()
+            .where((e) => e.errorCode == 'vpnPermissionDenied'),
+        isEmpty,
+      );
+      await adapter.disconnect();
+      await pumpEventQueue();
+    });
+
+    test('2.5.0 permission fix: an inline {granted:false} reply fails at once',
+        () async {
+      var vpnStarted = false;
+      mockChannel(
+        prepareVpn: () =>
+            <String, Object?>{'needsPermission': true, 'granted': false},
+        onStartVpn: (_) => vpnStarted = true,
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ),
+      );
+      await adapter.connect();
+      await pumpEventQueue();
+      expect(vpnStarted, isFalse);
+      expect(events.whereType<EngineStateChanged>().last.errorCode,
+          'vpnPermissionDenied');
+    });
+
     test('engine death while connected → failed + tunnel torn down', () async {
       var stopped = false;
       mockChannel(onStopVpn: () => stopped = true);

@@ -35,6 +35,13 @@ extension Aether250Strings on AppStrings {
 
   // ---- TLS fragment scope (audit, Aether 2.5.0 fragment.rs) ----
   String get fragH3Note => _v['fragH3Note']!;
+
+  // ---- Home wheel lock hints (MASQUE: the wheel picks --handshake-via) ----
+  String get wheelHintNeedsH3 => _v['wheelHintNeedsH3']!;
+  String get wheelHintNeedsCountry => _v['wheelHintNeedsCountry']!;
+
+  // ---- VPN consent denied (failure caption) ----
+  String get vpnPermissionDeniedHint => _v['vpnPermissionDeniedHint']!;
 }
 
 const Map<String, String> _a250Fa = {
@@ -60,6 +67,9 @@ const Map<String, String> _a250Fa = {
   'sniLastOne': 'حداقل یک نام باید انتخاب بماند',
   'sniLimit': 'حداکثر {n} نام قابل انتخاب است',
   'fragH3Note': 'فرگمنت فقط روی انتقال HTTP/2 و درخواست‌های API وارپ اعمال می‌شود؛ دست‌دهی HTTP/3 (QUIC) و وایرگارد فرگمنت نمی‌شوند.',
+  'wheelHintNeedsH3': 'فقط با HTTP/3',
+  'wheelHintNeedsCountry': 'هندشیک: کشور را بزنید',
+  'vpnPermissionDeniedHint': 'مجوز VPN داده نشد؛ برای تلاش دوباره اتصال را بزنید',
 };
 
 const Map<String, String> _a250En = {
@@ -85,6 +95,9 @@ const Map<String, String> _a250En = {
   'sniLastOne': 'At least one name must stay selected',
   'sniLimit': 'Up to {n} names can be selected',
   'fragH3Note': 'Fragmentation applies to the HTTP/2 transport and the WARP API calls only; HTTP/3 (QUIC) and WireGuard handshakes are not fragmented.',
+  'wheelHintNeedsH3': 'HTTP/3 only',
+  'wheelHintNeedsCountry': 'Set handshake: Country',
+  'vpnPermissionDeniedHint': 'VPN permission not granted — tap connect to retry',
 };
 
 const Map<String, String> _a250Ru = {
@@ -110,6 +123,9 @@ const Map<String, String> _a250Ru = {
   'sniLastOne': 'Должно остаться хотя бы одно имя',
   'sniLimit': 'Можно выбрать не более {n} имён',
   'fragH3Note': 'Фрагментация применяется только к транспорту HTTP/2 и запросам к API WARP; рукопожатия HTTP/3 (QUIC) и WireGuard не фрагментируются.',
+  'wheelHintNeedsH3': 'Только HTTP/3',
+  'wheelHintNeedsCountry': 'Рукопожатие: страна',
+  'vpnPermissionDeniedHint': 'Разрешение VPN не дано — нажмите «подключить» снова',
 };
 
 const Map<String, String> _a250Zh = {
@@ -135,6 +151,9 @@ const Map<String, String> _a250Zh = {
   'sniLastOne': '至少需要保留一个名称',
   'sniLimit': '最多可选择 {n} 个名称',
   'fragH3Note': '分片仅作用于 HTTP/2 传输和 WARP API 请求；HTTP/3（QUIC）与 WireGuard 握手不会分片。',
+  'wheelHintNeedsH3': '仅限 HTTP/3',
+  'wheelHintNeedsCountry': '握手方式选「国家」',
+  'vpnPermissionDeniedHint': '未授予 VPN 权限 — 点击连接重试',
 };
 
 const Map<String, String> _a250Tk = {
@@ -160,4 +179,7 @@ const Map<String, String> _a250Tk = {
   'sniLastOne': 'Iň bolmanda bir at saýlanan galmaly',
   'sniLimit': 'Iň köp {n} at saýlap bolýar',
   'fragH3Note': 'Bölekleme diňe HTTP/2 transportyna we WARP API soraglaryna degişli; HTTP/3 (QUIC) we WireGuard elleşmeleri böleklenmeýär.',
+  'wheelHintNeedsH3': 'Diňe HTTP/3',
+  'wheelHintNeedsCountry': 'El alyşma: Ýurt saýlaň',
+  'vpnPermissionDeniedHint': 'VPN rugsady berilmedi — gaýtadan birikmek üçin basyň',
 };
