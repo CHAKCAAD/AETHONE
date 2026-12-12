@@ -376,6 +376,7 @@ def patch_file(path, old, new, what):
         )
     print(f"[v4.39 hidden-child-cores] {path.name}: {state} ({what})")
 
+# Aether 2.5.0 anchors (upstream added Linux/Android PDEATHSIG pre_exec blocks).
 # 1. aether/src/psiphon.rs — the psiphon child core spawn (tokio Command:
 #    creation_flags is an inherent windows-only method, no import needed).
 #    The anchor extends past the chain into the NEXT statement: the old
@@ -390,7 +391,8 @@ patch_file(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if let Some((key, value)) = ca_store_env() {""",
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {""",
     """    let mut command = Command::new(&exe);
     command
         .args(client_arguments(&config_path, state, entries.as_deref()))
@@ -403,7 +405,8 @@ patch_file(
     // window on every connect (the owner's device report).
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
-    if let Some((key, value)) = ca_store_env() {""",
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {""",
     "psiphon.rs hidden child core",
 )
 
@@ -411,19 +414,19 @@ patch_file(
 #    here, so the trait method is called fully-qualified (no import).
 patch_file(
     Path("src/bridges.rs").resolve(),
-    """    let mut child = Command::new(path)
-        .env("TOR_PT_MANAGED_TRANSPORT_VER", "1")
+    """    let mut cmd = Command::new(path);
+    cmd.env("TOR_PT_MANAGED_TRANSPORT_VER", "1")
         .env("TOR_PT_STATE_LOCATION", &state)
         .env("TOR_PT_EXIT_ON_STDIN_CLOSE", "1")
         .env("TOR_PT_CLIENT_TRANSPORTS", ASKABLE.join(","))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;""",
-    """    let mut pt_probe = Command::new(path);
-    pt_probe
-        .env("TOR_PT_MANAGED_TRANSPORT_VER", "1")
+        .stderr(Stdio::null());
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::unix::process::CommandExt;""",
+    """    let mut cmd = Command::new(path);
+    cmd.env("TOR_PT_MANAGED_TRANSPORT_VER", "1")
         .env("TOR_PT_STATE_LOCATION", &state)
         .env("TOR_PT_EXIT_ON_STDIN_CLOSE", "1")
         .env("TOR_PT_CLIENT_TRANSPORTS", ASKABLE.join(","))
@@ -434,8 +437,10 @@ patch_file(
     // the psiphon child core: no console window beside the GUI app).
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(
-        &mut pt_probe, 0x0800_0000);
-    let mut child = pt_probe.spawn().ok()?;""",
+        &mut cmd, 0x0800_0000);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::unix::process::CommandExt;""",
     "bridges.rs hidden PT probe",
 )
 
