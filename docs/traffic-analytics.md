@@ -288,3 +288,94 @@ device. No mAh or wakeup reduction is claimed without that measurement.
   (`stats.zig` `Counters`); `zeptun_stats` merges only this engine's
   counters. Verified in the vendored source, not in the patched build.
 * Still not claimed: zero byte loss.
+
+### Start reservation and stop during STARTING (battery 2.4)
+
+State machine (`EngineLifecycle`, one monitor, every transition atomic; no
+JNI call and no caller callback ever runs while it is held):
+
+```text
+STOPPED --reserveStart(token)--> STARTING
+STARTING --enterNative false (a stop came first)--> cleanup --> STOPPED
+STARTING --startSucceeded, no stop asked--> RUNNING (gate OPEN)
+STARTING --startSucceeded, stop asked-----> STOPPING (gate CLOSED, final-read
+         permit only, never OPEN) -> nativeStop -> teardown -> STOPPED
+STARTING --startFailed NO_ENGINE----------> cleanup -> STOPPED
+STARTING --startFailed UNKNOWN (threw)----> nativeStop (idempotent) -> cleanup
+         -> STOPPED          (nativeStop throws -> STOP_FAILED)
+STARTING --startFailed FOREIGN_ENGINE-----> own fd/meter released -> STOP_FAILED
+RUNNING  --stop----------------------------> STOPPING / STOP_PENDING -> STOPPED
+nativeStop throws anywhere ----------------> STOP_FAILED (terminal)
+```
+
+* Root cause fixed: a stop in STARTING used to return NOT_RUNNING and
+  `stopTunnel()` (keyed on `zeptunUp`, still false) then ran a plain
+  teardown — closing the TUN fd and ending the meter session UNDER a native
+  start still in flight, after which the start published a RUNNING engine
+  that nobody owned. `onRevoke` runs on a binder thread
+  (`VpnService.Callback.onTransact`), so it really can overlap
+  `onStartCommand` (main thread). A nativeStart that threw also left the
+  lifecycle in STARTING forever (every later start refused).
+* Reservation: `reserveStart()` takes STOPPED -> STARTING and hands out a
+  token BEFORE `prepare()`/`establish()`. The TUN fd, the meter session and
+  the routed policy belong to that token. A second start is refused there
+  (`engine-stopping:<state>`), so no descriptor is ever established beside a
+  start or stop in flight. There is one atomic check, not two loose ones.
+* Every stop goes through the lifecycle, whatever `zeptunUp` says. In
+  STARTING the first stop is recorded (`AFTER_START`), later ones JOIN. Up to
+  `enterNative()` a recorded stop means nativeStart is never called. After
+  it, the starting thread runs the recorded stop itself once nativeStart
+  returned: so nativeStart and nativeStop never overlap and no extra thread
+  or executor is created.
+* Start success with a recorded stop: the service state is published while
+  still STARTING, then `startSucceeded` closes the gate for a final read
+  only (no periodic reader is admitted), takes the final snapshot, runs
+  `nativeStop` once (its join delivers the last TCP reports), then the
+  single teardown (`TrafficMeter.end()`, fd close, state), then STOPPED. No
+  `up` event and no CONNECTED widget are published; `onStartCommand` reports
+  `down` with `stopped-during-start` (or the shield's own reason).
+* Start failure: by the bridge contract (`zeptun_jni.c` `start_with` after
+  `scripts/zeptun-hybrid-routing.patch`) every error after create destroys
+  the engine and NULLs `context.tun`, and create never publishes a handle
+  on error, so an error code means no engine: only the start's own fd and
+  meter session are released (once), with no nativeStop. The exception is
+  `ZEPTUN_ERR_ALREADY_RUNNING` (-7): an engine nobody owns exists. That is
+  fail-closed (STOP_FAILED). If nativeStart throws, its effect is unknown:
+  the idempotent nativeStop (a no-op when `context.tun` is NULL) runs before
+  the cleanup. A recorded stop is satisfied by that cleanup.
+* Publication race: the commit is the last step. A stop that begins after it
+  but before the `up` event and widget push is caught by an `isRunning(token)`
+  re-check, which restates `down` and IDLE after them.
+* Tokens: a completion (`startSucceeded`/`startFailed`/`enterNative`) for a
+  token that is not the current start is STALE and changes nothing. Gates
+  are reopened only from STOPPED, so no read of an old engine reaches a new
+  one.
+* STOP_FAILED visibility: a failed nativeStop now emits `down` with
+  `engine-stop-failed:<cause>` (shown as a failed tunnel when it happens
+  while connected). `vpnStatus` reports `running:false, stopFailed:true,
+  engine:STOP_FAILED, error:…` instead of `running:true`, so a resync never
+  adopts it as Connected. Every later start fails visibly with
+  `engine-stopping:STOP_FAILED`. Recovery is still a process restart.
+  Limits: the Dart UI does not render `stopFailed` from `vpnStatus` yet,
+  and a `down` that arrives during a user disconnect is suppressed by Dart
+  as before. The widget keeps its last state.
+* Events from non-main threads (binder `onRevoke`, the stop thread) are
+  posted to the main looper (`EngineBridge`); the channel is main-thread
+  only. Calls already on the main thread stay synchronous.
+* Android limits: `onDestroy` runs on the main thread and does not wait for
+  a deferred stop. If the process is killed while nativeStart, nativeStop or
+  a deferred stop runs, the engine, the TUN fd and the meter session die
+  with the process. The service is START_NOT_STICKY and the next session
+  closes the orphan row (`closeOrphans`). Nothing here survives process
+  death and nothing claims to.
+* Hybrid patch and counter bases: the pinned patch touches `engine.zig`
+  only to add the shield state (field, allocator, its `deinit` in `destroy`) and the route,
+  meter and shield setters. It does not touch `e.counters` (allocated per
+  engine and zeroed in `setup`, freed in `destroy`), `Engine.snapshot` /
+  `stats.merge`, or `zeptun_stats` (its `ffi.zig` hunks add only shield
+  exports). A fresh engine's base stays 0 in the patched build too.
+* Tests: `EngineLifecycleStartRaceTest` (J1–J11) with a fake native engine
+  and latches/barriers (J11 is a 400-iteration start/stop interleaving
+  sweep), and `TrafficMeterTest` h3/h4 with the real meter. The service
+  itself (Android `VpnService`, JNI) is not exercised by JVM tests; that
+  needs instrumentation on a device.

@@ -101,6 +101,19 @@ class CounterReadGate {
         true
     }
 
+    /// Battery 2.4 — a new engine exists but a stop was asked while it was
+    /// starting: STOPPED -> CLOSED with the calling thread's final-read
+    /// permit, without ever passing through OPEN (no periodic read is ever
+    /// admitted to an engine that is about to be stopped). false (nothing
+    /// changes) unless the gate is STOPPED and idle.
+    fun closeForFinalRead(): Boolean = synchronized(lock) {
+        if (state != State.STOPPED || active != 0 || finalActive) return false
+        state = State.CLOSED
+        owner = Thread.currentThread()
+        onClosed = null
+        true
+    }
+
     /// A new engine exists (nativeStart returned 0). Refused unless the old
     /// engine is fully stopped.
     fun open(): Boolean = synchronized(lock) {

@@ -527,4 +527,83 @@ class TrafficMeterTest {
         assertEquals(100L, s.getLong("unmeasured"))
         assertFalse(s.isNull("ended"))
     }
+
+    // ------------- Battery 2.4: stop during STARTING with the real meter --
+
+    @Test fun h3_stopDuringStartingRunsAfterNativeStartAndBooksOnce() {
+        val gate = CounterReadGate()
+        val lc = EngineLifecycle(gate, 100)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val fdOpen = java.util.concurrent.atomic.AtomicBoolean(false)
+        val engineReads = java.util.concurrent.atomic.AtomicInteger(0)
+        val tok = lc.reserveStart()!!; events += "start-reserved"
+        fdOpen.set(true)
+        TrafficMeter.begin(app, "test", listOf("r0"), { i -> gate.read { engineReads.incrementAndGet(); reader(i) } })
+        assertTrue(lc.enterNative(tok))
+        val entered = java.util.concurrent.CountDownLatch(1); val rel = java.util.concurrent.CountDownLatch(1)
+        val out = java.util.concurrent.atomic.AtomicReference<EngineLifecycle.StartOutcome>()
+        val starter = Thread {
+            events += "native-start-enter"; entered.countDown()
+            check(rel.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            tcp(300, 700)                                  // the engine already carries flows
+            tx.set(300 + 50 + 40); rx.set(700 + 60)        // + 50 TCP not yet reported, + UDP/DNS
+            events += "native-start-success"
+            out.set(lc.startSucceeded(tok))
+        }.apply { start() }
+        assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        events += "stop-requested"
+        val r = lc.stop(
+            snapshot = { assertTrue(TrafficMeter.snapshotCounters { i -> gate.finalRead { reader(i) } }) },
+            snapshotUnavailable = { TrafficMeter.markSnapshotUnavailable(); events += "snapshot-unavailable" },
+            nativeStop = {
+                events += "native-stop-enter"; events += "native-stop-return"
+                tcp(50, 0, port = 40001); events += "last-tcp-callback"
+            },
+            teardown = { endAndDrain(); events += "meter-end"; fdOpen.set(false); events += "fd-close" },
+        )
+        assertEquals(EngineLifecycle.StopResult.AFTER_START, r); events += "stop-pending"
+        assertTrue(TrafficMeter.running); assertTrue(fdOpen.get())   // nothing torn down early
+        assertFalse(lc.tryStart())
+        rel.countDown(); starter.join()
+        events += if (lc.state() == EngineLifecycle.State.STOPPED) "stopped" else "not-stopped"
+        assertEquals(EngineLifecycle.StartOutcome.STOPPED, out.get())
+        assertEquals(
+            listOf(
+                "start-reserved", "native-start-enter", "stop-requested", "stop-pending",
+                "native-start-success", "native-stop-enter", "native-stop-return",
+                "last-tcp-callback", "meter-end", "fd-close", "stopped",
+            ),
+            events,
+        )
+        assertEquals(0, engineReads.get())                 // gate never OPEN: no periodic read
+        assertEquals(true, TrafficMeter.lastFinalSnapshotOk)
+        val s = newestSession()
+        assertEquals(350L, s.getLong("up")); assertEquals(700L, s.getLong("down"))
+        assertEquals(100L, s.getLong("unmeasured"))
+        assertFalse(s.isNull("ended"))
+        assertEquals(CounterReadGate.State.STOPPED, gate.state())
+    }
+
+    @Test fun h4_failedStartWithPendingStopEndsSessionOnce() {
+        val gate = CounterReadGate()
+        val lc = EngineLifecycle(gate, 100)
+        val cleanups = java.util.concurrent.atomic.AtomicInteger(0)
+        val tok = lc.reserveStart()!!
+        TrafficMeter.begin(app, "test", listOf("r0"), { i -> gate.read { reader(i) } })
+        assertTrue(lc.enterNative(tok))
+        assertEquals(EngineLifecycle.StopResult.AFTER_START, lc.stop({}, {}, { error("no engine to stop") }, { error("teardown") }))
+        engineAlive = false                                 // nativeStart failed: no engine
+        assertEquals(
+            EngineLifecycle.StartOutcome.STOPPED,
+            lc.startFailed(tok, EngineLifecycle.StartFailure.NO_ENGINE, { cleanups.incrementAndGet(); endAndDrain() }),
+        )
+        assertEquals(1, cleanups.get())
+        assertFalse(TrafficMeter.running)
+        val s = newestSession()
+        assertEquals(0L, s.getLong("up")); assertEquals(0L, s.getLong("down"))
+        assertEquals(0L, s.getLong("unmeasured"))
+        assertFalse(s.isNull("ended"))
+        assertEquals(EngineLifecycle.State.STOPPED, lc.state())
+        assertEquals(CounterReadGate.State.STOPPED, gate.state())
+    }
 }
