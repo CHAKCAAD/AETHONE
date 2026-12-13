@@ -1,6 +1,9 @@
 package com.chakcaad.aethone.analytics
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
@@ -12,11 +15,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /// Traffic Analytics — the Android half of the native traffic meter
 /// (docs/traffic-analytics.md). Fed by two zeptun JNI callbacks on engine
@@ -46,10 +46,10 @@ object TrafficMeter {
     /// from the open-flow table after this long without a report.
     /// Battery audit — once the screen is off AND the tunnel has carried
     /// no byte for [IDLE_AFTER_TICKS] one-second ticks, the meter wakes
-    /// every [IDLE_TICK_S] s instead of every second. The first metered
+    /// every [IDLE_TICK_MS] ms instead of every second. The first metered
     /// byte (or the screen turning on) brings the 1 s cadence back at once.
     private const val IDLE_AFTER_TICKS = 10
-    private const val IDLE_TICK_S = 15L
+    private const val IDLE_TICK_MS = 15_000L
     private const val WINDOW_MS = 2_000L
     private const val FLUSH_MS = FLUSH_S * 1_000L
     private const val STALE_FLOW_MS = 30 * 60_000L
@@ -110,13 +110,10 @@ object TrafficMeter {
 
     private var exec: ScheduledExecutorService? = null
     private var ticks = 0L
-    // Battery audit — adaptive cadence state. Touched on the meter thread
-    // only, except [slow] / [wakeQueued] which onMeter reads.
-    @Volatile private var slow = false
-    private val wakeQueued = AtomicBoolean(false)
-    private var quietTicks = 0
-    private var loopGen = 0
-    private var pending: ScheduledFuture<*>? = null
+    // Battery audit — the cadence policy (AdaptiveTicker) of the live
+    // session and its screen receiver; both exist only between begin/end.
+    @Volatile private var ticker: AdaptiveTicker? = null
+    private var screenReceiver: BroadcastReceiver? = null
     private var lastWindowAt = 0L
     private var lastFlushAt = 0L
 
@@ -169,7 +166,7 @@ object TrafficMeter {
         }
         startedAt = System.currentTimeMillis()
         val store = TrafficStore.get(context)
-        // removeOnCancel: a cancelled idle tick (up to IDLE_TICK_S away)
+        // removeOnCancel: a cancelled idle tick (up to IDLE_TICK_MS away)
         // leaves the queue at once, so end() never waits on it.
         exec = ScheduledThreadPoolExecutor(1) { r ->
             Thread(r, "aethone-meter").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
@@ -181,9 +178,21 @@ object TrafficMeter {
                     sessionRow = store.openSession(profile, startedAt)
                 }.onFailure { Log.w(TAG, "store open failed", it) }
             }
-            slow = false; wakeQueued.set(false); quietTicks = 0
             lastWindowAt = System.currentTimeMillis(); lastFlushAt = lastWindowAt
-            ex.execute { loop(ex, store, ++loopGen, 1) }
+            val t = AdaptiveTicker(
+                ExecutorTickScheduler(ex),
+                onTick = { tick(store) },
+                // A wake from slow mode opens a fresh window, so the burst
+                // that woke the meter is rated over ~2 s, not the idle span.
+                onWake = { lastWindowAt = System.currentTimeMillis() },
+                slowMs = IDLE_TICK_MS,
+                idleAfter = IDLE_AFTER_TICKS,
+            )
+            ticker = t
+            // Receiver FIRST, then the current state: an event racing
+            // begin() is never lost (AdaptiveTicker.start keeps it).
+            registerScreenReceiver(context.applicationContext, t)
+            t.start(interactive())
         }
         running = true
         Log.i(TAG, "metering on: profile=$profile routes=$routeIds")
@@ -196,11 +205,12 @@ object TrafficMeter {
         val ex = exec ?: return
         exec = null
         running = false
+        val t = ticker
+        ticker = null
+        unregisterScreenReceiver()
         val ctx = appContext
         ex.execute {
-            loopGen++
-            pending?.cancel(false)
-            pending = null
+            t?.stopOnSchedulerThread()
             if (ctx != null) runCatching {
                 val store = TrafficStore.get(ctx)
                 flush(store, final = true)
@@ -242,7 +252,7 @@ object TrafficMeter {
         val k = key(proto, src, sport, dst, dport)
         val info = if (closed) flows.remove(k) else flows[k]
         if (up <= 0 && down <= 0) return
-        if (slow) wakeFast()
+        ticker?.wakeFast()
         val now = System.currentTimeMillis()
         info?.lastSeen = now
         val app = info?.app ?: TrafficStore.APP_UNATTRIBUTED
@@ -271,45 +281,42 @@ object TrafficMeter {
 
     // ---------------------------------------------------- the sampler --
 
-    /// Self-rescheduling meter loop (replaces a fixed 1 s rate). [gen]
-    /// retires a loop superseded by [wakeFast]; every scheduling call runs
-    /// on the single meter thread, so the generation check is race-free.
-    private fun loop(ex: ScheduledExecutorService, store: TrafficStore, gen: Int, delayS: Long) {
-        if (gen != loopGen || ex.isShutdown) return
-        pending = try {
-            ex.schedule({
-                if (gen != loopGen) return@schedule
-                val traffic = tick(store)
-                if (traffic || interactive()) {
-                    quietTicks = 0
-                    slow = false
-                } else if (++quietTicks >= IDLE_AFTER_TICKS) {
-                    slow = true
+    /// Battery phase 2 — Screen ON/OFF drive the cadence (no polling of
+    /// the power state). onReceive only flips a flag and, on ON, queues one
+    /// wake on the meter thread: nothing heavy on the main thread.
+    private fun registerScreenReceiver(ctx: Context, t: AdaptiveTicker) {
+        unregisterScreenReceiver()
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                when (i?.action) {
+                    Intent.ACTION_SCREEN_ON -> t.onScreen(true)
+                    Intent.ACTION_SCREEN_OFF -> t.onScreen(false)
                 }
-                loop(ex, store, gen, if (slow) IDLE_TICK_S else 1L)
-            }, delayS, TimeUnit.SECONDS)
-        } catch (_: RejectedExecutionException) {
-            null
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                ctx.registerReceiver(r, f)
+            }
+            screenReceiver = r
+        } catch (e: RuntimeException) {
+            // Without the receiver the ticker still returns to 1 s on the
+            // first metered byte; it only loses the instant screen-on wake.
+            Log.w(TAG, "screen receiver failed", e)
         }
     }
 
-    /// Traffic resumed while the meter idles: back to the 1 s cadence now.
-    private fun wakeFast() {
-        if (!wakeQueued.compareAndSet(false, true)) return
-        val ex = exec ?: run { wakeQueued.set(false); return }
-        val ctx = appContext ?: run { wakeQueued.set(false); return }
-        try {
-            ex.execute {
-                wakeQueued.set(false)
-                if (!slow) return@execute
-                slow = false
-                quietTicks = 0
-                pending?.cancel(false)
-                loop(ex, TrafficStore.get(ctx), ++loopGen, 1L)
-            }
-        } catch (_: RejectedExecutionException) {
-            wakeQueued.set(false)
-        }
+    private fun unregisterScreenReceiver() {
+        val r = screenReceiver ?: return
+        screenReceiver = null
+        try { appContext?.unregisterReceiver(r) } catch (_: IllegalArgumentException) {}
     }
 
     private fun interactive(): Boolean {

@@ -145,3 +145,47 @@ Flows rejected by Family Shield are answered with RST / ICMP before any dial and
 NXDOMAIN for blocked names) are local and stay outside per-app accounting as before. The owner uid is
 now looked up once per flow in `HybridRouter.route` and passed to the meter (the meter's own lookup is
 only a fallback). Not device tested.
+
+## 11. Adaptive meter cadence (battery, 2026-12-13)
+
+| State | Meter tick |
+|---|---:|
+| Screen on | 1 s |
+| Screen off, bytes moving | 1 s |
+| Screen off, 10 consecutive quiet ticks | 15 s |
+| Screen ON event / first metered byte while slow | immediate tick, then 1 s |
+| `end()` | scheduler stopped, receiver unregistered |
+
+* Policy lives in `AdaptiveTicker` (Android-free, unit-tested with a
+  virtual-time scheduler: `AdaptiveTickerTest`). `TrafficMeter` registers a
+  `SCREEN_ON/OFF` receiver only between `begin()` and `end()`; the receiver
+  flips a flag and queues one wake on the meter thread. No polling of the
+  power state, no wake lock.
+* Wake sources: `onMeter` (every per-flow report with bytes, TCP and UDP
+  alike — the callback carries `proto`) and the screen receiver. Traffic
+  that zeptun reports ONLY through the global counters (no per-flow report
+  yet, e.g. a flow whose first report is still pending) is noticed at the
+  next slow tick (≤ 15 s) via the counter delta; that is the documented
+  worst-case detection latency while the screen is off.
+
+### Accuracy under slow sampling
+
+* Byte totals (session, upload/download, route, app): unchanged. Per-flow
+  bytes are added by `onMeter` independent of the tick; the unmeasured
+  remainder is booked from the global-counter history with `bookedUp/Down`,
+  so a longer gap delays it but never double-counts or drops it; the final
+  flush books against the latest counters (`final = true`).
+* Peak rate: a window is divided by its REAL length. A wake from slow mode
+  opens a fresh window, so the burst that woke the meter is rated over
+  ~2 s. Only counter-only traffic in a slow window is rated over up to
+  15 s: there the stored peak is a lower bound (never inflated).
+* Active seconds: a window with traffic adds `min(window, 2)` s — a lower
+  bound for a slow window (the exact active span inside it is unknown and
+  is not invented).
+
+### What the numbers in an audit mean
+
+Scheduler ticks (e.g. 86,400/day at 1 s) are an upper bound on meter-thread
+runs, not Android wakeups. Kernel wakeups, alarm wakeups, CPU time and
+wake-lock time must come from `dumpsys batterystats` / Perfetto on a real
+device. No mAh or wakeup reduction is claimed without that measurement.
