@@ -36,10 +36,13 @@ class SemVer implements Comparable<SemVer> {
     r'^[vV]?(\d{1,6})\.(\d{1,6})(?:\.(\d{1,6}))?(?:-([0-9A-Za-z.\-]+))?(?:\+(\d{1,9}))?$',
   );
 
-  static SemVer? tryParse(String? raw) {
+  /// [strict] (release tags): `x.y.z` must be complete and at most one
+  /// leading `v` — `v1.0`, `1.0.5.1`, `vv1.0.5` and `1.0.5 beta` are invalid.
+  static SemVer? tryParse(String? raw, {bool strict = false}) {
     if (raw == null) return null;
     final m = _re.firstMatch(raw.trim());
     if (m == null) return null;
+    if (strict && m.group(3) == null) return null;
     return SemVer(
       int.parse(m.group(1)!),
       int.parse(m.group(2)!),
@@ -60,8 +63,11 @@ class SemVer implements Comparable<SemVer> {
     return patch.compareTo(o.patch);
   }
 
-  /// Core first; a prerelease sorts BEFORE its release; then the build
-  /// number when both sides carry one.
+  /// SemVer 2.0 precedence: core first, a prerelease sorts BEFORE its
+  /// release. Build metadata (`+N`) is IGNORED (SemVer §10): `1.0.5+7` and
+  /// `1.0.5+6` have equal precedence. The build number / Android
+  /// versionCode is a separate gate ([buildNumber], the native
+  /// versionCode check) — see docs/updater.md «Version policy».
   @override
   int compareTo(SemVer o) {
     final c = _compareCore(o);
@@ -71,22 +77,35 @@ class SemVer implements Comparable<SemVer> {
       final p = pre!.compareTo(o.pre!);
       if (p != 0) return p;
     }
-    if (build != null && o.build != null) return build!.compareTo(o.build!);
     return 0;
   }
+
+  /// Build number comparison for diagnostics / display only.
+  int compareBuild(SemVer o) => (build ?? 0).compareTo(o.build ?? 0);
 
   @override
   String toString() =>
       '$core${isPrerelease ? '-$pre' : ''}${build != null ? '+$build' : ''}';
 }
 
-/// True when [latest] is a STABLE version strictly newer than [installed].
-/// A tag without a build number that equals the installed core is NOT
-/// newer (the APK's own versionCode is checked again after download).
+/// True when [latest] is a STABLE version strictly newer than [installed]
+/// by SemVer precedence. An equal versionName is NEVER offered, whatever
+/// build number either side carries (`v1.0.5+7` over an installed 1.0.5+6
+/// is "up to date"): the release workflow refuses to publish a versionName
+/// twice, so «same name, higher build» can only come from a hand-made tag,
+/// and the displayed version would not change. The APK's own versionCode
+/// is checked again (must be > installed) after download and natively.
 bool isNewerVersion(SemVer latest, SemVer installed) {
   if (latest.isPrerelease) return false;
   return latest.compareTo(installed) > 0;
 }
+
+/// Flutter `--split-per-abi` publishes versionCode = 1000 × abiCode + build
+/// (armeabi-v7a 1, arm64-v8a 2, x86_64 4; measured on the real v1.0.5 APKs:
+/// 1006 / 2006 / 4006 for pubspec 1.0.5+6). The pubspec build number is the
+/// remainder; a plain (non-split) versionCode < 1000 is the build itself.
+int buildNumberFromVersionCode(int versionCode) =>
+    versionCode >= 1000 ? versionCode % 1000 : versionCode;
 
 class ReleaseAsset {
   const ReleaseAsset({
@@ -151,10 +170,12 @@ class ReleaseInfo {
   final List<ReleaseAsset> assets;
   final DateTime? publishedAt;
 
-  SemVer? get version => SemVer.tryParse(tagName);
+  SemVer? get version => SemVer.tryParse(tagName, strict: true);
 
   /// Stable = not a draft, not flagged prerelease, and a tag that parses
-  /// as a plain x.y.z (a `-beta` tag is a prerelease whatever the flag).
+  /// as a complete x.y.z (a `-beta` tag is a prerelease whatever the flag;
+  /// an unparsable tag such as `v1.0.4-windows` or `latest` is never
+  /// stable).
   bool get isStable =>
       !draft && !prerelease && version != null && !version!.isPrerelease;
 

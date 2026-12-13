@@ -54,12 +54,43 @@ extension UpdaterStrings on AppStrings {
   String get updErrUnsupported => _v['updErrUnsupported']!;
   String get updRetry => _v['updRetry']!;
 
+  String get updNoStableRelease => _v['updNoStableRelease']!;
+  String get updNotUpgradeable => _v['updNotUpgradeable']!;
+  String get updLastCheck => _v['updLastCheck']!;
+  String get updNever => _v['updNever']!;
+  String get updApkInfo => _v['updApkInfo']!;
+  String get updCancelling => _v['updCancelling']!;
+  String get updOpeningInstaller => _v['updOpeningInstaller']!;
+  String get updInstallerOpened => _v['updInstallerOpened']!;
+  String get updPaused => _v['updPaused']!;
+  String get updResume => _v['updResume']!;
+  String get updErrInvalidResponse => _v['updErrInvalidResponse']!;
+  String get updErrRedirect => _v['updErrRedirect']!;
+  String get updErrAssetGone => _v['updErrAssetGone']!;
+  String get updErrSpace => _v['updErrSpace']!;
+  String get updErrPermissionSettings => _v['updErrPermissionSettings']!;
+
   /// Raw table lookup for the all-locales test (updater keys only).
   String updaterRaw(String key) => _v[key]!;
 }
 
 /// Every updater key (for the all-locales test).
 const List<String> updaterStringKeys = [
+  'updNoStableRelease',
+  'updNotUpgradeable',
+  'updLastCheck',
+  'updNever',
+  'updApkInfo',
+  'updCancelling',
+  'updOpeningInstaller',
+  'updInstallerOpened',
+  'updPaused',
+  'updResume',
+  'updErrInvalidResponse',
+  'updErrRedirect',
+  'updErrAssetGone',
+  'updErrSpace',
+  'updErrPermissionSettings',
   'updTitle',
   'updSubtitle',
   'updSecVersions',
@@ -161,6 +192,21 @@ const Map<String, String> _updFa = {
   'updErrInstall': 'نصب‌کنندهٔ اندروید باز نشد.',
   'updErrUnsupported': 'نصب درون‌برنامه‌ای فقط روی اندروید در دسترس است.',
   'updRetry': 'تلاش دوباره',
+  'updNoStableRelease': 'هنوز هیچ نسخهٔ پایداری منتشر نشده است.',
+  'updNotUpgradeable': 'این نسخهٔ نصب‌شده با کلید امضای رسمی فعلی امضا نشده (مثلاً ۱.۰.۳ یا قدیمی‌تر، یا نسخهٔ آزمایشی) و اندروید اجازهٔ به‌روزرسانی درجا نمی‌دهد. برنامه را حذف کنید و نسخهٔ جدید را از صفحهٔ انتشار نصب کنید (تنظیمات را قبلش پشتیبان بگیرید).',
+  'updLastCheck': 'آخرین بررسی موفق',
+  'updNever': 'هنوز انجام نشده',
+  'updApkInfo': 'فایل نصب',
+  'updCancelling': 'در حال لغو…',
+  'updOpeningInstaller': 'در حال باز کردن نصب‌کنندهٔ سیستم…',
+  'updInstallerOpened': 'نصب‌کنندهٔ سیستم باز شد؛ نصب را همان‌جا تأیید کنید.',
+  'updPaused': 'دانلود متوقف شد؛ بخش دریافت‌شده نگه داشته شده است.',
+  'updResume': 'ادامهٔ دانلود',
+  'updErrInvalidResponse': 'پاسخ GitHub نامعتبر یا ناقص بود. بعداً دوباره امتحان کنید.',
+  'updErrRedirect': 'سرور به نشانی‌ای غیرمجاز هدایت کرد؛ دانلود متوقف شد.',
+  'updErrAssetGone': 'فایل این نسخه دیگر در GitHub موجود نیست.',
+  'updErrSpace': 'فضای خالی کافی روی دستگاه نیست.',
+  'updErrPermissionSettings': 'صفحهٔ تنظیمات «نصب برنامه‌های ناشناس» باز نشد. آن را دستی از تنظیمات اندروید برای AETHONE فعال کنید.',
 };
 
 const Map<String, String> _updEn = {
@@ -213,6 +259,21 @@ const Map<String, String> _updEn = {
   'updErrInstall': 'The Android installer could not be opened.',
   'updErrUnsupported': 'In-app install is only available on Android.',
   'updRetry': 'Try again',
+  'updNoStableRelease': 'No stable release has been published yet.',
+  'updNotUpgradeable': 'This installed app is not signed with the current official key (e.g. 1.0.3 or older, or a test build), so Android cannot update it in place. Back up your settings, uninstall it and install the new version from the release page.',
+  'updLastCheck': 'Last successful check',
+  'updNever': 'Never',
+  'updApkInfo': 'Install file',
+  'updCancelling': 'Cancelling…',
+  'updOpeningInstaller': 'Opening the system installer…',
+  'updInstallerOpened': 'The system installer is open — confirm the installation there.',
+  'updPaused': 'Download paused; the part already received is kept.',
+  'updResume': 'Resume download',
+  'updErrInvalidResponse': 'GitHub sent an invalid or incomplete answer. Try again later.',
+  'updErrRedirect': 'The server redirected to a host that is not allowed; download stopped.',
+  'updErrAssetGone': 'This version\'s file is no longer available on GitHub.',
+  'updErrSpace': 'Not enough free storage on the device.',
+  'updErrPermissionSettings': 'The «Install unknown apps» settings screen could not be opened. Enable it for AETHONE manually in Android settings.',
 };
 
 const Map<String, String> _updRu = {
@@ -265,6 +326,21 @@ const Map<String, String> _updRu = {
   'updErrInstall': 'Не удалось открыть установщик Android.',
   'updErrUnsupported': 'Установка из приложения доступна только на Android.',
   'updRetry': 'Повторить',
+  'updNoStableRelease': 'Стабильный выпуск ещё не опубликован.',
+  'updNotUpgradeable': 'Установленное приложение подписано не текущим официальным ключом (например, 1.0.3 и старше или тестовая сборка), поэтому Android не может обновить его на месте. Сохраните настройки, удалите приложение и установите новую версию со страницы выпуска.',
+  'updLastCheck': 'Последняя успешная проверка',
+  'updNever': 'Ещё не было',
+  'updApkInfo': 'Файл установки',
+  'updCancelling': 'Отмена…',
+  'updOpeningInstaller': 'Открытие системного установщика…',
+  'updInstallerOpened': 'Системный установщик открыт — подтвердите установку там.',
+  'updPaused': 'Загрузка приостановлена; полученная часть сохранена.',
+  'updResume': 'Продолжить загрузку',
+  'updErrInvalidResponse': 'GitHub прислал неверный или неполный ответ. Попробуйте позже.',
+  'updErrRedirect': 'Сервер перенаправил на недопустимый адрес; загрузка остановлена.',
+  'updErrAssetGone': 'Файл этой версии больше недоступен на GitHub.',
+  'updErrSpace': 'Недостаточно свободного места на устройстве.',
+  'updErrPermissionSettings': 'Не удалось открыть экран «Установка неизвестных приложений». Включите его для AETHONE вручную в настройках Android.',
 };
 
 const Map<String, String> _updZh = {
@@ -317,6 +393,21 @@ const Map<String, String> _updZh = {
   'updErrInstall': '无法打开 Android 安装程序。',
   'updErrUnsupported': '应用内安装仅适用于 Android。',
   'updRetry': '重试',
+  'updNoStableRelease': '尚未发布任何稳定版本。',
+  'updNotUpgradeable': '已安装的应用未使用当前官方密钥签名（例如 1.0.3 或更早版本，或测试版），Android 无法原位更新。请先备份设置，卸载后从发布页面安装新版本。',
+  'updLastCheck': '上次成功检查',
+  'updNever': '从未',
+  'updApkInfo': '安装文件',
+  'updCancelling': '正在取消…',
+  'updOpeningInstaller': '正在打开系统安装程序…',
+  'updInstallerOpened': '系统安装程序已打开——请在其中确认安装。',
+  'updPaused': '下载已暂停；已接收的部分会保留。',
+  'updResume': '继续下载',
+  'updErrInvalidResponse': 'GitHub 返回的响应无效或不完整，请稍后再试。',
+  'updErrRedirect': '服务器重定向到不允许的地址；下载已停止。',
+  'updErrAssetGone': '该版本的文件已不在 GitHub 上。',
+  'updErrSpace': '设备可用存储空间不足。',
+  'updErrPermissionSettings': '无法打开“安装未知应用”设置页面。请在 Android 设置中手动为 AETHONE 开启。',
 };
 
 const Map<String, String> _updTk = {
@@ -369,4 +460,19 @@ const Map<String, String> _updTk = {
   'updErrInstall': 'Android gurnaýjysyny açyp bolmady.',
   'updErrUnsupported': 'Programma içinden gurnamak diňe Android-da elýeterli.',
   'updRetry': 'Täzeden synan',
+  'updNoStableRelease': 'Entek durnukly wersiýa çykarylmady.',
+  'updNotUpgradeable': 'Gurnalan programma häzirki resmi açar bilen gol çekilmedik (meselem, 1.0.3 ýa-da köneräk, ýa-da synag wersiýasy), şonuň üçin Android ony ýerinde täzeläp bilmeýär. Sazlamalaryňyzy ätiýaçlaň, programmany aýryň we täze wersiýany çykyş sahypasyndan gurnaň.',
+  'updLastCheck': 'Soňky üstünlikli barlag',
+  'updNever': 'Heniz ýok',
+  'updApkInfo': 'Gurnama faýly',
+  'updCancelling': 'Ýatyrylýar…',
+  'updOpeningInstaller': 'Ulgam gurnaýjysy açylýar…',
+  'updInstallerOpened': 'Ulgam gurnaýjysy açyk — gurnamagy şol ýerde tassyklaň.',
+  'updPaused': 'Ýükleme saklandy; alnan bölegi saklanýar.',
+  'updResume': 'Ýüklemäni dowam et',
+  'updErrInvalidResponse': 'GitHub nädogry ýa-da doly däl jogap iberdi. Soňrak gaýtadan synanyşyň.',
+  'updErrRedirect': 'Serwer rugsat berilmedik salga ugrukdyrdy; ýükleme saklandy.',
+  'updErrAssetGone': 'Bu wersiýanyň faýly indi GitHub-da elýeterli däl.',
+  'updErrSpace': 'Enjamda ýeterlik boş ýer ýok.',
+  'updErrPermissionSettings': '«Näbelli programmalary gurnamak» sazlamasy açylmady. Ony Android sazlamalarynda AETHONE üçin el bilen açyň.',
 };

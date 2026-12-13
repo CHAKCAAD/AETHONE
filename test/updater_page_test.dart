@@ -131,6 +131,36 @@ void main() {
     expect(dir.listSync(), isEmpty);
   });
 
+  testWidgets('phase 2 states: APK size/ABI, last check, not-upgradeable, RTL/LTR',
+      (tester) async {
+    await _surface(tester);
+    for (final (locale, dir) in [('fa', TextDirection.rtl), ('en', TextDirection.ltr),
+        ('ru', TextDirection.ltr), ('zh', TextDirection.ltr)]) {
+      // tk: strings covered by the all-locales test (the test booth has no
+      // Material delegate for tk; the app wires its own fallback).
+      final http = FakeUpdateHttp((u, h) => jsonResponse(releaseJson(apkSize: 70302243)));
+      final c = _controller(http, FakeUpdaterPlatform(updatesDir: '/tmp/x'));
+      await tester.pumpWidget(_booth(UpdatesSettingsPage(store: _store(), controller: c), locale: locale));
+      await tester.pumpAndSettle();
+      expect(Directionality.of(tester.element(find.byType(UpdatesSettingsPage))), dir, reason: locale);
+      await _drive(tester, c.checkNow());
+      expect(c.phase, UpdatePhase.available, reason: '$locale ${c.failure}');
+      expect(find.text('arm64-v8a · 67.0 MB'), findsOneWidget, reason: locale);
+      expect(c.lastSuccessfulCheck, isNotNull);
+      expect(find.text(formatCheckTime(c.lastSuccessfulCheck!)), findsOneWidget);
+    }
+    // old-key install: clear reinstall message, no download button
+    const old = 'EB:F3:9C:82:FD:46:D5:A4:46:91:AA:08:CE:9A:3A:B6:90:68:74:AE:9D:54:D6:E4:30:64:75:6F:38:6D:1C:79';
+    final c = _controller(FakeUpdateHttp((u, h) => jsonResponse(releaseJson())),
+        FakeUpdaterPlatform(signers: [old], updatesDir: '/tmp/x'));
+    await tester.pumpWidget(_booth(UpdatesSettingsPage(store: _store(), controller: c), locale: 'en'));
+    await tester.pumpAndSettle();
+    await _drive(tester, c.checkNow());
+    expect(c.phase, UpdatePhase.notUpgradeable);
+    expect(find.textContaining('cannot update it in place'), findsWidgets);
+    expect(find.byKey(const ValueKey('action-upd-download')), findsNothing);
+  });
+
   testWidgets('desktop: versions + release page only (en)', (tester) async {
     await _surface(tester);
     final http = FakeUpdateHttp((u, h) => jsonResponse(releaseJson()));

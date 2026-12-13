@@ -39,6 +39,9 @@ String updateFailureText(AppStrings t, UpdateFailure f) => switch (f) {
   UpdateFailure.network => t.updErrNetwork,
   UpdateFailure.rateLimited => t.updErrRateLimited,
   UpdateFailure.github => t.updErrGithub,
+  UpdateFailure.invalidResponse => t.updErrInvalidResponse,
+  UpdateFailure.disallowedRedirect => t.updErrRedirect,
+  UpdateFailure.assetGone => t.updErrAssetGone,
   UpdateFailure.noRelease => t.updErrNoRelease,
   UpdateFailure.noApkForDevice => t.updErrNoApk,
   UpdateFailure.noChecksumFile ||
@@ -49,29 +52,64 @@ String updateFailureText(AppStrings t, UpdateFailure f) => switch (f) {
   UpdateFailure.sizeMismatch => t.updErrSize,
   UpdateFailure.unreadableApk => t.updErrUnreadable,
   UpdateFailure.packageMismatch => t.updErrPackage,
-  UpdateFailure.versionNotHigher => t.updErrVersion,
+  UpdateFailure.versionNotHigher ||
+  UpdateFailure.versionNameMismatch => t.updErrVersion,
   UpdateFailure.multipleSigners ||
   UpdateFailure.signerMismatch => t.updErrSigner,
   UpdateFailure.installedSignerNotPinned => t.updErrInstalledSigner,
   UpdateFailure.storage => t.updErrStorage,
+  UpdateFailure.insufficientSpace => t.updErrSpace,
+  UpdateFailure.installPermissionMissing => t.updPermissionNeeded,
+  UpdateFailure.permissionSettingsUnavailable => t.updErrPermissionSettings,
   UpdateFailure.installFailed => t.updErrInstall,
   UpdateFailure.unsupported => t.updErrUnsupported,
 };
 
-class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
+/// `70302243` → `67.0 MB` (binary MB, one decimal; digits stay ASCII).
+String formatApkSize(int bytes) =>
+    '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+/// Local `yyyy-MM-dd HH:mm` (locale-neutral digits; no intl dependency).
+String formatCheckTime(DateTime t) {
+  final l = t.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
+}
+
+class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
+    with WidgetsBindingObserver {
   UpdateController get c => widget.controller ?? UpdateController.instance;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     c.addListener(_changed);
     c.load();
   }
 
   @override
+  void didUpdateWidget(covariant UpdatesSettingsPage old) {
+    super.didUpdateWidget(old);
+    final was = old.controller ?? UpdateController.instance;
+    if (!identical(was, c)) {
+      was.removeListener(_changed);
+      c.addListener(_changed);
+      c.load();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     c.removeListener(_changed);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the «install unknown apps» screen: re-check the grant.
+    if (state == AppLifecycleState.resumed) c.onResumed();
   }
 
   void _changed() {
@@ -97,14 +135,23 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
     final notes = c.release == null ? null : plainReleaseNotes(c.release!.body);
     final showUpdate = c.result?.updateAvailable ?? false;
 
+    // Download / verify / install errors are shown once, in the install
+    // card; the version card only carries check errors.
+    final installBlockShown =
+        c.canInstall && showUpdate && c.result?.apkAsset != null;
     String? status;
     var statusIsError = false;
     switch (phase) {
       case UpdatePhase.checking:
         status = t.updChecking;
       case UpdatePhase.upToDate:
-        status = t.updUpToDate;
-      case UpdatePhase.error:
+        status = (c.result?.noStableRelease ?? false)
+            ? t.updNoStableRelease
+            : t.updUpToDate;
+      case UpdatePhase.notUpgradeable:
+        status = t.updNotUpgradeable;
+        statusIsError = true;
+      case UpdatePhase.error when !installBlockShown:
         status = updateFailureText(t, c.failure ?? UpdateFailure.network);
         statusIsError = true;
       case UpdatePhase.idle:
@@ -146,6 +193,17 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
                 chevron: false,
                 onTap: () {},
               ),
+              const SubSectionDivider(),
+              SettingNavRow(
+                keyId: 'upd-last-check',
+                icon: AppAssets.iconInformationCircle,
+                title: t.updLastCheck,
+                trailingValue: c.lastSuccessfulCheck == null
+                    ? t.updNever
+                    : formatCheckTime(c.lastSuccessfulCheck!),
+                chevron: false,
+                onTap: () {},
+              ),
               if (status != null) ...[
                 const SubSectionDivider(),
                 _StatusText(
@@ -183,7 +241,7 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
         ],
 
         // ---- Section: download & install (Android) ----
-        if (c.canInstall && showUpdate && c.result?.apkAsset != null) ...[
+        if (installBlockShown) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconShieldTick,
@@ -194,6 +252,17 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                SettingNavRow(
+                  keyId: 'upd-apk',
+                  icon: AppAssets.iconDownload,
+                  title: t.updApkInfo,
+                  trailingValue:
+                      '${_abiOf(c.result!.apkAsset!.name)} · ${formatApkSize(c.result!.apkAsset!.size)}',
+                  chevron: false,
+                  onTap: () {},
+                ),
+                const SubSectionDivider(),
+                SizedBox(height: 8 * s),
                 ..._installBlock(t, s),
                 SizedBox(height: 12 * s),
                 SettingInfoText(t.updInstallNote),
@@ -249,14 +318,26 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
     );
   }
 
+  static String _abiOf(String apkName) {
+    final m = RegExp(r'-(arm64-v8a|armeabi-v7a|x86_64|x86|universal)\.apk$')
+        .firstMatch(apkName);
+    return m?.group(1) ?? '—';
+  }
+
   List<Widget> _installBlock(AppStrings t, double s) {
+    final failureText =
+        c.failure == null ? null : updateFailureText(t, c.failure!);
     switch (c.phase) {
       case UpdatePhase.downloading:
         final pct = ((c.progress ?? 0) * 100).floor().clamp(0, 100);
         return [
           _ProgressBar(value: c.progress ?? 0),
           SizedBox(height: 8 * s),
-          _StatusText(text: t.updDownloading('$pct'), error: false),
+          _StatusText(
+            key: const ValueKey('upd-progress'),
+            text: c.cancelled ? t.updCancelling : t.updDownloading('$pct'),
+            error: false,
+          ),
           SizedBox(height: 12 * s),
           SettingActionButton(
             keyId: 'upd-cancel',
@@ -279,14 +360,30 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
             text: t.updVerified,
             error: false,
           ),
+          if (c.phase == UpdatePhase.installing) ...[
+            SizedBox(height: 8 * s),
+            _StatusText(text: t.updOpeningInstaller, error: false),
+          ],
+          if (c.phase == UpdatePhase.ready && c.installerOpened) ...[
+            SizedBox(height: 8 * s),
+            _StatusText(
+              key: const ValueKey('upd-installer-opened'),
+              text: t.updInstallerOpened,
+              error: false,
+            ),
+          ],
           if (c.phase == UpdatePhase.needsPermission) ...[
             SizedBox(height: 8 * s),
-            _StatusText(text: t.updPermissionNeeded, error: true),
+            _StatusText(
+              key: const ValueKey('upd-permission-text'),
+              text: failureText ?? t.updPermissionNeeded,
+              error: true,
+            ),
             SizedBox(height: 12 * s),
             SettingActionButton(
               keyId: 'upd-permission',
               label: t.updGrantPermission,
-              onTap: c.service.platform.openInstallPermissionSettings,
+              onTap: c.openPermissionSettings,
             ),
           ],
           SizedBox(height: 12 * s),
@@ -296,15 +393,51 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
             onTap: c.phase == UpdatePhase.installing ? () {} : c.install,
           ),
         ];
-      default:
+      case UpdatePhase.notUpgradeable:
         return [
-          if (c.cancelled) ...[
-            _StatusText(text: t.updCancelled, error: false),
+          _StatusText(
+            key: const ValueKey('upd-not-upgradeable'),
+            text: t.updNotUpgradeable,
+            error: true,
+          ),
+        ];
+      default:
+        final String? line;
+        final bool lineIsError;
+        switch (c.phase) {
+          case UpdatePhase.paused:
+            line = '${t.updPaused}${failureText == null ? '' : '\n$failureText'}';
+            lineIsError = true;
+          case UpdatePhase.cancelled:
+            line = t.updCancelled;
+            lineIsError = false;
+          case UpdatePhase.installFailed:
+          case UpdatePhase.error:
+            line = failureText;
+            lineIsError = true;
+          default:
+            line = null;
+            lineIsError = false;
+        }
+        final resume = c.phase == UpdatePhase.paused ||
+            c.phase == UpdatePhase.cancelled;
+        return [
+          if (line != null) ...[
+            _StatusText(
+              key: const ValueKey('upd-install-status'),
+              text: line,
+              error: lineIsError,
+            ),
             SizedBox(height: 12 * s),
           ],
           SettingActionButton(
             keyId: 'upd-download',
-            label: c.phase == UpdatePhase.error ? t.updRetry : t.updDownload,
+            label: resume
+                ? t.updResume
+                : (c.phase == UpdatePhase.error ||
+                          c.phase == UpdatePhase.installFailed)
+                      ? t.updRetry
+                      : t.updDownload,
             onTap: c.download,
           ),
         ];

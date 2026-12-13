@@ -3,8 +3,11 @@
 /// SOURCE (never a guess): docs/releases/1.0.5.md — «Android signing
 /// certificate SHA-256 (unchanged since 1.0.4)». The same value is pinned
 /// natively in android/app/src/main/kotlin/com/chakcaad/aethone/update/
-/// UpdateChannel.kt; test/updater_test.dart asserts the two copies and the
-/// release document agree, so they can never drift apart.
+/// UpdateChannel.kt — a deliberate code constant, independently confirmed
+/// against the real 1.0.4 / 1.0.5 APK signing blocks (docs/updater.md
+/// «Signing pin»). test/updater_phase2_test.dart asserts the Dart and
+/// Kotlin copies are the same digest; test/updater_test.dart also matches
+/// the release document.
 ///
 /// Builds signed with the OLD (compromised, ≤1.0.3) key carry a different
 /// certificate and can never be upgraded in place by Android.

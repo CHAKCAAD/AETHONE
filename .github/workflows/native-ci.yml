@@ -384,6 +384,11 @@ env:
   # git history). No build may ever be signed by it — every signer gate
   # below fails on a match. docs/signing-key-rotation.md.
   OLD_COMPROMISED_CERT_SHA256: "ebf39c82fd46d5a44691aa08ce9a3ab6906874ae9d54d6e43064756f386d1c79"
+  # The ROTATED release certificate every published APK must carry — the
+  # same pin the in-app updater enforces (lib/updater/signing_pin.dart,
+  # UpdateChannel.kt). Independently extracted from the real 1.0.4 / 1.0.5
+  # APKs (docs/updater.md «Signing pin»).
+  RELEASE_CERT_SHA256: "2e69dc89a53593f5f483b87579a6172d56340dfb18d476e689a5348ac0ada707"
   NDK_EVAL_CANDIDATE: "28.2.13676358"  # r28c — evaluation candidate per N4 (NOT approved for use)
   NDK_LTS_CURRENT:    "30.0.16248370"  # r30 — current LTS, recorded only; upgrades go through the N8 gate
 
@@ -3050,12 +3055,16 @@ jobs:
           if-no-files-found: error
 
   # =========================================================================
-  # v1.0.2 — publish-release: attaches the per-ABI APKs and every Linux
-  # package of THIS run to the GitHub release whose tag is v<APP_VERSION>.
-  # Runs only on the default branch, and only when that release already
-  # exists (created as a DRAFT by the maintainer; drafts are found through
-  # the releases list, which the tag lookup does not return). Fail-closed:
-  # a missing release or a failed upload fails the job.
+  # publish-release (updater phase 2, docs/updater.md «Release checksums»):
+  # default branch only, rotated-key APKs only. Gates every FINAL APK
+  # (name aethone-<v>-<abi>.apk, package, versionName, versionCode =
+  # 1000*abi+build, exactly one signer == RELEASE_CERT_SHA256), writes
+  # SHA256SUMS-android.txt from those files (scripts/release_checksums.py,
+  # fail-closed), uploads to a DRAFT release v<v> (an existing draft is
+  # reused, never an already-published release; assets are never deleted or
+  # replaced), verifies every asset (state, size, GitHub digest) and only
+  # then publishes it as the latest stable release — the API never shows a
+  # stable release missing its APKs or checksum file.
   # =========================================================================
   # =========================================================================
   # Family Shield phase 2 — release-signing: the ONLY job that sees the
@@ -3142,6 +3151,8 @@ jobs:
             [ -n "$cert" ] || { echo "::error::no signer on $f"; exit 1; }
             [ "$cert" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::$f is signed by the COMPROMISED key"; exit 1; }
             grep -q "^Signer #1 certificate DN: CN=Android Debug" "$f.verify.txt" && { echo "::error::$f carries the debug certificate"; exit 1; }
+            [ "$n" = "1" ] || { echo "::error::$f has $n signers (exactly one required — the updater refuses anything else)"; exit 1; }
+            [ "$cert" = "$RELEASE_CERT_SHA256" ] || { echo "::error::$f signer $cert != pinned release cert $RELEASE_CERT_SHA256 (the in-app updater would refuse it; a deliberate key change needs docs/updater.md «Signing pin»)"; exit 1; }
             sha="$(sha256sum "$f" | cut -d' ' -f1)"
             echo "$(basename "$f"): signer cert SHA-256 = $cert (signers: $n) | APK SHA-256 = $sha" | tee -a signed/SIGNING.txt
             rm -f "$f.verify.txt"
@@ -3430,7 +3441,7 @@ jobs:
           if-no-files-found: warn
 
   publish-release:
-    name: "Publish release assets (default branch only, Android only)"
+    name: "Publish release (default branch only, Android: draft → assets + SHA256SUMS-android.txt → verify → stable)"
     needs: [android-apk, release-signing]
     # never publish without the rotated release signature (no fallback key)
     if: github.ref == 'refs/heads/ci-bootstrap/v4.4' && needs.release-signing.outputs.signed == 'true'
@@ -3438,64 +3449,138 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    env:
+      ABIS: "arm64-v8a armeabi-v7a x86_64"
     steps:
-      - name: Checkout (pubspec version)
+      - name: Checkout (pubspec + checksum script + release notes)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          sparse-checkout: pubspec.yaml
+          persist-credentials: false
+          sparse-checkout: |
+            pubspec.yaml
+            scripts/release_checksums.py
+            docs/releases
           sparse-checkout-cone-mode: false
-      - name: App version from pubspec
+      - name: App version from pubspec (plain X.Y.Z+N only — no ambiguous versions)
         run: |
           set -euo pipefail
-          v="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -1)"
-          [ -n "$v" ] || { echo "::error::no version in pubspec.yaml"; exit 1; }
+          full="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -1 | tr -d '[:space:]')"
+          [[ "$full" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$ ]] || { echo "::error::pubspec version '$full' is not X.Y.Z+N (prerelease / missing build number refused)"; exit 1; }
+          v="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"
+          [ "$b" -ge 1 ] && [ "$b" -le 999 ] || { echo "::error::build number $b outside 1..999 (split-per-abi versionCode = 1000*abi + build)"; exit 1; }
           echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "APP_BUILD=$b" >> "$GITHUB_ENV"
+          echo "release v$v, build $b"
+      - name: Install pinned build-tools (aapt2 + apksigner — re-check the files we publish)
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;${BUILD_TOOLS_VERSION}" > /dev/null
+          [ -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/apksigner" ] || { echo "::error::apksigner missing"; exit 1; }
       - name: Download the SIGNED release APKs (rotated key)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: aethone-apk-signed-r${{ github.run_number }}
           path: apk-signed
-      - name: Assemble the release files (Android APKs only, named aethone-<version>-<abi>.apk)
+      - name: Assemble + gate the FINAL APKs (name, package, versionName/Code, single pinned signer)
         run: |
           set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
           R="${{ github.run_number }}"
-          mkdir -p out
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "apk-signed/aethone-${abi}-r${R}.apk" "out/aethone-${APP_VERSION}-${abi}.apk"
+          rm -rf out && mkdir -p out
+          for abi in $ABIS; do
+            case "$abi" in armeabi-v7a) code=1;; arm64-v8a) code=2;; x86_64) code=4;; *) echo "::error::unknown ABI $abi"; exit 1;; esac
+            in="apk-signed/aethone-${abi}-r${R}.apk"
+            [ -f "$in" ] && [ ! -L "$in" ] || { echo "::error::signed APK missing: $in"; exit 1; }
+            f="out/aethone-${APP_VERSION}-${abi}.apk"
+            cp "$in" "$f"
+            badging="$("$BT/aapt2" dump badging "$f" | head -1)"
+            echo "$badging"
+            echo "$badging" | grep -q "name='com.chakcaad.aethone'" || { echo "::error::$f package is not com.chakcaad.aethone"; exit 1; }
+            echo "$badging" | grep -q "versionName='${APP_VERSION}'" || { echo "::error::$f versionName != ${APP_VERSION}"; exit 1; }
+            echo "$badging" | grep -q "versionCode='$((1000 * code + APP_BUILD))'" || { echo "::error::$f versionCode != $((1000 * code + APP_BUILD))"; exit 1; }
+            certs="$("$BT/apksigner" verify --print-certs "$f")"
+            n="$(grep -c '^Signer #[0-9]* certificate DN' <<<"$certs" || true)"
+            cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs" | head -1 | tr -d ': ' | tr 'A-F' 'a-f')"
+            [ "$n" = "1" ] || { echo "::error::$f has $n signers"; exit 1; }
+            [ "$cert" = "$RELEASE_CERT_SHA256" ] || { echo "::error::$f signer $cert != pinned $RELEASE_CERT_SHA256"; exit 1; }
           done
           ls -la out/
-      - name: Upload to the v${{ env.APP_VERSION }} release
+      - name: SHA256SUMS-android.txt from the FINAL signed APKs (fail-closed)
+        run: |
+          set -euo pipefail
+          abis_csv="$(tr ' ' ',' <<<"$ABIS")"
+          python3 scripts/release_checksums.py write  --dir out --version "$APP_VERSION" --abis "$abis_csv"
+          python3 scripts/release_checksums.py verify --dir out --version "$APP_VERSION" --abis "$abis_csv"
+      - name: Draft → upload → verify assets → publish as stable
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
           UP="https://uploads.github.com/repos/${GITHUB_REPOSITORY}"
-          export TAG="v${APP_VERSION}"
-          REL_ID="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-            "${API}/releases?per_page=100" \
-            | jq -r --arg t "$TAG" '[.[] | select(.tag_name == $t)][0].id // empty')"
-          [ -n "$REL_ID" ] || { echo "::error::no release with tag ${TAG} — create it (draft) first"; exit 1; }
-          echo "${TAG} release id: ${REL_ID}"
-          for f in out/*; do
+          AUTH=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+          TAG="v${APP_VERSION}"
+          rels="$(curl -fsSL "${AUTH[@]}" "${API}/releases?per_page=100")"
+          # Ambiguity guard: a versionName is published ONCE. A non-draft
+          # release with this tag (or an X.Y.Z+N / X.Y.Z-… variant of it)
+          # means the version must be bumped, never re-used with a new
+          # build number (the updater ignores build metadata).
+          if jq -e --arg t "$TAG" '[.[] | select(.draft == false and (.tag_name == $t or (.tag_name | startswith($t + "+")) or (.tag_name | startswith($t + "-"))))] | length > 0' <<<"$rels" >/dev/null; then
+            echo "::error::${TAG} is already published — bump pubspec's versionName (X.Y.Z); a published release is never modified"; exit 1
+          fi
+          REL_ID="$(jq -r --arg t "$TAG" '[.[] | select(.draft == true and .tag_name == $t)][0].id // empty' <<<"$rels")"
+          if [ -z "$REL_ID" ]; then
+            notes="docs/releases/${APP_VERSION}.md"
+            body="AETHONE ${APP_VERSION}"
+            [ -f "$notes" ] && body="$(cat "$notes")"
+            REL_ID="$(jq -n --arg t "$TAG" --arg c "$GITHUB_SHA" --arg n "AETHONE ${APP_VERSION}" --arg b "$body" \
+                '{tag_name:$t, target_commitish:$c, name:$n, body:$b, draft:true, prerelease:false}' \
+              | curl -fsSL -X POST "${AUTH[@]}" "${API}/releases" -d @- | jq -r '.id')"
+            echo "created DRAFT ${TAG}: ${REL_ID}"
+          else
+            echo "using existing DRAFT ${TAG}: ${REL_ID}"
+          fi
+          [[ "$REL_ID" =~ ^[0-9]+$ ]] || { echo "::error::no draft release id"; exit 1; }
+          assets="$(curl -fsSL "${AUTH[@]}" "${API}/releases/${REL_ID}/assets?per_page=100")"
+          for f in out/*.apk out/SHA256SUMS-android.txt; do
             name="$(basename "$f")"
-            asset_id="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-              "${API}/releases/${REL_ID}/assets?per_page=100" \
-              | jq -r --arg n "$name" '[.[] | select(.name == $n)][0].id // empty')"
-            if [ -n "$asset_id" ]; then
-              echo "replacing existing asset: ${name}"
-              curl -fsSL -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" \
-                "${API}/releases/assets/${asset_id}"
-              sleep 2
+            sha="$(sha256sum "$f" | cut -d' ' -f1)"
+            have="$(jq -r --arg n "$name" '[.[] | select(.name == $n)][0] | if . == null then "" else ((.digest // "") + " " + (.state // "")) end' <<<"$assets")"
+            if [ -n "$have" ]; then
+              # Never delete / replace: an identical uploaded asset is kept,
+              # anything else on the draft is a conflict for a human.
+              [ "$have" = "sha256:${sha} uploaded" ] || { echo "::error::draft already has a DIFFERENT ${name} (${have}) — resolve by hand"; exit 1; }
+              echo "already present (identical): ${name}"
+              continue
             fi
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Content-Type: application/octet-stream" \
-              --data-binary "@${f}" \
-              "${UP}/releases/${REL_ID}/assets?name=${name}" >/dev/null
+            ctype="application/vnd.android.package-archive"
+            [[ "$name" == *.txt ]] && ctype="text/plain"
+            curl -fsSL -X POST "${AUTH[@]}" -H "Content-Type: ${ctype}" \
+              --data-binary "@${f}" "${UP}/releases/${REL_ID}/assets?name=${name}" > /dev/null
             echo "uploaded: ${name}"
           done
-          echo "ALL ASSETS UPLOADED TO ${TAG}"
+          # Completeness: every expected asset, uploaded, exact size, and
+          # GitHub's own digest == the file we hashed (== the checksum file).
+          # (GitHub fills `digest` asynchronously: up to 6 reads, 10 s apart.)
+          for try in 1 2 3 4 5 6; do
+            assets="$(curl -fsSL "${AUTH[@]}" "${API}/releases/${REL_ID}/assets?per_page=100")"
+            jq -e '[.[] | select(.digest == null)] | length == 0' <<<"$assets" > /dev/null && break
+            sleep 10
+          done
+          for f in out/*.apk out/SHA256SUMS-android.txt; do
+            name="$(basename "$f")"
+            want="sha256:$(sha256sum "$f" | cut -d' ' -f1) $(stat -c %s "$f") uploaded"
+            got="$(jq -r --arg n "$name" '[.[] | select(.name == $n)][0] | "\(.digest // "none") \(.size) \(.state)"' <<<"$assets")"
+            [ "$got" = "$want" ] || { echo "::error::asset ${name}: GitHub reports '${got}', expected '${want}'"; exit 1; }
+            echo "verified: ${name}"
+          done
+          # Only now does the release become visible as the latest stable.
+          curl -fsSL -X PATCH "${AUTH[@]}" "${API}/releases/${REL_ID}" \
+            -d '{"draft":false,"prerelease":false,"make_latest":"true"}' > /tmp/published.json
+          jq -e --arg t "$TAG" '.draft == false and .prerelease == false and .tag_name == $t' /tmp/published.json > /dev/null \
+            || { echo "::error::publish did not take effect"; exit 1; }
+          echo "PUBLISHED ${TAG}: $(jq -r '.html_url' /tmp/published.json)"
 
   # =========================================================================
   # v1.0.1 — Job linux-packages: THE LINUX RELEASE ROUND (the owner's

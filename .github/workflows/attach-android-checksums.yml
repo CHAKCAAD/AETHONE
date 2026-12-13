@@ -1,0 +1,82 @@
+name: Attach SHA256SUMS-android.txt to an existing release (no rebuild)
+
+# Updater phase 2 (docs/updater.md «Release checksums»): adds the Android
+# checksum file to an ALREADY PUBLISHED release that predates the
+# automated publish step (e.g. v1.0.5). It downloads the release's own
+# aethone-<v>-<abi>.apk assets, hashes them, requires every hash to equal
+# GitHub's server-side asset digest, and uploads ONE new asset. It never
+# deletes, replaces or edits anything: an existing SHA256SUMS-android.txt
+# is only compared (identical → success, different → failure).
+# Manual only (workflow_dispatch); nothing is built.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.0.5"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attach-android-checksums-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  attach:
+    name: "Attach SHA256SUMS-android.txt to ${{ inputs.tag }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      ABIS: "arm64-v8a,armeabi-v7a,x86_64"
+    steps:
+      - name: Checkout (checksum script only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release_checksums.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download, hash, cross-check, attach
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::tag must be vX.Y.Z"; exit 1; }
+          V="${BASH_REMATCH[1]}"
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          UP="https://uploads.github.com/repos/${GITHUB_REPOSITORY}"
+          AUTH=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+          rel="$(curl -fsSL "${AUTH[@]}" "${API}/releases/tags/${TAG}")"
+          REL_ID="$(jq -r '.id' <<<"$rel")"
+          [[ "$REL_ID" =~ ^[0-9]+$ ]] || { echo "::error::no release ${TAG}"; exit 1; }
+          mkdir -p out
+          IFS=',' read -ra abis <<<"$ABIS"
+          for abi in "${abis[@]}"; do
+            name="aethone-${V}-${abi}.apk"
+            id="$(jq -r --arg n "$name" '[.assets[] | select(.name == $n)][0].id // empty' <<<"$rel")"
+            digest="$(jq -r --arg n "$name" '[.assets[] | select(.name == $n)][0].digest // empty' <<<"$rel")"
+            [ -n "$id" ] || { echo "::error::${TAG} has no ${name}"; exit 1; }
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::${name}: no GitHub digest to cross-check"; exit 1; }
+            curl -fsSL "${AUTH[@]}" -H "Accept: application/octet-stream" -o "out/${name}" "${API}/releases/assets/${id}"
+            got="sha256:$(sha256sum "out/${name}" | cut -d' ' -f1)"
+            [ "$got" = "$digest" ] || { echo "::error::${name}: downloaded ${got} != GitHub digest ${digest}"; exit 1; }
+            echo "match: ${name} ${got}"
+          done
+          python3 scripts/release_checksums.py write  --dir out --version "$V" --abis "$ABIS"
+          python3 scripts/release_checksums.py verify --dir out --version "$V" --abis "$ABIS"
+          existing="$(jq -r '[.assets[] | select(.name == "SHA256SUMS-android.txt")][0].digest // empty' <<<"$rel")"
+          mine="sha256:$(sha256sum out/SHA256SUMS-android.txt | cut -d' ' -f1)"
+          if [ -n "$existing" ]; then
+            [ "$existing" = "$mine" ] || { echo "::error::${TAG} already has a DIFFERENT SHA256SUMS-android.txt (${existing}) — not touched"; exit 1; }
+            echo "SHA256SUMS-android.txt already attached and identical"; exit 0
+          fi
+          curl -fsSL -X POST "${AUTH[@]}" -H "Content-Type: text/plain" \
+            --data-binary @out/SHA256SUMS-android.txt \
+            "${UP}/releases/${REL_ID}/assets?name=SHA256SUMS-android.txt" > /tmp/asset.json
+          jq -r '"attached: \(.name) \(.size) bytes \(.browser_download_url)"' /tmp/asset.json

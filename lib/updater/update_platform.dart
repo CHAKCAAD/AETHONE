@@ -65,16 +65,24 @@ abstract class UpdaterPlatform {
   /// PackageManager.canRequestPackageInstalls() (API 26+; true below).
   Future<bool> canRequestInstalls();
 
-  /// Opens the «install unknown apps» screen for this app.
-  Future<void> openInstallPermissionSettings();
+  /// Opens the «install unknown apps» screen for this app. false = no
+  /// settings screen could be opened (never reported as success).
+  Future<bool> openInstallPermissionSettings();
 
-  /// Re-verifies natively (hash, package, versionCode, signer) and opens
-  /// the SYSTEM package installer, which asks the user to confirm.
-  /// Returns 'started' or a failure code.
+  /// Usable bytes on the volume of [dir] (StatFs). null = unknown.
+  Future<int?> freeSpace(String dir);
+
+  /// Re-verifies natively (canonical path inside cache/updates, no
+  /// symlink, .apk, exact [expectedSize], SHA-256, package, versionCode >
+  /// installed, exactly one signer == installed signer == pin, install
+  /// permission) and only then opens the SYSTEM package installer, which
+  /// asks the user to confirm. Returns 'started' or a failure code
+  /// (docs/updater.md «Native checks»).
   Future<String> launchInstaller(
     String path, {
     required String sha256,
     required int minVersionCode,
+    required int expectedSize,
   });
 
   static UpdaterPlatform? _instance;
@@ -137,19 +145,25 @@ class MethodChannelUpdaterPlatform implements UpdaterPlatform {
       (await _ch.invokeMethod<bool>('canRequestInstalls')) ?? false;
 
   @override
-  Future<void> openInstallPermissionSettings() =>
-      _ch.invokeMethod<void>('openInstallSettings');
+  Future<bool> openInstallPermissionSettings() async =>
+      (await _ch.invokeMethod<bool>('openInstallSettings')) ?? false;
+
+  @override
+  Future<int?> freeSpace(String dir) async =>
+      (await _ch.invokeMethod<num>('freeSpace', {'path': dir}))?.toInt();
 
   @override
   Future<String> launchInstaller(
     String path, {
     required String sha256,
     required int minVersionCode,
+    required int expectedSize,
   }) async =>
       (await _ch.invokeMethod<String>('install', {
         'path': path,
         'sha256': sha256,
         'minVersionCode': minVersionCode,
+        'size': expectedSize,
       })) ??
       'error';
 }
@@ -182,12 +196,16 @@ class DesktopUpdaterPlatform implements UpdaterPlatform {
   Future<bool> canRequestInstalls() async => false;
 
   @override
-  Future<void> openInstallPermissionSettings() async {}
+  Future<bool> openInstallPermissionSettings() async => false;
+
+  @override
+  Future<int?> freeSpace(String dir) async => null;
 
   @override
   Future<String> launchInstaller(
     String path, {
     required String sha256,
     required int minVersionCode,
+    required int expectedSize,
   }) async => 'unsupported';
 }

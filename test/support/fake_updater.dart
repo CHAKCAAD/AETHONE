@@ -132,17 +132,35 @@ class FakeUpdaterPlatform implements UpdaterPlatform {
   @override
   Future<bool> canRequestInstalls() async => canInstalls;
 
+  /// false = the settings screen cannot be opened.
+  bool settingsOpen = true;
+
+  /// What freeSpace() reports (null = unknown).
+  int? free;
+
+  /// What the native installer hand-off answers.
+  String installResult = 'started';
+  final List<int> installSizes = [];
+
   @override
-  Future<void> openInstallPermissionSettings() async => permissionScreens++;
+  Future<bool> openInstallPermissionSettings() async {
+    permissionScreens++;
+    return settingsOpen;
+  }
+
+  @override
+  Future<int?> freeSpace(String dir) async => free;
 
   @override
   Future<String> launchInstaller(
     String path, {
     required String sha256,
     required int minVersionCode,
+    required int expectedSize,
   }) async {
     launched.add(path);
-    return 'started';
+    installSizes.add(expectedSize);
+    return installResult;
   }
 }
 

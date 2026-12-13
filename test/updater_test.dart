@@ -55,7 +55,9 @@ void main() {
       expect(isNewerVersion(SemVer.tryParse('v1.1.0')!, SemVer.tryParse('1.0.99+50')!), isTrue);
       expect(isNewerVersion(SemVer.tryParse('v2.0.0')!, installed), isTrue);
       expect(isNewerVersion(SemVer.tryParse('v1.0.4')!, installed), isFalse);
-      expect(isNewerVersion(SemVer.tryParse('1.0.5+7')!, installed), isTrue);
+      // Phase 2 policy: build metadata is ignored (SemVer §10) — an equal
+      // versionName is never offered (docs/updater.md «Version policy»).
+      expect(isNewerVersion(SemVer.tryParse('1.0.5+7')!, installed), isFalse);
       expect(isNewerVersion(SemVer.tryParse('1.0.5+6')!, installed), isFalse);
       // prereleases are never offered, even with a higher core.
       expect(isNewerVersion(SemVer.tryParse('v1.0.6-beta.1')!, installed), isFalse);
@@ -186,12 +188,12 @@ garbage line
       expect(shouldAutoCheck(enabled: true, now: now), isTrue);
       expect(shouldAutoCheck(enabled: false, now: now), isFalse);
       expect(shouldAutoCheck(enabled: true, now: now,
-          lastCheck: now.subtract(const Duration(hours: 23, minutes: 59))), isFalse);
+          lastSuccess: now.subtract(const Duration(hours: 23, minutes: 59))), isFalse);
       expect(shouldAutoCheck(enabled: true, now: now,
-          lastCheck: now.subtract(const Duration(hours: 24))), isTrue);
+          lastSuccess: now.subtract(const Duration(hours: 24))), isTrue);
       // clock moved back a day: allowed (and re-stamped by the check).
       expect(shouldAutoCheck(enabled: true, now: now,
-          lastCheck: now.add(const Duration(days: 1))), isTrue);
+          lastSuccess: now.add(const Duration(days: 1))), isTrue);
     });
     test('a check stamps the time; the toggle defaults on', () async {
       var clock = now;
@@ -266,15 +268,14 @@ garbage line
       expect(await failureOf((u, h) => emptyResponse(429)), UpdateFailure.rateLimited);
       expect(await failureOf((u, h) => emptyResponse(403)), UpdateFailure.github);
       expect(await failureOf((u, h) => emptyResponse(502)), UpdateFailure.github);
-      expect(await failureOf((u, h) => emptyResponse(404)), UpdateFailure.noRelease);
       expect(await failureOf((u, h) => textResponse('<html>captive portal</html>')),
-          UpdateFailure.github);
+          UpdateFailure.invalidResponse);
       expect(await failureOf((u, h) => throw const SocketException('down')),
           UpdateFailure.network);
       expect(await failureOf((u, h) => throw TimeoutException('slow')),
           UpdateFailure.network);
       // 304 with no cache is not trusted.
-      expect(await failureOf((u, h) => emptyResponse(304)), UpdateFailure.github);
+      expect(await failureOf((u, h) => emptyResponse(304)), UpdateFailure.invalidResponse);
     });
   });
 
@@ -435,7 +436,7 @@ garbage line
     test('404 is fatal; wrong Content-Length / too long body is a size failure', () async {
       final svc404 = await _service(FakeUpdateHttp((u, h) => emptyResponse(404)), FakeUpdaterPlatform());
       await expectLater(svc404.download(asset(), dir.path, onProgress: (_, _) {}),
-          throwsA(isA<UpdateException>().having((e) => e.failure, 'f', UpdateFailure.github)));
+          throwsA(isA<UpdateException>().having((e) => e.failure, 'f', UpdateFailure.assetGone)));
       final svcLen = await _service(
         FakeUpdateHttp((u, h) => UpdateHttpResponse(statusCode: 200, headers: const {},
             body: Stream.value(payload), contentLength: 11)),
