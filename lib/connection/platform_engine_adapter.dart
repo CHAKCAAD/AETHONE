@@ -74,6 +74,7 @@ import 'engine.dart';
 import 'hybrid_routing.dart';
 import 'iape/iape_hub.dart';
 import 'lantern_platform.dart';
+import 'iape/iape_diagnostics.dart';
 import 'network_recovery.dart';
 import 'protection_channel.dart';
 import 'smart_scorecard.dart';
@@ -1207,9 +1208,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     final hub = _iape;
     final h2 = config.coreSettings.h2Transport;
     hub.engine.candidates = IapeCandidates.ladder(h2First: h2);
+    final diag = hub.diagnostics..begin(auto: true, networkClass: 'unknown');
     final ctx = await hub.readContext();
-    if (_stale(gen)) return;
+    diag.setNetworkClass('${ctx.transport}/${ctx.ipFamily}');
+    if (_stale(gen)) {
+      diag.event('cancelled');
+      return;
+    }
     final plan = hub.engine.plan(ctx, demote: demote);
+    final budgetWatch = Stopwatch()..start();
     final entries = pinned == null
         ? plan.entries
         : [
@@ -1221,12 +1228,30 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       'decided in ${plan.decisionTime.inMicroseconds} µs): '
       '${entries.map((e) => '${e.candidate.key}@${e.timeout.inSeconds}s').join(' → ')}',
     );
+    diag.plan(plan.reason.name, [
+      for (final e in entries)
+        '${e.candidate.key} u=${e.score.utility.toStringAsFixed(3)} '
+            'p=${e.score.successP.toStringAsFixed(2)} '
+            'c=${e.score.confidence.toStringAsFixed(2)} '
+            't=${e.timeout.inSeconds}s${e.score.breakerOpen ? ' breaker' : ''}',
+    ]);
     var lastCode = 'smartExhausted';
     var lastMsg = 'no candidate was ever attempted';
 
     for (var i = 0; i < entries.length; i++) {
       if (_stale(gen)) return; // cancelled / superseded — silent
       final entry = entries[i];
+      // Phase 2 — overall connection budget: clamp this window to what is
+      // left; stop when less than a useful window (10 s) remains.
+      final left = plan.budget - budgetWatch.elapsed;
+      if (left < const Duration(seconds: 10)) {
+        diag.event('budget exhausted before ${entry.candidate.key}');
+        lastCode = 'smartBudgetExhausted';
+        lastMsg = 'the overall Auto budget '
+            '(${plan.budget.inSeconds} s) ran out';
+        break;
+      }
+      final window = entry.timeout < left ? entry.timeout : left;
       final tile = IapeCandidates.tileOf(entry.candidate);
       hub
         ..livePick = entry.candidate
@@ -1244,11 +1269,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       var probeMs = 0;
       _lastFailCode = null;
       final watch = Stopwatch()..start();
+      diag.attemptStart(entry.candidate.key);
       final ok = await _connectInner(
         gen,
         legOverride: tile.tile,
         coreOverride: settings,
-        attemptWindow: entry.timeout,
+        attemptWindow: window,
         autoSession: true,
         onCandidateFail: (code, msg) {
           lastCode = code;
@@ -1258,7 +1284,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         onProbePing: (ping) => probeMs = ping,
       );
       watch.stop();
-      if (_stale(gen)) return; // cancelled mid-attempt — teaches nothing
+      if (_stale(gen)) {
+        diag.attemptEnd(ok: false, failCode: 'cancelled');
+        return; // cancelled mid-attempt — teaches nothing
+      }
+      if (ok && entry.candidate.key == 'lantern') {
+        diag.lantern(LanternPhase.trafficVerified);
+      }
+      diag.attemptEnd(ok: ok, failCode: ok ? null : lastCode);
 
       if (ok || failed) {
         hub.engine.recordAttempt(
@@ -1279,6 +1312,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           firstTry: i == 0,
         );
         unawaited(hub.flushNow());
+        diag.finish(success: true);
         _controller.add(EngineSmartResolved(tile.tile));
         return;
       }
@@ -1297,6 +1331,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
     hub.engine.recordAutoOutcome(null, plan.reason, firstTry: false);
     unawaited(hub.flushNow());
+    diag.finish(success: false);
     hub
       ..livePick = null
       ..liveReason = null;
@@ -1851,6 +1886,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         fail('lanternStartFailed', started);
         return false;
       }
+      _iape.diagnostics.lantern(LanternPhase.sidecarStarted);
       if (!tunnel) {
         try {
           await _channel.invokeMethod<void>(
@@ -2107,6 +2143,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return false;
     }
     _coreFailureDuringStart = null;
+    // Phase 2 diagnostics: the core's listener is up (and the TUN, started
+    // in step 1b, already carries it). Neither counts as success — only
+    // the end-to-end probe below (Traffic Verified) does.
+    _iape.diagnostics.mark(IapeMilestone.coreStarted);
+    if (tunnel) _iape.diagnostics.mark(IapeMilestone.tunnelEstablished);
+    if (lantern) {
+      _iape.diagnostics
+        ..lantern(LanternPhase.coreReady)
+        ..lantern(tunnel ? LanternPhase.tunnelEstablished : LanternPhase.coreReady);
+    }
 
     // --- 4. End-to-end probe with RETRIES — the ONLY path to Connected
     // (§6.6). v4.20: a single 20 s attempt failed every mode whose inner
