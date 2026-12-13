@@ -201,6 +201,9 @@ class _AethoneAppState extends State<AethoneApp>
     AppActivity.onLifecycle(state);
     if (state == AppLifecycleState.resumed) {
       unawaited(_consumeQuickConnect());
+      if (widget.store.themePick == AethThemePick.auto) {
+        widget.store.applyAutoThemeSchedule(DateTime.now());
+      }
     }
   }
 
@@ -216,6 +219,9 @@ class _AethoneAppState extends State<AethoneApp>
     _autoThemeTick = null;
     if (pick != AethThemePick.auto) return;
     _autoThemeTick = Timer.periodic(const Duration(seconds: 30), (_) {
+      // Battery audit — nothing to repaint while the UI is off screen;
+      // the resume hook below catches a boundary crossed meanwhile.
+      if (!AppActivity.uiOnScreen) return;
       widget.store.applyAutoThemeSchedule(DateTime.now());
     });
     // The boundary may have crossed while nobody watched (a suspended

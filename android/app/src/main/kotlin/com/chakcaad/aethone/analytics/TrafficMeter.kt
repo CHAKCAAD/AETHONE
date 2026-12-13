@@ -4,15 +4,19 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.util.Log
 import org.json.JSONObject
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /// Traffic Analytics — the Android half of the native traffic meter
 /// (docs/traffic-analytics.md). Fed by two zeptun JNI callbacks on engine
@@ -40,6 +44,14 @@ object TrafficMeter {
     private const val LAG_MS = 10_000L
     /// Flows whose last report never came (engine stopped hard) are dropped
     /// from the open-flow table after this long without a report.
+    /// Battery audit — once the screen is off AND the tunnel has carried
+    /// no byte for [IDLE_AFTER_TICKS] one-second ticks, the meter wakes
+    /// every [IDLE_TICK_S] s instead of every second. The first metered
+    /// byte (or the screen turning on) brings the 1 s cadence back at once.
+    private const val IDLE_AFTER_TICKS = 10
+    private const val IDLE_TICK_S = 15L
+    private const val WINDOW_MS = 2_000L
+    private const val FLUSH_MS = FLUSH_S * 1_000L
     private const val STALE_FLOW_MS = 30 * 60_000L
 
     private val prefsName = "aethone_traffic_analytics"
@@ -98,6 +110,15 @@ object TrafficMeter {
 
     private var exec: ScheduledExecutorService? = null
     private var ticks = 0L
+    // Battery audit — adaptive cadence state. Touched on the meter thread
+    // only, except [slow] / [wakeQueued] which onMeter reads.
+    @Volatile private var slow = false
+    private val wakeQueued = AtomicBoolean(false)
+    private var quietTicks = 0
+    private var loopGen = 0
+    private var pending: ScheduledFuture<*>? = null
+    private var lastWindowAt = 0L
+    private var lastFlushAt = 0L
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -148,9 +169,11 @@ object TrafficMeter {
         }
         startedAt = System.currentTimeMillis()
         val store = TrafficStore.get(context)
-        exec = Executors.newSingleThreadScheduledExecutor { r ->
+        // removeOnCancel: a cancelled idle tick (up to IDLE_TICK_S away)
+        // leaves the queue at once, so end() never waits on it.
+        exec = ScheduledThreadPoolExecutor(1) { r ->
             Thread(r, "aethone-meter").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
-        }.also { ex ->
+        }.apply { removeOnCancelPolicy = true }.also { ex ->
             ex.execute {
                 runCatching {
                     store.closeOrphans(startedAt)
@@ -158,7 +181,9 @@ object TrafficMeter {
                     sessionRow = store.openSession(profile, startedAt)
                 }.onFailure { Log.w(TAG, "store open failed", it) }
             }
-            ex.scheduleWithFixedDelay({ tick(store) }, 1, 1, TimeUnit.SECONDS)
+            slow = false; wakeQueued.set(false); quietTicks = 0
+            lastWindowAt = System.currentTimeMillis(); lastFlushAt = lastWindowAt
+            ex.execute { loop(ex, store, ++loopGen, 1) }
         }
         running = true
         Log.i(TAG, "metering on: profile=$profile routes=$routeIds")
@@ -173,6 +198,9 @@ object TrafficMeter {
         running = false
         val ctx = appContext
         ex.execute {
+            loopGen++
+            pending?.cancel(false)
+            pending = null
             if (ctx != null) runCatching {
                 val store = TrafficStore.get(ctx)
                 flush(store, final = true)
@@ -214,6 +242,7 @@ object TrafficMeter {
         val k = key(proto, src, sport, dst, dport)
         val info = if (closed) flows.remove(k) else flows[k]
         if (up <= 0 && down <= 0) return
+        if (slow) wakeFast()
         val now = System.currentTimeMillis()
         info?.lastSeen = now
         val app = info?.app ?: TrafficStore.APP_UNATTRIBUTED
@@ -242,31 +271,86 @@ object TrafficMeter {
 
     // ---------------------------------------------------- the sampler --
 
-    private fun tick(store: TrafficStore) {
+    /// Self-rescheduling meter loop (replaces a fixed 1 s rate). [gen]
+    /// retires a loop superseded by [wakeFast]; every scheduling call runs
+    /// on the single meter thread, so the generation check is race-free.
+    private fun loop(ex: ScheduledExecutorService, store: TrafficStore, gen: Int, delayS: Long) {
+        if (gen != loopGen || ex.isShutdown) return
+        pending = try {
+            ex.schedule({
+                if (gen != loopGen) return@schedule
+                val traffic = tick(store)
+                if (traffic || interactive()) {
+                    quietTicks = 0
+                    slow = false
+                } else if (++quietTicks >= IDLE_AFTER_TICKS) {
+                    slow = true
+                }
+                loop(ex, store, gen, if (slow) IDLE_TICK_S else 1L)
+            }, delayS, TimeUnit.SECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    /// Traffic resumed while the meter idles: back to the 1 s cadence now.
+    private fun wakeFast() {
+        if (!wakeQueued.compareAndSet(false, true)) return
+        val ex = exec ?: run { wakeQueued.set(false); return }
+        val ctx = appContext ?: run { wakeQueued.set(false); return }
+        try {
+            ex.execute {
+                wakeQueued.set(false)
+                if (!slow) return@execute
+                slow = false
+                quietTicks = 0
+                pending?.cancel(false)
+                loop(ex, TrafficStore.get(ctx), ++loopGen, 1L)
+            }
+        } catch (_: RejectedExecutionException) {
+            wakeQueued.set(false)
+        }
+    }
+
+    private fun interactive(): Boolean {
+        val pm = appContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive ?: true
+    }
+
+    /// One meter pass; true when the tunnel moved any byte since the last.
+    private fun tick(store: TrafficStore): Boolean {
+        var traffic = false
         try {
             ticks++
-            sampleCounters()
-            if (ticks % 2 == 0L) closeWindow()
-            if (ticks % FLUSH_S == 0L) {
+            traffic = sampleCounters()
+            synchronized(lock) {
+                if (winTotal[0] != 0L || winTotal[1] != 0L) traffic = true
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastWindowAt >= WINDOW_MS - 100) {
+                closeWindow(((now - lastWindowAt + 500) / 1_000L).coerceAtLeast(1L))
+                lastWindowAt = now
+            }
+            if (now - lastFlushAt >= FLUSH_MS - 100) {
+                lastFlushAt = now
                 flush(store)
-                val now = System.currentTimeMillis()
                 flows.entries.removeIf { now - it.value.lastSeen > STALE_FLOW_MS }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "meter tick failed", t)
         }
+        return traffic
     }
 
-    /// Live speed from the engine's own global counters (index 28/29 =
-    /// upstream_rx/tx_bytes: every byte zeptun moved on a SOCKS5 stream, TCP
-    /// and UDP). Also kept as history for the unmeasured remainder.
-    private fun sampleCounters() {
-        val read = counterReader ?: return
+    private fun sampleCounters(): Boolean {
+        val read = counterReader ?: return false
         val rx = read(STATS_UPSTREAM_RX)
         val tx = read(STATS_UPSTREAM_TX)
-        if (rx < 0 || tx < 0) return
+        if (rx < 0 || tx < 0) return false
+        var moved = false
         synchronized(liveLock) {
             if (lastRx >= 0) {
+                moved = rx != lastRx || tx != lastTx
                 liveDown.addLast((rx - lastRx).coerceAtLeast(0))
                 liveUp.addLast((tx - lastTx).coerceAtLeast(0))
                 while (liveDown.size > LIVE_POINTS) liveDown.removeFirst()
@@ -276,6 +360,7 @@ object TrafficMeter {
             globalHist.addLast(longArrayOf(System.currentTimeMillis(), rx, tx))
             while (globalHist.size > HIST_S) globalHist.removeFirst()
         }
+        return moved
     }
 
     /// The unmeasured remainder to book now: bytes the engine's global
@@ -297,16 +382,18 @@ object TrafficMeter {
         du to dd
     }
 
-    private fun closeWindow() {
+    /// [windowS] — the window's real length: 2 s at the normal cadence,
+    /// longer when the meter idled (peaks stay per-second honest).
+    private fun closeWindow(windowS: Long) {
         val now = System.currentTimeMillis()
         val hour = now / TrafficStore.HOUR_MS
         synchronized(lock) {
             fun rate(kind: String, k: String, v: LongArray) {
                 if (v[0] == 0L && v[1] == 0L) return
                 val r = rates.getOrPut(TrafficStore.RateKey(hour, profile, kind, k)) { TrafficStore.Rate() }
-                r.peakUp = maxOf(r.peakUp, v[0] / 2)
-                r.peakDown = maxOf(r.peakDown, v[1] / 2)
-                r.activeS += 2
+                r.peakUp = maxOf(r.peakUp, v[0] / windowS)
+                r.peakDown = maxOf(r.peakDown, v[1] / windowS)
+                r.activeS += minOf(windowS, 2L)
             }
             rate("total", "", winTotal)
             for ((k, v) in winRoute) rate("route", k, v)
