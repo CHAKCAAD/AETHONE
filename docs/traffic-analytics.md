@@ -193,3 +193,36 @@ Scheduler ticks (e.g. 86,400/day at 1 s) are an upper bound on meter-thread
 runs, not Android wakeups. Kernel wakeups, alarm wakeups, CPU time and
 wake-lock time must come from `dumpsys batterystats` / Perfetto on a real
 device. No mAh or wakeup reduction is claimed without that measurement.
+
+### Session end: final counter snapshot (battery 2.1)
+
+* Root cause fixed: the final flush used the newest PERIODIC sample. Bytes
+  that moved after it (up to 1 s, or up to 15 s in slow mode) and reached
+  only the global counters (UDP, DNS) were never booked, because
+  `nativeCounter` answers -1 once `nativeStop` destroyed the engine
+  (`zeptun_jni.c`: `stop()` NULLs `context.tun`, `counter()` checks it).
+* Order now (`AethoneVpnService.stopTunnel`):
+  1. `TrafficMeter.snapshotCounters()` — last valid RX/TX, read on the
+     stopping thread while the engine exists;
+  2. `Zeptun.nativeStop()` — stop + join: the engine thread delivers every
+     open TCP flow's last `onMeter` report before it returns;
+  3. `TrafficMeter.end()` — hands the snapshot (immutable, this session
+     only) to the meter thread, which appends it to the counter history
+     and runs the final flush.
+* Double counting: the remainder is `counters - metered - booked`, booked
+  amounts only grow, the snapshot is consumed once, and an older snapshot
+  never replaces a newer periodic sample. TCP bytes counted by the
+  snapshot and reported during step 2 are metered, so they leave the
+  remainder.
+* Protocol switch on a live engine: the old session is snapshotted and
+  closed, the new one records the live counters as its base, so neither
+  books the other's bytes (before 2.1 the new session would have booked
+  the engine's earlier totals as unmeasured).
+* Reader failure (-1 or exception): nothing is invented. The final flush
+  uses the last valid periodic sample, the failure is logged and
+  `lastFinalSnapshotOk = false`; bytes after that sample stay unbooked.
+* Limit: bytes moved between step 1 and the engine stopping (a few ms) are
+  not in the snapshot. "No byte is lost" is therefore NOT claimed.
+* Residual (pre-existing, unchanged): a periodic `nativeCounter` read on
+  the meter thread can overlap `nativeStop`'s destroy; JNI has no lock
+  there.

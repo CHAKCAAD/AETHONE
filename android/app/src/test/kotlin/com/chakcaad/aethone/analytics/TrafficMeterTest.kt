@@ -31,8 +31,11 @@ class TrafficMeterTest {
     private lateinit var app: Application
     private val rx = AtomicLong(0)
     private val tx = AtomicLong(0)
+    @Volatile private var engineAlive = true
+    @Volatile private var readerThrows = false
     private val reader: (Int) -> Long = { i ->
-        when (i) {
+        if (readerThrows) throw IllegalStateException("reader")
+        if (!engineAlive) -1L else when (i) {
             TrafficMeter.STATS_UPSTREAM_RX -> rx.get()
             TrafficMeter.STATS_UPSTREAM_TX -> tx.get()
             else -> 0L
@@ -45,6 +48,7 @@ class TrafficMeterTest {
         app = RuntimeEnvironment.getApplication()
         TrafficMeter.cadenceForTest = Triple(20L, 600L, 3)
         screen(true)
+        engineAlive = true; readerThrows = false; rx.set(0); tx.set(0)
     }
 
     @After fun tearDown() {
@@ -281,5 +285,90 @@ class TrafficMeterTest {
         assertEquals(0L, s.getLong("down"))
         assertEquals(2_000L, s.getLong("unmeasured"))
         assertNotNull(s)
+    }
+
+    // ------------------ Battery 2.1: final counter snapshot (stop path) --
+
+    /// Mirrors AethoneVpnService.stopTunnel: snapshot, nativeStop (engine
+    /// gone: reader -1), end().
+    private fun stopLikeService() {
+        TrafficMeter.snapshotCounters()
+        engineAlive = false
+        endAndDrain()
+    }
+
+    @Test fun s1_udpInSlowModeStoppedBeforeNextTickIsBooked() {
+        begin()
+        val t = goSlow()
+        tx.set(700); rx.set(4_300)              // UDP/DNS: counters only
+        assertTrue(t.slow)                       // next slow tick is 600 ms away
+        stopLikeService()
+        val s = newestSession()
+        assertEquals(true, TrafficMeter.lastFinalSnapshotOk)
+        assertEquals(0L, s.getLong("up")); assertEquals(0L, s.getLong("down"))
+        assertEquals(5_000L, s.getLong("unmeasured"))
+        assertFalse(s.isNull("ended"))
+    }
+
+    @Test fun s2_tcpPerFlowAndUdpAggregateSplitOnce() {
+        begin()
+        goSlow()
+        tcp(1_000, 5_000)                        // TCP, reported per flow
+        tx.set(1_000 + 300); rx.set(5_000 + 2_200) // + UDP only in counters
+        stopLikeService()
+        val s = newestSession()
+        assertEquals(1_000L, s.getLong("up")); assertEquals(5_000L, s.getLong("down"))
+        assertEquals(2_500L, s.getLong("unmeasured"))
+        assertEquals(1_300L + 7_200L, s.getLong("up") + s.getLong("down") + s.getLong("unmeasured"))
+    }
+
+    @Test fun s3_repeatedSnapshotAndEndBookOnce() {
+        begin()
+        goSlow()
+        tx.set(100); rx.set(900)
+        TrafficMeter.snapshotCounters(); TrafficMeter.snapshotCounters()
+        engineAlive = false
+        TrafficMeter.end(); TrafficMeter.end()
+        awaitMeterThreadGone()
+        TrafficMeter.snapshotCounters(); TrafficMeter.end()
+        assertEquals(1_000L, newestSession().getLong("unmeasured"))
+    }
+
+    @Test fun s4_lastTcpReportDuringStopIsCountedOnce() {
+        begin()
+        goSlow()
+        tx.set(400); rx.set(1_600)               // bytes already in the counters
+        TrafficMeter.snapshotCounters()
+        tcp(400, 1_600)                          // nativeStop's shutdown delivers the flow's last report
+        engineAlive = false
+        endAndDrain()
+        val s = newestSession()
+        assertEquals(400L, s.getLong("up")); assertEquals(1_600L, s.getLong("down"))
+        assertEquals(0L, s.getLong("unmeasured"))
+    }
+
+    @Test fun s5_sessionsOnOneLiveEngineStayIndependent() {
+        begin()
+        tx.set(500); rx.set(1_500)
+        TrafficMeter.snapshotCounters()          // protocol switch on the live engine
+        begin()                                  // closes session 1, base = live counters
+        tx.set(500 + 30); rx.set(1_500 + 70)
+        stopLikeService()
+        val rows = TrafficStore.get(app).sessions(5)
+        assertEquals(100L, rows.getJSONObject(0).getLong("unmeasured"))
+        assertEquals(2_000L, rows.getJSONObject(1).getLong("unmeasured"))
+    }
+
+    @Test fun s6_readerFailureInventsNothing() {
+        begin()
+        goSlow()                                 // periodic samples at 0
+        readerThrows = true
+        tx.set(50); rx.set(50)                   // never readable
+        assertFalse(TrafficMeter.snapshotCounters())
+        assertEquals(false, TrafficMeter.lastFinalSnapshotOk)
+        endAndDrain()                            // no crash
+        val s = newestSession()
+        assertEquals(0L, s.getLong("unmeasured")) // last valid sample only; nothing estimated
+        assertFalse(s.isNull("ended"))
     }
 }

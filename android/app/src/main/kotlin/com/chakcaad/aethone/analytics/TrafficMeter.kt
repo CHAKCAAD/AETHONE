@@ -117,6 +117,19 @@ object TrafficMeter {
 
     // Test seam (Robolectric TrafficMeterTest): shorter cadence so the real
     // executor reaches slow mode in milliseconds. Null in production.
+    // Battery 2.1 — final counter snapshot, taken by the stopping thread
+    // while the engine still exists (snapshotCounters), consumed once by end().
+    @Volatile private var finalSnap: LongArray? = null
+    /// true / false = last session's final snapshot taken / unavailable;
+    /// null = none attempted. Diagnostics and tests only.
+    @Volatile internal var lastFinalSnapshotOk: Boolean? = null
+    // Engine counters at begin(): 0 on a fresh engine (begin precedes
+    // nativeStart, the reader answers -1), the running totals when a new
+    // session opens on a live engine (protocol switch). globalHist stores
+    // counters relative to it, so one session never books another's bytes.
+    private var baseRx = 0L
+    private var baseTx = 0L
+
     @Volatile internal var cadenceForTest: Triple<Long, Long, Int>? = null
     internal val tickerForTest: AdaptiveTicker? get() = ticker
     internal val screenReceiverForTest: BroadcastReceiver? get() = screenReceiver
@@ -160,6 +173,10 @@ object TrafficMeter {
         profile = profileId.ifEmpty { "unknown" }
         routeIds = routes.ifEmpty { listOf(profile) }
         counterReader = readCounter
+        finalSnap = null
+        lastFinalSnapshotOk = null
+        baseRx = safeRead(readCounter, STATS_UPSTREAM_RX).coerceAtLeast(0)
+        baseTx = safeRead(readCounter, STATS_UPSTREAM_TX).coerceAtLeast(0)
         flows.clear()
         synchronized(lock) {
             usage.clear(); domains.clear(); rates.clear(); winRoute.clear(); winApp.clear()
@@ -215,9 +232,15 @@ object TrafficMeter {
         val t = ticker
         ticker = null
         unregisterScreenReceiver()
+        // Immutable hand-off: this session's snapshot (if any) goes to this
+        // session's final task only; a later begin() cannot see it.
+        val snap = finalSnap
+        finalSnap = null
+        if (snap == null && lastFinalSnapshotOk == null) Log.w(TAG, "no final counter snapshot; final flush uses the last periodic sample")
         val ctx = appContext
         ex.execute {
             t?.stopOnSchedulerThread()
+            if (snap != null) applyFinalSnapshot(snap[0], snap[1])
             if (ctx != null) runCatching {
                 val store = TrafficStore.get(ctx)
                 flush(store, final = true)
@@ -361,10 +384,51 @@ object TrafficMeter {
         return traffic
     }
 
+    /// Battery 2.1 — call on the stopping thread BEFORE Zeptun.nativeStop():
+    /// nativeCounter answers -1 once nativeStop destroyed the engine
+    /// (zeptun_jni.c: counter() checks context.tun, stop() NULLs it), so the
+    /// last valid global RX/TX can only be read here. The value is handed to
+    /// end() and applied once, before the final flush. On a failed read
+    /// nothing is invented: the final flush falls back to the last periodic
+    /// sample, logged and flagged in [lastFinalSnapshotOk].
+    fun snapshotCounters(): Boolean {
+        if (!running) return false
+        val read = counterReader ?: return false
+        val rx = safeRead(read, STATS_UPSTREAM_RX)
+        val tx = safeRead(read, STATS_UPSTREAM_TX)
+        if (rx < 0 || tx < 0) {
+            finalSnap = null
+            lastFinalSnapshotOk = false
+            Log.w(TAG, "final counter snapshot unavailable; final flush uses the last periodic sample")
+            return false
+        }
+        finalSnap = longArrayOf(rx, tx)
+        lastFinalSnapshotOk = true
+        return true
+    }
+
+    private fun safeRead(read: (Int) -> Long, index: Int): Long = try {
+        read(index)
+    } catch (t: Throwable) {
+        Log.w(TAG, "counter read failed", t)
+        -1L
+    }
+
+    /// Meter thread, inside end()'s final task. Counters only grow within a
+    /// session: a snapshot older than a periodic sample taken after it adds
+    /// nothing (the newer sample already is the final truth).
+    private fun applyFinalSnapshot(rx: Long, tx: Long) = synchronized(liveLock) {
+        if (rx >= lastRx && tx >= lastTx) {
+            lastRx = rx; lastTx = tx
+            globalHist.addLast(longArrayOf(System.currentTimeMillis(), rx - baseRx, tx - baseTx))
+            while (globalHist.size > HIST_S) globalHist.removeFirst()
+        }
+    }
+
     private fun sampleCounters(): Boolean {
         val read = counterReader ?: return false
-        val rx = read(STATS_UPSTREAM_RX)
-        val tx = read(STATS_UPSTREAM_TX)
+        val rx = safeRead(read, STATS_UPSTREAM_RX)
+        val tx = safeRead(read, STATS_UPSTREAM_TX)
         if (rx < 0 || tx < 0) return false
         var moved = false
         synchronized(liveLock) {
@@ -376,7 +440,7 @@ object TrafficMeter {
                 while (liveUp.size > LIVE_POINTS) liveUp.removeFirst()
             }
             lastRx = rx; lastTx = tx
-            globalHist.addLast(longArrayOf(System.currentTimeMillis(), rx, tx))
+            globalHist.addLast(longArrayOf(System.currentTimeMillis(), rx - baseRx, tx - baseTx))
             while (globalHist.size > HIST_S) globalHist.removeFirst()
         }
         return moved

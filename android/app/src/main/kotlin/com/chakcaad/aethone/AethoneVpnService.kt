@@ -458,6 +458,8 @@ class AethoneVpnService : VpnService() {
                 // books its usage under its own profile from here on (a new
                 // session; the earlier one closes with its last flush).
                 if (meteredLive && meteredProfile != analyticsProfile) {
+                    // Battery 2.1: close the old session on the live counters
+                    com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters()
                     com.chakcaad.aethone.analytics.TrafficMeter.begin(
                         this, analyticsProfile, analyticsRoutes(routing), ::readCounter,
                     )
@@ -687,6 +689,9 @@ class AethoneVpnService : VpnService() {
 
     private fun stopTunnel(reason: String) {
         if (zeptunUp) {
+            // Battery 2.1: last valid global counters, read while the engine
+            // still exists (nativeCounter is -1 after nativeStop).
+            if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters()
             try {
                 Zeptun.nativeStop()
             } catch (t: Throwable) {
