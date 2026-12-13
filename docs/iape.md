@@ -223,3 +223,19 @@ the Auto settings page** (open item; needs 5-language strings).
    lantern`) that no sidecar survives.
 5. Family Shield / Hybrid Routing / manual protocol / MASQUE exit country
    unchanged after a failover.
+
+## 13. NetworkContextProbe audit (phase 2)
+
+* The id = first 16 hex of SHA-256(per-install salt ‖ transport ‖ default
+  gateway(s) ‖ sorted DNS servers ‖ search domain), or for cellular the
+  MCC/MNC operator code. No SSID/BSSID/MAC/public IP is read or stored.
+  The Android `Network` handle is **not** part of the material, so a new
+  handle for the same network keeps its id.
+* Fixed: with no gateway/DNS (LinkProperties missing) every Wi-Fi hashed
+  the same constant (`wifi|dom=`) and shared one bucket. Now no id is
+  returned and Dart uses the class key (`c:wifi:<family>`).
+* Known limitation (not changed — would reset every user's per-network
+  history): ISP-assigned IPv6 DNS servers rotate with prefix changes,
+  which can mint a new id for the same Wi-Fi. Device test §12.2 checks it.
+* `NetworkContextProbe.kt` compiles with kotlinc against android.jar
+  (sandbox stand-in); no Kotlin unit test runner exists for it here.
