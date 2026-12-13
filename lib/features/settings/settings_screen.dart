@@ -35,6 +35,7 @@ import '../../connection/core_log.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
+import '../../core/app_meta.dart';
 import '../../core/app_theme.dart';
 import '../../core/country_names.dart';
 import '../../core/design_tokens.dart';
@@ -55,6 +56,7 @@ import 'psiphon_page.dart';
 import 'routing_page.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
+import 'updates_page.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -169,6 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget tor() => TorSettingsPage(store: store);
     Widget lantern() => LanternSettingsPage(store: store);
     Widget autoEngine() => AutoEngineSettingsPage(store: store);
+    Widget updates() => UpdatesSettingsPage(store: store);
     final cs = t.settingsConnSecTitle;
     final rt = t.settingsRouting;
     final lk = t.settingsLookLangTitle;
@@ -206,6 +209,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _SearchEntry(t.secCloseBehavior, gn, AppAssets.iconClose, general),
       _SearchEntry(t.secAutoStart, gn, AppAssets.iconOff, general),
       _SearchEntry(t.secReset, gn, AppAssets.iconRedo, general),
+      // Issue #16 item 3 — the in-app updater page.
+      _SearchEntry(t.updTitle, gn, AppAssets.iconDownload, updates),
+      _SearchEntry(t.updCheckNow, t.updTitle, AppAssets.iconDownload, updates),
       _SearchEntry(t.secFragment, cr, AppAssets.iconCrop1, core),
       _SearchEntry(t.secTransport, cr, AppAssets.iconArrowSwapHorizontal, core),
       _SearchEntry(t.secScanSpeed, cr, AppAssets.iconScan1, core),
@@ -773,6 +779,15 @@ class _CategoryList extends StatelessWidget {
           title: t.settingsGeneral,
           summary: t.settingsAboutSub,
           onTap: () => onOpen(GeneralSettingsPage(store: store)),
+        ),
+        // Issue #16 item 3 — «به‌روزرسانی»: every platform (desktop shows
+        // the versions + the release page; Android also installs).
+        _ListRow(
+          keyId: 'settings-cat-updates',
+          icon: AppAssets.iconDownload,
+          title: t.updTitle,
+          summary: '${t.updInstalled} $appVersion',
+          onTap: () => onOpen(UpdatesSettingsPage(store: store)),
         ),
       ],
     );

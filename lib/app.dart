@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoLocalizations;
 import 'package:flutter/material.dart';
@@ -16,8 +17,11 @@ import 'core/desktop_frame.dart';
 import 'core/fx/theme_reveal.dart';
 import 'core/motion.dart';
 import 'features/home/home_screen.dart';
+import 'features/settings/updates_page.dart';
 import 'features/onboarding/login_flow.dart';
 import 'features/shared/splash_gate.dart';
+import 'l10n/app_strings.dart';
+import 'updater/update_controller.dart';
 
 /// The AETHONE app shell. Locale: device locale when supported, else Persian
 /// (the design language). The first-run login (v6, «صفحه ورود» — the five
@@ -116,6 +120,57 @@ class _AethoneAppState extends State<AethoneApp>
     final life = WidgetsBinding.instance.lifecycleState;
     if (life != null) AppActivity.onLifecycle(life);
     unawaited(_consumeQuickConnect());
+    // Issue #16 item 3 — the optional start-up update prompt: Android
+    // only, at most once per 24 h (UpdateService.autoCheckDue), one small
+    // ETag-cached GET; no background service, no WorkManager.
+    if (Platform.isAndroid) unawaited(_maybePromptUpdate());
+  }
+
+  Future<void> _maybePromptUpdate() async {
+    // Let the splash and the first screen settle before any network.
+    await Future<void>.delayed(const Duration(seconds: 6));
+    if (!mounted || !widget.store.onboardingComplete) return;
+    final r = await UpdateController.instance.autoCheckOnStart();
+    final latest = r?.release?.version?.core;
+    if (latest == null || !mounted) return;
+    final ctx = appNavigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final t = AppStrings.of(ctx);
+    final style = widget.store.effectiveMotionStyle(ctx);
+    final open = await showAethDialog<bool>(
+      context: ctx,
+      style: style,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: AethColors.surfaceFloating,
+        title: Text(
+          t.updDialogTitle,
+          style: TextStyle(fontFamily: 'IRANYekanX', color: AethColors.textPrimary),
+        ),
+        content: Text(
+          t.updDialogBody(latest, r!.installedVersion.core),
+          style: TextStyle(fontFamily: 'IRANYekanX', color: AethColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: Text(t.updLater),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(true),
+            child: Text(t.updView),
+          ),
+        ],
+      ),
+    );
+    if (open != true || !mounted) return;
+    unawaited(
+      appNavigatorKey.currentState?.push(
+        aethPageRoute<void>(
+          style: style,
+          builder: (_) => UpdatesSettingsPage(store: widget.store),
+        ),
+      ),
+    );
   }
 
   @override

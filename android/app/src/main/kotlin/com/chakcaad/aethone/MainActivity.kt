@@ -302,6 +302,11 @@ class MainActivity : FlutterActivity() {
         com.chakcaad.aethone.shield.ShieldChannel.register(
             this, flutterEngine.dartExecutor.binaryMessenger, ::settingsPicker,
         )
+        // Issue #16 item 3 — the in-app updater (own channel; user-confirmed
+        // installs only).
+        com.chakcaad.aethone.update.UpdateChannel.register(
+            this, flutterEngine.dartExecutor.binaryMessenger,
+        )
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "paths" -> result.success(

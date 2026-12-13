@@ -7,6 +7,12 @@ library;
 /// the UI). Kept in sync by test/app_meta_test.dart.
 const String appVersion = '1.0.5';
 
+/// Mirrors pubspec.yaml's `+N` build number (= Android versionCode). The
+/// updater's desktop fallback for the installed build (Android reads the
+/// real versionCode from PackageManager). Kept in sync by
+/// test/app_meta_test.dart.
+const int appBuildNumber = 7;
+
 /// The Telegram channel (same URL as the top-bar info tiles).
 const String telegramChannelUrl = 'https://t.me/AETHONE';
 
