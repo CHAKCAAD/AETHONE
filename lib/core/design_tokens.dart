@@ -72,6 +72,17 @@ abstract final class AethColors {
         colors: accentStops,
       );
 
+  /// SNI Manager 2.0 — SEMANTIC result colours (never the accent): a pass,
+  /// a warning (timeout / stale / reachability-only) and a failure. Each
+  /// has a night and a light tone with readable contrast on [cardDark];
+  /// they follow the resolved theme, never the accent pick.
+  static Color get semanticSuccess =>
+      AethThemeSync.light ? const Color(0xFF15803D) : const Color(0xFF34D399);
+  static Color get semanticWarning =>
+      AethThemeSync.light ? const Color(0xFFB45309) : const Color(0xFFFBBF24);
+  static Color get semanticError =>
+      AethThemeSync.light ? const Color(0xFFDC2626) : const Color(0xFFF87171);
+
   /// Disconnected / error accent — owner + pattern XML `#EA2323`.
   static const Color statusDisconnected = Color(0xFFEA2323);
 

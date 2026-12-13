@@ -2,20 +2,13 @@
 /// setting, the manual endpoint and the v1 → v2 CoreSettings migration.
 library;
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:aethone/app.dart';
-import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/core_settings.dart';
-import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/sni_probe.dart';
-import 'package:aethone/features/settings/sni_page.dart';
 
 const _certPem = r"""-----BEGIN CERTIFICATE-----
 MIIC/zCCAeegAwIBAgIUAuvD5msoEnPElkYgp6Fou29F5VMwDQYJKoZIhvcNAQEL
@@ -64,46 +57,6 @@ AWlPgQ0JdXuXX5FlgLY0mqebSZIzPN4c9y3OgCEJJ2HPUuIdiNEDAoC6mZY3VLr3
 5KEWE1QdxhKEnoA3tWvg0sL9I/ZCEBM+Nw0MyqA2ny+rsnIU7CjOZ3ymPABGRvSy
 K7qmFt6aEyNkqbSyAVJf8Q==
 -----END PRIVATE KEY-----""";
-
-Widget _booth(Widget child) => MaterialApp(
-      locale: const Locale('fa'),
-      supportedLocales: AethoneApp.supportedLocales,
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      home: child,
-    );
-
-class _FakeProbe extends SniProbe {
-  _FakeProbe(this.answers);
-
-  final Map<String, SniProbeResult> answers;
-  final List<String> asked = [];
-  int closed = 0;
-
-  @override
-  Future<SniProbeResult> probe(String sni, CoreSettings core) async {
-    asked.add(sni);
-    return answers[sni] ??
-        SniProbeResult(
-          sni: sni,
-          health: SniHealth.blocked,
-          method: SniProbeMethod.tls,
-        );
-  }
-
-  @override
-  void close() => closed++;
-}
-
-SniProbeResult _ok(String sni, int ms) => SniProbeResult(
-      sni: sni,
-      health: SniHealth.healthy,
-      latencyMs: ms,
-      method: SniProbeMethod.core,
-    );
 
 void main() {
   group('SNI validation (mirrors the core: quic.rs masque_sni_of)', () {
@@ -291,43 +244,6 @@ void main() {
       );
     });
 
-    test('SniTester: one at a time, best = lowest healthy latency, '
-        'invalid names skipped, the probe released', () async {
-      final probe = _FakeProbe({
-        'chatgpt.com': _ok('chatgpt.com', 300),
-        'grok.com': _ok('grok.com', 120),
-      });
-      final tester = SniTester(probe);
-      expect(tester.best(), isNull);
-      await tester.testAll(
-        ['chatgpt.com', 'grok.com', 'www.cloudflare.com', '1.2.3.4', 'grok.com'],
-        CoreSettings(),
-      );
-      expect(probe.asked, ['chatgpt.com', 'grok.com', 'www.cloudflare.com']);
-      expect(tester.resultOf('www.cloudflare.com').health, SniHealth.blocked);
-      expect(tester.resultOf('GROK.com').latencyMs, 120);
-      expect(tester.resultOf('github.com').health, SniHealth.untested);
-      expect(tester.best(), 'grok.com');
-      expect(tester.busy, isFalse);
-      expect(probe.closed, 1);
-    });
-
-    test('SniTester: cancel stops after the current name', () async {
-      final gate = Completer<void>();
-      final probe = _GatedProbe(gate.future);
-      final tester = SniTester(probe);
-      final run = tester.testAll(['a.com', 'b.com', 'c.com'], CoreSettings());
-      await Future<void>.delayed(Duration.zero);
-      expect(tester.busy, isTrue);
-      expect(tester.resultOf('b.com').health, SniHealth.testing);
-      tester.cancel();
-      gate.complete();
-      await run;
-      expect(probe.asked, ['a.com']);
-      expect(tester.resultOf('b.com').health, SniHealth.untested);
-      expect(tester.busy, isFalse);
-    });
-
     test('TLS fallback: a completed h2 handshake is healthy', () async {
       final ctx = SecurityContext()
         ..useCertificateChainBytes(utf8.encode(_certPem))
@@ -396,139 +312,13 @@ void main() {
       final port = server.port;
       await server.close();
       final r = await probeTls('chatgpt.com', '127.0.0.1:443', port: port);
-      expect(r.health, SniHealth.error, reason: r.detail);
+      // SNI Manager 2.0: classified as a network/gateway error (still
+      // never blamed on the name).
+      expect(r.health, SniHealth.networkError, reason: r.detail);
     });
   });
-
-  group('the SNI page', () {
-    Future<ConnectionStore> pump(WidgetTester tester, SniProbe probe) async {
-      tester.view.physicalSize = const Size(402 * 3, 874 * 3);
-      tester.view.devicePixelRatio = 3.0;
-      addTearDown(tester.view.reset);
-      final store = ConnectionStore(engine: EngineNotWiredAdapter());
-      await tester.pumpWidget(
-        _booth(SniSettingsPage(store: store, probe: probe)),
-      );
-      await tester.pumpAndSettle();
-      return store;
-    }
-
-    testWidgets('every preset is listed; the default is selected', (
-      tester,
-    ) async {
-      final store = await pump(tester, _FakeProbe({}));
-      for (final sni in kMasqueSniPresets) {
-        expect(
-          find.byKey(ValueKey('sni-row-$sni'), skipOffstage: false),
-          findsOneWidget,
-          reason: sni,
-        );
-      }
-      expect(store.coreSettings.effectiveMasqueSni, 'chatgpt.com');
-    });
-
-    testWidgets('test all → statuses; pick the best → it is selected', (
-      tester,
-    ) async {
-      final probe = _FakeProbe({
-        'chatgpt.com': _ok('chatgpt.com', 400),
-        'github.com': _ok('github.com', 90),
-      });
-      final store = await pump(tester, probe);
-      await tester.tap(find.byKey(const ValueKey('action-sni-test-all')));
-      await tester.pumpAndSettle();
-      expect(probe.asked.length, kMasqueSniPresets.length);
-      expect(find.textContaining('سالم · 90'), findsOneWidget);
-      expect(find.textContaining('مسدود'), findsWidgets);
-
-      await tester.tap(find.byKey(const ValueKey('action-sni-pick-best')));
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSni, 'github.com');
-    });
-
-    testWidgets('pick the best with nothing healthy says so', (tester) async {
-      final store = await pump(tester, _FakeProbe({}));
-      await tester.tap(find.byKey(const ValueKey('action-sni-pick-best')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('هنوز نام سالمی'), findsOneWidget);
-      expect(store.coreSettings.masqueSni, 'chatgpt.com');
-    });
-
-    testWidgets('a row tap selects; a row test tests that name only', (
-      tester,
-    ) async {
-      final probe = _FakeProbe({'grok.com': _ok('grok.com', 150)});
-      final store = await pump(tester, probe);
-      final row = find.byKey(const ValueKey('sni-row-grok.com'));
-      await tester.ensureVisible(row);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('sni-test-grok.com')));
-      await tester.pumpAndSettle();
-      expect(probe.asked, ['grok.com']);
-      expect(find.textContaining('سالم · 150'), findsOneWidget);
-      // Aether 2.5.0 — a tap ADDS the name to the --masque-sni list…
-      await tester.tap(row);
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSnis, ['chatgpt.com', 'grok.com']);
-      expect(store.coreSettings.masqueSni, 'chatgpt.com');
-      // …a second tap removes it, and the last name can never be removed.
-      await tester.tap(row);
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSnis, ['chatgpt.com']);
-      final first = find.byKey(const ValueKey('sni-row-chatgpt.com'));
-      await tester.ensureVisible(first);
-      await tester.pumpAndSettle();
-      await tester.tap(first);
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.masqueSnis, ['chatgpt.com']);
-      expect(find.text('حداقل یک نام باید انتخاب بماند'), findsOneWidget);
-    });
-
-    testWidgets('custom: an IP is refused, a domain is applied', (
-      tester,
-    ) async {
-      final store = await pump(tester, _FakeProbe({}));
-      final field = find.byKey(const ValueKey('field-sni-custom'));
-      await tester.ensureVisible(field);
-      await tester.enterText(field, '104.16.0.1');
-      await tester.pumpAndSettle();
-      final apply = find.byKey(const ValueKey('action-sni-custom-apply'));
-      await tester.ensureVisible(apply);
-      await tester.pumpAndSettle();
-      await tester.tap(apply);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('فقط نام دامنه'), findsOneWidget);
-      expect(store.coreSettings.masqueSni, 'chatgpt.com');
-
-      await tester.enterText(field, 'My.Example.org');
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(apply);
-      await tester.pumpAndSettle();
-      await tester.tap(apply);
-      await tester.pumpAndSettle();
-      // Aether 2.5.0 — a valid custom name joins the list.
-      expect(store.coreSettings.masqueSnis, ['chatgpt.com', 'my.example.org']);
-      expect(find.textContaining('فقط نام دامنه'), findsNothing);
-      // The custom name heads the list, tagged.
-      expect(
-        find.byKey(const ValueKey('sni-row-my.example.org'),
-            skipOffstage: false),
-        findsOneWidget,
-      );
-    });
-  });
-}
-
-class _GatedProbe extends SniProbe {
-  _GatedProbe(this.gate);
-
-  final Future<void> gate;
-  final List<String> asked = [];
-
-  @override
-  Future<SniProbeResult> probe(String sni, CoreSettings core) async {
-    asked.add(sni);
-    await gate;
-    return SniProbeResult(sni: sni, health: SniHealth.blocked);
-  }
+  // SNI Manager 2.0 — the page and the scan runner are covered by
+  // test/sni_page_test.dart and test/sni_scan_test.dart (the old page
+  // behaviours — auto-select on add / pick-best, a selection that could
+  // never be empty — were replaced by the manager's rules).
 }

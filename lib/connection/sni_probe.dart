@@ -35,7 +35,22 @@ import 'aether_env.dart';
 import 'aether_ffi.dart';
 import 'core_settings.dart';
 
-enum SniHealth { untested, testing, healthy, blocked, timeout, error }
+/// The outcome of one probe. [healthy] means the probe's own criterion
+/// passed — for [SniProbeMethod.core] the core's gateway verification, for
+/// [SniProbeMethod.tls] only a completed TLS handshake (reachability; see
+/// the library doc). [networkError] = the gateway/network itself could not
+/// be reached (says nothing about the name); [error] = the core reported
+/// an error; [cancelled] = the user cancelled while this name ran.
+enum SniHealth {
+  untested,
+  testing,
+  healthy,
+  blocked,
+  timeout,
+  error,
+  networkError,
+  cancelled,
+}
 
 enum SniProbeMethod { core, tls }
 
@@ -87,11 +102,47 @@ abstract class SniProbe {
 
   /// Releases whatever the probe holds (the opened identity).
   void close() {}
+
+  /// Aborts the probe in flight (if any) as fast as the method allows: the
+  /// core path calls `aether_job_cancel` on the running verify job, the TLS
+  /// path destroys its socket. The aborted [probe] completes with
+  /// [SniHealth.cancelled].
+  void cancelActive() {}
+}
+
+/// The supported range of one verify attempt (the core's verify has no
+/// timeout of its own on this API; the app bounds it).
+const Duration kSniVerifyTimeoutMin = Duration(seconds: 5);
+const Duration kSniVerifyTimeoutMax = Duration(seconds: 30);
+const Duration kSniVerifyTimeoutDefault = Duration(seconds: 15);
+
+/// True for an error text that means the network/gateway path is down
+/// (not a verdict on the name).
+bool sniLooksLikeNetworkError(String text) {
+  final t = text.toLowerCase();
+  return t.contains('network is unreachable') ||
+      t.contains('no route to host') ||
+      t.contains('network is down') ||
+      t.contains('failed host lookup') ||
+      t.contains('connection refused') ||
+      t.contains('errno = 101') ||
+      t.contains('errno = 113') ||
+      t.contains('errno = 111');
 }
 
 /// The production probe: CORE first, TLS fallback (see the library doc).
 class PlatformSniProbe extends SniProbe {
-  PlatformSniProbe({required this.coreAllowed});
+  PlatformSniProbe({
+    required this.coreAllowed,
+    Duration verifyTimeout = kSniVerifyTimeoutDefault,
+  }) : verifyTimeout = verifyTimeout < kSniVerifyTimeoutMin
+            ? kSniVerifyTimeoutMin
+            : (verifyTimeout > kSniVerifyTimeoutMax
+                ? kSniVerifyTimeoutMax
+                : verifyTimeout);
+
+  /// One verify attempt's bound, clamped to the supported range.
+  final Duration verifyTimeout;
 
   /// True only while no tunnel runs or starts (the store is disconnected):
   /// the planted variables must never reach a live core.
@@ -104,6 +155,11 @@ class PlatformSniProbe extends SniProbe {
   AetherCore? _core;
   int? _identity;
   bool _coreUnavailable = false;
+
+  /// The verify job in flight (core path) and the abort signal of the
+  /// probe in flight (both paths) — see [cancelActive].
+  int? _activeJob;
+  Completer<void>? _abort;
 
   Future<String?> _files() async {
     if (_pathsTried) return _filesDir;
@@ -131,19 +187,47 @@ class PlatformSniProbe extends SniProbe {
   @override
   Future<SniProbeResult> probe(String sni, CoreSettings core) async {
     final name = normalizeSni(sni);
-    final peer = await _peer();
-    if (coreAllowed() && !_coreUnavailable) {
-      final viaCore = await _probeCore(name, peer, core);
-      if (viaCore != null) return viaCore;
+    final abort = _abort = Completer<void>();
+    try {
+      final peer = await _peer();
+      if (abort.isCompleted) return _cancelledResult(name, null);
+      if (coreAllowed() && !_coreUnavailable) {
+        final viaCore = await _probeCore(name, peer, core, abort);
+        if (viaCore != null) return viaCore;
+      }
+      if (abort.isCompleted) return _cancelledResult(name, null);
+      return await probeTls(name, peer, abort: abort.future);
+    } finally {
+      if (identical(_abort, abort)) _abort = null;
     }
-    return probeTls(name, peer);
   }
+
+  @override
+  void cancelActive() {
+    final a = _abort;
+    if (a != null && !a.isCompleted) a.complete();
+    final job = _activeJob;
+    if (job != null) {
+      try {
+        _core?.jobCancel(job); // cooperative cancel (ffi.rs aether_job_cancel)
+      } catch (_) {}
+    }
+  }
+
+  static SniProbeResult _cancelledResult(String sni, SniProbeMethod? m) =>
+      SniProbeResult(
+        sni: sni,
+        health: SniHealth.cancelled,
+        method: m,
+        detail: 'cancelled',
+      );
 
   /// null = the core path cannot run here (→ the TLS fallback).
   Future<SniProbeResult?> _probeCore(
     String sni,
     String peer,
     CoreSettings settings,
+    Completer<void> abort,
   ) async {
     final dir = await _files();
     if (dir == null) return null;
@@ -193,14 +277,27 @@ class PlatformSniProbe extends SniProbe {
     int? job;
     try {
       job = core.verifyStart(identity, {'peer': peer, 'transport': 'masque'});
-      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      _activeJob = job;
+      final deadline = DateTime.now().add(verifyTimeout);
+      // The pinned core's FFI has no progress/event callback: a job is
+      // read with aether_job_poll. 100 ms polls, bounded by the deadline,
+      // and only while a user-started test runs.
       while (DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await Future.any<void>([
+          Future<void>.delayed(const Duration(milliseconds: 100)),
+          abort.future,
+        ]);
+        if (abort.isCompleted) {
+          return _cancelledResult(sni, SniProbeMethod.core);
+        }
         final reply = core.jobPoll(job);
         if (!reply.ok) {
+          final why = reply.error ?? '';
           return SniProbeResult(
             sni: sni,
-            health: SniHealth.error,
+            health: sniLooksLikeNetworkError(why)
+                ? SniHealth.networkError
+                : SniHealth.error,
             method: SniProbeMethod.core,
             detail: reply.error,
           );
@@ -218,18 +315,21 @@ class PlatformSniProbe extends SniProbe {
             detail: 'verify $peer',
           );
         }
+        final why = result is Map ? '${result['error']}' : '$result';
         return SniProbeResult(
           sni: sni,
-          health: SniHealth.error,
+          health: sniLooksLikeNetworkError(why)
+              ? SniHealth.networkError
+              : SniHealth.error,
           method: SniProbeMethod.core,
-          detail: result is Map ? '${result['error']}' : '$result',
+          detail: why,
         );
       }
       return SniProbeResult(
         sni: sni,
         health: SniHealth.timeout,
         method: SniProbeMethod.core,
-        detail: 'verify $peer: no answer in 15 s',
+        detail: 'verify $peer: no answer in ${verifyTimeout.inSeconds} s',
       );
     } on AetherFfiException catch (e) {
       return SniProbeResult(
@@ -239,6 +339,7 @@ class PlatformSniProbe extends SniProbe {
         detail: '$e',
       );
     } finally {
+      _activeJob = null;
       if (job != null) {
         try {
           core.jobFree(job);
@@ -295,37 +396,81 @@ class PlatformSniProbe extends SniProbe {
 /// The TLS fallback: TCP to [peer] (`ip:port`, the port is replaced by
 /// 443), then a TLS handshake with SNI [sni] and ALPN h2. Exposed for
 /// tests (a local TLS server stands in for the gateway).
+///
+/// This is a REACHABILITY check of the name through the DPI, not a
+/// certificate validation: the MASQUE gateway never holds a certificate
+/// for an arbitrary front name, so the handshake accepts the gateway's
+/// certificate here exactly as it always has (unchanged by SNI Manager
+/// 2.0). The UI therefore never shows a TLS-only pass as «valid» — only
+/// as «reachable (TLS only)». The real connect keeps the core's own
+/// gateway pinning (`--tls-verify`), untouched.
+///
+/// [abort] completing destroys the socket and yields [SniHealth.cancelled].
 Future<SniProbeResult> probeTls(
   String sni,
   String peer, {
   int port = 443,
   Duration connectTimeout = const Duration(seconds: 5),
   Duration handshakeTimeout = const Duration(seconds: 6),
+  Future<void>? abort,
 }) async {
   var host = peer.substring(0, peer.lastIndexOf(':'));
   if (host.startsWith('[') && host.endsWith(']')) {
     host = host.substring(1, host.length - 1);
   }
+  var aborted = false;
+  Socket? live;
+  abort?.then((_) {
+    aborted = true;
+    live?.destroy();
+  });
+  SniProbeResult cancelled() => SniProbeResult(
+        sni: sni,
+        health: SniHealth.cancelled,
+        method: SniProbeMethod.tls,
+        detail: 'cancelled',
+      );
   final watch = Stopwatch()..start();
   Socket raw;
   try {
     raw = await Socket.connect(host, port, timeout: connectTimeout);
   } catch (e) {
+    if (aborted) return cancelled();
     // The gateway address itself is unreachable — says nothing about SNI.
     return SniProbeResult(
       sni: sni,
-      health: SniHealth.error,
+      health: SniHealth.networkError,
       method: SniProbeMethod.tls,
       detail: 'tcp $host:$port: $e',
     );
   }
+  if (aborted) {
+    raw.destroy();
+    return cancelled();
+  }
+  live = raw;
   try {
-    final tls = await SecureSocket.secure(
+    final handshake = SecureSocket.secure(
       raw,
       host: sni,
       supportedProtocols: const ['h2'],
       onBadCertificate: (_) => true,
     ).timeout(handshakeTimeout);
+    // Destroying the raw socket does not end a pending handshake future:
+    // race it against the abort signal so Cancel is immediate.
+    final SecureSocket? tls = abort == null
+        ? await handshake
+        : await Future.any<SecureSocket?>([
+            handshake,
+            abort.then<SecureSocket?>((_) => null),
+          ]);
+    if (tls == null || aborted) {
+      tls?.destroy();
+      raw.destroy();
+      // the abandoned handshake fails later; nobody listens for it
+      unawaited(handshake.then((t) => t.destroy(), onError: (_) {}));
+      return cancelled();
+    }
     final ms = watch.elapsedMilliseconds;
     final alpn = tls.selectedProtocol;
     tls.destroy();
@@ -338,6 +483,7 @@ Future<SniProbeResult> probeTls(
     );
   } on TimeoutException {
     raw.destroy();
+    if (aborted) return cancelled();
     return SniProbeResult(
       sni: sni,
       health: SniHealth.timeout,
@@ -346,6 +492,7 @@ Future<SniProbeResult> probeTls(
     );
   } catch (e) {
     raw.destroy();
+    if (aborted) return cancelled();
     // A reset / a closed handshake right after the ClientHello is how a
     // name-based DPI block reads.
     return SniProbeResult(
@@ -354,98 +501,5 @@ Future<SniProbeResult> probeTls(
       method: SniProbeMethod.tls,
       detail: '$e',
     );
-  }
-}
-
-/// The page-side state of the test: results per name, one test at a time
-/// (the core path plants process-wide variables), cancellable.
-class SniTester extends ChangeNotifier {
-  SniTester(this._probe);
-
-  final SniProbe _probe;
-  final Map<String, SniProbeResult> _results = {};
-  bool _busy = false;
-  bool _cancel = false;
-
-  bool get busy => _busy;
-
-  SniProbeResult resultOf(String sni) =>
-      _results[normalizeSni(sni)] ??
-      SniProbeResult(sni: normalizeSni(sni), health: SniHealth.untested);
-
-  bool get hasHealthy =>
-      _results.values.any((r) => r.health == SniHealth.healthy);
-
-  /// The healthy name with the lowest latency (null when none is healthy).
-  String? best() {
-    SniProbeResult? pick;
-    for (final r in _results.values) {
-      if (r.health != SniHealth.healthy) continue;
-      if (pick == null || (r.latencyMs ?? 1 << 30) < (pick.latencyMs ?? 1 << 30)) {
-        pick = r;
-      }
-    }
-    return pick?.sni;
-  }
-
-  /// Aether 2.5.0 — every healthy name, fastest first (the core takes a
-  /// list: `--masque-sni a,b,c`), capped at [limit]. Empty when none is
-  /// healthy.
-  List<String> healthyRanked({int limit = kMaxMasqueSnis}) {
-    final healthy = _results.values
-        .where((r) => r.health == SniHealth.healthy)
-        .toList()
-      ..sort((a, b) =>
-          (a.latencyMs ?? 1 << 30).compareTo(b.latencyMs ?? 1 << 30));
-    return [for (final r in healthy.take(limit)) r.sni];
-  }
-
-  Future<void> testOne(String sni, CoreSettings core) => testAll([sni], core);
-
-  /// Tests [names] in order, one at a time; a second call while busy is
-  /// ignored.
-  Future<void> testAll(List<String> names, CoreSettings core) async {
-    if (_busy) return;
-    _busy = true;
-    _cancel = false;
-    final list = <String>[];
-    for (final n in names) {
-      final v = normalizeSni(n);
-      if (isValidSni(v) && !list.contains(v)) list.add(v);
-    }
-    for (final n in list) {
-      _results[n] = SniProbeResult(sni: n, health: SniHealth.testing);
-    }
-    notifyListeners();
-    try {
-      for (final n in list) {
-        if (_cancel) {
-          _results[n] = SniProbeResult(sni: n, health: SniHealth.untested);
-          continue;
-        }
-        SniProbeResult r;
-        try {
-          r = await _probe.probe(n, core);
-        } catch (e) {
-          r = SniProbeResult(sni: n, health: SniHealth.error, detail: '$e');
-        }
-        _results[n] = r;
-        notifyListeners();
-      }
-    } finally {
-      _probe.close();
-      _busy = false;
-      notifyListeners();
-    }
-  }
-
-  void cancel() {
-    if (_busy) _cancel = true;
-  }
-
-  @override
-  void dispose() {
-    _cancel = true;
-    super.dispose();
   }
 }

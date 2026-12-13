@@ -30,6 +30,8 @@ library;
 import 'dart:convert';
 import 'dart:io' show InternetAddress, InternetAddressType;
 
+import 'sni_catalog.dart' show CustomSni;
+
 /// The core's own built-in MASQUE server name (consts.rs
 /// DEFAULT_MASQUE_SNI). Kept in the picker, labelled as the core default —
 /// masque-h2 with this name is now blocked on several Iranian networks.
@@ -257,6 +259,8 @@ class CoreSettings {
     // is now blocked for masque-h2 on several Iranian networks; the APP
     // default moves to [kDefaultMasqueSni] (chatgpt.com).
     List<String>? masqueSnis,
+    // SNI Manager 2.0 — the user's own names (available, NOT selected).
+    List<CustomSni>? customSnis,
     // v1.1 — scan reuse: true ⇒ `--quick-reconnect` (verify + reuse the
     // last working gateway), false ⇒ `--no-quick-reconnect` (fresh scan
     // on every connect). Both are explicit, so the core never asks stdin.
@@ -310,7 +314,8 @@ class CoreSettings {
     this.handshakeViaCountry = kDefaultHandshakeCountry,
     this.handshakeViaProxy = '',
     this.nat64Exit = Nat64Exit.auto,
-  }) : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni];
+  })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
+        customSnis = customSnis ?? <CustomSni>[];
 
   // ---- TLS ClientHello fragmentation (the owner's headline section) ----
   FragmentPreset fragmentPreset;
@@ -334,9 +339,16 @@ class CoreSettings {
 
   /// Aether 2.5.0 — the server names of the MASQUE handshakes, in the
   /// user's order (`--masque-sni a,b,c`, always passed explicitly — see
-  /// [effectiveMasqueSnis]). Never empty in practice; the first entry is
-  /// the primary name.
+  /// [effectiveMasqueSnis]). The first entry is the primary name.
+  ///
+  /// SNI Manager 2.0 — the single source of truth of the SELECTION. It may
+  /// be empty (0/6); a connect then sends the app default
+  /// ([effectiveMasqueSnis]) because the core needs one name.
   List<String> masqueSnis;
+
+  /// SNI Manager 2.0 — the user's custom names (part of the AVAILABLE
+  /// list; selecting one is a separate act). Stable ids survive edits.
+  List<CustomSni> customSnis;
 
   /// The primary (first) MASQUE server name. Setting it replaces the
   /// whole list with that one name (the pre-2.5.0 single-name model).
@@ -559,6 +571,9 @@ class CoreSettings {
         'reuseLastScan': reuseLastScan,
         'manualPeer': manualPeer,
         'masqueSnis': masqueSnis,
+        // SNI Manager 2.0 — its presence also marks an explicit (possibly
+        // empty) selection list; older builds ignore the key.
+        'customSnis': [for (final c in customSnis) c.toJson()],
         // Kept for a downgrade to a pre-2.5.0 build (it reads this key).
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
@@ -642,8 +657,13 @@ class CoreSettings {
         for (final e in rawList)
           if (e is String && isValidSni(e)) normalizeSni(e),
     ];
+    // SNI Manager 2.0 — a blob that carries `customSnis` was written by
+    // the manager, whose selection may legitimately be empty (0/6).
+    final managerBlob = version == blobVersion && m['customSnis'] is List;
     if (fromList.isNotEmpty) {
       s.masqueSnis = fromList.toSet().take(kMaxMasqueSnis).toList();
+    } else if (managerBlob && rawList is List && rawList.isEmpty) {
+      s.masqueSnis = <String>[];
     } else {
       final rawSni = m['masqueSni'];
       if (rawSni is String && isValidSni(rawSni)) {
@@ -651,6 +671,29 @@ class CoreSettings {
         if (inEffect) s.masqueSni = normalizeSni(rawSni);
       }
     }
+    // SNI Manager 2.0 — custom entries (invalid / duplicate ones dropped,
+    // presets never duplicated as custom). Migration: a selected name that
+    // is neither a preset nor a known custom entry (a pre-2.0 custom pick,
+    // which only lived in the selection) becomes a custom entry, so it
+    // stays available after it is deselected.
+    final customs = <CustomSni>[];
+    final seenHosts = <String>{...kMasqueSniPresets};
+    final seenIds = <String>{};
+    final rawCustoms = m['customSnis'];
+    if (rawCustoms is List) {
+      for (final e in rawCustoms) {
+        final c = CustomSni.fromJson(e);
+        if (c == null || !seenIds.add(c.id) || !seenHosts.add(c.host)) continue;
+        customs.add(c);
+      }
+    }
+    for (final n in s.masqueSnis) {
+      final h = normalizeSni(n);
+      if (seenHosts.add(h)) {
+        customs.add(CustomSni(id: 'm-$h', host: h)); // deterministic: stable across restores
+      }
+    }
+    s.customSnis = customs;
     if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
     // v2.1.0 — the retired custom-resolver key ('dns') is deliberately

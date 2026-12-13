@@ -22,6 +22,7 @@ part 'app_strings_polish.dart';
 part 'app_strings_aether250.dart';
 part 'app_strings_iape.dart';
 part 'app_strings_updater.dart';
+part 'app_strings_sni2.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -651,6 +652,7 @@ class AppStrings {
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
+      ..._sni2Fa,
       ..._iapeFa,
       ..._polishFa,
       ..._updFa,
@@ -1079,6 +1081,7 @@ class AppStrings {
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
+      ..._sni2En,
       ..._iapeEn,
       ..._polishEn,
       ..._updEn,
@@ -1494,6 +1497,7 @@ class AppStrings {
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
+      ..._sni2Ru,
       ..._iapeRu,
       ..._polishRu,
       ..._updRu,
@@ -1905,6 +1909,7 @@ class AppStrings {
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
+      ..._sni2Zh,
       ..._iapeZh,
       ..._polishZh,
       ..._updZh,
@@ -2322,6 +2327,7 @@ class AppStrings {
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,
+      ..._sni2Tk,
       ..._iapeTk,
       ..._polishTk,
       ..._updTk,
