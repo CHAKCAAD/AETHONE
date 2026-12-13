@@ -114,6 +114,12 @@ object TrafficMeter {
     // session and its screen receiver; both exist only between begin/end.
     @Volatile private var ticker: AdaptiveTicker? = null
     private var screenReceiver: BroadcastReceiver? = null
+
+    // Test seam (Robolectric TrafficMeterTest): shorter cadence so the real
+    // executor reaches slow mode in milliseconds. Null in production.
+    @Volatile internal var cadenceForTest: Triple<Long, Long, Int>? = null
+    internal val tickerForTest: AdaptiveTicker? get() = ticker
+    internal val screenReceiverForTest: BroadcastReceiver? get() = screenReceiver
     private var lastWindowAt = 0L
     private var lastFlushAt = 0L
 
@@ -185,8 +191,9 @@ object TrafficMeter {
                 // A wake from slow mode opens a fresh window, so the burst
                 // that woke the meter is rated over ~2 s, not the idle span.
                 onWake = { lastWindowAt = System.currentTimeMillis() },
-                slowMs = IDLE_TICK_MS,
-                idleAfter = IDLE_AFTER_TICKS,
+                fastMs = cadenceForTest?.first ?: 1_000L,
+                slowMs = cadenceForTest?.second ?: IDLE_TICK_MS,
+                idleAfter = cadenceForTest?.third ?: IDLE_AFTER_TICKS,
             )
             ticker = t
             // Receiver FIRST, then the current state: an event racing
@@ -246,7 +253,12 @@ object TrafficMeter {
         flows[key(proto, src, sport, dst, dport)] = FlowInfo(app, name?.lowercase()?.trimEnd('.'), now)
     }
 
-    /// From dev.zeptun.Zeptun.meter on the engine thread.
+    /// From dev.zeptun.Zeptun.meter on the engine thread. TCP ONLY: the
+    /// pinned zeptun patch meters per flow in stack/tcp.zig (meterAdd /
+    /// meterFlush); stack/udp.zig has no meter hook, so UDP (DNS included)
+    /// never reaches here. UDP shows only in the global counters and is
+    /// booked as `~unmeasured`; with the screen off and the meter idle it is
+    /// noticed at the next slow tick (<= 15 s), not at once.
     fun onMeter(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int, route: Int, up: Long, down: Long, closed: Boolean) {
         if (!active) return
         val k = key(proto, src, sport, dst, dport)

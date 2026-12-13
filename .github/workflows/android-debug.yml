@@ -303,11 +303,13 @@ jobs:
           fi
           ls -la build/app/outputs/flutter-apk/
 
-      - name: TrafficMeter cadence — Kotlin unit tests
+      - name: TrafficMeter + AdaptiveTicker — Kotlin unit tests (JUnit + Robolectric)
         run: |
           set -euo pipefail
           cd android
           ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*'
+          # per-suite evidence (Flutter relocates the gradle build dir)
+          for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml; do [ -f "$x" ] && grep -o '<testsuite [^>]*>' "$x" || true; done
 
       - name: Packaging gates (zipalign -P 16 + apksigner verify)
         run: |

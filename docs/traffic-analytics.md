@@ -161,17 +161,21 @@ only a fallback). Not device tested.
   `SCREEN_ON/OFF` receiver only between `begin()` and `end()`; the receiver
   flips a flag and queues one wake on the meter thread. No polling of the
   power state, no wake lock.
-* Wake sources: `onMeter` (every per-flow report with bytes, TCP and UDP
-  alike — the callback carries `proto`) and the screen receiver. Traffic
-  that zeptun reports ONLY through the global counters (no per-flow report
-  yet, e.g. a flow whose first report is still pending) is noticed at the
-  next slow tick (≤ 15 s) via the counter delta; that is the documented
-  worst-case detection latency while the screen is off.
+* Wake sources: `onMeter` and the screen receiver. `onMeter` is TCP ONLY:
+  the pinned patch (`scripts/zeptun-hybrid-routing.patch`) meters per flow in
+  `stack/tcp.zig` (`meterAdd` / `meterFlush`, flushed by time or volume);
+  `stack/udp.zig` has no meter hook. UDP (DNS included) is therefore
+  aggregate-only: it appears in the global counters, is booked as
+  `~unmeasured`, carries no app or route attribution, and does not wake the
+  meter. With the screen off and the meter idle it is noticed at the next
+  slow tick (worst case ~15 s). Per-flow UDP metering is out of scope (a
+  separate native project: counting, route attribution, NAT sessions, DNS,
+  JNI cost).
 
 ### Accuracy under slow sampling
 
 * Byte totals (session, upload/download, route, app): unchanged. Per-flow
-  bytes are added by `onMeter` independent of the tick; the unmeasured
+  TCP bytes are added by `onMeter` independent of the tick; the unmeasured
   remainder is booked from the global-counter history with `bookedUp/Down`,
   so a longer gap delays it but never double-counts or drops it; the final
   flush books against the latest counters (`final = true`).
