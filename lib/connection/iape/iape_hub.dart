@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_assets.dart';
 import '../lantern_platform.dart';
+import 'iape_diagnostics.dart';
 import 'iape_engine.dart';
 import 'iape_model.dart';
 import 'iape_store.dart';
@@ -101,6 +102,9 @@ abstract final class IapeCandidates {
 }
 
 class IapeHub extends ChangeNotifier {
+  /// Phase 2 — bounded in-memory diagnostics ring (docs/iape.md §10).
+  final IapeDiagnostics diagnostics = IapeDiagnostics();
+
   IapeHub._(IapeKv kv) : store = IapeStore(kv) {
     engine = IntelligentProtocolEngine(
       store: store,
