@@ -52,33 +52,63 @@ class SniSettingsPage extends StatefulWidget {
 }
 
 class _SniSettingsPageState extends State<SniSettingsPage> {
+  /// SNI Scanner 2.1: a probe runs only while no connection owns the
+  /// core. Any other state (starting, connecting, connected, reconnecting,
+  /// disconnecting, failed) refuses probes and cancels a running scan.
+  bool get _probeAllowed => widget.store.state == VpnState.disconnected;
+
   late final SniScanController _scan = SniScanController(
-    probe: widget.probe ??
-        PlatformSniProbe(
-          coreAllowed: () => widget.store.state == VpnState.disconnected,
-        ),
+    probe: widget.probe ?? PlatformSniProbe(coreAllowed: () => _probeAllowed),
     store: widget.resultStore ?? PrefsSniResultStore(),
     clock: widget.clock,
+    allowed: () => _probeAllowed,
   )..addListener(_onScan);
 
   String _query = '';
+  bool _disposed = false;
+  VpnState? _lastState;
 
   @override
   void initState() {
     super.initState();
+    _lastState = widget.store.state;
+    widget.store.addListener(_onStore);
     _scan.load();
   }
 
   void _onScan() {
+    if (mounted && !_disposed) setState(() {});
+  }
+
+  /// Watches the connection: the moment it leaves `disconnected`, the scan
+  /// in flight is cancelled (the probe's FFI job with it). Only a STATE
+  /// change acts; other store notifications are ignored, so this cannot
+  /// loop.
+  void _onStore() {
+    if (_disposed) return;
+    final st = widget.store.state;
+    if (st == _lastState) return;
+    _lastState = st;
+    if (st != VpnState.disconnected && _scan.running) _scan.cancel();
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    widget.store.removeListener(_onStore);
     _scan
       ..removeListener(_onScan)
       ..dispose(); // cancels a running scan (no background scan)
     super.dispose();
+  }
+
+  void _test(String host, CoreSettings core, AppStrings t) {
+    if (!_probeAllowed) {
+      _snack(t.sni2VpnActive);
+      return;
+    }
+    _scan.testOne(host, core);
   }
 
   CoreSettings get _core => widget.store.coreSettings;
@@ -204,27 +234,31 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
         final customs = [for (final a in all) if (a.isCustom && _matches(a.host)) a];
         final presets = [for (final a in all) if (!a.isCustom && _matches(a.host)) a];
         Widget card(SniAvailable a) => Padding(
-              padding: EdgeInsets.only(bottom: 8 * s),
-              child: _SniCard(
-                entry: a,
-                record: _scan.recordOf(a.host),
-                loading: _scan.loading,
-                now: _scan.now(),
-                selected: selected.contains(a.host),
-                order: selected.contains(a.host) ? selected.indexOf(a.host) + 1 : null,
-                capReached: selected.length >= kMaxMasqueSnis,
-                tag: switch (a.source) {
-                  SniSource.core => t.sni2TagCore,
-                  SniSource.custom => t.sni2TagCustom,
-                  SniSource.recommended =>
-                    a.host == kDefaultMasqueSni ? t.sni2TagApp : t.sni2TagRecommended,
-                },
-                onToggle: () => _toggle(a.host, t),
-                onTest: () => _scan.testOne(a.host, core),
-                onEdit: a.isCustom ? () => _edit(a, t) : null,
-                onDelete: a.isCustom ? () => _delete(a, t) : null,
-              ),
-            );
+          padding: EdgeInsets.only(bottom: 8 * s),
+          child: _SniCard(
+            entry: a,
+            record: _scan.recordOf(a.host),
+            loading: _scan.loading,
+            now: _scan.now(),
+            selected: selected.contains(a.host),
+            order: selected.contains(a.host)
+                ? selected.indexOf(a.host) + 1
+                : null,
+            capReached: selected.length >= kMaxMasqueSnis,
+            tag: switch (a.source) {
+              SniSource.core => t.sni2TagCore,
+              SniSource.custom => t.sni2TagCustom,
+              SniSource.recommended =>
+                a.host == kDefaultMasqueSni
+                    ? t.sni2TagApp
+                    : t.sni2TagRecommended,
+            },
+            onToggle: () => _toggle(a.host, t),
+            onTest: () => _test(a.host, core, t),
+            onEdit: a.isCustom ? () => _edit(a, t) : null,
+            onDelete: a.isCustom ? () => _delete(a, t) : null,
+          ),
+        );
         return [
           Directionality(
             textDirection: appContentDirection(context),
@@ -246,7 +280,9 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                 // ---- Scan ----
                 _ScanCard(
                   scan: _scan,
-                  enabled: selected.isNotEmpty && !_scan.loading,
+                  enabled:
+                      selected.isNotEmpty && !_scan.loading && _probeAllowed,
+                  vpnActive: !_probeAllowed,
                   onScan: () => _scan.scan(selected, core),
                   onCancel: _scan.cancel,
                 ),
@@ -401,12 +437,14 @@ class _ScanCard extends StatelessWidget {
   const _ScanCard({
     required this.scan,
     required this.enabled,
+    this.vpnActive = false,
     required this.onScan,
     required this.onCancel,
   });
 
   final SniScanController scan;
   final bool enabled;
+  final bool vpnActive;
   final VoidCallback onScan;
   final VoidCallback onCancel;
 
@@ -491,9 +529,14 @@ class _ScanCard extends StatelessWidget {
         children.addAll([
           SizedBox(height: 8 * s),
           Text(
-            t.sni2ScanDisabled,
-            key: const ValueKey('sni-scan-disabled'),
-            style: _ts(11, FontWeight.w400, AethColors.textSecondary, height: 1.5),
+            vpnActive ? t.sni2VpnActive : t.sni2ScanDisabled,
+            key: ValueKey(vpnActive ? 'sni-scan-vpn' : 'sni-scan-disabled'),
+            style: _ts(
+              11,
+              FontWeight.w400,
+              AethColors.textSecondary,
+              height: 1.5,
+            ),
           ),
         ]);
       }
@@ -658,16 +701,50 @@ class _SniCard extends StatelessWidget {
   ({String text, Color color}) _status(AppStrings t) {
     final r = record;
     return switch (r.status) {
-      SniScanStatus.notTested => (text: t.sni2StNotTested, color: AethColors.textSecondary),
-      SniScanStatus.queued => (text: t.sni2StQueued, color: AethColors.textSecondary),
-      SniScanStatus.testing => (text: t.sni2StTesting, color: AethColors.accentInk),
-      SniScanStatus.valid => (text: t.sni2StValid(r.latencyMs ?? 0), color: AethColors.semanticSuccess),
-      SniScanStatus.reachable => (text: t.sni2StReachable(r.latencyMs ?? 0), color: AethColors.semanticWarning),
-      SniScanStatus.blocked => (text: t.sni2StBlocked, color: AethColors.semanticError),
-      SniScanStatus.timeout => (text: t.sni2StTimeout, color: AethColors.semanticWarning),
-      SniScanStatus.networkError => (text: t.sni2StNetwork, color: AethColors.semanticWarning),
-      SniScanStatus.coreError => (text: t.sni2StCoreError, color: AethColors.semanticError),
-      SniScanStatus.cancelled => (text: t.sni2StCancelled, color: AethColors.textSecondary),
+      SniScanStatus.notTested => (
+        text: t.sni2StNotTested,
+        color: AethColors.textSecondary,
+      ),
+      SniScanStatus.queued => (
+        text: t.sni2StQueued,
+        color: AethColors.textSecondary,
+      ),
+      SniScanStatus.testing => (
+        text: t.sni2StTesting,
+        color: AethColors.accentInk,
+      ),
+      SniScanStatus.valid => (
+        text: t.sni2StValid(r.latencyMs ?? 0),
+        color: AethColors.semanticSuccess,
+      ),
+      SniScanStatus.reachable => (
+        text: t.sni2StReachable(r.latencyMs ?? 0),
+        color: AethColors.semanticWarning,
+      ),
+      SniScanStatus.blocked => (
+        text: t.sni2StBlocked,
+        color: AethColors.semanticError,
+      ),
+      SniScanStatus.timeout => (
+        text: t.sni2StTimeout,
+        color: AethColors.semanticWarning,
+      ),
+      SniScanStatus.networkError => (
+        text: t.sni2StNetwork,
+        color: AethColors.semanticWarning,
+      ),
+      SniScanStatus.handshakeError => (
+        text: t.sni2StHandshake,
+        color: AethColors.semanticWarning,
+      ),
+      SniScanStatus.coreError => (
+        text: t.sni2StCoreError,
+        color: AethColors.semanticError,
+      ),
+      SniScanStatus.cancelled => (
+        text: t.sni2StCancelled,
+        color: AethColors.textSecondary,
+      ),
     };
   }
 

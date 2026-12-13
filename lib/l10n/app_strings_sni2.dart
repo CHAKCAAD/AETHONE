@@ -51,6 +51,8 @@ extension Sni2Strings on AppStrings {
   String get sni2StBlocked => _v['sni2StBlocked']!;
   String get sni2StTimeout => _v['sni2StTimeout']!;
   String get sni2StNetwork => _v['sni2StNetwork']!;
+  String get sni2StHandshake => _v['sni2StHandshake']!;
+  String get sni2VpnActive => _v['sni2VpnActive']!;
   String get sni2StCoreError => _v['sni2StCoreError']!;
   String get sni2StCancelled => _v['sni2StCancelled']!;
   String get sni2Stale => _v['sni2Stale']!;
@@ -129,6 +131,8 @@ const Map<String, String> _sni2Fa = {
   'sni2StBlocked': 'دست‌دهی \u2066TLS\u2069 رد شد',
   'sni2StTimeout': 'بدون پاسخ',
   'sni2StNetwork': 'شبکه یا گیت‌وی در دسترس نیست',
+  'sni2StHandshake': 'خطای دست‌دهی \u2066TLS\u2069 (نشانهٔ قطعی مسدودی نیست)',
+  'sni2VpnActive': 'تا وقتی اتصال فعال است یا در حال برقراری است، آزمایش و اسکن متوقف است. برای اسکن، ابتدا اتصال را قطع کنید.',
   'sni2StCoreError': 'خطای هسته',
   'sni2StCancelled': 'لغو شد',
   'sni2Stale': 'قدیمی',
@@ -207,6 +211,8 @@ const Map<String, String> _sni2En = {
   'sni2StBlocked': 'TLS handshake refused',
   'sni2StTimeout': 'No answer',
   'sni2StNetwork': 'Network or gateway unreachable',
+  'sni2StHandshake': 'TLS handshake error (not proof of a block)',
+  'sni2VpnActive': 'Testing is paused while a connection is active or starting. Disconnect to scan.',
   'sni2StCoreError': 'Core error',
   'sni2StCancelled': 'Cancelled',
   'sni2Stale': 'Stale',
@@ -285,6 +291,8 @@ const Map<String, String> _sni2Ru = {
   'sni2StBlocked': 'TLS отклонён',
   'sni2StTimeout': 'Нет ответа',
   'sni2StNetwork': 'Сеть или шлюз недоступны',
+  'sni2StHandshake': 'Ошибка TLS-рукопожатия (не доказывает блокировку)',
+  'sni2VpnActive': 'Проверка недоступна, пока подключение активно или устанавливается. Отключитесь, чтобы сканировать.',
   'sni2StCoreError': 'Ошибка ядра',
   'sni2StCancelled': 'Отменено',
   'sni2Stale': 'Устарело',
@@ -363,6 +371,8 @@ const Map<String, String> _sni2Zh = {
   'sni2StBlocked': 'TLS 握手被拒',
   'sni2StTimeout': '无响应',
   'sni2StNetwork': '网络或网关不可达',
+  'sni2StHandshake': 'TLS 握手错误（不能证明被封锁）',
+  'sni2VpnActive': '连接进行中或已连接时无法测试。请先断开连接再扫描。',
   'sni2StCoreError': '内核错误',
   'sni2StCancelled': '已取消',
   'sni2Stale': '已过期',
@@ -441,6 +451,8 @@ const Map<String, String> _sni2Tk = {
   'sni2StBlocked': 'TLS handshake refused',
   'sni2StTimeout': 'No answer',
   'sni2StNetwork': 'Network or gateway unreachable',
+  'sni2StHandshake': 'TLS handshake error (not proof of a block)',
+  'sni2VpnActive': 'Testing is paused while a connection is active or starting. Disconnect to scan.',
   'sni2StCoreError': 'Core error',
   'sni2StCancelled': 'Cancelled',
   'sni2Stale': 'Stale',

@@ -40,10 +40,10 @@ bracketed, or with a port), whitespace, too long (>253), empty label,
 label too long (>63), a bad character, a hyphen at the edge of a label, no
 dot, an all-numeric TLD, and duplicates.
 
-Duplicates are checked after canonicalisation: trim, lower-case, strip the
-root dot, and convert IDN to an `xn--` A-label with RFC 3492 punycode. The
-core only accepts ASCII, so Unicode names are converted rather than
-refused.
+Duplicates are checked after canonicalisation: trim, map the ideographic
+full stops, lower-case, NFC, strip the root dot, and convert IDN to an
+`xn--` A-label. The core only accepts ASCII, so valid Unicode names are
+converted. Since 2.1, invalid ones are refused (see "IDN" below).
 
 ## Scan
 
@@ -68,8 +68,9 @@ refused.
 
 ### TLS fallback note
 
-The fallback is used when there is no saved identity, a tunnel is up, or
-the core is not embedded. It has always accepted the gateway's
+The fallback is used when there is no saved identity or the core is not
+embedded. Since SNI Scanner 2.1, no probe of any kind runs while a tunnel
+is up or starting. It has always accepted the gateway's
 certificate: the MASQUE gateway never holds a certificate for an arbitrary
 front name, so it is a DPI reachability probe. SNI Manager 2.0 does not
 change this. It also never shows such a pass as "valid". The real connect
@@ -92,3 +93,80 @@ tunnel will work later or on another network. The page says this.
   default. Only a blob written by the manager (one that carries
   `customSnis`) can hold an empty selection.
 * v1 and v2 migrations are unchanged.
+
+## SNI Scanner 2.1 hardening
+
+### Environment gate (`aether_process_gate.dart`)
+
+What the pinned core (Aether v2.5.0, `88393a60`) actually does:
+
+| Call | What happens on the calling thread | When the environment is read |
+|---|---|---|
+| `aether_identity_open` | parses JSON, spawns a job | inside the job (`api::open_identity`, through `settings::var`). The job ignores cancellation (`spawn_job(move \|_\| …)`). |
+| `aether_verify_start` | parses JSON, spawns a job | inside the job, lazily (e.g. `quic.rs masque_sni()` per handshake). Cancel is honoured at once (`api.rs guard`, biased select). |
+| `aether_core_start` | parses the JSON argument list, spawns a job | `run_with` resets the settings table, parses the CLI **inside the job**, then reads the environment for every key the CLI did not set, for the whole run. |
+
+`settings.rs` falls back to `std::env::var` (libc `getenv`), and a
+`setenv`/`unsetenv` that races a `getenv` is not thread-safe. Returning
+from an FFI call is therefore **not** enough to release a lock.
+
+One process-wide gate is shared by the connect path
+(`PlatformEngineAdapter`) and the SNI probe:
+
+* **Probe:** takes the gate before `aether_identity_open` and keeps it
+  until the verify job is `done` (or `cancelGrace`, 3 s, after
+  `aether_job_cancel`) and its plants are restored. A cancelled or
+  timed-out identity open goes to a bounded reaper, which frees the
+  identity and the job. The gate stays held until the reaper finishes.
+* **Connect:** takes the gate before `clearAetherEnvironment()` and keeps
+  it while its core job exists (the core reads the environment for the
+  whole run). It is released in `_hardCleanup` after the job is
+  freed, and on every failure that leaves no job (`_emitFail`).
+* A connect **preempts** a probe: the probe's job is cancelled at once and
+  the connect waits for the release. After `coreWaitBudget` (8 s) the
+  connect takes the gate over: the stuck probe's lease stops being current,
+  so its late `finally` neither restores the environment nor releases the
+  connect's gate.
+* A probe is refused while a core holds or waits for the gate.
+* The probe restores exactly the names it planted, to the values they had
+  before. It does this only while its lease is current.
+
+### Lifecycle and VPN state
+
+* The identity-open job and the verify job are both the probe's active job,
+  so Cancel reaches both. Waits race the abort signal.
+* `aether_job_free` runs on every road. A late identity is freed and never
+  used, and no verify starts after a cancel.
+* The SNI page listens to the `ConnectionStore`. As soon as the state leaves
+  `disconnected`, the scan is cancelled. No probe (core or TLS) starts in
+  any other state, and the scan card says why. The listener is removed on
+  dispose.
+
+### TLS fallback classification
+
+* `networkError`: no route, unreachable network or host, network down,
+  DNS failure, refused TCP connect.
+* `timeout`: TCP connect or handshake ran out of time.
+* `blocked`: the handshake was reset (ECONNRESET/EPIPE) or closed by the
+  path right after the ClientHello.
+* `handshakeError` (new): any other TLS failure (alert, protocol, unknown).
+  It is not claimed to be a block.
+* Cancel closes the `RawSocket` under a pending handshake at once. Before
+  2.1, a `Socket` handed to `SecureSocket.secure` was detached and was not
+  released until the handshake timeout.
+
+### IDN
+
+* `sni_idna.dart` implements the IDNA2008 validity rules (RFC 5891–5893):
+  PVALID by category and NFKC stability, the §2.6 exceptions, CONTEXTO,
+  conservative CONTEXTJ (ZWNJ only between joining-script letters, ZWJ
+  refused), and the Bidi Rule. It uses `unorm_dart` 0.3.4 (MIT, pure Dart,
+  no dependencies, about 256 KB of source) for NFC/NFKC. pub.dev has no
+  maintained pure-Dart IDNA2008/UTS 46 package, only Punycode codecs and
+  the native-ICU `icu_kit`.
+* `test/sni_idna_corpus.dart` holds about 90 hand-picked and 500 random
+  labels with reference outcomes from Python `idna` 3.21 (strict IDNA2008,
+  after `lower()` + NFC). Two documented divergences, both on the safe
+  side or the UTS 46 mapping: Σ → σ (Python applies Final_Sigma), and
+  U+037F, which Dart cannot lower-case and therefore refuses.
+

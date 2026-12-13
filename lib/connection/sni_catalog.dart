@@ -19,14 +19,18 @@
 /// `masque_sni_of` + dns.rs `valid_domain`: ASCII labels of
 /// `[A-Za-z0-9_-]`, 1..63 bytes, ≤253 bytes, never an IP address, a single
 /// trailing root dot stripped) and explains WHY a name is refused. Unicode
-/// (IDN) input is converted to its ASCII A-label form (RFC 3492 punycode),
-/// which is the only form the core accepts.
+/// (IDN) input is validated under IDNA2008 and converted to its ASCII
+/// A-label form (RFC 3492 punycode), which is the only form the core
+/// accepts (SNI Scanner 2.1, `sni_idna.dart`).
 library;
 
 import 'dart:io' show InternetAddress;
 import 'dart:math';
 
 import 'core_settings.dart';
+import 'sni_idna.dart';
+
+export 'sni_idna.dart' show punycodeEncode, punycodeDecode;
 
 /// Where an available name comes from.
 enum SniSource {
@@ -73,23 +77,24 @@ class SniInputResult {
   bool get ok => host != null;
 }
 
-/// Canonical form used for duplicate detection: trimmed, lower-cased,
-/// one trailing root dot removed, Unicode labels → `xn--` A-labels.
-/// Returns null when the IDN conversion fails.
+/// Canonical form used for duplicate detection: trimmed, the ideographic
+/// full stops mapped to '.', lower-cased, NFC-normalised, one trailing root
+/// dot removed, Unicode labels → `xn--` A-labels (SNI Scanner 2.1: only
+/// labels that are valid under IDNA2008, see `sni_idna.dart`; an `xn--`
+/// label must round-trip). Returns null when a label is not a valid IDN.
 String? canonicalSni(String raw) {
-  var v = raw.trim().toLowerCase();
+  var v = idnaMapDomain(raw.trim());
   if (v.endsWith('.')) v = v.substring(0, v.length - 1);
   if (v.isEmpty) return v;
-  final labels = v.split('.');
   final out = <String>[];
-  for (final l in labels) {
-    if (l.codeUnits.every((c) => c < 0x80)) {
-      out.add(l);
-    } else {
-      final enc = punycodeEncode(l);
-      if (enc == null) return null;
-      out.add('xn--$enc');
+  for (final l in v.split('.')) {
+    if (l.isEmpty) {
+      out.add(l); // reported as an empty label by the caller
+      continue;
     }
+    final r = idnaLabelToAscii(l);
+    if (!r.ok) return null;
+    out.add(r.ascii!);
   }
   return out.join('.');
 }
@@ -335,68 +340,4 @@ String? deleteCustomSni(CoreSettings c, String id) {
   c.customSnis = [...c.customSnis]..removeAt(idx);
   c.masqueSnis = [for (final n in selectedSnis(c)) if (n != host) n];
   return host;
-}
-
-// ---- RFC 3492 punycode (encode only) --------------------------------------
-
-const int _base = 36, _tMin = 1, _tMax = 26, _skew = 38, _damp = 700;
-const int _initialBias = 72, _initialN = 128;
-
-int _adapt(int delta, int numPoints, bool first) {
-  delta = first ? delta ~/ _damp : delta >> 1;
-  delta += delta ~/ numPoints;
-  var k = 0;
-  while (delta > ((_base - _tMin) * _tMax) >> 1) {
-    delta ~/= _base - _tMin;
-    k += _base;
-  }
-  return k + (((_base - _tMin + 1) * delta) ~/ (delta + _skew));
-}
-
-String _digit(int d) => String.fromCharCode(d < 26 ? 97 + d : 22 + d);
-
-/// Encodes one Unicode label to punycode (without the `xn--` prefix);
-/// null on overflow or an empty label.
-String? punycodeEncode(String label) {
-  final input = label.runes.toList();
-  if (input.isEmpty) return null;
-  final out = StringBuffer();
-  for (final c in input) {
-    if (c < 0x80) out.writeCharCode(c);
-  }
-  final b = out.length;
-  var h = b;
-  if (b > 0) out.write('-');
-  var n = _initialN, delta = 0, bias = _initialBias;
-  while (h < input.length) {
-    var m = 0x7fffffff;
-    for (final c in input) {
-      if (c >= n && c < m) m = c;
-    }
-    if ((m - n) > (0x7fffffff - delta) ~/ (h + 1)) return null;
-    delta += (m - n) * (h + 1);
-    n = m;
-    for (final c in input) {
-      if (c < n) {
-        delta++;
-        if (delta > 0x7fffffff) return null;
-      }
-      if (c == n) {
-        var q = delta;
-        for (var k = _base;; k += _base) {
-          final t = k <= bias ? _tMin : (k >= bias + _tMax ? _tMax : k - bias);
-          if (q < t) break;
-          out.write(_digit(t + (q - t) % (_base - t)));
-          q = (q - t) ~/ (_base - t);
-        }
-        out.write(_digit(q));
-        bias = _adapt(delta, h + 1, h == b);
-        delta = 0;
-        h++;
-      }
-    }
-    delta++;
-    n++;
-  }
-  return out.toString();
 }

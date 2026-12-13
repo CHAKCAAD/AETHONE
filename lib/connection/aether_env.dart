@@ -330,7 +330,17 @@ bool setAetherEnvVar(String name, String value) {
 
 /// v1.1 — removes ONE variable (the SNI health test's own plants) without
 /// touching the rest of the environment. False where unsetenv is missing.
+/// SNI Scanner 2.1: Windows removes it from the Win32 block (the one the
+/// core reads), like [setAetherEnvVar]; before, the probe's restore
+/// silently failed there.
 bool unsetAetherEnvVar(String name) {
+  if (_backend == AetherEnvBackend.win32) {
+    try {
+      return _winSet(name, null);
+    } catch (_) {
+      return false;
+    }
+  }
   try {
     final libc = DynamicLibrary.process();
     final unset =

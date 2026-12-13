@@ -43,6 +43,10 @@ enum SniScanStatus {
   blocked,
   timeout,
   networkError,
+
+  /// SNI Scanner 2.1: the TLS fallback's handshake failed without proof of
+  /// a block (an alert, a protocol error, an unknown TLS error).
+  handshakeError,
   coreError,
   cancelled,
 }
@@ -123,17 +127,19 @@ class SniScanRecord {
 
 /// Maps one probe result onto the card vocabulary.
 SniScanStatus statusOfProbe(SniProbeResult r) => switch (r.health) {
-      SniHealth.untested => SniScanStatus.notTested,
-      SniHealth.testing => SniScanStatus.testing,
-      SniHealth.healthy => r.method == SniProbeMethod.core
-          ? SniScanStatus.valid
-          : SniScanStatus.reachable,
-      SniHealth.blocked => SniScanStatus.blocked,
-      SniHealth.timeout => SniScanStatus.timeout,
-      SniHealth.error => SniScanStatus.coreError,
-      SniHealth.networkError => SniScanStatus.networkError,
-      SniHealth.cancelled => SniScanStatus.cancelled,
-    };
+  SniHealth.untested => SniScanStatus.notTested,
+  SniHealth.testing => SniScanStatus.testing,
+  SniHealth.healthy =>
+    r.method == SniProbeMethod.core
+        ? SniScanStatus.valid
+        : SniScanStatus.reachable,
+  SniHealth.blocked => SniScanStatus.blocked,
+  SniHealth.timeout => SniScanStatus.timeout,
+  SniHealth.error => SniScanStatus.coreError,
+  SniHealth.networkError => SniScanStatus.networkError,
+  SniHealth.handshakeError => SniScanStatus.handshakeError,
+  SniHealth.cancelled => SniScanStatus.cancelled,
+};
 
 /// Real progress of the current (or last) run, counted from finished
 /// probes — never from a timer.
@@ -222,8 +228,10 @@ class SniScanController extends ChangeNotifier {
     SniResultStore? store,
     DateTime Function()? clock,
     this.maxRetries = 1,
-  })  : _store = store ?? PrefsSniResultStore(),
-        _clock = clock ?? DateTime.now;
+    bool Function()? allowed,
+  }) : _allowed = allowed ?? _always,
+       _store = store ?? PrefsSniResultStore(),
+       _clock = clock ?? DateTime.now;
 
   /// The real probe (production: [PlatformSniProbe]).
   final SniProbe probe;
@@ -232,6 +240,13 @@ class SniScanController extends ChangeNotifier {
 
   /// Extra attempts after a NETWORK error only (bounded; never endless).
   final int maxRetries;
+
+  /// SNI Scanner 2.1: false while a connection owns the core (the VPN is
+  /// not disconnected). No scan starts then, and a running one stops
+  /// before its next name.
+  final bool Function() _allowed;
+  static bool _always() => true;
+  bool get allowed => _allowed();
 
   final Map<String, SniScanRecord> _records = {};
   final List<String> _queue = [];
@@ -269,6 +284,7 @@ class SniScanController extends ChangeNotifier {
   /// single test). While a run is going, new names join it instead of
   /// starting a second job; names already queued/testing are skipped.
   Future<void> scan(List<String> hosts, CoreSettings core) {
+    if (_disposed || !_allowed()) return _loop ?? Future<void>.value();
     final fresh = <String>[];
     for (final h in hosts) {
       final n = normalizeSni(h);
@@ -316,6 +332,10 @@ class SniScanController extends ChangeNotifier {
     }
     try {
       while (_queue.isNotEmpty && gen == _gen && !_disposed) {
+        if (!_allowed()) {
+          cancel(); // a connection began: the rest of the run is cancelled
+          return;
+        }
         final host = _queue.removeAt(0);
         _records[host] = SniScanRecord(host: host, status: SniScanStatus.testing);
         _progress = _with(current: host);
@@ -336,6 +356,10 @@ class SniScanController extends ChangeNotifier {
           break;
         }
         if (gen != _gen || _disposed) return; // stale: a cancel won
+        if (r.health == SniHealth.cancelled && !_allowed()) {
+          cancel(); // the probe was refused: a connection owns the core
+          return;
+        }
         final status = statusOfProbe(r);
         _records[host] = SniScanRecord(
           host: host,

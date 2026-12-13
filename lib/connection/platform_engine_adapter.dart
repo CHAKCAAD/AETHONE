@@ -61,6 +61,7 @@ import '../core/app_activity.dart';
 import '../core/app_assets.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
+import 'aether_process_gate.dart';
 import 'app_tunnel.dart';
 import 'connection_state.dart';
 import 'country_routes.dart';
@@ -1013,6 +1014,23 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   AetherCoreApi? _core;
   int? _jobId;
 
+  /// SNI Scanner 2.1: this adapter's hold on the shared process-environment
+  /// gate ([AetherProcessGate]). It is taken before
+  /// `clearAetherEnvironment()` and kept while a core job may read the
+  /// environment: Aether 2.5.0 settings.rs falls back to `getenv` for
+  /// every key its CLI did not set, for the whole run. It is released once
+  /// no job is left ([_releaseEnvLeaseIfIdle]). Taking it preempts a
+  /// running SNI probe (cancelled at once; bounded wait).
+  AetherGateLease? _envLease;
+
+  /// Releases [_envLease] when no core job remains. Idempotent.
+  void _releaseEnvLeaseIfIdle() {
+    if (_jobId != null) return;
+    final lease = _envLease;
+    _envLease = null;
+    lease?.release();
+  }
+
   Timer? _ticker;
   int _probeStrikes = 0;
   bool _connecting = false;
@@ -1823,6 +1841,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // startup (owner: «بعد از خروج از اپ … دیگه اپ وصل نمیشه … ارورش هم
       // اینه: engineClosed»). Clear the whole inventory first; the fresh
       // argument list re-sets exactly what this mode needs.
+      // SNI Scanner 2.1: own the process environment before touching it.
+      // A running SNI probe is preempted (its FFI job cancelled) and the
+      // walk waits for it to restore its plants; the wait is bounded
+      // (AetherProcessGate.coreWaitBudget), so a connect never hangs here.
+      final held = _envLease;
+      if (held == null || !held.isCurrent) {
+        _envLease = await AetherProcessGate.instance.acquireForCore();
+      }
+      if (_stale(gen)) {
+        _releaseEnvLeaseIfIdle();
+        return false;
+      }
       clearAetherEnvironment();
 
       // v4.22 — the tor family's log verbosity is ENV-ONLY in the pinned
@@ -2533,6 +2563,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   void _emitFail(String code, String? message) {
     _lastFailCode = code;
+    // SNI Scanner 2.1: a failed walk with no core job left gives the
+    // environment gate back.
+    _releaseEnvLeaseIfIdle();
     // v1.0.1 — a failed walk leaves the home widget's amber phase stuck;
     // every failure road runs through here, so the card goes back to the
     // idle truth (the services push their own steady states on top).
@@ -3072,6 +3105,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         // job already gone
       }
     }
+    // SNI Scanner 2.1: the job is cancelled/freed (or there was none), so
+    // its environment reads are over; give the gate back.
+    _releaseEnvLeaseIfIdle();
     // v4.26 — the durable job id dies with the session (a later isolate
     // must not adopt a cancelled core).
     await _clearCoreJob();
