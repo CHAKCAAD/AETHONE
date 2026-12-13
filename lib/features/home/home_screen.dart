@@ -72,9 +72,7 @@ import '../../core/fx/github_spark.dart';
 import '../../core/fx/hero_bob.dart';
 import '../../core/motion.dart';
 import '../../core/motion_widgets.dart';
-import '../../connection/iape/iape_hub.dart';
 import '../../l10n/app_strings.dart';
-import '../settings/auto_engine_page.dart';
 import '../settings/settings_screen.dart';
 import '../speedtest/speed_test_page.dart';
 import 'map/home_map_controller.dart';
@@ -642,43 +640,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             )
-          : _autoReason(context, s) ?? const SizedBox(width: double.infinity),
-    );
-  }
-
-  /// IAPE — the Auto pick's reason, under the status while an Auto session
-  /// is live («WireGuard انتخاب شد؛ در این شبکه بهترین سابقهٔ ثبت‌شده را
-  /// دارد»). Only evidence-backed codes; nothing for manual sessions.
-  Widget? _autoReason(BuildContext context, double s) {
-    final hub = IapeHub.instance;
-    final pick = hub.livePick;
-    final reason = hub.liveReason;
-    if (store.state != VpnState.connected ||
-        store.smartResolvedProtocol == null ||
-        pick == null ||
-        reason == null) {
-      return null;
-    }
-    final strings = AppStrings.of(context);
-    return Padding(
-      padding: EdgeInsets.only(top: 8 * s, left: 24 * s, right: 24 * s),
-      child: Text(
-        strings.autoReason(
-          reason.name,
-          AutoEngineSettingsPage.candidateName(strings, pick),
-        ),
-        key: const ValueKey('auto-reason'),
-        maxLines: 2,
-        textAlign: TextAlign.center,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontFamily: 'IRANYekanX',
-          fontWeight: FontWeight.w500,
-          fontSize: 11 * s,
-          height: 1.4,
-          color: AethColors.textSecondary,
-        ),
-      ),
+          : const SizedBox(width: double.infinity),
     );
   }
 
