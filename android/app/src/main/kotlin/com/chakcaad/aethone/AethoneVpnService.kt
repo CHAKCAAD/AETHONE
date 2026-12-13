@@ -37,6 +37,8 @@ import dev.zeptun.Zeptun
 class AethoneVpnService : VpnService() {
 
     companion object {
+        /// Battery 2.2: bounded wait for counter reads before nativeStop.
+        private const val QUIESCE_MS = 2_000L
         const val EXTRA_PORT = "port"
 
         /// v4.31 — the selected mode carries UDP or not: every tor/psiphon
@@ -187,6 +189,8 @@ class AethoneVpnService : VpnService() {
     private var socksPort: Int = 1819
     private var zeptunUp = false
     private var meteredLive = false
+    // Battery 2.2: every nativeCounter call goes through this gate.
+    private val counterGate = com.chakcaad.aethone.analytics.CounterReadGate()
     private var meteredProfile = ""
 
     /// v4.31 — the udp mode zeptun is CURRENTLY serving; a mode switch
@@ -458,12 +462,13 @@ class AethoneVpnService : VpnService() {
                 // books its usage under its own profile from here on (a new
                 // session; the earlier one closes with its last flush).
                 if (meteredLive && meteredProfile != analyticsProfile) {
-                    // Battery 2.1: close the old session on the live counters
-                    com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters()
-                    com.chakcaad.aethone.analytics.TrafficMeter.begin(
-                        this, analyticsProfile, analyticsRoutes(routing), ::readCounter,
-                    )
-                    meteredProfile = analyticsProfile
+                    // Battery 2.2: one live read = old session's final
+                    // snapshot + new session's base; refused if unreadable
+                    // (the old session keeps booking).
+                    if (com.chakcaad.aethone.analytics.TrafficMeter.begin(
+                            this, analyticsProfile, analyticsRoutes(routing), ::readCounter,
+                            liveEngine = true,
+                        )) meteredProfile = analyticsProfile
                 }
                 EngineBridge.emit(upEvent(port))
                 return null
@@ -647,6 +652,7 @@ class AethoneVpnService : VpnService() {
             return "zeptun-start-failed:rc=$rc"
         }
         zeptunUp = true
+        if (!counterGate.open()) Log.e(TAG, "counter gate not reopened: an old read is still inside")
         meteredLive = metered
         meteredProfile = analyticsProfile
         socksTcpOnly = tcpOnly
@@ -689,14 +695,29 @@ class AethoneVpnService : VpnService() {
 
     private fun stopTunnel(reason: String) {
         if (zeptunUp) {
-            // Battery 2.1: last valid global counters, read while the engine
-            // still exists (nativeCounter is -1 after nativeStop).
-            if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters()
-            try {
-                Zeptun.nativeStop()
-            } catch (t: Throwable) {
-                // Teardown must never take the process down with it.
-                Log.e(TAG, "zeptun nativeStop threw ($reason)", t)
+            // Battery 2.2: no counter read may overlap nativeStop's destroy.
+            // 1 quiesce (no new reads, wait for reads inside), 2 final
+            // snapshot on this thread, 3 nativeStop. A counter read is a
+            // stats copy; if one is still inside after the bounded wait the
+            // destroy is NOT done here but by the thread whose read leaves
+            // last; that session's snapshot is reported unavailable.
+            val stop = Runnable {
+                try {
+                    Zeptun.nativeStop()
+                } catch (t: Throwable) {
+                    // Teardown must never take the process down with it.
+                    Log.e(TAG, "zeptun nativeStop threw ($reason)", t)
+                }
+            }
+            if (counterGate.quiesce(QUIESCE_MS)) {
+                if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters { i ->
+                    counterGate.finalRead { Zeptun.nativeCounter(i) }
+                }
+                stop.run()
+            } else {
+                Log.e(TAG, "counter read still inside after ${QUIESCE_MS} ms; nativeStop deferred to its exit ($reason)")
+                if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.markSnapshotUnavailable()
+                counterGate.whenClosed(stop)
             }
             zeptunUp = false
         }
@@ -740,7 +761,7 @@ class AethoneVpnService : VpnService() {
     }
 
     private fun readCounter(index: Int): Long =
-        if (zeptunUp) Zeptun.nativeCounter(index) else -1L
+        counterGate.read { Zeptun.nativeCounter(index) }
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager

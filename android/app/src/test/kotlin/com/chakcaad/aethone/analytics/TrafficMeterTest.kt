@@ -350,8 +350,8 @@ class TrafficMeterTest {
     @Test fun s5_sessionsOnOneLiveEngineStayIndependent() {
         begin()
         tx.set(500); rx.set(1_500)
-        TrafficMeter.snapshotCounters()          // protocol switch on the live engine
-        begin()                                  // closes session 1, base = live counters
+        // protocol switch on the live engine (2.2: one live read = final + base)
+        assertTrue(TrafficMeter.begin(app, "test", listOf("r0"), reader, liveEngine = true))
         tx.set(500 + 30); rx.set(1_500 + 70)
         stopLikeService()
         val rows = TrafficStore.get(app).sessions(5)
@@ -370,5 +370,121 @@ class TrafficMeterTest {
         val s = newestSession()
         assertEquals(0L, s.getLong("unmeasured")) // last valid sample only; nothing estimated
         assertFalse(s.isNull("ended"))
+    }
+
+    // ------------------ Battery 2.2: session baselines -------------------
+
+    private fun switchLive(): Boolean =
+        TrafficMeter.begin(app, "test", listOf("r0"), reader, liveEngine = true)
+
+    @Test fun g1_freshEngineBaseZero() {
+        begin()                                  // before nativeStart: base 0
+        tx.set(10); rx.set(90)
+        stopLikeService()
+        assertEquals(100L, newestSession().getLong("unmeasured"))
+    }
+
+    @Test fun g2_liveSwitchUsesLiveBase() {
+        begin()
+        tcp(100, 200); tx.set(100 + 5); rx.set(200 + 15)
+        assertTrue(switchLive())
+        tx.set(105 + 7); rx.set(215 + 3)
+        stopLikeService()
+        val rows = TrafficStore.get(app).sessions(5)
+        val s2 = rows.getJSONObject(0); val s1 = rows.getJSONObject(1)
+        assertEquals(10L, s2.getLong("unmeasured"))
+        assertEquals(0L, s2.getLong("up") + s2.getLong("down"))
+        assertEquals(300L, s1.getLong("up") + s1.getLong("down"))
+        assertEquals(20L, s1.getLong("unmeasured"))
+    }
+
+    @Test fun g3_liveSwitchRefusedOnMinusOne() {
+        begin()
+        tx.set(40); rx.set(60)
+        engineAlive = false                      // reader answers -1
+        assertFalse(switchLive())
+        assertTrue(TrafficMeter.lastBeginRefused)
+        assertTrue(TrafficMeter.running)          // session 1 continues
+        engineAlive = true
+        stopLikeService()
+        val rows = TrafficStore.get(app).sessions(5)
+        assertEquals(100L, rows.getJSONObject(0).getLong("unmeasured")) // all in session 1
+    }
+
+    @Test fun g4_liveSwitchRefusedOnException() {
+        begin()
+        readerThrows = true
+        assertFalse(switchLive())                // no crash
+        assertTrue(TrafficMeter.lastBeginRefused)
+        assertTrue(TrafficMeter.running)
+        readerThrows = false
+        stopLikeService()
+        assertFalse(newestSession().isNull("ended"))
+    }
+
+    @Test fun g5_counterBelowBaseIsDroppedNotNegative() {
+        begin()
+        tx.set(500); rx.set(500)
+        assertTrue(switchLive())                 // base 500/500
+        val before = TrafficMeter.regressions
+        tx.set(100); rx.set(100)                 // below base: no wrap/reset assumed
+        stopLikeService()
+        assertTrue(TrafficMeter.regressions > before)
+        assertEquals(0L, newestSession().getLong("unmeasured"))
+    }
+
+    @Test fun g6_repeatedLiveSwitchesStayIndependent() {
+        begin()
+        var r = 0L
+        for (k in 1..4) {
+            r += 10L * k; rx.set(r)
+            assertTrue(switchLive())
+        }
+        r += 50; rx.set(r)
+        stopLikeService()
+        val rows = TrafficStore.get(app).sessions(10)
+        val got = (0 until 5).map { rows.getJSONObject(it).getLong("unmeasured") }
+        assertEquals(listOf(50L, 40L, 30L, 20L, 10L), got)
+        assertEquals(r, got.sum())
+    }
+
+    // ------------------ Battery 2.2: stop lifecycle with a fake engine ---
+
+    @Test fun h1_stopLifecycleOrderAndTotals() {
+        val gate = CounterReadGate()
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val inside = java.util.concurrent.atomic.AtomicInteger(0)
+        val afterQuiesce = java.util.concurrent.atomic.AtomicInteger(0)
+        val quiesced = java.util.concurrent.atomic.AtomicBoolean(false)
+        val native: (Int) -> Long = { i ->
+            inside.incrementAndGet()
+            try {
+                check(!destroyed.get()) { "read after destroy" }
+                if (quiesced.get() && Thread.currentThread().name == "aethone-meter") afterQuiesce.incrementAndGet()
+                Thread.sleep(2)
+                reader(i)
+            } finally { inside.decrementAndGet() }
+        }
+        TrafficMeter.begin(app, "test", listOf("r0"), { i -> gate.read { native(i) } })
+        events += "begin"
+        gate.open(); events += "engine-start"
+        tcp(300, 700)                            // wakes fast: periodic reads
+        tx.set(300 + 50 + 40); rx.set(700 + 60)   // + 50 TCP not yet reported, + UDP/DNS only
+        Thread.sleep(150)
+        assertTrue(gate.quiesce(2_000)); quiesced.set(true); events += "quiesce"
+        assertEquals(0, inside.get())
+        assertTrue(TrafficMeter.snapshotCounters { i -> gate.finalRead { native(i) } }); events += "snapshot"
+        Thread.sleep(100)                        // meter ticks keep trying: gate shut
+        destroyed.set(true); events += "native-stop"
+        tcp(50, 0, port = 40001); events += "last-tcp" // nativeStop's shutdown report
+        endAndDrain(); events += "end"
+        assertEquals(listOf("begin", "engine-start", "quiesce", "snapshot", "native-stop", "last-tcp", "end"), events)
+        assertEquals(0, afterQuiesce.get())
+        val s = newestSession()
+        assertEquals(350L, s.getLong("up")); assertEquals(700L, s.getLong("down"))
+        assertEquals(100L, s.getLong("unmeasured"))
+        assertFalse(s.isNull("ended"))
+        assertEquals(1, TrafficStore.get(app).sessions(5).let { r -> (0 until r.length()).count { r.getJSONObject(it).getLong("unmeasured") == 100L } })
     }
 }

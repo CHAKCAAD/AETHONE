@@ -226,3 +226,36 @@ device. No mAh or wakeup reduction is claimed without that measurement.
 * Residual (pre-existing, unchanged): a periodic `nativeCounter` read on
   the meter thread can overlap `nativeStop`'s destroy; JNI has no lock
   there.
+
+### Counter read gate and session bases (battery 2.2)
+
+* `CounterReadGate` is the only path to `Zeptun.nativeCounter` (call sites:
+  `AethoneVpnService.readCounter` -> `gate.read`, used by the meter's
+  periodic samples, `snapshotCounters()` and a live `begin()`; the stop
+  path's final read -> `gate.finalRead`). `zeptun_jni.c` has no lock between
+  `counter()` and `stop()`'s `zeptun_destroy`, so the gate provides it.
+* States: OPEN (reads enter), QUIESCING (no read enters, reads inside
+  finish), CLOSED (none inside, none enters; only the closing thread may do
+  the final read). The JNI call runs outside the gate's monitor, so the
+  gate never waits on native code while holding it.
+* Stop order: quiesce (bounded 2 s) -> final snapshot (closing thread) ->
+  `nativeStop` (stop + `pthread_join`: open flows' last `onMeter` reports
+  are delivered on the engine thread before it returns) -> `end()` ->
+  final flush. Gate reopens only after a new engine started (`open()`
+  refuses while an old read is inside).
+* Timeout: the gate stays QUIESCING (never declared CLOSED), no snapshot
+  is taken (`lastFinalSnapshotOk = false`), and `nativeStop` is run by the
+  thread whose read leaves last (`whenClosed`), never during a read. The
+  rest of teardown proceeds meanwhile; a restart while such a deferred
+  stop is pending is not handled (not observed; a counter read is a stats
+  copy).
+* Bases: fresh engine (`begin` before `nativeStart`; `start()` creates a
+  new `context.tun`) -> 0, inferred from the engine being new, not checked
+  in the Zig stats code. Live engine (protocol switch) -> one gated read,
+  used as the old session's final snapshot and the new session's base. An
+  unreadable base refuses the new session (`begin` returns false, old
+  session continues, `lastBeginRefused`); nothing is set to 0.
+* A counter below the session base is dropped (`regressions`), never
+  booked negative and never assumed to have wrapped or reset.
+* Still not claimed: zero byte loss (bytes between the final read and the
+  engine stopping are outside the snapshot).

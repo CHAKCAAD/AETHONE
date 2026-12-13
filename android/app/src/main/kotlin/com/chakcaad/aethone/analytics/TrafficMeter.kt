@@ -65,7 +65,8 @@ object TrafficMeter {
         private set
 
     // --- the running tunnel ------------------------------------------------
-    @Volatile private var running = false
+    @Volatile internal var running = false
+        private set
     @Volatile private var profile: String = ""
     /// Route index (0 = default) → route id; single-tunnel = [profile].
     @Volatile private var routeIds: List<String> = emptyList()
@@ -123,6 +124,10 @@ object TrafficMeter {
     /// true / false = last session's final snapshot taken / unavailable;
     /// null = none attempted. Diagnostics and tests only.
     @Volatile internal var lastFinalSnapshotOk: Boolean? = null
+    /// true = the last begin() was refused (live base unreadable).
+    @Volatile internal var lastBeginRefused = false
+    /// Samples dropped because a counter was below the session base.
+    @Volatile internal var regressions = 0
     // Engine counters at begin(): 0 on a fresh engine (begin precedes
     // nativeStart, the reader answers -1), the running totals when a new
     // session opens on a live engine (protocol switch). globalHist stores
@@ -164,19 +169,41 @@ object TrafficMeter {
     // ------------------------------------------------------- lifecycle --
 
     /// The tunnel is about to start: [routes] index 0 is the default route.
-    fun begin(context: Context, profileId: String, routes: List<String>, readCounter: (Int) -> Long) {
+    /// [liveEngine] false: called before nativeStart on a newly created
+    /// engine (zeptun_jni.c start() makes a new context.tun per start), base
+    /// 0. true: a new session on a running engine (protocol switch): base =
+    /// one valid read of the live counters, which is also the old session's
+    /// final snapshot, so no byte is booked by both or by neither. A failed
+    /// read refuses the new session (returns false) and the current one
+    /// continues untouched; nothing is guessed.
+    fun begin(
+        context: Context, profileId: String, routes: List<String>,
+        readCounter: (Int) -> Long, liveEngine: Boolean = false,
+    ): Boolean {
         init(context)
+        var b0 = 0L; var b1 = 0L
+        if (liveEngine) {
+            b0 = safeRead(readCounter, STATS_UPSTREAM_RX)
+            b1 = safeRead(readCounter, STATS_UPSTREAM_TX)
+            if (b0 < 0 || b1 < 0) {
+                lastBeginRefused = true
+                Log.w(TAG, "new session refused: live counter base unreadable; current session continues")
+                return false
+            }
+            if (running) { finalSnap = longArrayOf(b0, b1); lastFinalSnapshotOk = true }
+        }
+        lastBeginRefused = false
         val prev = exec
         end()
         try { prev?.awaitTermination(3, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
-        if (!enabled) return
+        if (!enabled) return false
         profile = profileId.ifEmpty { "unknown" }
         routeIds = routes.ifEmpty { listOf(profile) }
         counterReader = readCounter
         finalSnap = null
         lastFinalSnapshotOk = null
-        baseRx = safeRead(readCounter, STATS_UPSTREAM_RX).coerceAtLeast(0)
-        baseTx = safeRead(readCounter, STATS_UPSTREAM_TX).coerceAtLeast(0)
+        baseRx = b0
+        baseTx = b1
         flows.clear()
         synchronized(lock) {
             usage.clear(); domains.clear(); rates.clear(); winRoute.clear(); winApp.clear()
@@ -220,6 +247,7 @@ object TrafficMeter {
         }
         running = true
         Log.i(TAG, "metering on: profile=$profile routes=$routeIds")
+        return true
     }
 
     /// The tunnel stopped: call AFTER zeptun's nativeStop returned (its
@@ -391,9 +419,9 @@ object TrafficMeter {
     /// end() and applied once, before the final flush. On a failed read
     /// nothing is invented: the final flush falls back to the last periodic
     /// sample, logged and flagged in [lastFinalSnapshotOk].
-    fun snapshotCounters(): Boolean {
+    fun snapshotCounters(finalReader: ((Int) -> Long)? = null): Boolean {
         if (!running) return false
-        val read = counterReader ?: return false
+        val read = finalReader ?: counterReader ?: return false
         val rx = safeRead(read, STATS_UPSTREAM_RX)
         val tx = safeRead(read, STATS_UPSTREAM_TX)
         if (rx < 0 || tx < 0) {
@@ -407,6 +435,15 @@ object TrafficMeter {
         return true
     }
 
+    /// The stop path could not quiesce the counter reads in time: no
+    /// snapshot is taken (never a guessed one); end() then uses the last
+    /// periodic sample.
+    fun markSnapshotUnavailable() {
+        finalSnap = null
+        lastFinalSnapshotOk = false
+        Log.w(TAG, "final counter snapshot unavailable (reads not quiesced)")
+    }
+
     private fun safeRead(read: (Int) -> Long, index: Int): Long = try {
         read(index)
     } catch (t: Throwable) {
@@ -418,6 +455,7 @@ object TrafficMeter {
     /// session: a snapshot older than a periodic sample taken after it adds
     /// nothing (the newer sample already is the final truth).
     private fun applyFinalSnapshot(rx: Long, tx: Long) = synchronized(liveLock) {
+        if (rx < baseRx || tx < baseTx) { regressions++; Log.w(TAG, "final snapshot below session base; ignored"); return@synchronized }
         if (rx >= lastRx && tx >= lastTx) {
             lastRx = rx; lastTx = tx
             globalHist.addLast(longArrayOf(System.currentTimeMillis(), rx - baseRx, tx - baseTx))
@@ -430,6 +468,12 @@ object TrafficMeter {
         val rx = safeRead(read, STATS_UPSTREAM_RX)
         val tx = safeRead(read, STATS_UPSTREAM_TX)
         if (rx < 0 || tx < 0) return false
+        if (rx < baseRx || tx < baseTx) {
+            // no wrap/reset assumed: the sample is dropped, never booked negative
+            regressions++
+            Log.w(TAG, "counter below session base; sample dropped")
+            return false
+        }
         var moved = false
         synchronized(liveLock) {
             if (lastRx >= 0) {
