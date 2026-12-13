@@ -17,6 +17,8 @@ void main() {
     final value = line.split(':')[1].trim(); // e.g. 4.22.0+1
     expect(value.startsWith('$appVersion+'), isTrue,
         reason: 'pubspec says $value but the About row renders $appVersion');
+    expect(value, '$appVersion+$appBuildNumber',
+        reason: 'pubspec says $value but appBuildNumber is $appBuildNumber');
   });
 
   test('every string getter resolves in all four locales', () {

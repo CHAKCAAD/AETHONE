@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Issue #16 item 3 — the ONLY directory the updater's FileProvider exposes:
+     the private cache folder the verified update APK is downloaded to. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>
