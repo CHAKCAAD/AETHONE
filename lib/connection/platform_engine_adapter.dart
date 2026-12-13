@@ -69,6 +69,7 @@ import 'core_settings.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
 import 'hybrid_routing.dart';
+import 'iape/iape_hub.dart';
 import 'lantern_platform.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
@@ -730,8 +731,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     this._coreFactory,
     SmartScorecard? scorecard,
     this.portOffset = 0,
+    IapeHub? iape,
   })  : _statsInterval = statsInterval ?? const Duration(seconds: 5),
-        _scorecard = scorecard ?? SmartScorecard();
+        _scorecard = scorecard ?? SmartScorecard(),
+        _iape = iape ?? IapeHub.instance;
+
+  /// IAPE — the Intelligent Adaptive Protocol Engine hub (docs/iape.md):
+  /// learns from EVERY session (manual and Auto) and plans the Auto walk.
+  final IapeHub _iape;
+
+  /// The live session the engine is learning from (null when none).
+  _IapeSession? _iapeSession;
+
+  /// The last failure code [_emitFail] or a candidate failure carried
+  /// (separates protocol failures from permission/bridge failures).
+  String? _lastFailCode;
 
   /// TEST-ONLY port displacement (production is ALWAYS 0 — the
   /// evidence-locked 1819/1820/1821 map). `flutter test` runs every file
@@ -823,36 +837,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// NEXT connect lost the bind race).
   static const Duration _cancelGrace = Duration(seconds: 5);
 
-  // ---- v4.34 — the SMART TOUR budgets (owner round 10:
-  // «برای یک پروتکل تلاش کنه اگه در مدت کوتاهی وصل نشد بره سراغ بعدی،
-  // … کیفیت اتصال اونی که وصل میشه رو بسنجه و در نهایت بهترین پروتکل رو
-  // انتخاب کنه») --------------------------------------------------------
-  //
-  // The design follows the Happy-Eyeballs v2 shape (RFC 8305 §5: a SHORT
-  // per-candidate attempt window instead of one long blocking try, then
-  // move on — its "Connection Attempt Delay" idea, scaled from 250 ms
-  // socket connects to full VPN sessions) plus the standard auto-protocol
-  // practice of ranking by measured latency and keeping the winner
-  // remembered (our scorecard).
+  // ---- IAPE (docs/iape.md) — the v4.34 SMART TOUR (connect + measure
+  // EVERY candidate, then reconnect the winner: up to 6 × 25 s plus the
+  // measurement phases) is REPLACED by the engine's history-ranked,
+  // first-good-wins walk with adaptive per-candidate windows. ----------
 
-  /// One candidate's whole connect window (listener wait + end-to-end
-  /// probe). The old walk let a failing plain candidate sit on
-  /// «در حال اتصال» for up to ~4 minutes (120 s listener + 120 s probe
-  /// budget); 25 s is enough for a healthy plain Aether leg (WARP
-  /// registration + scan ≈ 5–15 s) and short enough to tour all five
-  /// candidates inside a couple of minutes (owner: «اگه در مدت کوتاهی
-  /// وصل نشد بره سراغ بعدی»).
-  static const Duration _smartAttemptWindow = Duration(seconds: 25);
-
-  /// How many EXTRA probes the measurement phase fires at a connected
-  /// candidate (the connecting probe itself is sample #1).
-  static const int _smartQualityExtraProbes = 2;
-
-  /// Per-probe timeout + the whole measurement phase's budget (a slow
-  /// candidate must not stall the tour; its connecting ping already
-  /// counts).
-  static const Duration _smartQualityProbeTimeout = Duration(seconds: 8);
-  static const Duration _smartQualityBudget = Duration(seconds: 12);
+  /// How long a degraded session gets to recover on its own before the
+  /// failover policy acts.
+  static const Duration _recoveryGrace = Duration(seconds: 20);
 
   /// v4.34 — a trace failure over a LIVE listener is DEGRADED, not dead
   /// (tor circuits legitimately exceed the 20 s trace budget while real
@@ -1129,13 +1121,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // default resolution. Everything else — a manual tile (spec §7.6:
       // never rewritten), a family mode (§6.7: excluded from the
       // auto-set), AUTO without the SMART opt-in — takes the plain walk.
+      unawaited(_iapeEndSession(unexpected: false));
       final config = _config;
       if (config != null &&
           config.protocolModeSmart &&
           config.selectedProtocol == ProtocolId.auto) {
         await _smartConnect(gen, config);
       } else {
-        await _connectInner(gen);
+        await _connectManualRecorded(gen);
       }
     } on AetherFfiException catch (e) {
       if (!_stale(gen)) _emitFail(e.code, e.message);
@@ -1149,225 +1142,330 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     }
   }
 
-  /// v4.32 — the SMART walk (REWORKED v4.34 into a full TOUR, owner round
-  /// 10: «اگه متصل نشه همینجوری روی حالت در حال اتصال برای مدت خیلی زیادی
-  /// میمونه … برای یک پروتکل تلاش کنه اگه در مدت کوتاهی وصل نشد بره سراغ
-  /// بعدی … کیفیت اتصال اونی که وصل میشه رو بسنجه … در نهایت بهترین
-  /// پروتکل رو انتخاب کنه»):
+  /// IAPE (docs/iape.md) — the Intelligent Auto walk. Replaces the v4.34
+  /// tour (connect + measure every candidate, then reconnect the best):
   ///
-  ///  1. THE PLAN — the scorecard-ordered candidates, with MASQUE
-  ///     expanded into TWO profile variants (HTTP/2 and HTTP/3 — owner:
-  ///     «با ماسک میتونه هم با حالت HTTP3 و هم HTTP2 اتصال رو تست کنه»);
-  ///     the user's own transport order goes first. Other fragment/TLS
-  ///     profile fan-outs are deliberately NOT toured — every variant
-  ///     costs a full connect cycle, and a 5×N matrix would hold the user
-  ///     on «در حال اتصال» for many minutes.
-  ///  2. THE TOUR — each entry gets ONE short window
-  ///     ([_smartAttemptWindow]): a candidate that cannot connect inside
-  ///     it is SKIPPED (Happy-Eyeballs-shaped, RFC 8305 §5). A candidate
-  ///     that connects is NOT settled on: the walk measures its quality
-  ///     (up to 3 fresh probes, best ping wins), records it, tears the
-  ///     measurement session down and moves on.
-  ///  3. THE PICK — the connector with the BEST measured ping wins (ties
-  ///     keep the tour order, which is the scorecard's own ranking); the
-  ///     winner is reconnected with the FULL budgets as the real session
-  ///     (it just connected moments ago — and if that reconnect dies, the
-  ///     next-best connector takes its place).
-  ///  4. Exhaustion fails honestly with the last reason (§7.5: never a
-  ///     hidden fallback).
+  ///  1. THE DECISION — the engine ranks the candidates from what this
+  ///     device really measured on THIS network (manual sessions count
+  ///     too), blended with similar networks, exploration for the little
+  ///     known, a circuit breaker for the repeatedly failing and the
+  ///     UDP/TCP restriction it inferred here. Pure CPU, microseconds —
+  ///     logged apart from the tunnel's own connect time.
+  ///  2. THE WALK — first good wins: candidates run in plan order, each
+  ///     inside its ADAPTIVE window (its own connect-time history; the
+  ///     family budget when unknown). The first one whose end-to-end
+  ///     probe passes IS the session — no measurement tour, no second
+  ///     reconnect. Never two VPN sessions at once.
+  ///  3. LEARNING — every attempt (success, failure, connect time, probe
+  ///     RTT) is recorded; the session's own stability, ping, throughput
+  ///     and CPU cost are recorded when it ends.
+  ///  4. Exhaustion fails honestly with the last reason (§7.5).
   ///
-  /// Each attempt is a FULL walk — its own hard cleanup first (§7.4), its
-  /// own tunnel session stamp, its own probe; the chain stays explicit
-  /// and observable (§7.2: an [EngineSmartAttempt] precedes every
-  /// candidate, and one more with `measuring: true` marks the quality
-  /// phase).
-  Future<void> _smartConnect(int gen, EngineConfigSource config) async {
-    final plan = _smartPlan(config);
+  /// [demote] — failover: the candidate that just dropped goes behind
+  /// its runner-up unless it is clearly better (hysteresis). [pinned] —
+  /// the policy chose "retry the same candidate".
+  Future<void> _smartConnect(
+    int gen,
+    EngineConfigSource config, {
+    String? demote,
+    IapeCandidate? pinned,
+  }) async {
+    final hub = _iape;
+    final h2 = config.coreSettings.h2Transport;
+    hub.engine.candidates = IapeCandidates.ladder(h2First: h2);
+    final ctx = await hub.readContext();
+    if (_stale(gen)) return;
+    final plan = hub.engine.plan(ctx, demote: demote);
+    final entries = pinned == null
+        ? plan.entries
+        : [
+            ...plan.entries.where((e) => e.candidate.key == pinned.key),
+            ...plan.entries.where((e) => e.candidate.key != pinned.key),
+          ];
+    _debugLog(
+      'IAPE plan (${plan.reason.name}, ${ctx.transport}/${ctx.ipFamily}, '
+      'decided in ${plan.decisionTime.inMicroseconds} µs): '
+      '${entries.map((e) => '${e.candidate.key}@${e.timeout.inSeconds}s').join(' → ')}',
+    );
     var lastCode = 'smartExhausted';
     var lastMsg = 'no candidate was ever attempted';
-    final connectors = <_SmartConnector>[];
 
-    for (var i = 0; i < plan.length; i++) {
+    for (var i = 0; i < entries.length; i++) {
       if (_stale(gen)) return; // cancelled / superseded — silent
-      final entry = plan[i];
-      _controller.add(
-        EngineSmartAttempt(entry.candidate, i + 1, plan.length),
-      );
-      var connectPingMs = 0;
+      final entry = entries[i];
+      final tile = IapeCandidates.tileOf(entry.candidate);
+      hub
+        ..livePick = entry.candidate
+        ..liveReason = i == 0
+            ? (pinned != null ? IapeReason.failover : plan.reason)
+            : IapeReason.failover;
+      _controller.add(EngineSmartAttempt(tile.tile, i + 1, entries.length));
+      final settings = tile.h2 == null || tile.h2 == h2
+          ? null
+          : (CoreSettings.fromJson(
+              (jsonDecode(jsonEncode(config.coreSettings.toJson())) as Map)
+                  .cast<String, dynamic>(),
+            )..h2Transport = tile.h2!);
       var failed = false;
+      var probeMs = 0;
+      _lastFailCode = null;
+      final watch = Stopwatch()..start();
       final ok = await _connectInner(
         gen,
-        legOverride: entry.candidate,
-        coreOverride: entry.settings,
-        attemptWindow: _smartAttemptWindow,
-        smartMeasure: true,
+        legOverride: tile.tile,
+        coreOverride: settings,
+        attemptWindow: entry.timeout,
+        autoSession: true,
         onCandidateFail: (code, msg) {
           lastCode = code;
           lastMsg = msg;
           failed = true;
         },
-        onProbePing: (ping) => connectPingMs = ping,
+        onProbePing: (ping) => probeMs = ping,
       );
-      if (_stale(gen)) return; // cancelled mid-attempt — silent
+      watch.stop();
+      if (_stale(gen)) return; // cancelled mid-attempt — teaches nothing
 
-      if (ok) {
-        // Connected inside the window — MEASURE, don't settle (the store
-        // stays in `connecting` the whole tour: no fake Connected flash).
-        _controller.add(
-          EngineSmartAttempt(entry.candidate, i + 1, plan.length,
-              measuring: true),
-        );
-        final qualityMs = await _measureSmartQuality(gen, connectPingMs);
-        if (_stale(gen)) return;
-        _scorecard.record(
+      if (ok || failed) {
+        hub.engine.recordAttempt(
+          ctx,
           entry.candidate,
-          true,
-          qualityMs > 0 ? qualityMs : null,
+          ok: ok,
+          connectMs: ok ? watch.elapsedMilliseconds : null,
+          probeMs: ok && probeMs > 0 ? probeMs : null,
         );
+        // The v4.32 scorecard keeps its own (coarser) standings.
+        _scorecard.record(tile.tile, ok, ok && probeMs > 0 ? probeMs : null);
         unawaited(saveScorecard(_scorecard));
-        connectors.add(
-          _SmartConnector(
-            candidate: entry.candidate,
-            settings: entry.settings,
-            qualityMs: qualityMs > 0 ? qualityMs : connectPingMs,
-            tourIndex: i,
-          ),
-        );
-        // Tear the measurement session down so the next candidate (and
-        // the final winner) starts from a clean port.
-        await _hardCleanup();
-        await _waitForPortFree(gen, _activePort);
-        if (_stale(gen)) return;
-        continue;
       }
-
-      _scorecard.record(entry.candidate, false, null);
-      unawaited(saveScorecard(_scorecard));
+      if (ok) {
+        hub.engine.recordAutoOutcome(
+          entry.candidate,
+          hub.liveReason ?? plan.reason,
+          firstTry: i == 0,
+        );
+        unawaited(hub.flushNow());
+        _controller.add(EngineSmartResolved(tile.tile));
+        return;
+      }
+      hub.touch();
       if (!failed) {
         // The walk returned without failing or connecting — a stale-path
         // return that already stayed silent; the loop stays silent too.
         return;
       }
-      // v4.32 — the inter-attempt bind-race guard: the failed candidate's
-      // job was cancelled (its listener aborts asynchronously on the Rust
-      // runtime), and the failure path's own _hardCleanup already nulled
-      // _jobId — so the NEXT attempt's `hadPreviousSession` is false and
-      // the walk's built-in `_waitForPortFree` would be SKIPPED. Wait for
-      // the dying listener HERE (bounded by _portFreeBudget): the next
-      // candidate's core must not race it on the same port («address
-      // already in use» — the exact v4.21 reconnect bug).
-      await _waitForPortFree(gen, _activePort);
-      if (_stale(gen)) return;
-      // The honest next candidate.
-    }
-
-    if (connectors.isEmpty) {
-      _emitFail(
-        'smartExhausted',
-        'SMART tried ${plan.length} candidates; the last failure was '
-        '$lastCode — $lastMsg',
-      );
-      return;
-    }
-
-    // THE PICK — best measured quality first (ties keep the tour order,
-    // which is the scorecard's own ranking).
-    connectors.sort(
-      (a, b) {
-        final byQuality = a.qualityMs.compareTo(b.qualityMs);
-        if (byQuality != 0) return byQuality;
-        return a.tourIndex.compareTo(b.tourIndex);
-      },
-    );
-    for (final winner in connectors) {
-      if (_stale(gen)) return;
-      final landed = await _connectInner(
-        gen,
-        legOverride: winner.candidate,
-        coreOverride: winner.settings,
-      );
-      if (_stale(gen)) return;
-      if (landed) {
-        _controller.add(EngineSmartResolved(winner.candidate));
-        return;
-      }
-      // The winner's network shifted mid-tour — try the next-best
-      // connector with the full budgets (its own failure already spoke).
+      if (lastCode == 'vpnPermissionDenied') return; // no candidate cures it
+      // The inter-attempt bind-race guard (v4.32): the failed candidate's
+      // listener aborts asynchronously; the next core must not race it.
       await _waitForPortFree(gen, _activePort);
       if (_stale(gen)) return;
     }
+
+    hub.engine.recordAutoOutcome(null, plan.reason, firstTry: false);
+    unawaited(hub.flushNow());
+    hub
+      ..livePick = null
+      ..liveReason = null;
     _emitFail(
       'smartExhausted',
-      'SMART measured ${connectors.length} working candidate(s) but none '
-      'could hold a session on reconnect',
+      'Auto tried ${entries.length} candidates; the last failure was '
+      '$lastCode — $lastMsg',
     );
   }
 
-  /// One plan entry: the candidate tile + (for masque) the exact
-  /// per-attempt core settings that variant runs with.
-  ({ProtocolId candidate, CoreSettings? settings}) _smartPlanEntry(
-    ProtocolId candidate,
-    CoreSettings? settings,
-  ) => (candidate: candidate, settings: settings);
-
-  /// v4.34 — the tour plan: scorecard-ranked candidates, masque EXPANDED
-  /// into its two transports (the user's own pick first — since 1.0.5 the
-  /// fresh default is HTTP/3; HTTP/2 is the Core-settings switch).
-  List<({ProtocolId candidate, CoreSettings? settings})> _smartPlan(
-    EngineConfigSource config,
-  ) {
-    CoreSettings? masqueVariant(bool h2) {
-      if (config.coreSettings.h2Transport == h2) return null; // the default
-      return CoreSettings.fromJson(
-        (jsonDecode(jsonEncode(config.coreSettings.toJson()))
-            as Map).cast<String, dynamic>(),
-      )..h2Transport = h2;
+  /// A MANUAL connect, recorded: the engine learns from the user's own
+  /// picks exactly like from Auto (docs/iape.md §3). A permission/bridge
+  /// failure or a cancel teaches nothing about the protocol.
+  Future<void> _connectManualRecorded(int gen) async {
+    final config = _config;
+    final ctxFuture = _iape.readContext();
+    var probeMs = 0;
+    _lastFailCode = null;
+    final watch = Stopwatch()..start();
+    final ok = await _connectInner(gen, onProbePing: (p) => probeMs = p);
+    watch.stop();
+    if (_stale(gen) || config == null) return;
+    const notTheProtocol = {
+      'vpnPermissionDenied',
+      'notBound',
+      'platformBridgeMissing',
+      'engineNotWired',
+    };
+    if (!ok && (_lastFailCode == null || notTheProtocol.contains(_lastFailCode))) {
+      return;
     }
-
-    final plan = <({ProtocolId candidate, CoreSettings? settings})>[];
-    for (final candidate in _scorecard.rank()) {
-      if (candidate == ProtocolId.masque) {
-        plan.add(_smartPlanEntry(
-          candidate,
-          masqueVariant(config.coreSettings.h2Transport),
-        ));
-        plan.add(_smartPlanEntry(
-          candidate,
-          masqueVariant(!config.coreSettings.h2Transport),
-        ));
-      } else {
-        plan.add(_smartPlanEntry(candidate, null));
-      }
-    }
-    return plan;
+    final cand = IapeCandidates.ofTile(
+      config.selectedProtocol,
+      h2: config.coreSettings.h2Transport,
+    );
+    if (cand == null) return;
+    final ctx = await ctxFuture;
+    _iape.engine.recordAttempt(
+      ctx,
+      cand,
+      ok: ok,
+      connectMs: ok ? watch.elapsedMilliseconds : null,
+      probeMs: ok && probeMs > 0 ? probeMs : null,
+    );
+    _iape.touch();
   }
 
-  /// v4.34 — the measurement phase: up to [_smartQualityExtraProbes] fresh
-  /// traces at the LIVE candidate (each bounded by
-  /// [_smartQualityProbeTimeout], the whole phase by [_smartQualityBudget]);
-  /// the BEST ping wins (min-of-N — the standard robust latency estimator:
-  /// a single jitter spike must not cost a candidate the tour). A probe
-  /// that fails outright keeps the connecting ping and ends the phase —
-  /// a flaky-but-working candidate keeps its place, a stalled one was
-  /// already caught by the window.
-  Future<int> _measureSmartQuality(int gen, int connectPingMs) async {
-    var best = connectPingMs;
-    final deadline = DateTime.now().add(_smartQualityBudget);
-    for (var i = 0; i < _smartQualityExtraProbes; i++) {
-      if (_stale(gen)) return best > 0 ? best : connectPingMs;
+  /// A session reached Connected: start learning from it.
+  void _iapeBeginSession(
+    IapeCandidate? cand, {
+    required bool auto,
+    int? probePingMs,
+  }) {
+    if (cand == null) return;
+    final s = _IapeSession(
+      cand,
+      _iape.lastContext,
+      auto: auto,
+      tunnel: _activeMode == ConnectionMode.tunnel,
+    );
+    if (probePingMs != null && probePingMs > 0) s.onPing(probePingMs);
+    _iapeSession = s;
+    if (!auto) {
+      _iape
+        ..livePick = null
+        ..liveReason = null;
+    }
+    // CPU baseline (one channel call per session — never per tick).
+    if (cand.key != 'lantern') {
+      unawaited(_iape.processCpuMs().then((v) => s.cpuStartMs = v));
+    }
+  }
+
+  /// The session ended (user disconnect, a new connect, or a drop that the
+  /// failover replaced): record what was really observed. One write.
+  Future<void> _iapeEndSession({required bool unexpected}) async {
+    final s = _iapeSession;
+    if (s == null) return;
+    _iapeSession = null;
+    final up = s.uptime;
+    double? cpuPerMin;
+    final start = s.cpuStartMs;
+    if (start != null && up >= const Duration(minutes: 2)) {
+      final end = await _iape.processCpuMs();
+      if (end != null && end >= start) {
+        cpuPerMin = (end - start) / (up.inMilliseconds / 60000);
+      }
+    }
+    _iape.engine.recordSession(
+      s.ctx,
+      s.cand,
+      connected: up,
+      drops: s.drops,
+      avgPingMs: s.avgPing,
+      peakDownKbps: s.tunnel ? s.peakDownKbps : null,
+      peakUpKbps: s.tunnel ? s.peakUpKbps : null,
+      cpuMsPerMin: cpuPerMin,
+      recoveryMs: s.recoveryMs,
+    );
+    await _iape.flushNow();
+  }
+
+  /// The ticker declared the session unhealthy: the store shows
+  /// «reconnecting» at once (unchanged), and IAPE watches for a transient
+  /// recovery before any failover.
+  void _onHealthFailed() {
+    _emit(const EngineHealthProbeFailed());
+    final s = _iapeSession;
+    if (s == null || s.recovering) return;
+    s
+      ..drops += 1
+      ..recovering = true
+      ..dropAt = DateTime.now();
+    unawaited(_iapeRecover(s));
+  }
+
+  /// Transient grace: up to two cheap probes inside [_recoveryGrace]. A
+  /// probe that passes puts the session back (connecting → connected:
+  /// the session clock keeps its start, the UI never claims a fake
+  /// success — the probe really passed). Otherwise the failover policy.
+  Future<void> _iapeRecover(_IapeSession s) async {
+    final deadline = DateTime.now().add(_recoveryGrace);
+    for (final wait in const [Duration(seconds: 4), Duration(seconds: 10)]) {
+      await Future<void>.delayed(wait);
+      if (_disconnecting || _connecting || !identical(_iapeSession, s)) return;
       if (!DateTime.now().isBefore(deadline)) break;
       try {
         final r = await TunnelProbe().trace(
           port: _activePort,
-          timeout: _smartQualityProbeTimeout,
+          timeout: const Duration(seconds: 6),
         );
-        if (r.pingMs > 0 && (best <= 0 || r.pingMs < best)) best = r.pingMs;
+        if (_disconnecting || _connecting || !identical(_iapeSession, s)) return;
+        if (r.pingMs >= 0) {
+          s
+            ..recovering = false
+            ..recoveryMs = DateTime.now().difference(s.dropAt!).inMilliseconds
+            ..onPing(r.pingMs);
+          _probeStrikes = 0;
+          _degradedTicks = 0;
+          _debugLog('IAPE: ${s.cand.key} recovered on its own '
+              'in ${s.recoveryMs} ms (transient)');
+          _emitState(VpnState.connecting);
+          _emitState(VpnState.connected);
+          return;
+        }
       } catch (_) {
-        break; // the connecting probe already spoke for this candidate
+        // still down — keep watching until the grace ends
       }
-      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    return best > 0 ? best : connectPingMs;
+    if (_disconnecting || _connecting || !identical(_iapeSession, s)) return;
+    await _iapeFailover(s, coreDied: false);
+  }
+
+  /// Runs the failover policy for a session that did not recover. Returns
+  /// true when a recovery walk ran (it owns the outcome), false when the
+  /// policy declined (the caller keeps its own honest end state).
+  ///  * Auto: the engine decides retry-same / switch-next / give-up
+  ///    (hysteresis, minimum stable time, a switch budget per window);
+  ///  * Manual: the user's protocol is NEVER changed or restarted behind
+  ///    their back — the drop is recorded, the state stays honest.
+  /// Every user setting (exit country, Family Shield, DNS, routing) is the
+  /// same [EngineConfigSource] the first walk used.
+  Future<bool> _iapeFailover(_IapeSession s, {required bool coreDied}) async {
+    final config = _config;
+    if (config == null) return false;
+    // A MANUAL pick is never changed or silently restarted: the user's
+    // session keeps its honest end state (reconnecting / failed) and the
+    // drop is only LEARNED. Auto gets the engine's policy.
+    final action = s.auto
+        ? _iape.engine.onDegraded(s.ctx, s.cand, uptime: s.uptime)
+        : FailoverAction.giveUp;
+    _debugLog('IAPE failover: ${s.cand.key} → ${action.name} '
+        '(auto=${s.auto}, up ${s.uptime.inSeconds}s, coreDied=$coreDied)');
+    if (action == FailoverAction.giveUp) {
+      await _iapeEndSession(unexpected: true);
+      return false;
+    }
+    await _iapeEndSession(unexpected: true);
+    final gen = ++_walkGeneration;
+    _connecting = true;
+    _probeStrikes = 0;
+    _emitState(VpnState.connecting);
+    try {
+      if (s.auto &&
+          config.protocolModeSmart &&
+          config.selectedProtocol == ProtocolId.auto) {
+        await _smartConnect(
+          gen,
+          config,
+          demote: action == FailoverAction.switchNext ? s.cand.key : null,
+          pinned: action == FailoverAction.retrySame ? s.cand : null,
+        );
+      } else {
+        await _connectManualRecorded(gen);
+      }
+    } on AetherFfiException catch (e) {
+      if (!_stale(gen)) _emitFail(e.code, e.message);
+    } catch (e) {
+      if (!_stale(gen)) _emitFail('engineException', e.toString());
+    } finally {
+      if (!_stale(gen)) _connecting = false;
+    }
+    return true;
   }
 
   /// Runs ONE connect attempt. v4.32: returns whether the walk REACHED
@@ -1395,6 +1493,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     bool smartMeasure = false,
     void Function(String code, String message)? onCandidateFail,
     void Function(int pingMs)? onProbePing,
+    bool autoSession = false,
   }) async {
     final config = _config;
     if (config == null) {
@@ -1405,6 +1504,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     /// The failure seam: the SMART loop swallows per-candidate failures
     /// (it owns the terminal exhaustion event); everything else emits.
     void fail(String code, String msg) {
+      _lastFailCode = code;
       if (onCandidateFail != null && code != 'vpnPermissionDenied') {
         onCandidateFail(code, msg);
       } else {
@@ -2044,6 +2144,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return true;
     }
     _emitState(VpnState.connected);
+    // IAPE battery audit — the 1 s Lantern liveness poll exists for the
+    // connect walk only (the listener wait follows it); once connected
+    // the steady ticker's own 1L check (every tick) watches the sidecar.
+    // It used to keep firing a platform-channel call EVERY SECOND for the
+    // whole Lantern session.
+    _lanternWatch?.cancel();
+    _lanternWatch = null;
+    _iapeBeginSession(
+      IapeCandidates.ofTile(
+        overlay ?? leg,
+        h2: (coreOverride ?? config.coreSettings).h2Transport,
+      ),
+      auto: autoSession,
+      probePingMs: probe.pingMs,
+    );
 
     // v4.34 — the session-scoped retry counters start clean.
     _exitResolveTries = 0;
@@ -2378,6 +2493,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // next poll was due — so a cancelled walk RESUMED and kept running.
     ++_walkGeneration;
     _connecting = false; // no live walk remains after a cancel
+    unawaited(_iapeEndSession(unexpected: false));
     // Release anyone still waiting on connect-phase events.
     if (_tunnelUp != null && !_tunnelUp!.isCompleted) {
       _tunnelUp!.complete(false);
@@ -2416,6 +2532,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _emit(EngineStateChanged(state));
 
   void _emitFail(String code, String? message) {
+    _lastFailCode = code;
     // v1.0.1 — a failed walk leaves the home widget's amber phase stuck;
     // every failure road runs through here, so the card goes back to the
     // idle truth (the services push their own steady states on top).
@@ -2542,6 +2659,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   DateTime? _lastTraceAt;
   int _lastTraceEvery = 1;
 
+  /// IAPE battery audit — the backgrounded-phone loopback check cadence.
+  static const int _mobileBackgroundLocalEvery = 3;
+  int _backgroundLocalTick = 0;
+
   /// Whether this tick runs the full end-to-end trace (always in the
   /// foreground; every [_backgroundTraceEvery] ticks on a desktop whose
   /// window is hidden or unfocused, every [_mobileBackgroundTraceEvery]
@@ -2665,6 +2786,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // still runs every tick, and a cheap loopback connect keeps the
     // refused-listener rule on its original 2-tick clock.
     if (!_traceDue()) {
+      // IAPE battery audit — on a phone whose UI is backgrounded the
+      // loopback listener check (a TCP connect every 5 s, all day) runs
+      // every 3rd tick; the core-liveness poll above still runs every
+      // tick, and a refused listener is still caught (2 strikes ≈ 30 s).
+      if (!AppActivity.isDesktop &&
+          !AppActivity.mobileVisible.value &&
+          _probeStrikes == 0 &&
+          (_backgroundLocalTick++ % _mobileBackgroundLocalEvery) != 0) {
+        return;
+      }
       var alive = false;
       try {
         alive = await TunnelProbe.isListenerReady(_activePort);
@@ -2676,7 +2807,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _degradedTicks = 0;
         if (_probeStrikes >= 2) {
           _probeStrikes = 0;
-          _emit(const EngineHealthProbeFailed());
+          _onHealthFailed();
         }
       } else {
         _probeStrikes = 0;
@@ -2706,6 +2837,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     }
     final downBytes = (txBytes ?? 0) < 0 ? 0 : txBytes ?? 0;
     final upBytes = (rxBytes ?? 0) < 0 ? 0 : rxBytes ?? 0;
+    // IAPE — passive throughput: the real traffic's own counters (no
+    // test traffic, no extra channel call — the tick already read them).
+    if (rxBytes != null || txBytes != null) {
+      _iapeSession?.onCounters(downBytes, upBytes);
+    }
     // A session that is already DEGRADED (a failed trace, a refused
     // listener) traces on EVERY tick again until it recovers — the v4.34
     // graded-health budgets run exactly as before; only a healthy steady
@@ -2733,7 +2869,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _degradedTicks = 0;
         if (_probeStrikes >= 2) {
           _probeStrikes = 0;
-          _emit(const EngineHealthProbeFailed());
+          _onHealthFailed();
         }
       }
       return;
@@ -2745,6 +2881,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       );
       _probeStrikes = 0;
       _degradedTicks = 0;
+      _iapeSession?.onPing(result.pingMs);
       _exitPseudoPending = result.countryIsPseudo && !_exitResolved;
       // v4.31 — the tick strips pseudo-countries (loc=T1) to null so it
       // can never overwrite the resolved real exit with the raw «T1».
@@ -2791,7 +2928,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _degradedTicks = 0;
         if (_probeStrikes >= 2) {
           _probeStrikes = 0;
-          _emit(const EngineHealthProbeFailed());
+          _onHealthFailed();
         }
       } else {
         _probeStrikes = 0;
@@ -2800,7 +2937,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _degradedTicks += traceWeight;
         if (_degradedTicks >= _degradedTicksBudget) {
           _degradedTicks = 0;
-          _emit(const EngineHealthProbeFailed());
+          _onHealthFailed();
         }
       }
     }
@@ -2813,6 +2950,22 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // its own cleanup); a concurrent death probe must not flip the UI to
     // `failed` right after the user asked to disconnect.
     if (_disconnecting) return;
+    // IAPE — a live session whose core died gets the failover policy (no
+    // transient grace: the core is gone) before it fails honestly.
+    final session = _iapeSession;
+    if (session != null && session.auto && !session.recovering) {
+      session
+        ..drops += 1
+        ..recovering = true
+        ..dropAt = DateTime.now();
+      _ticker?.cancel();
+      _ticker = null;
+      _tickerGeneration = null;
+      _emit(const EngineHealthProbeFailed());
+      if (await _iapeFailover(session, coreDied: true)) return;
+    } else if (session != null) {
+      session.drops += 1; // learned; the honest failure below stands
+    }
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;
@@ -3869,19 +4022,55 @@ class _PlatformPaths {
   final String? torPath;
 }
 
-/// v4.34 — a connected candidate of the SMART tour: which tile ran, which
-/// per-variant settings it ran with, the measured quality (best ping of
-/// the phase, ms) and where in the tour it landed (the tie-breaker).
-class _SmartConnector {
-  const _SmartConnector({
-    required this.candidate,
-    required this.settings,
-    required this.qualityMs,
-    required this.tourIndex,
-  });
 
-  final ProtocolId candidate;
-  final CoreSettings? settings;
-  final int qualityMs;
-  final int tourIndex;
+/// IAPE — one live session the engine learns from. Holds only quality
+/// measurements (no traffic content, no destinations).
+class _IapeSession {
+  _IapeSession(this.cand, this.ctx, {required this.auto, required this.tunnel});
+
+  final IapeCandidate cand;
+  final NetworkContext ctx;
+  final bool auto;
+  final bool tunnel;
+  final DateTime startedAt = DateTime.now();
+
+  int drops = 0;
+  bool recovering = false;
+  DateTime? dropAt;
+  int? recoveryMs;
+  int? cpuStartMs;
+
+  double _pingSum = 0;
+  int _pingN = 0;
+  double? get avgPing => _pingN == 0 ? null : _pingSum / _pingN;
+
+  int? _lastDown, _lastUp;
+  DateTime? _lastAt;
+  double peakDownKbps = 0, peakUpKbps = 0;
+
+  Duration get uptime => DateTime.now().difference(startedAt);
+
+  void onPing(int ms) {
+    if (ms <= 0 || ms > 60000) return;
+    _pingSum += ms;
+    _pingN += 1;
+  }
+
+  /// Cumulative TUN byte counters → the session's peak observed rates.
+  void onCounters(int down, int up) {
+    final now = DateTime.now();
+    final at = _lastAt;
+    if (at != null && _lastDown != null && _lastUp != null) {
+      final dt = now.difference(at).inMilliseconds / 1000;
+      if (dt >= 1) {
+        final dk = (down - _lastDown!) * 8 / 1000 / dt;
+        final uk = (up - _lastUp!) * 8 / 1000 / dt;
+        if (dk > peakDownKbps) peakDownKbps = dk;
+        if (uk > peakUpKbps) peakUpKbps = uk;
+      }
+    }
+    _lastDown = down;
+    _lastUp = up;
+    _lastAt = now;
+  }
 }

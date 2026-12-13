@@ -447,6 +447,13 @@ class MainActivity : FlutterActivity() {
                     com.chakcaad.aethone.routing.HybridRouter.status(),
                 )
                 "zeptunCounters" -> result.success(AethoneVpnService.counters())
+                // IAPE (docs/iape.md): the underlying network's privacy-safe
+                // class + opaque salted id, and the process CPU clock — each
+                // read once per connect/session, never polled.
+                "networkContext" -> result.success(
+                    try { NetworkContextProbe.read(this) } catch (e: Exception) { mapOf("transport" to "unknown") },
+                )
+                "processCpuMs" -> result.success(android.os.Process.getElapsedCpuTime())
                 // Traffic Analytics (docs/traffic-analytics.md §5): every
                 // read runs off the main thread; the store is SQLite.
                 "trafficQuery" -> analyticsIo(result) {

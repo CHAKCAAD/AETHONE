@@ -1,0 +1,220 @@
+/// IAPE — the app-side hub: the one engine instance, its shared_preferences
+/// backend, the ProtocolId ↔ candidate mapping, the platform network
+/// context read, and a [ChangeNotifier] for the settings card.
+///
+/// Engine truth, like the v4.32 scorecard: its own prefs keys, never part
+/// of the SettingsPersistence snapshot (a settings restore must not
+/// overwrite what the device measured).
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/app_assets.dart';
+import '../lantern_platform.dart';
+import 'iape_engine.dart';
+import 'iape_model.dart';
+import 'iape_store.dart';
+
+export 'iape_engine.dart';
+export 'iape_model.dart';
+export 'iape_store.dart';
+
+class PrefsIapeKv implements IapeKv {
+  static const key = 'aethone.iape.store.v1';
+  @override
+  Future<String?> read() async =>
+      (await SharedPreferences.getInstance()).getString(key);
+  @override
+  Future<void> write(String value) async =>
+      (await SharedPreferences.getInstance()).setString(key, value);
+  @override
+  Future<void> clear() async =>
+      (await SharedPreferences.getInstance()).remove(key);
+}
+
+/// The auto-selectable set, in the cold-start exploration order (the
+/// v4.34 ladder — MASQUE first in both transports — then Lantern last:
+/// the slowest to start but the most resilient under heavy filtering).
+/// Tor/Psiphon stay MODES the user picks (SMART_AUTO_SPEC §6.7); their
+/// manual sessions are still recorded for the info card.
+abstract final class IapeCandidates {
+  static const masqueH3 = IapeCandidate('masque-h3', WireClass.udp, energyPrior: .35);
+  static const masqueH2 = IapeCandidate('masque-h2', WireClass.tcp, energyPrior: .40);
+  static const wireguard = IapeCandidate('wireguard', WireClass.udp, energyPrior: .20);
+  static const gool = IapeCandidate('gool', WireClass.udp, energyPrior: .50);
+  static const mim = IapeCandidate('mim', WireClass.udp, energyPrior: .50);
+  static const goolClassic = IapeCandidate('gool-classic', WireClass.udp, energyPrior: .45);
+  static const lantern = IapeCandidate('lantern', WireClass.tcp, energyPrior: .55);
+
+  /// gool/mim ride a MASQUE hop: their wire class follows the HTTP/2 switch.
+  static IapeCandidate goolOn(bool h2) => h2
+      ? const IapeCandidate('gool', WireClass.tcp, energyPrior: .50)
+      : gool;
+  static IapeCandidate mimOn(bool h2) => h2
+      ? const IapeCandidate('mim', WireClass.tcp, energyPrior: .50)
+      : mim;
+
+  static List<IapeCandidate> ladder({required bool h2First, bool? lanternOk}) => [
+        if (h2First) masqueH2 else masqueH3,
+        if (h2First) masqueH3 else masqueH2,
+        wireguard,
+        goolOn(h2First),
+        mimOn(h2First),
+        goolClassic,
+        if (lanternOk ?? LanternPlatform.supported) lantern,
+      ];
+
+  /// The tile a candidate runs as, plus its HTTP/2 transport for MASQUE.
+  static ({ProtocolId tile, bool? h2}) tileOf(IapeCandidate c) =>
+      switch (c.key) {
+        'masque-h3' => (tile: ProtocolId.masque, h2: false),
+        'masque-h2' => (tile: ProtocolId.masque, h2: true),
+        'wireguard' => (tile: ProtocolId.wireguard, h2: null),
+        'gool' => (tile: ProtocolId.gool, h2: null),
+        'mim' => (tile: ProtocolId.mim, h2: null),
+        'gool-classic' => (tile: ProtocolId.goolClassic, h2: null),
+        'lantern' => (tile: ProtocolId.lantern, h2: null),
+        _ => (tile: ProtocolId.masque, h2: null),
+      };
+
+  /// The candidate a session on [tile] counts as (manual connects too).
+  /// Family modes record under their own key (stats only, never Auto).
+  static IapeCandidate? ofTile(ProtocolId tile, {required bool h2}) =>
+      switch (tile) {
+        ProtocolId.masque || ProtocolId.auto => h2 ? masqueH2 : masqueH3,
+        ProtocolId.wireguard => wireguard,
+        ProtocolId.gool => goolOn(h2),
+        ProtocolId.mim => mimOn(h2),
+        ProtocolId.goolClassic => goolClassic,
+        ProtocolId.lantern => lantern,
+        ProtocolId.psiphonOnly ||
+        ProtocolId.psiphonChain ||
+        ProtocolId.psiphonReverse =>
+          IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
+        ProtocolId.torOnly || ProtocolId.torChain || ProtocolId.torReverse =>
+          IapeCandidate(tile.name, WireClass.tcp, energyPrior: .7),
+      };
+}
+
+class IapeHub extends ChangeNotifier {
+  IapeHub._(IapeKv kv) : store = IapeStore(kv) {
+    engine = IntelligentProtocolEngine(
+      store: store,
+      candidates: IapeCandidates.ladder(h2First: false, lanternOk: true),
+      timeouts: const {
+        // Lantern fetches its config first: its cold start is honestly
+        // slow, so it keeps a long window until it has history.
+        'lantern': IapeTimeouts(
+          floor: Duration(seconds: 30),
+          ceiling: Duration(seconds: 120),
+          unknown: Duration(seconds: 120),
+        ),
+      },
+    );
+  }
+
+  static final IapeHub instance = IapeHub._(PrefsIapeKv());
+
+  /// A private, in-memory hub (tests; never touches shared_preferences).
+  @visibleForTesting
+  factory IapeHub.memory() => IapeHub._(MemoryIapeKv())
+    .._loaded = true
+    .._platformReads = false;
+
+  /// False in [IapeHub.memory]: the platform channel is not consulted.
+  bool _platformReads = true;
+
+  static const _policyKey = 'aethone.iape.policy';
+  static const MethodChannel _channel = MethodChannel('aethone/engine');
+
+  final IapeStore store;
+  late final IntelligentProtocolEngine engine;
+  bool _loaded = false;
+  Timer? _flushDebounce;
+
+  /// The live Auto status the home status card reads (null = no Auto
+  /// walk/session right now).
+  IapeReason? liveReason;
+  IapeCandidate? livePick;
+  NetworkContext lastContext = NetworkContext.unknown;
+
+  AutoPolicy get policy => engine.policy;
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    await store.load();
+    try {
+      final p = (await SharedPreferences.getInstance()).getString(_policyKey);
+      engine.policy = AutoPolicy.values.firstWhere(
+        (v) => v.name == p,
+        orElse: () => AutoPolicy.balanced,
+      );
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> setPolicy(AutoPolicy p) async {
+    if (engine.policy == p) return;
+    engine.policy = p;
+    notifyListeners();
+    try {
+      await (await SharedPreferences.getInstance()).setString(_policyKey, p.name);
+    } catch (_) {}
+  }
+
+  /// Wipes everything learned (settings › Auto › clear history).
+  Future<void> clearHistory() async {
+    await store.reset();
+    liveReason = null;
+    livePick = null;
+    notifyListeners();
+  }
+
+  /// Reads the network the device is on (the UNDERLYING network, not our
+  /// own VPN). Android only; elsewhere the coarse unknown bucket. Never
+  /// throws, never blocks a connect for long.
+  Future<NetworkContext> readContext() async {
+    if (!_platformReads) return lastContext = NetworkContext.unknown;
+    try {
+      final m = await _channel
+          .invokeMethod<Map<Object?, Object?>>('networkContext')
+          .timeout(const Duration(milliseconds: 800));
+      lastContext = NetworkContext.fromPlatform(m);
+    } catch (_) {
+      lastContext = NetworkContext.unknown;
+    }
+    return lastContext;
+  }
+
+  /// The app process's CPU time in ms (Android `Process.getElapsedCpuTime`;
+  /// the in-process Aether core included, the Lantern sidecar NOT).
+  Future<int?> processCpuMs() async {
+    if (!_platformReads) return null;
+    try {
+      return await _channel.invokeMethod<int>('processCpuMs');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Batched persistence: mark dirty, write once after a quiet period
+  /// (and immediately at session boundaries via [flushNow]).
+  void touch() {
+    notifyListeners();
+    _flushDebounce?.cancel();
+    _flushDebounce = Timer(const Duration(seconds: 3), () {
+      unawaited(store.flush());
+    });
+  }
+
+  Future<void> flushNow() async {
+    _flushDebounce?.cancel();
+    await store.flush();
+    notifyListeners();
+  }
+}

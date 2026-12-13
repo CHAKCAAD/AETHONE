@@ -60,6 +60,9 @@ abstract final class SettingsKeys {
   static const torLocation = 'aethone.settings.torLocation';
   static const lanternLocation = 'aethone.settings.lanternLocation';
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
+
+  /// IAPE one-time migration marker (protocolModeSmart → true).
+  static const iapeMigrated = 'aethone.iape.migrated';
   static const routingRegion = 'aethone.settings.routingRegion';
 
   /// Round 27 — the stored form of the «None» routing area (a missing
@@ -194,6 +197,16 @@ class SettingsPersistence {
       }
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
+      }
+      // IAPE (docs/iape.md) — the intelligent Auto replaces the core's
+      // fixed default for EVERY install, once: the v4.40 decree removed the
+      // AUTO/SMART picker, so a persisted `false` was never a choice the
+      // user could still see or change. Migrated a single time (the marker
+      // key), the flag stays a test/debug seam.
+      if (!prefs.containsKey(SettingsKeys.iapeMigrated)) {
+        store.protocolModeSmart = true;
+        unawaited(prefs.setBool(SettingsKeys.iapeMigrated, true));
+        unawaited(prefs.setBool(SettingsKeys.protocolModeSmart, true));
       }
       // Round 27 (onboarding routing bug): «None» is now written as the
       // explicit sentinel 'none'. Before, None was stored as a MISSING key,

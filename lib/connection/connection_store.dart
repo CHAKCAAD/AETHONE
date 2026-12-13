@@ -990,7 +990,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     scanSpeed = 5;
     selectedProtocol = ProtocolId.auto;
 
-    protocolModeSmart = false;
+    // IAPE — a reset keeps the intelligent Auto (the fresh-install default).
+    protocolModeSmart = true;
     connectionMode = ConnectionMode.tunnel;
     selectedCountryCode = null;
     coreSettings = CoreSettings();

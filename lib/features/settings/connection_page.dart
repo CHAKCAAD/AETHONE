@@ -20,6 +20,8 @@ import '../../../connection/connection_state.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
+import '../../core/motion.dart';
+import 'auto_engine_page.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -38,6 +40,28 @@ class ConnectionSettingsPage extends StatelessWidget {
       icon: AppAssets.iconLock1,
       subtitle: strings.settingsConnSecSub,
       children: () => [
+        // IAPE — the intelligent Auto engine (policy, what it learned,
+        // clear history). Manual protocol selection stays on the sheet.
+        SubSectionHeading(
+          icon: AppAssets.iconActivity4,
+          title: strings.autoEngineTitle,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingNavRow(
+            keyId: 'auto-engine',
+            icon: AppAssets.iconActivity4,
+            title: strings.autoEngineTitle,
+            description: strings.autoEngineSub,
+            onTap: () => Navigator.of(context).push(
+              aethPageRoute<void>(
+                style: store.effectiveMotionStyle(context),
+                builder: (_) => AutoEngineSettingsPage(store: store),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: 24 * s),
         // v1.1.0 (settings redesign) — the security page folds in here:
         // Kill Switch is a connection decision, one tap from the mode.
         SubSectionHeading(

@@ -20,6 +20,7 @@ part 'app_strings_shield_table.dart';
 part 'app_strings_core.dart';
 part 'app_strings_polish.dart';
 part 'app_strings_aether250.dart';
+part 'app_strings_iape.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -649,6 +650,7 @@ class AppStrings {
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
+      ..._iapeFa,
       ..._polishFa,
       'offline': 'آفلاین',
       // v5 («نمای 2»): the owner's own pill labels — tatweel-stretched
@@ -1075,6 +1077,7 @@ class AppStrings {
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
+      ..._iapeEn,
       ..._polishEn,
       'offline': 'Offline',
       'statusDisconnected': 'Offline!',
@@ -1488,6 +1491,7 @@ class AppStrings {
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
+      ..._iapeRu,
       ..._polishRu,
       'offline': 'Офлайн',
       'statusDisconnected': 'Оффлайн!',
@@ -1897,6 +1901,7 @@ class AppStrings {
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
+      ..._iapeZh,
       ..._polishZh,
       'offline': '离线',
       'statusDisconnected': '未连接!',
@@ -2312,6 +2317,7 @@ class AppStrings {
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,
+      ..._iapeTk,
       ..._polishTk,
       'offline': 'Oflaýn',
       'statusDisconnected': 'Offline!',

@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aethone/connection/iape/iape_hub.dart';
 import 'package:aethone/connection/aether_env.dart';
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/aether_ffi.dart';
@@ -2561,37 +2562,25 @@ void main() {
       expect(back.encode(), card.encode());
     });
 
-    test('the SMART TOUR (v4.34): short windows skip the dead candidate, '
-        'every connector is quality-measured, the best one wins the final '
-        'session', () async {
+    test('IAPE Auto: the dead first candidate is skipped and the FIRST '
+        'candidate that connects IS the session (no measurement tour, no '
+        'second reconnect)', () async {
       mockChannel();
-      // Connect #0 is refused (candidate 1's data path is dead) and every
-      // NON-wireguard connect answers 250 ms slower — the tour's
-      // measurement phase then picks wireguard deterministically instead
-      // of a wall-clock coin flip (a 30 ms margin flaked under CI load).
       final listener = await _FakeSocks5Server(
         refuseFirstN: 1,
-        connectDelaysMs: const [
-          0, // #0 masque-H3 probe — REFUSED (1.0.5 default first)
-          250, 250, 250, // #1-3 masque-H2 (probe + 2 quality)
-          0, 0, 0, // #4-6 wireguard
-          250, 250, 250, // #7-9 gool
-          250, 250, 250, // #10-12 mim
-          250, 250, 250, // #13-15 gool-classic
-          0, // #16 the winner's own reconnect probe
-        ],
+        // the surviving candidate answers promptly (its connect time is
+        // what the engine learns as masque-H2's window)
+        connectDelaysMs: const [0, 0],
       ).startOn(1819 + _tourPortOffset);
       try {
         final core = _FlakySmartCore(failFirstN: 1);
         final scorecard = SmartScorecard();
-        // v4.34 — cross-file port hygiene: the tour's delay schedule is
-        // only deterministic on a port NOTHING else in the (parallel,
-        // one-process) suite can touch — the pinned 1819 could be probed
-        // by another file's walk mid-tour (CI run #61 flipped the winner).
+        final hub = IapeHub.memory();
         final adapter = PlatformEngineAdapter(
           coreFactory: () => core,
           scorecard: scorecard,
           portOffset: _tourPortOffset,
+          iape: hub,
         );
         final events = <EngineEvent>[];
         adapter.events.listen(events.add);
@@ -2606,62 +2595,93 @@ void main() {
         await adapter.connect();
         await pumpEventQueue();
 
-        // Connected — ONCE, at the end of the tour (the measurement
-        // attempts never flash a Connected).
         expect(statesOf(events).last, VpnState.connected);
         expect(
           statesOf(events).where((s) => s == VpnState.connected).length,
           1,
-          reason: 'only the winner emits Connected',
         );
-
-        // The plan: masque ×2 (the app-default H3 first — 1.0.5 — then H2) + the
-        // other four candidates — six tour entries.
         final attempts = events.whereType<EngineSmartAttempt>().toList();
-        final entries = attempts.where((e) => !e.measuring).toList();
-        final measuring = attempts.where((e) => e.measuring).toList();
-        expect(entries.length, 6, reason: 'the six-entry tour');
-        expect(entries.first.candidate, ProtocolId.masque);
-        expect(entries.first.attempt, 1);
-        expect(entries.first.total, 6);
-        // the first masque (H3) died with its core — no measurement for IT;
-        // every later connector (masque-H2 included) was measured.
-        expect(measuring.length, 5);
-        expect(measuring.first.candidate, ProtocolId.masque);
-
-        // THE PICK — wireguard (its measurement probes answered 0 ms;
-        // everyone else's 250 ms).
-        final resolved = events.whereType<EngineSmartResolved>().single;
-        expect(resolved.protocol, ProtocolId.wireguard);
-
-        // Every candidate really ran its own protocol: masque H3 first
-        // (the 1.0.5 app default, no --h2), masque H2 second (--h2),
-        // wireguard third, and the winner's reconnect is the 7th start.
-        expect(
-          core.startedArgs.first,
-          containsAllInOrder(['--protocol', 'masque']),
-        );
+        // cold start: the ladder (masque-H3 first, then masque-H2) — the
+        // second attempt connects and the walk stops there.
+        expect(attempts.length, 2);
+        expect(attempts.where((e) => e.measuring), isEmpty);
+        expect(attempts.first.total, 6);
+        expect(events.whereType<EngineSmartResolved>().single.protocol,
+            ProtocolId.masque);
+        expect(core.startedArgs.length, 2,
+            reason: 'one core per attempt — the winner is never restarted');
         expect(core.startedArgs.first.contains('--h2'), isFalse);
-        expect(
-          core.startedArgs[1],
-          containsAllInOrder(['--protocol', 'masque']),
-        );
         expect(core.startedArgs[1], contains('--h2'));
-        expect(
-          core.startedArgs[2],
-          containsAllInOrder(['--protocol', 'wg']),
-        );
-        expect(core.startedArgs.last, containsAllInOrder(['--protocol', 'wg']),
-            reason: 'the winner reconnects as the real session');
 
-        // The scorecard recorded both masque stories (an H3 failure + an
-        // H2 success) and every connector's success.
-        final m = scorecard.scoreOf(ProtocolId.masque);
-        expect(m.attempts, 2);
-        expect(m.successes, 1);
-        expect(m.consecutiveFailures, 0);
-        expect(scorecard.scoreOf(ProtocolId.wireguard).successes, 1);
-        expect(scorecard.scoreOf(ProtocolId.gool).successes, 1);
+        // Learned: one H3 failure, one H2 success (with its connect time).
+        final g = hub.store.contexts[IapeStore.globalKey]!;
+        expect(g.protocols['masque-h3']!.failures, greaterThan(0.9));
+        expect(g.protocols['masque-h2']!.successes, greaterThan(0.9));
+        expect(g.protocols['masque-h2']!.connectMs, isNotNull);
+        expect(hub.store.autoDecisions, 1);
+        expect(hub.store.autoFirstTryWins, 0);
+        expect(scorecard.scoreOf(ProtocolId.masque).attempts, 2);
+
+        await adapter.disconnect();
+        await pumpEventQueue();
+
+        // The next Auto connect starts with the learned winner.
+        hub.engine.candidates = IapeCandidates.ladder(h2First: false);
+        expect(hub.engine.plan(NetworkContext.unknown).entries.first
+            .candidate.key, 'masque-h2');
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('IAPE failover: an Auto session whose core dies switches to the '
+        'runner-up (demoted, never a fake Connected in between)', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server()
+          .startOn(1819 + _tourPortOffset);
+      try {
+        final core = _FlakySmartCore(failFirstN: 0);
+        final hub = IapeHub.memory();
+        final adapter = PlatformEngineAdapter(
+          coreFactory: () => core,
+          portOffset: _tourPortOffset,
+          iape: hub,
+        );
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.auto,
+            connectionMode: ConnectionMode.proxy,
+            protocolModeSmart: true,
+          ),
+        );
+        await adapter.connect();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(core.startedArgs.length, 1);
+
+        events.clear();
+        core.killCurrent();
+        await adapter.debugTick();
+        await pumpEventQueue();
+
+        // reconnecting is announced first (health failure), then the
+        // recovery walk: connecting → connected on the OTHER transport.
+        expect(events.whereType<EngineHealthProbeFailed>(), isNotEmpty);
+        final states = statesOf(events);
+        expect(states.last, VpnState.connected);
+        expect(states.indexOf(VpnState.connecting),
+            lessThan(states.lastIndexOf(VpnState.connected)));
+        expect(states, isNot(contains(VpnState.failed)));
+        expect(core.startedArgs.length, 2);
+        // masque-H3 dropped → demoted: the recovery ran another candidate.
+        final second = core.startedArgs[1];
+        final sameAsDropped = second.contains('masque') && !second.contains('--h2');
+        expect(sameAsDropped, isFalse,
+            reason: 'the dropped candidate is not retried first: $second');
+        final g = hub.store.contexts[IapeStore.globalKey]!;
+        expect(g.protocols['masque-h3']!.drops, greaterThan(0.9));
 
         await adapter.disconnect();
         await pumpEventQueue();
@@ -2680,7 +2700,10 @@ void main() {
       );
       try {
         final core = _FlakySmartCore(failFirstN: 99);
-        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final adapter = PlatformEngineAdapter(
+          coreFactory: () => core,
+          iape: IapeHub.memory(),
+        );
         final events = <EngineEvent>[];
         adapter.events.listen(events.add);
         adapter.bind(
@@ -2694,7 +2717,7 @@ void main() {
         await adapter.connect();
         await pumpEventQueue();
 
-        // ALL six tour entries attempted (masque ×2 + the other four —
+        // ALL six Auto candidates attempted (masque ×2 + the other four —
         // spec §7.2), then the honest exhaustion failure — no hidden
         // fallback, no fake connected.
         final attempts = events.whereType<EngineSmartAttempt>().toList();
@@ -2950,6 +2973,9 @@ class _FlakySmartCore implements AetherCoreApi {
     _done = startedArgs.length <= failFirstN;
     return 42;
   }
+
+  /// Test seam: the CURRENT core dies on its own (the next start is fresh).
+  void killCurrent() => _done = true;
 
   @override
   AetherReply jobPoll(int id) => _done

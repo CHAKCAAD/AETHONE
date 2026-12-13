@@ -12,6 +12,7 @@ import 'connection/durable_prefs_store.dart';
 import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
+import 'connection/iape/iape_hub.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
 
@@ -64,6 +65,10 @@ Future<void> main() async {
   // instance the adapter already holds, so the first SMART connect orders
   // its candidates by everything the device has ever measured. Fire-safe:
   // a missing/malformed cache keeps the fresh scorecard.
+  // IAPE — the intelligent Auto engine's learned history (its own prefs
+  // key, engine truth like the scorecard). Never blocks the first frame
+  // for long: a missing/corrupt store loads empty.
+  await IapeHub.instance.load();
   final cachedScorecard = await loadCachedScorecard();
   if (cachedScorecard != null) {
     store.smartScorecard.loadFrom(cachedScorecard.toJson());

@@ -49,6 +49,7 @@ import 'appearance_page.dart';
 import 'connection_page.dart';
 import 'core_page.dart';
 import 'general_page.dart';
+import 'auto_engine_page.dart';
 import 'lantern_page.dart';
 import 'psiphon_page.dart';
 import 'routing_page.dart';
@@ -167,6 +168,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget psiphon() => PsiphonSettingsPage(store: store);
     Widget tor() => TorSettingsPage(store: store);
     Widget lantern() => LanternSettingsPage(store: store);
+    Widget autoEngine() => AutoEngineSettingsPage(store: store);
     final cs = t.settingsConnSecTitle;
     final rt = t.settingsRouting;
     final lk = t.settingsLookLangTitle;
@@ -175,6 +177,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return [
       _SearchEntry(t.secKillSwitch, cs, AppAssets.iconOff, conn),
       _SearchEntry(t.sheetHeadingMode, cs, AppAssets.iconPassword1, conn),
+      _SearchEntry(t.autoEngineTitle, cs, AppAssets.iconActivity4, autoEngine),
+      _SearchEntry(t.secAutoPolicy, t.autoEngineTitle, AppAssets.iconFilter5,
+          autoEngine),
       // v1.1 — the core page's main-view sections (SNI, scan).
       _SearchEntry(t.secSni, cr, AppAssets.iconWebsite, core),
       _SearchEntry(t.secScanSpeed, cr, AppAssets.iconGraphUp, core),
