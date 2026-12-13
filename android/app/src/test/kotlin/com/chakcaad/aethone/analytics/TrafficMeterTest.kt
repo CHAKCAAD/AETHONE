@@ -487,4 +487,44 @@ class TrafficMeterTest {
         assertFalse(s.isNull("ended"))
         assertEquals(1, TrafficStore.get(app).sessions(5).let { r -> (0 until r.length()).count { r.getJSONObject(it).getLong("unmeasured") == 100L } })
     }
+
+    // ------------------ Battery 2.3: deferred stop keeps everything alive --
+
+    @Test fun h2_timeoutDefersWholeTeardownUntilNativeStop() {
+        val gate = CounterReadGate()
+        val lc = EngineLifecycle(gate, 100)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val fdOpen = java.util.concurrent.atomic.AtomicBoolean(true)
+        TrafficMeter.begin(app, "test", listOf("r0"), { i -> gate.read { reader(i) } })
+        assertTrue(lc.tryStart()); assertTrue(lc.started()); events += "engine-start"
+        tcp(300, 700)
+        tx.set(300 + 50 + 40); rx.set(700 + 60)   // + 50 TCP not yet reported, + UDP/DNS
+        Thread.sleep(150)                          // fast ticks sample the counters
+        val entered = java.util.concurrent.CountDownLatch(1); val rel = java.util.concurrent.CountDownLatch(1)
+        val held = Thread { gate.read { entered.countDown(); rel.await(); 0L } }.apply { start() }
+        assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        val done = java.util.concurrent.CountDownLatch(1)
+        val r = lc.stop(
+            snapshot = { events += "snapshot" },
+            snapshotUnavailable = { TrafficMeter.markSnapshotUnavailable(); events += "stop-pending" },
+            nativeStop = { events += "native-stop"; tcp(50, 0, port = 40001); events += "last-tcp" },
+            teardown = { endAndDrain(); events += "meter-end"; fdOpen.set(false); events += "fd-close"; done.countDown() },
+        )
+        assertEquals(EngineLifecycle.StopResult.PENDING, r)
+        assertTrue(TrafficMeter.running)           // meter still on
+        assertTrue(fdOpen.get())                   // TUN fd still open
+        assertFalse(lc.tryStart())                 // no second engine
+        events += "release"
+        rel.countDown(); held.join()
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val until = System.currentTimeMillis() + 2_000
+        while (lc.state() != EngineLifecycle.State.STOPPED && System.currentTimeMillis() < until) Thread.sleep(5)
+        assertEquals(EngineLifecycle.State.STOPPED, lc.state())
+        assertEquals(listOf("engine-start", "stop-pending", "release", "native-stop", "last-tcp", "meter-end", "fd-close"), events)
+        assertEquals(false, TrafficMeter.lastFinalSnapshotOk)
+        val s = newestSession()
+        assertEquals(350L, s.getLong("up")); assertEquals(700L, s.getLong("down"))
+        assertEquals(100L, s.getLong("unmeasured"))
+        assertFalse(s.isNull("ended"))
+    }
 }

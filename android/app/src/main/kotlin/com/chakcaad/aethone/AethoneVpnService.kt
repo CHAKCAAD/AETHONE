@@ -185,12 +185,14 @@ class AethoneVpnService : VpnService() {
         }
     }
 
-    private var descriptor: ParcelFileDescriptor? = null
+    @Volatile private var descriptor: ParcelFileDescriptor? = null
     private var socksPort: Int = 1819
-    private var zeptunUp = false
-    private var meteredLive = false
+    @Volatile private var zeptunUp = false
+    @Volatile private var meteredLive = false
     // Battery 2.2: every nativeCounter call goes through this gate.
     private val counterGate = com.chakcaad.aethone.analytics.CounterReadGate()
+    // Battery 2.3: one engine at a time; teardown only after nativeStop.
+    private val engine = com.chakcaad.aethone.analytics.EngineLifecycle(counterGate, QUIESCE_MS)
     private var meteredProfile = ""
 
     /// v4.31 — the udp mode zeptun is CURRENTLY serving; a mode switch
@@ -217,7 +219,7 @@ class AethoneVpnService : VpnService() {
     /// Family Shield: whether the running zeptun was started shielded (IPv6
     /// captured, DNS hijack, routed callbacks). Toggling it restarts the
     /// tunnel like a port change; rule edits alone never do.
-    private var liveShield: Boolean = false
+    @Volatile private var liveShield: Boolean = false
 
     /// Family Shield 2.1 — the loopback-gate session zeptun authenticates
     /// with (secret prefix; a new session restarts zeptun).
@@ -403,6 +405,12 @@ class AethoneVpnService : VpnService() {
         apps: List<String>,
         routing: com.chakcaad.aethone.routing.HybridRouter.Config? = null,
     ): String? {
+        // Battery 2.3: an old engine still stopping (or failed to stop) owns
+        // the TUN and the native context: no second engine, no new descriptor.
+        if (engine.stopBusy()) {
+            Log.w(TAG, "start refused: previous engine ${engine.state()}")
+            return "engine-stopping:${engine.state()}"
+        }
         // Family Shield 2.1 — the loopback gate session (armed by the Dart
         // walk BEFORE startVpn — step 1a; arming after this point rotated the
         // secret under a running zeptun, which then failed RFC 1929 on every
@@ -631,6 +639,13 @@ class AethoneVpnService : VpnService() {
                 this, analyticsProfile, analyticsRoutes(routing), ::readCounter,
             )
         }
+        if (!engine.tryStart()) {
+            if (metered) com.chakcaad.aethone.analytics.TrafficMeter.end()
+            Log.w(TAG, "start refused at nativeStart: engine ${engine.state()}")
+            fd.close()
+            descriptor = null
+            return "engine-stopping:${engine.state()}"
+        }
         val rc = if (routing != null) {
             com.chakcaad.aethone.routing.HybridRouter.install(this, routing)
             com.chakcaad.aethone.routing.HybridRouter.resetCounters()
@@ -644,6 +659,7 @@ class AethoneVpnService : VpnService() {
             Zeptun.nativeStart(this, fd.fd, toml)
         }
         if (rc != 0) {
+            engine.startFailed()
             com.chakcaad.aethone.analytics.TrafficMeter.end()
             com.chakcaad.aethone.routing.HybridRouter.markLive(false)
             Log.e(TAG, "zeptun nativeStart failed rc=$rc (port=$port)")
@@ -652,7 +668,7 @@ class AethoneVpnService : VpnService() {
             return "zeptun-start-failed:rc=$rc"
         }
         zeptunUp = true
-        if (!counterGate.open()) Log.e(TAG, "counter gate not reopened: an old read is still inside")
+        if (!engine.started()) Log.e(TAG, "counter gate not opened (engine ${engine.state()})")
         meteredLive = metered
         meteredProfile = analyticsProfile
         socksTcpOnly = tcpOnly
@@ -695,32 +711,53 @@ class AethoneVpnService : VpnService() {
 
     private fun stopTunnel(reason: String) {
         if (zeptunUp) {
-            // Battery 2.2: no counter read may overlap nativeStop's destroy.
-            // 1 quiesce (no new reads, wait for reads inside), 2 final
-            // snapshot on this thread, 3 nativeStop. A counter read is a
-            // stats copy; if one is still inside after the bounded wait the
-            // destroy is NOT done here but by the thread whose read leaves
-            // last; that session's snapshot is reported unavailable.
-            val stop = Runnable {
-                try {
-                    Zeptun.nativeStop()
-                } catch (t: Throwable) {
-                    // Teardown must never take the process down with it.
-                    Log.e(TAG, "zeptun nativeStop threw ($reason)", t)
+            // Battery 2.3: quiesce counter reads -> final snapshot -> nativeStop
+            // (stop + pthread_join: the engine thread delivers the open flows'
+            // last meter reports before it returns) -> teardown, once. If a
+            // read outlives the wait the WHOLE rest (nativeStop + teardown)
+            // runs later on one stop thread; meanwhile the meter, the TUN fd
+            // and the service state stay as they are, and starts are refused.
+            val fdAtStop = descriptor
+            val metered = meteredLive
+            val r = engine.stop(
+                snapshot = {
+                    if (metered) com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters { i ->
+                        counterGate.finalRead { Zeptun.nativeCounter(i) }
+                    }
+                },
+                snapshotUnavailable = {
+                    Log.e(TAG, "counter read still inside after ${QUIESCE_MS} ms; stop deferred ($reason)")
+                    if (metered) com.chakcaad.aethone.analytics.TrafficMeter.markSnapshotUnavailable()
+                },
+                nativeStop = { Zeptun.nativeStop() },
+                teardown = {
+                    zeptunUp = false
+                    teardown(reason, fdAtStop)
+                },
+            )
+            when (r) {
+                com.chakcaad.aethone.analytics.EngineLifecycle.StopResult.FAILED ->
+                    // engine state unknown: nothing released, no new start
+                    Log.e(TAG, "zeptun nativeStop failed ($reason); engine STOP_FAILED", engine.lastStopError)
+                com.chakcaad.aethone.analytics.EngineLifecycle.StopResult.NOT_RUNNING -> {
+                    zeptunUp = false
+                    teardown(reason, descriptor)
                 }
+                else -> Unit // DONE (torn down), PENDING / JOINED (owned elsewhere)
             }
-            if (counterGate.quiesce(QUIESCE_MS)) {
-                if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.snapshotCounters { i ->
-                    counterGate.finalRead { Zeptun.nativeCounter(i) }
-                }
-                stop.run()
-            } else {
-                Log.e(TAG, "counter read still inside after ${QUIESCE_MS} ms; nativeStop deferred to its exit ($reason)")
-                if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.markSnapshotUnavailable()
-                counterGate.whenClosed(stop)
-            }
-            zeptunUp = false
+            return
         }
+        // no engine (or it never started): plain cleanup, unless an engine
+        // stop is still pending/failed and owns these resources.
+        if (engine.stopBusy()) {
+            Log.w(TAG, "stop ($reason) joined: engine ${engine.state()}")
+            return
+        }
+        teardown(reason, descriptor)
+    }
+
+    /// Everything after the engine is gone; runs once per stop.
+    private fun teardown(reason: String, fdAtStop: ParcelFileDescriptor?) {
         // after nativeStop: its shutdown delivered the open flows' last
         // meter reports; now the final flush + session end.
         if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.end()
@@ -731,8 +768,8 @@ class AethoneVpnService : VpnService() {
         if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
         liveShield = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)
-        descriptor?.close()
-        descriptor = null
+        runCatching { fdAtStop?.close() }
+        if (descriptor === fdAtStop) descriptor = null
         Log.i(TAG, "tunnel down ($reason)")
         // v1.0.1 — every teardown road (user stop, revoke, destroy, refused
         // straggler start) runs through here: the surfaces say IDLE. A

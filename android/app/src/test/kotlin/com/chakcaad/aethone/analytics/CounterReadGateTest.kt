@@ -93,7 +93,9 @@ class CounterReadGateTest {
         var engine = 1L
         assertEquals(1L, g.read { engine })
         assertTrue(g.quiesce(50))
-        engine = 2L                                // old destroyed, new created
+        assertFalse(g.open())                      // 2.3: CLOSED is not STOPPED
+        assertTrue(g.markStopped())                // old engine's nativeStop returned
+        engine = 2L                                // new engine created
         assertEquals(-1L, g.read { engine })
         assertTrue(g.open())
         assertEquals(2L, g.read { engine })

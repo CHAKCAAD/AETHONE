@@ -1,23 +1,24 @@
 package com.chakcaad.aethone.analytics
 
-/// Battery 2.2 — the only door to the engine's global counters (JNI
+/// Battery 2.2/2.3 — the only door to the engine's global counters (JNI
 /// nativeCounter). zeptun_jni.c has no lock between counter() and stop()'s
 /// zeptun_destroy, so a read must never overlap the destroy.
 ///
-/// OPEN: reads enter. QUIESCING: no read enters; reads already inside
-/// finish. CLOSED: no read inside, none enters; only the thread that
-/// quiesced may take the final read ([finalRead]) before it stops the
-/// engine. [open] after a new engine exists.
+/// STOPPED: no engine (initial). OPEN: reads enter. QUIESCING: no read
+/// enters, reads inside finish. CLOSED: none inside, none enters; the
+/// engine still exists; only the thread that closed it may do final reads
+/// ([finalRead]). [markStopped] (after nativeStop returned) -> STOPPED;
+/// only from STOPPED may [open] run, so a gate is never reopened while an
+/// old engine is pending, stopping or being read.
 ///
-/// One monitor, no callbacks into the engine while holding it (the JNI
-/// call runs outside the monitor), so it cannot deadlock with the meter
-/// thread, the service thread or native callbacks.
+/// One monitor; the JNI call and callbacks run outside it.
 class CounterReadGate {
-    enum class State { OPEN, QUIESCING, CLOSED }
+    enum class State { STOPPED, OPEN, QUIESCING, CLOSED }
 
     private val lock = Object()
-    private var state = State.CLOSED
+    private var state = State.STOPPED
     private var active = 0
+    private var finalActive = false
     private var owner: Thread? = null
     private var onClosed: Runnable? = null
 
@@ -38,7 +39,11 @@ class CounterReadGate {
             synchronized(lock) {
                 active--
                 if (active == 0) {
-                    if (state == State.QUIESCING) { state = State.CLOSED; run = onClosed; onClosed = null }
+                    if (state == State.QUIESCING) {
+                        state = State.CLOSED
+                        owner = null // deferred path: no final-read permit
+                        run = onClosed; onClosed = null
+                    }
                     lock.notifyAll()
                 }
             }
@@ -46,12 +51,12 @@ class CounterReadGate {
         }
     }
 
-    /// Stops new reads and waits up to [timeoutMs] for reads inside to
-    /// finish. true = CLOSED (no read inside, none can enter). false =
-    /// still QUIESCING: the caller must NOT destroy the engine; it may
-    /// call quiesce again or hand the destroy to [whenClosed]. Idempotent.
+    /// OPEN/QUIESCING: stops new reads, waits up to [timeoutMs]. true = CLOSED
+    /// now, and the calling thread holds the final-read permit. false = still
+    /// QUIESCING: the engine must not be destroyed yet. Calling it again,
+    /// from any thread, never moves the permit.
     fun quiesce(timeoutMs: Long): Boolean = synchronized(lock) {
-        if (state == State.CLOSED) { owner = Thread.currentThread(); return true }
+        if (state == State.CLOSED || state == State.STOPPED) return true
         state = State.QUIESCING
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (active > 0) {
@@ -59,13 +64,14 @@ class CounterReadGate {
             if (left <= 0) return false
             try { lock.wait(left) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
         }
+        if (state != State.QUIESCING) return state == State.CLOSED
         state = State.CLOSED
         owner = Thread.currentThread()
         true
     }
 
-    /// Runs [action] once the gate is CLOSED: now if it is, else on the
-    /// thread whose read leaves last. Used when [quiesce] timed out.
+    /// [action] once the gate is CLOSED: now (caller's thread) if it is, else
+    /// on the thread whose read leaves last. [action] must only hand work off.
     fun whenClosed(action: Runnable) {
         val now = synchronized(lock) {
             if (state == State.CLOSED) true else { onClosed = action; false }
@@ -73,23 +79,33 @@ class CounterReadGate {
         if (now) action.run()
     }
 
-    /// The final snapshot read: only while CLOSED and only on the thread
-    /// that closed it (that thread then stops the engine; nothing else can
-    /// be inside the engine's counters meanwhile). -1 otherwise.
+    /// A final read: only while CLOSED and only by the permit holder. While it
+    /// runs, neither [markStopped] nor [open] can pass. -1 otherwise.
     fun finalRead(block: () -> Long): Long {
         synchronized(lock) {
-            if (state != State.CLOSED || owner !== Thread.currentThread()) return -1L
+            if (state != State.CLOSED || owner !== Thread.currentThread() || finalActive) return -1L
+            finalActive = true
         }
-        return block()
+        try {
+            return block()
+        } finally {
+            synchronized(lock) { finalActive = false; lock.notifyAll() }
+        }
     }
 
-    /// A new engine exists (nativeStart returned 0).
-    /// false (stays shut) while an old read is still inside: a deferred
-    /// stop is pending and the new engine is not read until it is resolved.
-    fun open(): Boolean = synchronized(lock) {
-        if (active != 0) return false
-        state = State.OPEN
+    /// nativeStop returned: the engine is gone. Voids the final-read permit.
+    fun markStopped(): Boolean = synchronized(lock) {
+        if (state != State.CLOSED || finalActive) return false
+        state = State.STOPPED
         owner = null
+        true
+    }
+
+    /// A new engine exists (nativeStart returned 0). Refused unless the old
+    /// engine is fully stopped.
+    fun open(): Boolean = synchronized(lock) {
+        if (state != State.STOPPED || active != 0 || finalActive) return false
+        state = State.OPEN
         onClosed = null
         true
     }

@@ -259,3 +259,32 @@ device. No mAh or wakeup reduction is claimed without that measurement.
   booked negative and never assumed to have wrapped or reset.
 * Still not claimed: zero byte loss (bytes between the final read and the
   engine stopping are outside the snapshot).
+
+### Engine stop serialization (battery 2.3)
+
+* `EngineLifecycle`: STOPPED -> STARTING -> RUNNING -> STOPPING -> STOPPED,
+  or RUNNING -> STOP_PENDING -> STOPPING -> STOPPED, or -> STOP_FAILED.
+* Quiesce only shuts the counter door; the real stop is `nativeStop`
+  returning. `TrafficMeter.end()`, closing the TUN fd and clearing service
+  state run in one teardown, exactly once, only after that.
+* Quiesce timeout: STOP_PENDING. Meter, fd and state stay as they are. The
+  last reader leaving only hands the job to a one-shot `aethone-engine-stop`
+  thread (shut down after it), which runs `nativeStop` and the teardown.
+* Starts are refused (`engine-stopping:<state>`) while STOP_PENDING,
+  STOPPING or STOP_FAILED, before a descriptor is established; the gate
+  opens only from STOPPED, i.e. after `nativeStop` returned
+  (`markStopped`), never during a final read.
+* Repeated or concurrent stops (user stop, revoke, destroy, port change)
+  are JOINED: one `nativeStop`, one teardown. A revoke or destroy during
+  STOP_PENDING tears nothing down itself; the stop thread finishes it.
+* `nativeStop` throwing -> STOP_FAILED: gate stays shut, fd and meter are
+  NOT released (the engine may still use them), no new engine starts.
+  Recovery is a process restart; this is logged.
+* Final TCP reports: `stop()` in `zeptun_jni.c` calls `zeptun_stop` then
+  `pthread_join` on the engine thread, so reports emitted on that thread
+  during shutdown arrive before `nativeStop` returns.
+* Fresh-engine base 0: `engine.zig` allocates `e.counters` per engine and
+  sets each to `.{}`, whose `values` default to `@splat(.init(0))`
+  (`stats.zig` `Counters`); `zeptun_stats` merges only this engine's
+  counters. Verified in the vendored source, not in the patched build.
+* Still not claimed: zero byte loss.
