@@ -323,6 +323,12 @@ name: AETHONE Native CI
 # Studio). The v4.4-v4.21 green history stays recorded below.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the signed Android release (draft → assets → verify → stable). Default false = signed CI only, publish-release is SKIPPED. The «already published» version guard stays as a second layer."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -3444,7 +3450,8 @@ jobs:
     name: "Publish release (default branch only, Android: draft → assets + SHA256SUMS-android.txt → verify → stable)"
     needs: [android-apk, release-signing]
     # never publish without the rotated release signature (no fallback key)
-    if: github.ref == 'refs/heads/ci-bootstrap/v4.4' && needs.release-signing.outputs.signed == 'true'
+    # and only when the dispatcher opted in (inputs.publish, default false)
+    if: inputs.publish == true && github.ref == 'refs/heads/ci-bootstrap/v4.4' && needs.release-signing.outputs.signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
