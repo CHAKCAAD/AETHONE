@@ -414,6 +414,10 @@ class SniScanController extends ChangeNotifier {
   /// True while a «Scan All Domains» run is the run in flight.
   bool get fullRunning => _running && _fullRunId == _activeRun;
 
+  /// True when the most recent run (or the one in flight) was a full run.
+  bool get lastRunFull => _lastFull != null && _lastFull!.runId == _activeRun ||
+      fullRunning;
+
   /// The frozen report of the last full run that ENDED (any outcome).
   SniFullScanReport? get lastFullReport => _lastFull;
 
@@ -510,8 +514,9 @@ class SniScanController extends ChangeNotifier {
       _fullRunId = null;
       _fullCandidates = const [];
       _fullPhase = SniFullScanPhase.failed;
+      _activeRun = ++_runSeq;
       _lastFull = SniFullScanReport(
-        runId: ++_runSeq,
+        runId: _activeRun,
         phase: SniFullScanPhase.failed,
         candidates: const [],
         results: const {},

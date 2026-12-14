@@ -89,9 +89,9 @@ class _Gated extends SniProbe {
   }
 }
 
-_Answer core(int ms) => (h: SniHealth.healthy, ms: ms, m: SniProbeMethod.core);
-_Answer tls(int ms) => (h: SniHealth.healthy, ms: ms, m: SniProbeMethod.tls);
-_Answer bad(SniHealth h) => (h: h, ms: 0, m: SniProbeMethod.core);
+_Answer _core(int ms) => (h: SniHealth.healthy, ms: ms, m: SniProbeMethod.core);
+_Answer _tls(int ms) => (h: SniHealth.healthy, ms: ms, m: SniProbeMethod.tls);
+_Answer _bad(SniHealth h) => (h: h, ms: 0, m: SniProbeMethod.core);
 
 Future<void> settle([int n = 8]) async {
   for (var i = 0; i < n; i++) {
@@ -194,14 +194,14 @@ void main() {
     test('classification: core / TLS-only / timeout / network (retried) / '
         'handshake / blocked / core error, stored per name', () async {
       final p = _Scripted({
-        'a.com': [core(80)],
-        'b.com': [tls(20)],
-        'c.com': [bad(SniHealth.timeout)],
-        'd.com': [bad(SniHealth.networkError)],
-        'e.com': [bad(SniHealth.handshakeError)],
-        'f.com': [bad(SniHealth.blocked)],
-        'g.com': [bad(SniHealth.error)],
-        'h.com': [bad(SniHealth.networkError), core(30)],
+        'a.com': [_core(80)],
+        'b.com': [_tls(20)],
+        'c.com': [_bad(SniHealth.timeout)],
+        'd.com': [_bad(SniHealth.networkError)],
+        'e.com': [_bad(SniHealth.handshakeError)],
+        'f.com': [_bad(SniHealth.blocked)],
+        'g.com': [_bad(SniHealth.error)],
+        'h.com': [_bad(SniHealth.networkError), _core(30)],
       });
       final s = ctl(p);
       await s.load();
@@ -362,17 +362,17 @@ void main() {
     test('six best core-verified by latency; TLS-only / errors never; rank '
         'order kept', () async {
       final s = await scanned({
-        'a.com': [core(300)],
-        'b.com': [tls(5)], // fastest, but TLS-only
-        'c.com': [core(120)],
-        'd.com': [core(90)],
-        'e.com': [bad(SniHealth.timeout)],
-        'f.com': [core(40)],
-        'g.com': [core(200)],
-        'h.com': [bad(SniHealth.blocked)],
-        'i.com': [core(60)],
-        'j.com': [core(500)],
-        'k.com': [bad(SniHealth.handshakeError)],
+        'a.com': [_core(300)],
+        'b.com': [_tls(5)], // fastest, but TLS-only
+        'c.com': [_core(120)],
+        'd.com': [_core(90)],
+        'e.com': [_bad(SniHealth.timeout)],
+        'f.com': [_core(40)],
+        'g.com': [_core(200)],
+        'h.com': [_bad(SniHealth.blocked)],
+        'i.com': [_core(60)],
+        'j.com': [_core(500)],
+        'k.com': [_bad(SniHealth.handshakeError)],
       });
       final top = s.topSnis();
       expect(top.refusal, isNull);
@@ -385,17 +385,17 @@ void main() {
     test('stability before latency: a retried pass ranks after a clean one',
         () async {
       final s = await scanned({
-        'a.com': [bad(SniHealth.networkError), core(10)],
-        'b.com': [core(90)],
+        'a.com': [_bad(SniHealth.networkError), _core(10)],
+        'b.com': [_core(90)],
       });
       expect(s.topSnis().ranked, ['b.com', 'a.com']);
     });
 
     test('latency ties break deterministically by scan position', () async {
       final s = await scanned({
-        'z.com': [core(50)],
-        'a.com': [core(50)],
-        'm.com': [core(50)],
+        'z.com': [_core(50)],
+        'a.com': [_core(50)],
+        'm.com': [_core(50)],
       });
       expect(s.topSnis().ranked, ['z.com', 'a.com', 'm.com']);
       expect(s.topSnis().ranked, s.topSnis().ranked);
@@ -403,21 +403,21 @@ void main() {
 
     test('fewer than six verified → only those; zero → refusal', () async {
       final few = await scanned({
-        'a.com': [core(70)],
-        'b.com': [bad(SniHealth.timeout)],
-        'c.com': [core(20)],
+        'a.com': [_core(70)],
+        'b.com': [_bad(SniHealth.timeout)],
+        'c.com': [_core(20)],
       });
       expect(few.topSnis().ranked, ['c.com', 'a.com']);
       final none = await scanned({
-        'a.com': [tls(10)],
-        'b.com': [bad(SniHealth.networkError)],
+        'a.com': [_tls(10)],
+        'b.com': [_bad(SniHealth.networkError)],
       });
       expect(none.topSnis().ranked, isEmpty);
       expect(none.topSnis().refusal, SniTopRefusal.noneVerified);
     });
 
     test('stale (expired) full run is refused', () async {
-      final s = await scanned({'a.com': [core(10)]});
+      final s = await scanned({'a.com': [_core(10)]});
       now = now.add(kSniResultStaleAfter + const Duration(minutes: 1));
       expect(s.topSnis().refusal, SniTopRefusal.stale);
       expect(s.topSnis().ranked, isEmpty);
@@ -425,7 +425,7 @@ void main() {
 
     test('only this run counts: a later cancelled run blocks Top 6; a name '
         'no longer available is skipped', () async {
-      final s = await scanned({'a.com': [core(10)], 'b.com': [core(20)]});
+      final s = await scanned({'a.com': [_core(10)], 'b.com': [_core(20)]});
       expect(s.topSnis(available: {'b.com'}).ranked, ['b.com']);
       // a second full run is cancelled → no full cycle any more
       final p = _Gated();
@@ -452,14 +452,14 @@ void main() {
     });
 
     test('rescan recomputes and replaces', () async {
-      final s1 = await scanned({'a.com': [core(10)], 'b.com': [core(90)]});
+      final s1 = await scanned({'a.com': [_core(10)], 'b.com': [_core(90)]});
       final c = CoreSettings()..customSnis = [];
       for (final h in ['a.com', 'b.com']) {
         addCustomSni(c, h);
       }
       applyTopSnis(c, s1.topSnis().ranked);
       expect(selectedSnis(c), ['a.com', 'b.com']);
-      final s2 = await scanned({'a.com': [bad(SniHealth.timeout)], 'b.com': [core(90)]});
+      final s2 = await scanned({'a.com': [_bad(SniHealth.timeout)], 'b.com': [_core(90)]});
       applyTopSnis(c, s2.topSnis().ranked);
       expect(selectedSnis(c), ['b.com']);
     });

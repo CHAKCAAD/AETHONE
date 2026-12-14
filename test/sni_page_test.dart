@@ -100,6 +100,7 @@ Future<void> _tapCard(WidgetTester tester, String host) async {
 }
 
 void main() {
+  _sni22LocaleTests();
   testWidgets('every available name is listed; the default is selected; '
       'counter 1/6', (tester) async {
     await _pump(tester, _Probe());
@@ -147,20 +148,85 @@ void main() {
     expect(find.textContaining(_fa.sni2StValid(90)), findsOneWidget);
   });
 
-  testWidgets('6/6: the 7th is refused with a message; nothing changes',
-      (tester) async {
+  // SNI Scanner 2.2 — spec change: FIFO replaces the 6/6 refusal.
+  testWidgets('6/6: a 7th pick evicts the oldest and says so', (tester) async {
     final six = kMasqueSniPresets.take(6).toList();
     final store = await _pump(tester, _Probe(),
         core: CoreSettings()..masqueSnis = List.of(six));
     expect(find.text(_fa.sni2Counter(6, 6)), findsOneWidget);
+    expect(find.text(_fa.sni3FifoNote), findsOneWidget);
     await _tapCard(tester, kMasqueSniPresets[7]);
-    expect(selectedSnis(store.coreSettings), six);
+    expect(selectedSnis(store.coreSettings), [...six.skip(1), kMasqueSniPresets[7]]);
     expect(find.text(_fa.sni2Counter(6, 6)), findsOneWidget);
-    expect(find.byType(SnackBar), findsOneWidget);
-    // free a slot, then the same name goes in
-    await _tapCard(tester, six[0]);
-    await _tapCard(tester, kMasqueSniPresets[7]);
-    expect(selectedSnis(store.coreSettings).last, kMasqueSniPresets[7]);
+    expect(find.text(_fa.sni3Replaced(six[0], kMasqueSniPresets[7])),
+        findsOneWidget);
+  });
+
+  testWidgets('Scan All: real progress + current domain, summary, then Top 6 '
+      'replaces the selection; re-entering keeps it', (tester) async {
+    final probe = _Probe(gated: true);
+    final store = await _pump(tester, probe,
+        core: CoreSettings()..masqueSnis = ['chess.com']);
+    final total = availableSnis(store.coreSettings).length;
+    expect(tester.widget<Opacity>(find.ancestor(
+            of: _k('action-sni-select-top'), matching: find.byType(Opacity)).first)
+        .opacity, lessThan(1), reason: 'Top 6 disabled before a full scan');
+    await tester.ensureVisible(_k('action-sni-scan-all'));
+    await tester.tap(_k('action-sni-scan-all'));
+    await tester.pump();
+    expect(find.text(_fa.sni3ScanningAll(1, total)), findsOneWidget);
+    expect(tester.widget<Text>(_k('sni-scan-current')).data,
+        availableSnis(store.coreSettings).first.host);
+    final fast = {'grok.com': 30, 'github.com': 10, 'npmjs.com': 20};
+    for (var i = 0; i < total; i++) {
+      final host = probe.pending.keys.single;
+      final ms = fast[host];
+      probe.pending.remove(host)!.complete(SniProbeResult(
+          sni: host,
+          health: ms != null ? SniHealth.healthy : SniHealth.timeout,
+          latencyMs: ms ?? 0,
+          method: SniProbeMethod.core));
+      await tester.pump();
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(probe.asked.length, total);
+    expect(find.text(_fa.sni3DoneFailures(total, 3)), findsOneWidget);
+    await tester.ensureVisible(_k('action-sni-select-top'));
+    await tester.tap(_k('action-sni-select-top'));
+    await tester.pumpAndSettle();
+    expect(selectedSnis(store.coreSettings),
+        ['github.com', 'npmjs.com', 'grok.com']);
+    expect(find.text(_fa.sni3TopApplied(3)), findsOneWidget);
+    // leave and re-enter: the selection and its FIFO order stay
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_booth(SniSettingsPage(
+        store: store, probe: probe, resultStore: MemorySniResultStore())));
+    await tester.pumpAndSettle();
+    expect(selectedSnis(store.coreSettings),
+        ['github.com', 'npmjs.com', 'grok.com']);
+    expect(store.coreSettings.sniSelectionOrder,
+        ['grok.com', 'npmjs.com', 'github.com']);
+  });
+
+  testWidgets('Scan All cancel: no Top 6 from a partial run; zero verified '
+      'keeps the selection', (tester) async {
+    final probe = _Probe(gated: true);
+    final store = await _pump(tester, probe,
+        core: CoreSettings()..masqueSnis = ['chess.com']);
+    await tester.ensureVisible(_k('action-sni-scan-all'));
+    await tester.tap(_k('action-sni-scan-all'));
+    await tester.pump();
+    await tester.ensureVisible(_k('sni-scan-cancel'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(_k('sni-scan-cancel'));
+    await tester.pumpAndSettle();
+    expect(probe.cancels, 1);
+    expect(find.textContaining('اسکن لغو شد'), findsOneWidget);
+    await tester.ensureVisible(_k('action-sni-select-top'));
+    await tester.tap(_k('action-sni-select-top'));
+    await tester.pumpAndSettle();
+    expect(selectedSnis(store.coreSettings), ['chess.com']);
   });
 
   testWidgets('add sheet: precise errors, duplicate, then a valid add that '
@@ -353,3 +419,35 @@ Future<void> _tapCardNoSettle(WidgetTester tester, String host) async {
   await tester.pump();
 }
 
+void _sni22LocaleTests() {
+  // SNI Scanner 2.2 — every new string in every locale; no overflow on a
+  // narrow phone in RTL and LTR; fa numbers isolated (never reversed).
+  for (final loc in ['fa', 'en', 'ru', 'zh', 'tk']) {
+    testWidgets('2.2 strings + narrow layout: $loc', (tester) async {
+      final t = AppStrings.forLocale(loc);
+      for (final v in [
+        t.sni3ScanAll, t.sni3SelectTop(6), t.sni3ScanningAll(12, 48),
+        t.sni3Done(48, 17), t.sni3DoneFailures(48, 17),
+        t.sni3Breakdown(17, 3, 4, 24), t.sni3Errors(5), t.sni3Cancelled(3, 48),
+        t.sni3Failed, t.sni3TopApplied(6), t.sni3TopNone, t.sni3TopNeedsScan,
+        t.sni3TopStale, t.sni3Replaced('a.com', 'b.com'), t.sni3FifoNote,
+        t.sni3ScanAllNote,
+      ]) {
+        expect(v, isNotEmpty);
+        expect(v.contains('{'), isFalse, reason: v);
+      }
+      if (loc == 'fa') {
+        expect(t.sni3ScanningAll(12, 48), contains('\u206612 / 48\u2069'));
+      }
+      // tk reuses the English strings; this bare test harness has no
+      // tk Material delegate (the app adds its own fallback), so the
+      // layout pass runs for the other four.
+      if (loc == 'tk') return;
+      await _pump(tester, _Probe(), locale: loc, width: 320,
+          core: CoreSettings()..masqueSnis = kMasqueSniPresets.take(6).toList());
+      expect(tester.takeException(), isNull);
+      expect(_k('action-sni-scan-all'), findsOneWidget);
+      expect(_k('action-sni-select-top'), findsOneWidget);
+    });
+  }
+}

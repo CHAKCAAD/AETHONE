@@ -10,6 +10,14 @@
 ///    gateway verification, TLS fallback) through [SniScanController]:
 ///    single tests, a group scan of the selection, real progress, cancel.
 /// A result never changes a selection, and adding a name never selects it.
+///
+/// SNI Scanner 2.2 adds «Scan All Domains» (every available name, one at
+/// a time, same runner and probe), «Select Top 6» (only after a complete
+/// full run, only core-verified names — the one explicit act that writes
+/// scan results into the selection) and FIFO manual selection (a 7th pick
+/// evicts the oldest pick). The full-run report lives with the page's
+/// controller: leaving the page cancels a run and drops the report, so
+/// Top 6 can never be computed from a scan the user did not just see.
 library;
 
 import 'package:flutter/material.dart';
@@ -89,7 +97,9 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
     final st = widget.store.state;
     if (st == _lastState) return;
     _lastState = st;
-    if (st != VpnState.disconnected && _scan.running) _scan.cancel();
+    if (st != VpnState.disconnected && _scan.running) {
+      _scan.cancel(bySystem: true);
+    }
     if (mounted) setState(() {});
   }
 
@@ -126,11 +136,40 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
   }
 
   void _toggle(String host, AppStrings t) {
-    late SniToggleOutcome outcome;
-    widget.store.updateCore((c) => outcome = toggleSni(c, host));
-    if (outcome == SniToggleOutcome.capReached) {
-      _snack(t.sni2CapReached(kMaxMasqueSnis));
+    SniToggleResult? r;
+    widget.store.updateCore((c) => r = toggleSniFifo(c, host));
+    if (r?.outcome == SniToggleOutcome.replaced) {
+      _snack(t.sni3Replaced(r!.evicted!, r!.added!));
     }
+  }
+
+  void _scanAll(CoreSettings core, AppStrings t) {
+    if (!_probeAllowed) {
+      _snack(t.sni2VpnActive);
+      return;
+    }
+    _scan.scanAll([for (final a in availableSnis(core)) a.host], core);
+  }
+
+  void _selectTop(AppStrings t) {
+    final avail = {for (final a in availableSnis(_core)) a.host};
+    final top = _scan.topSnis(available: avail);
+    switch (top.refusal) {
+      case SniTopRefusal.noFullScan:
+        _snack(t.sni3TopNeedsScan);
+        return;
+      case SniTopRefusal.stale:
+        _snack(t.sni3TopStale);
+        return;
+      case SniTopRefusal.noneVerified:
+        _snack(t.sni3TopNone); // the previous selection is kept
+        return;
+      case null:
+        break;
+    }
+    var applied = false;
+    widget.store.updateCore((c) => applied = applyTopSnis(c, top.ranked));
+    _snack(applied ? t.sni3TopApplied(top.ranked.length) : t.sni3TopNone);
   }
 
   Future<void> _add(AppStrings t) async {
@@ -244,7 +283,9 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
             order: selected.contains(a.host)
                 ? selected.indexOf(a.host) + 1
                 : null,
-            capReached: selected.length >= kMaxMasqueSnis,
+            // FIFO: a full list still takes a new pick (it evicts the
+            // oldest), so no card is dimmed as unavailable.
+            capReached: false,
             tag: switch (a.source) {
               SniSource.core => t.sni2TagCore,
               SniSource.custom => t.sni2TagCustom,
@@ -273,7 +314,7 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                   note: selected.isEmpty
                       ? t.sni2NoneSelected(kDefaultMasqueSni)
                       : selected.length >= kMaxMasqueSnis
-                          ? t.sni2CapReached(kMaxMasqueSnis)
+                          ? t.sni3FifoNote
                           : t.sni2OrderNote,
                 ),
                 SizedBox(height: 12 * s),
@@ -285,6 +326,12 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
                   vpnActive: !_probeAllowed,
                   onScan: () => _scan.scan(selected, core),
                   onCancel: _scan.cancel,
+                  scanAllEnabled:
+                      all.isNotEmpty && !_scan.loading && _probeAllowed,
+                  onScanAll: () => _scanAll(core, t),
+                  topEnabled: !_scan.running &&
+                      (_scan.lastFullReport?.complete ?? false),
+                  onSelectTop: () => _selectTop(t),
                 ),
                 SizedBox(height: 16 * s),
                 // ---- Search ----
@@ -440,7 +487,16 @@ class _ScanCard extends StatelessWidget {
     this.vpnActive = false,
     required this.onScan,
     required this.onCancel,
+    this.scanAllEnabled = false,
+    this.onScanAll,
+    this.topEnabled = false,
+    this.onSelectTop,
   });
+
+  final bool scanAllEnabled;
+  final VoidCallback? onScanAll;
+  final bool topEnabled;
+  final VoidCallback? onSelectTop;
 
   final SniScanController scan;
   final bool enabled;
@@ -460,10 +516,15 @@ class _ScanCard extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                t.sni2Scanning(
-                  (p.done + 1).clamp(1, p.total == 0 ? 1 : p.total),
-                  p.total,
-                ),
+                scan.fullRunning
+                    ? t.sni3ScanningAll(
+                        (p.done + 1).clamp(1, p.total == 0 ? 1 : p.total),
+                        p.total,
+                      )
+                    : t.sni2Scanning(
+                        (p.done + 1).clamp(1, p.total == 0 ? 1 : p.total),
+                        p.total,
+                      ),
                 key: const ValueKey('sni-scan-progress'),
                 style: _ts(13, FontWeight.w700, AethColors.textPrimary),
               ),
@@ -491,6 +552,7 @@ class _ScanCard extends StatelessWidget {
           SizedBox(height: 8 * s),
           Text(
             p.current!,
+            key: const ValueKey('sni-scan-current'),
             textDirection: TextDirection.ltr,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -513,7 +575,65 @@ class _ScanCard extends StatelessWidget {
           ),
         ),
       );
-      if (p.total > 0) {
+      Widget action(String key, String label, bool on, VoidCallback? tap) =>
+          Semantics(
+            button: true,
+            enabled: on,
+            child: Opacity(
+              opacity: on ? 1 : 0.45,
+              child: SettingActionButton(
+                keyId: key,
+                label: label,
+                onTap: on && tap != null ? tap : () {},
+              ),
+            ),
+          );
+      children.addAll([
+        SizedBox(height: 8 * s),
+        action('sni-scan-all', t.sni3ScanAll, scanAllEnabled, onScanAll),
+        SizedBox(height: 8 * s),
+        action('sni-select-top', t.sni3SelectTop(kMaxMasqueSnis), topEnabled,
+            onSelectTop),
+      ]);
+      final full = scan.lastFullReport;
+      if (full != null && scan.lastRunFull) {
+        final line = switch (full.phase) {
+          SniFullScanPhase.completed =>
+            t.sni3Done(full.scanned, full.coreVerified),
+          SniFullScanPhase.completedWithFailures =>
+            t.sni3DoneFailures(full.scanned, full.coreVerified),
+          SniFullScanPhase.cancelled =>
+            t.sni3Cancelled(p.done, full.candidates.length),
+          _ => t.sni3Failed,
+        };
+        children.addAll([
+          SizedBox(height: 10 * s),
+          Text(
+            line,
+            key: const ValueKey('sni-scan-summary'),
+            style: _ts(12, FontWeight.w600, AethColors.textPrimary, height: 1.5),
+          ),
+          if (full.scanned > 0) ...[
+            SizedBox(height: 4 * s),
+            Text(
+              t.sni3Breakdown(
+                  full.coreVerified, full.tlsOnly, full.timedOut, full.failed),
+              key: const ValueKey('sni-scan-breakdown'),
+              style: _ts(11, FontWeight.w400, AethColors.textSecondary,
+                  height: 1.5),
+            ),
+          ],
+          if (full.errors.isNotEmpty) ...[
+            SizedBox(height: 4 * s),
+            Text(
+              t.sni3Errors(full.errors.length),
+              key: const ValueKey('sni-scan-errors'),
+              style: _ts(11, FontWeight.w400, AethColors.textSecondary,
+                  height: 1.5),
+            ),
+          ],
+        ]);
+      } else if (p.total > 0) {
         children.addAll([
           SizedBox(height: 10 * s),
           Text(
@@ -552,6 +672,8 @@ class _ScanCard extends StatelessWidget {
     children.addAll([
       const SubSectionDivider(),
       SettingInfoText(t.sni2ScanNote),
+      SizedBox(height: 6 * s),
+      SettingInfoText(t.sni3ScanAllNote),
     ]);
     return SubSectionCard(
       child: Column(
@@ -808,7 +930,10 @@ class _SniCard extends StatelessWidget {
                               ),
                             ),
                             SizedBox(width: 6 * s),
-                            Flexible(flex: 0, child: _Tag(text: tag)),
+                            // 2.2 fix: a long localized tag (fa/ru) beside
+                            // a long host overflowed narrow phones; the tag
+                            // may now shrink (it ellipsizes) instead.
+                            Flexible(child: _Tag(text: tag)),
                           ],
                         ),
                         SizedBox(height: 5 * s),
