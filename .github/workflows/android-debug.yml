@@ -307,7 +307,7 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*'
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.routing.*'
           # per-suite evidence (Flutter relocates the gradle build dir)
           for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml; do [ -f "$x" ] && grep -o '<testsuite [^>]*>' "$x" || true; done
           # Battery 2.4: per-test evidence (name + time; a failure prints its <failure>)

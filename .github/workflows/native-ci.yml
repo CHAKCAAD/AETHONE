@@ -1896,7 +1896,7 @@ jobs:
           # lists, mandatory priority, uid match, invalid uid, unknown-domain
           # policy, conflicts, snapshot generation + golden, PIN verify /
           # backoff / recovery, profile switching, content sources, events.
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*'
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*'
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
           # Flutter relocates the gradle build dir to <repo>/build/app
           for d in app/build/test-results ../build/app/test-results; do [ -d "$d" ] && cp -r "$d" "$GITHUB_WORKSPACE/test-evidence/hybrid-routing-junit" || true; done
@@ -1917,6 +1917,33 @@ jobs:
               print("::error::ShieldPhase2Test (phase-2 admin/status/backup/guard suite) missing"); sys.exit(1)
           if bad:
               print(f"::error::Family Shield unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
+      # SDM phase 2 — the Smart Data Manager JVM + Robolectric suites ran in
+      # the gradle call above; fail closed if they did not, and print each
+      # suite's counts as evidence.
+      - name: Smart Data Manager — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.datamanager.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          total = bad = 0
+          for f in sorted(files):
+              head = open(f).read().split('<testcase', 1)[0]
+              n = int(re.search(r'tests="(\d+)"', head).group(1))
+              e = sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              total += n; bad += e
+              print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
+          print(f"Smart Data Manager suites: {len(files)} files, {total} tests")
+          need = ['QuotaGuardPhase2Test', 'QuotaGuardLifecycleTest', 'GuardCoreTest', 'ConfigStoreTest', 'QuotaEvaluatorTest']
+          missing = [n for n in need if not any(n in f for f in files)]
+          if missing:
+              print(f"::error::Smart Data Manager suites missing: {missing}"); sys.exit(1)
+          if bad:
+              print(f"::error::Smart Data Manager unit tests: {bad} failures/errors"); sys.exit(1)
           PY
 
       # v4.35 (owner round 11, the beta-release decree: «نسخه های مختلف cpu
