@@ -161,3 +161,126 @@ closed if the suites are missing.
 6. Shared-UID app in the disallow list: reported, still tunneled.
 7. Wi-Fi ↔ mobile switching, airplane mode, Doze overnight: no reconnect
    storm, no stale «connected».
+
+---
+
+# Phase 1.1 — Security validation & critical fixes (Android)
+
+Status words used here: **verified (unit/JVM)** = proven by a test in this
+repo that runs without Android; **CI-only** = Robolectric/Gradle, runs in
+GitHub Actions; **NOT TESTED** = needs a real device (Redmi Note 13 4G
+reference) — see §P1.1-8. Nothing below claims "no leak" on a device.
+
+## P1.1-1 TUN ownership (CRITICAL #1)
+
+`net/TunGuard.kt` is the single owner of both descriptors the VpnService
+can hold: the **session** TUN (read by zeptun) and the **hold** TUN
+(blocking, unread). Invariant:
+
+> While AETHONE intends to keep tunneled traffic blocked, it never closes
+> the last interface that owns the VPN network unless a replacement already
+> owns it; it never holds two blocking interfaces; every descriptor is
+> closed exactly once.
+
+| Path | Phase 1 | Phase 1.1 |
+|---|---|---|
+| RECONNECT/FAILURE stop, hold TUN establish OK | hold first, engine stops, session closed | unchanged |
+| hold TUN establish returns **null / throws** | `enterHold` false → full stop → session closed → **direct egress** | session TUN **adopted** as the block (engine stops; fd stays open, unread) |
+| port-change restart, hold fails | `stopTunnel` → gap until new establish | adoption, no gap |
+| new session TUN up, `nativeStart` fails during a hold | fresh hold attempted; if it failed, fd closed → gap | fresh hold, else the failed session's TUN kept as block |
+| repeated stops during a hold | new hold TUN each time | existing hold kept (one hold) |
+| consent revoked (`prepare()` ≠ null) | teardown | teardown (Android already removed our interface; nothing can hold) |
+
+Why adoption is safe: zeptun's `.fd` device never closes the descriptor it
+is handed (`native/zeptun/src/engine.zig`, `.fd` branch; `destroy` closes
+only `opened` for the `.tun` kind) — Java owns it. After `nativeStop` no
+thread reads it; the kernel drops what enters it. Same scope and IPv6
+state as the session (a shield-captured IPv6 stays captured = blocked).
+
+Rejected: closing every fd in `onDestroy/onRevoke` (`releaseAll`) — an
+asynchronous engine stop (EngineLifecycle PENDING) may still read the
+session fd; closing it early risks fd-number reuse. The session closes
+through the engine teardown only.
+
+Straggler start (concurrency audit): a start intent of an old session that
+arrives while a newer session/hold is live is now ignored (it used to
+overwrite `sessionId`/`socksPort` and stop the live engine).
+
+## P1.1-2 Kill switch — one source of truth (CRITICAL #2)
+
+Confirmed defect: Dart default ON, native default OFF, unawaited sync.
+
+Policy now: **native `ProtectionStore` is the source of truth on Android.**
+Resolution: stored native Boolean → the Flutter preference of an existing
+user (`FlutterSharedPreferences`, `flutter.aethone.settings.killSwitch`,
+migrated and persisted) → **default ON** (the value the UI always showed;
+fail-closed). Corrupt values (wrong type) never crash; they are skipped
+and the default applies. A stored choice is never overwritten by a
+default. Writes use `commit()`; the UI adopts the value native reports
+after every write and at startup.
+
+| Scenario | Result |
+|---|---|
+| fresh install, UI never opened, Always-on start | native resolves ON (persisted) → hold; UI later shows ON |
+| upgrade from pre-native build, user had OFF | migrated OFF before any UI run |
+| native and Dart disagree, both stored | native wins (it is what is enforced) |
+| Dart prefs corrupt | not a choice; native value shown |
+| change while connected | synchronous native write; ON escalates a running hold to indefinite |
+| Flutter engine dead, service alive | service reads native only — unaffected |
+
+**Default ON consequence (documented):** with Always-on but *without*
+Android lockdown, a boot-time Always-on start of a fresh install holds a
+blocking TUN until the user connects or taps Disconnect in the
+notification. This is the kill-switch promise; the owner may choose OFF
+(one constant: `KillSwitchResolver.DEFAULT` + `ConnectionStore.killSwitch`).
+
+## P1.1-3 Protection state model (§5)
+
+Runtime headline (`ProtectionPhase`, from native `state` + network):
+active · holding traffic · waiting for network (hold + no network /
+captive) · starting · configured (kill switch or lockdown on, no tunnel —
+**traffic not protected now**) · disabled · error (hold wanted but no
+interface open, or engine STOP_FAILED) · unavailable (no native layer).
+Four separate lines: Kill switch (setting) · Always-on · Lockdown · VPN
+interface (tunnel / blocking / none). Always-on/Lockdown are only readable
+from a running service on API 29+; otherwise "unknown", never guessed.
+The section re-reads native on kill-switch change, on app resume (return
+from Android VPN settings) and every 3 s while visible.
+
+Kill switch turned OFF during a hold: the hold is **not** released (no
+accidental exposure); the UI says it stays until the user connects or
+taps Disconnect.
+
+## P1.1-4 Always-on / Lockdown
+
+- External start (no session extra): hold iff kill switch (resolved) or
+  lockdown; otherwise step aside (no fake Connected).
+- Lockdown is Android's guarantee and the only one that survives process
+  death; AETHONE's hold lives only while its process lives.
+- `isAlwaysOn/isLockdownEnabled` are unreadable when the service is not
+  running → UI "unknown".
+
+## P1.1-5 IAPE phase 2 integration status
+
+Separate branch `feature/security-phase1.1-iape-integration` (Phase 1.1 +
+cherry-picked 7de15643, ccb6584e; one textual conflict = imports). Behaviour
+resolution: the Auto walk now waits for a usable network (bounded 120 s,
+cancellable) instead of failing candidates behind a captive portal; the
+wait does not consume the 240 s overall budget; an attempt that spans a
+network disruption (lost / switched / captive) is not learned and the same
+candidate is retried (max 2 per walk). Not merged anywhere.
+
+## P1.1-6 Captive portal / network recovery limits
+
+Unchanged from Phase 1 §4/§6: no dynamic captive-portal exclusion (needs a
+TUN re-scope); the hold without kill switch is bounded to 60 s — a longer
+network wait can therefore end with traffic direct (no kill switch chosen).
+
+## P1.1-7 IPv6
+
+Unchanged (Phase 1 §2): IPv6 blocked for tunneled apps unless Family Shield
+captures it atomically. Adoption keeps the session's IPv6 state.
+
+## P1.1-8 Device validation — NOT TESTED
+
+See `docs/device-test-plan-redmi-note13.md`.
