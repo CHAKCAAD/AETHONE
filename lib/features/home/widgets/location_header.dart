@@ -1478,32 +1478,29 @@ class FlagWheelPhysics extends ScrollPhysics {
   double get minFlingVelocity => 60;
 
   @override
-  double get dragStartDistanceMotionThreshold => 2.5;
-
-  @override
   Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
     if (position.outOfRange) return super.createBallisticSimulation(position, velocity);
     final pitch = position.viewportDimension * viewportFraction;
     if (pitch <= 0) return super.createBallisticSimulation(position, velocity);
     final tol = toleranceFor(position);
     final x = position.pixels;
-    double page;
+    // The stock page rule: any release moving past the velocity tolerance
+    // commits the flag it was heading to (half a page of bias, as
+    // PageScrollPhysics). A fling may travel FURTHER on its momentum, but
+    // never lands short of that flag — a weak flick whose friction
+    // projection rounds back must not spring to where it started.
+    var page = x / pitch;
+    if (velocity < -tol.velocity) {
+      page -= 0.5;
+    } else if (velocity > tol.velocity) {
+      page += 0.5;
+    }
+    page = page.roundToDouble();
     if (velocity.abs() >= minFlingVelocity) {
       final cap = pitch * maxPagesPerFling;
       final end = FrictionSimulation(_drag, x, velocity).finalX.clamp(x - cap, x + cap);
-      page = (end / pitch).roundToDouble();
-    } else {
-      // A slow release keeps the stock page rule: any motion past the
-      // velocity tolerance commits the flag it was heading to (half a page
-      // of bias, as PageScrollPhysics), so a short deliberate drag never
-      // springs back to where it started.
-      page = x / pitch;
-      if (velocity < -tol.velocity) {
-        page -= 0.5;
-      } else if (velocity > tol.velocity) {
-        page += 0.5;
-      }
-      page = page.roundToDouble();
+      final projected = (end / pitch).roundToDouble();
+      page = velocity > 0 ? math.max(page, projected) : math.min(page, projected);
     }
     var target = page * pitch;
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
