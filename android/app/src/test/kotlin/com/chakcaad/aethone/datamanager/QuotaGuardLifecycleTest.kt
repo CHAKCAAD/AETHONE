@@ -1,8 +1,10 @@
 package com.chakcaad.aethone.datamanager
 
+import android.app.AppOpsManager
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Process
 import com.chakcaad.aethone.AethoneVpnService
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,6 +51,18 @@ class QuotaGuardLifecycleTest {
         QuotaRule("r-block", app, 100 * Bytes.MB, PeriodKind.DAILY, NetScope.ANY, OverAction.BLOCK)
 
     private fun callbacks() = shadowOf(cm).networkCallbacks.size
+
+    /// Robolectric's AppOpsManager answers MODE_ALLOWED for every op by
+    /// default, so "no Usage Access" must be set explicitly. setMode(String,…)
+    /// is a hidden/system API on the real class; Robolectric shadows it and
+    /// unsafeCheckOpNoThrow then reads the stored mode.
+    private fun denyUsageAccess() {
+        val ops = app.getSystemService(AppOpsManager::class.java)
+        AppOpsManager::class.java
+            .getMethod("setMode", String::class.java, Int::class.javaPrimitiveType, String::class.java, Int::class.javaPrimitiveType)
+            .invoke(ops, AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, AppOpsManager.MODE_IGNORED)
+        assertFalse("precondition: Usage Access must read as denied", UsageSource.hasUsageAccess(app))
+    }
 
     /// onTunnelUp schedules an immediate first tick on the guard thread;
     /// wait for it so assertions never race it.
@@ -134,6 +148,7 @@ class QuotaGuardLifecycleTest {
     }
 
     @Test fun analyticsOffWithoutUsageAccessIsUnmeasuredWithItsReason() {
+        denyUsageAccess()
         app.getSharedPreferences("aethone_traffic_analytics", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
         setRules(listOf(blockRule()))
         up()
@@ -147,6 +162,7 @@ class QuotaGuardLifecycleTest {
     }
 
     @Test fun analyticsOnWithoutUsageAccessIsALowerBound() {
+        denyUsageAccess()
         setRules(listOf(blockRule()))
         up()
         val r = QuotaGuard.evaluate(app, "ui").getJSONArray("rules").getJSONObject(0)
