@@ -132,6 +132,8 @@ class _ProtectionSectionState extends State<ProtectionSection>
       ProtectionPhase.waitingForNetwork => t.protStateWaiting,
       ProtectionPhase.starting => t.protStateStarting,
       ProtectionPhase.error => t.protStateError,
+      ProtectionPhase.unknown => t.protStateUnknown,
+      ProtectionPhase.revoked => t.protStateRevoked,
       ProtectionPhase.configured => t.protStateConfigured,
       _ => t.protStateOff,
     };
@@ -139,7 +141,13 @@ class _ProtectionSectionState extends State<ProtectionSection>
         phase == ProtectionPhase.waitingForNetwork;
     final tunLine = st.tunSession && phase == ProtectionPhase.active
         ? t.protTunSession
-        : (st.tunHold ? t.protTunHold : t.protTunNone);
+        : (st.tunHold
+              ? t.protTunHold
+              // Phase 1.2: an open but unproven hold is "unknown", never
+              // "blocking interface"; after a revoke nothing of ours is up.
+              : (st.tunHoldUnverified && !st.consentLost
+                    ? t.protUnknownShort
+                    : t.protTunNone));
     final level = switch (st.level) {
       'system-lockdown' => t.protLevelLockdown,
       'app-kill-switch' => t.protLevelApp,

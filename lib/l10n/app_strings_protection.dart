@@ -37,6 +37,10 @@ extension ProtectionStrings on AppStrings {
   String get protTunSession => _v['protTunSession']!;
   String get protTunHold => _v['protTunHold']!;
   String get protTunNone => _v['protTunNone']!;
+  // Security Phase 1.2 — unproven hold / revoked VPN.
+  String get protStateUnknown => _v['protStateUnknown']!;
+  String get protStateRevoked => _v['protStateRevoked']!;
+  String get protUnknownShort => _v['protUnknownShort']!;
 }
 
 const Map<String, String> _protEn = {
@@ -70,6 +74,9 @@ const Map<String, String> _protEn = {
   'protTunSession': "Tunnel active",
   'protTunHold': "Blocking interface (nothing passes)",
   'protTunNone': "None",
+  'protStateUnknown': "Protection state unknown — the blocking interface could not be re-created, so AETHONE cannot confirm traffic is blocked. Reconnect or disconnect.",
+  'protStateRevoked': "VPN permission revoked or another VPN is active — AETHONE is not protecting or blocking traffic.",
+  'protUnknownShort': "Unknown",
 };
 
 const Map<String, String> _protFa = {
@@ -103,6 +110,9 @@ const Map<String, String> _protFa = {
   'protTunSession': "تونل فعال",
   'protTunHold': "رابط مسدودکننده (هیچ ترافیکی عبور نمی‌کند)",
   'protTunNone': "هیچ",
+  'protStateUnknown': "وضعیت حفاظت نامعلوم — رابط مسدودکننده دوباره ساخته نشد و AETHONE نمی‌تواند مسدود بودن ترافیک را تأیید کند. دوباره وصل شوید یا قطع کنید.",
+  'protStateRevoked': "مجوز VPN لغو شد یا VPN دیگری فعال است — AETHONE ترافیک را محافظت یا مسدود نمی‌کند.",
+  'protUnknownShort': "نامعلوم",
 };
 
 const Map<String, String> _protRu = {
@@ -136,6 +146,9 @@ const Map<String, String> _protRu = {
   'protTunSession': "Туннель активен",
   'protTunHold': "Блокирующий интерфейс (ничего не проходит)",
   'protTunNone': "Нет",
+  'protStateUnknown': "Состояние защиты неизвестно — блокирующий интерфейс не удалось пересоздать, AETHONE не может подтвердить блокировку трафика. Переподключитесь или отключитесь.",
+  'protStateRevoked': "Разрешение VPN отозвано или активен другой VPN — AETHONE не защищает и не блокирует трафик.",
+  'protUnknownShort': "Неизвестно",
 };
 
 const Map<String, String> _protZh = {
@@ -169,6 +182,9 @@ const Map<String, String> _protZh = {
   'protTunSession': "隧道已激活",
   'protTunHold': "阻断接口（没有流量通过）",
   'protTunNone': "无",
+  'protStateUnknown': "保护状态未知 — 无法重新创建阻断接口,AETHONE 无法确认流量已被阻断。请重新连接或断开。",
+  'protStateRevoked': "VPN 权限已被撤销或其他 VPN 正在运行 — AETHONE 未保护也未阻断流量。",
+  'protUnknownShort': "未知",
 };
 
 const Map<String, String> _protTk = _protEn;

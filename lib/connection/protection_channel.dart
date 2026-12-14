@@ -33,6 +33,8 @@ class ProtectionStatus {
     this.tunSession = false,
     this.tunHold = false,
     this.holdAdoptions = 0,
+    this.tunHoldUnverified = false,
+    this.consentLost = false,
   });
 
   /// Security Phase 1.1 — where native took the kill switch from:
@@ -40,17 +42,29 @@ class ProtectionStatus {
   /// 'default' | 'default-after-corrupt'; null = older native half.
   final String? killSwitchSource;
 
-  /// Runtime truth (TunGuard): a session TUN / a blocking hold TUN is open.
+  /// Runtime truth (TunGuard): a session TUN / a VERIFIED blocking hold TUN
+  /// (Phase 1.2: established, no revoke since — an open fd alone is not
+  /// proof) is open.
   final bool tunSession;
   final bool tunHold;
+
+  /// Security Phase 1.2 — a hold descriptor is kept open but nothing proves
+  /// it still owns the VPN network (establish() threw): never "blocking".
+  final bool tunHoldUnverified;
+
+  /// Security Phase 1.2 — Android revoked AETHONE's VPN or another VPN took
+  /// over; nothing of AETHONE's protects or blocks.
+  final bool consentLost;
 
   /// How often a hold TUN could not be built and the session TUN was kept
   /// open as the block instead (diagnostics).
   final int holdAdoptions;
 
-  /// 'protected' (engine serving the TUN) | 'blocking' (protection hold:
-  /// tunneled traffic is dropped) | 'starting' | 'error' (a hold is wanted
-  /// but no interface is open, or the engine failed to stop) | 'off'.
+  /// 'protected' (engine serving the TUN) | 'blocking' (protection hold on a
+  /// VERIFIED interface: tunneled traffic is dropped) | 'unknown' (a hold is
+  /// kept but unproven — Phase 1.2) | 'revoked' (Android revoked the VPN /
+  /// another VPN owns it — Phase 1.2) | 'starting' | 'error' (a hold is
+  /// wanted but no interface is open, or the engine failed to stop) | 'off'.
   final String state;
   final bool killSwitch;
   final String systemExclusions;
@@ -91,6 +105,8 @@ class ProtectionStatus {
       tunSession: m['tunSession'] == true,
       tunHold: m['tunHold'] == true,
       holdAdoptions: (m['holdAdoptions'] as num?)?.toInt() ?? 0,
+      tunHoldUnverified: m['tunHoldUnverified'] == true,
+      consentLost: m['consentLost'] == true,
     );
   }
 
@@ -131,7 +147,16 @@ enum ProtectionPhase {
 
   /// A hold is wanted but no interface is open, or the engine failed to
   /// stop — the UI must not claim protection.
-  error;
+  error,
+
+  /// Security Phase 1.2 — a hold descriptor is kept but nothing proves it
+  /// blocks (the blocking TUN could not be re-created). Distinct from
+  /// [error] (nothing open) and [disabled] (nothing wanted).
+  unknown,
+
+  /// Security Phase 1.2 — Android revoked AETHONE's VPN (system settings) or
+  /// another VPN took over: AETHONE neither protects nor blocks.
+  revoked;
 
   static ProtectionPhase of(ProtectionStatus? s) {
     if (s == null) return ProtectionPhase.unavailable;
@@ -151,6 +176,10 @@ enum ProtectionPhase {
         return ProtectionPhase.starting;
       case 'error':
         return ProtectionPhase.error;
+      case 'unknown':
+        return ProtectionPhase.unknown;
+      case 'revoked':
+        return ProtectionPhase.revoked;
       default:
         return (s.killSwitch || s.lockdown == true)
             ? ProtectionPhase.configured
