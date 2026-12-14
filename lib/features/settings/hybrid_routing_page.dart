@@ -20,6 +20,7 @@ import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
+import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
 import 'app_icon_image.dart';
 import 'settings_controls.dart';
@@ -36,7 +37,7 @@ class HybridRoutingPage extends StatefulWidget {
 }
 
 class _HybridRoutingPageState extends State<HybridRoutingPage> {
-  Timer? _poll;
+  VisiblePeriodic? _poll;
 
   ConnectionStore get store => widget.store;
   ProtocolId get profile => widget.profile;
@@ -49,7 +50,8 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
     _refresh();
     // The live counters: refreshed while the page is open (cheap channel
     // read of in-memory counters — no network).
-    _poll = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
+    // battery: the 3 s timer exists only while the UI is on screen
+    _poll = VisiblePeriodic(const Duration(seconds: 3), _refresh);
   }
 
   void _refresh() {
@@ -60,7 +62,7 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _poll?.dispose();
     super.dispose();
   }
 

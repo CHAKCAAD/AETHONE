@@ -41,6 +41,7 @@ import '../../core/country_names.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../core/motion_widgets.dart';
+import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
 import '../../shield/shield_client.dart';
 import '../datamanager/data_manager_page.dart';
@@ -1000,7 +1001,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
   final CoreLogReader _reader = CoreLogReader();
   CoreLogSnapshot _snapshot = const CoreLogSnapshot(text: '', totalBytes: 0);
   bool _loading = true;
-  Timer? _poll;
+  VisiblePeriodic? _poll;
 
   /// r33 — the log FOLLOWS its tail (owner: «تو حالت Tor over WARP لاگ
   /// فقط لاگ WARP رو نشون میده»): the newest lines — tor.exe's `[tor] …`
@@ -1017,12 +1018,13 @@ class _CoreLogPageState extends State<CoreLogPage> {
     super.initState();
     _scroll.addListener(_onScroll);
     _refresh();
-    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
+    // battery: the 2 s timer exists only while the UI is on screen
+    _poll = VisiblePeriodic(const Duration(seconds: 2), () => _refresh());
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _poll?.dispose();
     _scroll.dispose();
     super.dispose();
   }

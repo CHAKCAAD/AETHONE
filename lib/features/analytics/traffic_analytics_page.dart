@@ -29,6 +29,7 @@ import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
+import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
@@ -456,7 +457,7 @@ class TrafficAnalyticsPage extends StatefulWidget {
 }
 
 class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loader {
-  Timer? _livePoll;
+  VisiblePeriodic? _livePoll;
   LiveTraffic _live = LiveTraffic.stopped;
   int? _selRoute;
   int _liveTicks = 0;
@@ -471,7 +472,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
     unawaited(_pollLive());
     // one channel read per second while the page is visible; the native
     // side keeps the samples, so a missed tick loses nothing.
-    _livePoll = Timer.periodic(const Duration(seconds: 1), (_) => _pollLive());
+    // battery: the 1 s timer exists only while the UI is on screen
+    _livePoll = VisiblePeriodic(const Duration(seconds: 1), () => unawaited(_pollLive()));
   }
 
   Future<void> _pollLive() async {
@@ -491,7 +493,7 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
 
   @override
   void dispose() {
-    _livePoll?.cancel();
+    _livePoll?.dispose();
     super.dispose();
   }
 
