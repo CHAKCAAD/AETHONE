@@ -121,12 +121,15 @@ jniLibs/<abi>/libzeptun-jni.so  ← zeptun/libzeptun-jni.so (statically links
 
 ## Honest gaps (documented, deliberate)
 
-* **IPv6**: the TUN is IPv4-only this phase (`172.19.0.1/30`, `0.0.0.0/0`);
-  on IPv6-capable networks v6 traffic does not enter the tunnel. Device
-  testing decides whether zeptun's IPv6 (fake range fc00::/18) is enabled
-  next round.
-* **Kill switch / Always-on**: the OS-level lockdown integration (annex §kill
-  switch) is not wired; the `killSwitch` preference is stored and shown only.
+* **IPv6** (updated in Security Phase 1, see `docs/security-network-reliability.md`):
+  without Family Shield the TUN configures no IPv6 at all, which makes Android
+  BLOCK IPv6 for tunneled apps (`Builder.allowFamily` contract) — it does not
+  leak to the physical network. With the shield IPv6 is captured atomically
+  (fail-closed to blocked). Device leak test: NOT TESTED.
+* **Kill switch / Always-on** (Security Phase 1): enforced on Android by the
+  service's protection hold while the process lives; Always-on / lockdown
+  state is read (API 29+) and the system VPN page is one tap away. Process
+  death is only covered by Android's own lockdown. Device test: NOT TESTED.
 * **SMART auto** is not implemented in the pinned core (SPEC REQUIRED).
 * **Aether log lines** are not forwarded as events yet (in-process the core
   logs to stderr → visible via `adb logcat`); `EngineLogLine` lands with the

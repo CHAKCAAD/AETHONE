@@ -93,7 +93,7 @@ flutter analyze && flutter test
 
 ### وضعیت پروژه
 
-توسعهٔ ایتن ادامه دارد و اندروید پلتفرم اصلی است؛ نسخهٔ ویندوز (x64 و ARM64) از ۱.۰.۵ به‌صورت آزمایشی ارائه می‌شود. پشتیبانی Lantern در نسخه‌های اندروید و ویندوز ارائه می‌شود. کیل‌سوئیچ در سطح سیستم‌عامل و پشتیبانی IPv6 در تونل اندروید هنوز کامل نشده‌اند. وضعیت جزئی قابلیت‌ها در [ماتریس امکانات](docs/FEATURE_MATRIX.md) ثبت شده است.
+توسعهٔ ایتن ادامه دارد و اندروید پلتفرم اصلی است؛ نسخهٔ ویندوز (x64 و ARM64) از ۱.۰.۵ به‌صورت آزمایشی ارائه می‌شود. پشتیبانی Lantern در نسخه‌های اندروید و ویندوز ارائه می‌شود. در اندروید، کیل‌سوئیچ اکنون تا زمانی که ایتن اجرا است ترافیک برنامه‌های داخل تونل را مسدود می‌کند و برنامه وضعیت «VPN همیشه روشن / مسدودسازی» اندروید را نشان می‌دهد؛ IPv6 برای برنامه‌های داخل تونل مسدود است مگر اینکه سپر خانواده آن را از تونل عبور دهد. آزمون نشت روی دستگاه واقعی هنوز انجام نشده است. وضعیت جزئی قابلیت‌ها در [ماتریس امکانات](docs/FEATURE_MATRIX.md) ثبت شده است.
 
 برای گزارش مشکل، متن خطا و لاگ هسته (تنظیمات ← لاگ هسته) را در [کانال تلگرام](https://t.me/AETHONE) ارسال کنید یا در [بخش Issues](https://github.com/CHAKCAAD/AETHONE/issues) یک گزارش ثبت کنید.
 
@@ -195,7 +195,7 @@ Current toolchain: Flutter 3.47.9, Android NDK r26d, JDK 17, Rust 1.99.1 with ca
 
 ### Project status
 
-AETHONE is under active development, with Android as the primary platform; the Windows version (x64 and ARM64) is available as a beta starting with 1.0.5. Lantern is available on Android and Windows. The OS-level kill switch and IPv6 support in the Android tunnel are not complete yet. See the [Feature Matrix](docs/FEATURE_MATRIX.md) for per-feature status.
+AETHONE is under active development, with Android as the primary platform; the Windows version (x64 and ARM64) is available as a beta starting with 1.0.5. Lantern is available on Android and Windows. On Android the kill switch now blocks tunneled traffic while AETHONE runs and the app shows Android's Always-on / lockdown state; IPv6 is blocked for tunneled apps unless Family Shield carries it through the tunnel. Real-device leak testing is still pending. See the [Feature Matrix](docs/FEATURE_MATRIX.md) for per-feature status.
 
 To report an issue, share the error text and core log (Settings → Core log) in the [Telegram channel](https://t.me/AETHONE) or open an [issue](https://github.com/CHAKCAAD/AETHONE/issues).
 
@@ -295,7 +295,7 @@ flutter analyze && flutter test
 
 ### Статус проекта
 
-AETHONE продолжает активно развиваться; основная платформа — Android, а версия для Windows (x64 и ARM64) доступна в виде беты начиная с 1.0.5. Lantern доступен в версиях для Android и Windows. Системный Kill Switch и поддержка IPv6 в Android-туннеле пока не завершены. Подробный статус функций см. в [матрице возможностей](docs/FEATURE_MATRIX.md).
+AETHONE продолжает активно развиваться; основная платформа — Android, а версия для Windows (x64 и ARM64) доступна в виде беты начиная с 1.0.5. Lantern доступен в версиях для Android и Windows. На Android Kill Switch теперь блокирует трафик туннелируемых приложений, пока AETHONE работает, а приложение показывает состояние постоянной VPN / блокировки Android; IPv6 для туннелируемых приложений заблокирован, если только Family Shield не пропускает его через туннель. Проверка утечек на реальном устройстве ещё не проведена. Подробный статус функций см. в [матрице возможностей](docs/FEATURE_MATRIX.md).
 
 Чтобы сообщить об ошибке, отправьте текст ошибки и журнал ядра (Настройки → Core log) в [Telegram-канал](https://t.me/AETHONE) или создайте [issue](https://github.com/CHAKCAAD/AETHONE/issues).
 
@@ -395,7 +395,7 @@ flutter analyze && flutter test
 
 ### 项目状态
 
-AETHONE 仍在积极开发中，以 Android 为主要平台；Windows 版本（x64 和 ARM64）自 1.0.5 起以测试版提供。Lantern 功能在 Android 和 Windows 版本中均可使用。系统级 Kill Switch 和 Android 隧道中的 IPv6 支持尚未完成。各项功能的详细状态请参阅[功能矩阵](docs/FEATURE_MATRIX.md)。
+AETHONE 仍在积极开发中，以 Android 为主要平台；Windows 版本（x64 和 ARM64）自 1.0.5 起以测试版提供。Lantern 功能在 Android 和 Windows 版本中均可使用。在 Android 上，Kill Switch 现在会在 AETHONE 运行期间阻止隧道内应用的流量，应用会显示 Android 始终开启 VPN / 锁定的状态；除非家庭防护将 IPv6 经隧道传输，否则隧道内应用的 IPv6 会被屏蔽。真机泄漏测试尚未完成。各项功能的详细状态请参阅[功能矩阵](docs/FEATURE_MATRIX.md)。
 
 如需反馈问题，请将错误信息和核心日志（设置 → Core log）发送至 [Telegram 频道](https://t.me/AETHONE)，或在 [Issues](https://github.com/CHAKCAAD/AETHONE/issues) 中提交问题。
 
@@ -495,7 +495,7 @@ Häzirki gurallar toplumy: Flutter 3.47.9, Android NDK r26d, JDK 17, cargo-ndk 4
 
 ### Taslamanyň ýagdaýy
 
-AETHONE işjeň ösdürilýär; esasy platforma Android bolup durýar, Windows wersiýasy (x64 we ARM64) bolsa 1.0.5-den başlap beta hökmünde elýeterli. Lantern Android we Windows wersiýalarynda elýeterlidir. Operasion ulgam derejesindäki Kill Switch we Android tunelindäki IPv6 goldawy entek doly taýýar däl. Aýratyn mümkinçilikleriň ýagdaýyny [Mümkinçilikler matrisasyndan](docs/FEATURE_MATRIX.md) görüň.
+AETHONE işjeň ösdürilýär; esasy platforma Android bolup durýar, Windows wersiýasy (x64 we ARM64) bolsa 1.0.5-den başlap beta hökmünde elýeterli. Lantern Android we Windows wersiýalarynda elýeterlidir. On Android the kill switch now blocks tunneled traffic while AETHONE runs and the app shows Android's Always-on / lockdown state; IPv6 is blocked for tunneled apps unless Family Shield carries it through the tunnel. Real-device leak testing is still pending. Aýratyn mümkinçilikleriň ýagdaýyny [Mümkinçilikler matrisasyndan](docs/FEATURE_MATRIX.md) görüň.
 
 Meseläni habar bermek üçin ýalňyşlygyň tekstini we ýadro žurnalyny (Sazlamalar → Core log) [Telegram kanalyna](https://t.me/AETHONE) iberiň ýa-da [Issues](https://github.com/CHAKCAAD/AETHONE/issues) bölüminde habar açyň.
 
