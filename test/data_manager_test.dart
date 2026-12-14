@@ -468,7 +468,38 @@ void main() {
       expect(calls.any((c) => c.method == 'dmOpenNotifications'), isTrue);
     });
 
+    // YouTube's only limit is MONTHLY/ANY, so a DAILY/MOBILE one is a new slot.
     testWidgets('add a limit: pick an app, the short form, saved with two alerts', (t) async {
+      t.view.physicalSize = const Size(402, 2600);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      installMock(t);
+      await t.pumpWidget(booth(DataManagerPage(store: ConnectionStore(engine: Engine0()), client: DmClient(), catalog: Catalog0()), 'en'));
+      await settle(t);
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-add-app-limit')));
+      await t.tap(find.byKey(const ValueKey('action-dm-add-app-limit')));
+      await settle(t);
+      await t.tap(find.byKey(const ValueKey('dm-pick-com.google.android.youtube')));
+      await settle(t);
+      await t.enterText(find.byKey(const ValueKey('dm-amount')), '300');
+      await t.pump();
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-rule-save')));
+      await t.tap(find.byKey(const ValueKey('action-dm-rule-save')));
+      await settle(t);
+      final call = calls.lastWhere((c) => c.method == 'dmUpsertRule');
+      final rule = jsonDecode((call.arguments as Map)['rule'] as String) as Map<String, dynamic>;
+      expect(rule['app'], 'com.google.android.youtube');
+      expect(rule['limit'], 300 * kMB);
+      expect(rule['period'], 'DAILY');
+      expect(rule['net'], 'MOBILE');
+      expect(rule['action'], 'NOTIFY');
+      expect(rule['thresholds'], [80, 100]);
+    });
+
+    // Owner round 2: one limit per app × period × network. WhatsApp already
+    // has a DAILY/MOBILE limit (r3), so the short form's default is refused
+    // in place and nothing reaches the native side.
+    testWidgets('a second limit on the same slot is refused, nothing is sent', (t) async {
       t.view.physicalSize = const Size(402, 2600);
       t.view.devicePixelRatio = 1.0;
       addTearDown(t.view.reset);
@@ -484,15 +515,12 @@ void main() {
       await t.pump();
       await t.ensureVisible(find.byKey(const ValueKey('action-dm-rule-save')));
       await t.tap(find.byKey(const ValueKey('action-dm-rule-save')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      // the editor stays open (not popped) and the native side heard nothing
+      expect(find.byKey(const ValueKey('action-dm-rule-save')), findsOneWidget);
+      expect(calls.where((c) => c.method == 'dmUpsertRule'), isEmpty);
       await settle(t);
-      final call = calls.lastWhere((c) => c.method == 'dmUpsertRule');
-      final rule = jsonDecode((call.arguments as Map)['rule'] as String) as Map<String, dynamic>;
-      expect(rule['app'], 'com.whatsapp');
-      expect(rule['limit'], 300 * kMB);
-      expect(rule['period'], 'DAILY');
-      expect(rule['net'], 'MOBILE');
-      expect(rule['action'], 'NOTIFY');
-      expect(rule['thresholds'], [80, 100]);
     });
 
     testWidgets('adding a limit sends exact bytes to the native side', (t) async {

@@ -1487,13 +1487,25 @@ class FlagWheelPhysics extends ScrollPhysics {
     if (pitch <= 0) return super.createBallisticSimulation(position, velocity);
     final tol = toleranceFor(position);
     final x = position.pixels;
-    var end = x;
+    double page;
     if (velocity.abs() >= minFlingVelocity) {
-      end = FrictionSimulation(_drag, x, velocity).finalX;
       final cap = pitch * maxPagesPerFling;
-      end = end.clamp(x - cap, x + cap);
+      final end = FrictionSimulation(_drag, x, velocity).finalX.clamp(x - cap, x + cap);
+      page = (end / pitch).roundToDouble();
+    } else {
+      // A slow release keeps the stock page rule: any motion past the
+      // velocity tolerance commits the flag it was heading to (half a page
+      // of bias, as PageScrollPhysics), so a short deliberate drag never
+      // springs back to where it started.
+      page = x / pitch;
+      if (velocity < -tol.velocity) {
+        page -= 0.5;
+      } else if (velocity > tol.velocity) {
+        page += 0.5;
+      }
+      page = page.roundToDouble();
     }
-    var target = (end / pitch).roundToDouble() * pitch;
+    var target = page * pitch;
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - x).abs() < tol.distance && velocity.abs() < tol.velocity) return null;
     return ScrollSpringSimulation(spring, x, target, velocity, tolerance: tol);
