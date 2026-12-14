@@ -41,6 +41,9 @@ dependencies:
   # app-icon mockup video, looping INFINITELY («به صورت بی نهایت نمایش
   # داده میشه») — the first-party video plugin plays the committed asset.
   video_player: ^2.9.2
+  # SNI Scanner 2.1 — NFC/NFKC for IDNA2008 validation of custom SNI names
+  # (lib/connection/sni_idna.dart). MIT, pure Dart, no dependencies.
+  unorm_dart: ^0.3.4
 
 dev_dependencies:
   flutter_test:

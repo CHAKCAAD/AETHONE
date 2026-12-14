@@ -71,10 +71,20 @@ abstract class AetherCoreApi {
   bool jobFree(int id);
 }
 
+/// SNI Scanner 2.1: the extra library calls the SNI probe drives
+/// (ffi.rs `aether_identity_open` / `aether_verify_start` /
+/// `aether_identity_free`), as a seam the probe tests substitute. These
+/// calls do not touch the [AetherCoreApi] the connect path uses.
+abstract class AetherProbeCoreApi implements AetherCoreApi {
+  int identityOpenStart(Map<String, Object?> payload);
+  int verifyStart(int identity, Map<String, Object?> payload);
+  bool identityFree(int id);
+}
+
 /// Thin, honest wrapper around the four calls the app needs. No state beyond
 /// the open library handle; one Aether core per process (prompt: «در هر فرایند
 /// فقط یک موتور zeptun اجرا شود» — same discipline for Aether).
-class AetherCore implements AetherCoreApi {
+class AetherCore implements AetherProbeCoreApi {
   AetherCore._(this._lib);
 
   final DynamicLibrary _lib;
@@ -163,6 +173,7 @@ class AetherCore implements AetherCoreApi {
   /// `aether_identity_open({"path":…,"transport":"masque"})` → a job whose
   /// result carries `{"identity": <id>, …}`. With a saved identity at the
   /// derived path (`<path>-masque.toml`) nothing is registered.
+  @override
   int identityOpenStart(Map<String, Object?> payload) =>
       _startJob('aether_identity_open', null, payload);
 
@@ -170,10 +181,12 @@ class AetherCore implements AetherCoreApi {
   /// job whose result is `{"reachable": bool}` — the core's own quick
   /// check of a gateway (lib.rs quick_verify_masque_peer: TLS with
   /// `AETHER_MASQUE_SNI`, then h2/h3 CONNECT-IP + data check).
+  @override
   int verifyStart(int identity, Map<String, Object?> payload) =>
       _startJob('aether_verify_start', identity, payload);
 
   /// `aether_identity_free(id)`.
+  @override
   bool identityFree(int id) => _jobBool('aether_identity_free', id);
 
   int _startJob(String symbol, int? id, Map<String, Object?> payload) {
