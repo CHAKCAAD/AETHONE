@@ -33,3 +33,10 @@ class FakeFacts(private val uids: Map<String, Int>) : PackageFacts {
     override fun uidOf(pkg: String): Int? = uids[pkg]
     override fun packagesForUid(uid: Int): List<String> = uids.filterValues { it == uid }.keys.toList()
 }
+
+/** A package that declares a sharedUserId whose siblings are invisible. */
+class HiddenSiblingFacts(private val uids: Map<String, Int>, private val declared: Set<String>) : PackageFacts {
+    override fun uidOf(pkg: String): Int? = uids[pkg]
+    override fun packagesForUid(uid: Int): List<String> = uids.filterValues { it == uid }.keys.toList()
+    override fun declaresSharedUid(pkg: String): Boolean = pkg in declared
+}

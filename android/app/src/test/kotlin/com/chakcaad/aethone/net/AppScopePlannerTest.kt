@@ -101,4 +101,17 @@ class AppScopePlannerTest {
         assertFalse("the network stack is deliberately not excluded",
             SystemExclusions.packagesFor("public_wifi").any { it.contains("networkstack") })
     }
+
+    @Test fun declaredSharedUidWithInvisibleSiblings_isNotExcluded() {
+        // Android 11+ visibility can hide the sibling: "siblings unknown"
+        // must never be treated as "no siblings".
+        val facts = HiddenSiblingFacts(mapOf(self to 10100, "s.app" to 10700), setOf("s.app"))
+        val p = AppScopePlanner.plan("disallow", listOf("s.app"), emptyList(), self, facts)
+        assertFalse("s.app" in p.builderPackages)
+        assertEquals(listOf(AppScopePlanner.HIDDEN_SIBLINGS), p.report.skippedSharedUid["s.app"])
+        // the allow direction only reports it (more apps tunneled is safe)
+        val a = AppScopePlanner.plan("allow", listOf("s.app"), emptyList(), self, facts)
+        assertEquals(listOf("s.app"), a.builderPackages)
+        assertEquals(listOf(AppScopePlanner.HIDDEN_SIBLINGS), a.report.sharedUidSiblings["s.app"])
+    }
 }

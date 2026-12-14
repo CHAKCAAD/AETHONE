@@ -65,11 +65,22 @@ interface PackageFacts {
 
     /** Every package sharing [uid] (visible to this app), incl. the asked one. */
     fun packagesForUid(uid: Int): List<String>
+
+    /**
+     * Whether [pkg] declares a `sharedUserId`. Android 11+ package
+     * visibility can hide a sibling from [packagesForUid], so a declared
+     * shared UID with no visible sibling means "siblings unknown" — never
+     * "no siblings".
+     */
+    fun declaresSharedUid(pkg: String): Boolean = false
 }
 
 object AppScopePlanner {
     /** android.os.Process.FIRST_APPLICATION_UID */
     const val FIRST_APPLICATION_UID = 10_000
+
+    /** Report marker for siblings that exist but are not visible to us. */
+    const val HIDDEN_SIBLINGS = "<not-visible>"
 
     fun plan(
         appMode: String,
@@ -84,8 +95,10 @@ object AppScopePlanner {
         val uninstalled = ArrayList<String>()
         val siblingsOf = LinkedHashMap<String, List<String>>()
 
-        fun siblings(pkg: String, uid: Int): List<String> =
-            facts.packagesForUid(uid).filter { it != pkg }.distinct().sorted()
+        fun siblings(pkg: String, uid: Int): List<String> {
+            val visible = facts.packagesForUid(uid).filter { it != pkg }.distinct().sorted()
+            return if (visible.isEmpty() && facts.declaresSharedUid(pkg)) listOf(HIDDEN_SIBLINGS) else visible
+        }
 
         if (appMode == "allow" && picks.isNotEmpty()) {
             val applied = ArrayList<String>()
