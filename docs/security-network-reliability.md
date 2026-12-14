@@ -189,7 +189,7 @@ can hold: the **session** TUN (read by zeptun) and the **hold** TUN
 | port-change restart, hold fails | `stopTunnel` → gap until new establish | adoption, no gap |
 | new session TUN up, `nativeStart` fails during a hold | fresh hold attempted; if it failed, fd closed → gap | fresh hold, else the failed session's TUN kept as block |
 | repeated stops during a hold | new hold TUN each time | existing hold kept (one hold) |
-| consent revoked (`prepare()` ≠ null) | teardown | teardown (Android already removed our interface; nothing can hold) |
+| consent revoked (`prepare()` ≠ null) | teardown | teardown (Android already removed our interface; nothing can hold) — **superseded by Phase 1.2**: `prepare()` is no longer called on this path, and `establish()==null` is no longer adopted (see §P1.2) |
 
 Why adoption is safe: zeptun's `.fd` device never closes the descriptor it
 is handed (`native/zeptun/src/engine.zig`, `.fd` branch; `destroy` closes
@@ -284,3 +284,166 @@ captures it atomically. Adoption keeps the session's IPv6 state.
 ## P1.1-8 Device validation — NOT TESTED
 
 See `docs/device-test-plan-redmi-note13.md`.
+
+---
+
+# Phase 1.2 — VPN consent race, TUN ownership & revocation safety (Android)
+
+Branch `feature/security-vpn-consent-race` (base `9f1d732d`). Status words as
+in Phase 1.1. Nothing here claims "no leak": that needs PCAP on the physical
+interface of the reference device (§P1.2-8).
+
+## P1.2-1 The Android contract (AOSP source, not assumptions)
+
+Read from `frameworks/base` (`services/.../connectivity/Vpn.java`,
+`core/java/android/net/VpnService.java`, `VpnManagerService.java`):
+
+| Call / event | What really happens |
+|---|---|
+| `VpnService.prepare(ctx)` | `Vpn.prepare(ourPkg, null)`. Current owner + consented → `null` (no-op). **Not the owner but pre-consented (appop) and no other always-on package → `prepareInternal(ourPkg)`: the current VPN's interface is reset, that app gets `onRevoke`, and `null` is returned.** Owner but appop revoked → `prepareInternal(LEGACY)` (we are torn down) + intent. So `prepare()` is a **takeover**, not a query. |
+| `Builder.establish()` → `null` | Only when `callingUid != mOwnerUID` (another package was prepared / not prepared) or our consent appop is gone. Never a transient failure. |
+| `Builder.establish()` throws | `SecurityException` / `IllegalArgumentException` / `IllegalStateException` (also `RemoteException` wrapped, and `throwIfLockdownEnabled` for the legacy lockdown VPN). The catch block restores `mInterface`/`mNetworkAgent`, **but** steps already run are not undone: `startNewNetworkAgent` may have disconnected the old agent and `jniReset(oldInterface)` may have run. "The existing interface remains untouched" holds for early failures only. |
+| Another VPN activated | its prepare → `prepareInternal(other)`: our interface `agentDisconnect` + `jniReset`, then a **ONE-WAY** `onRevoke` to us. |
+| `onRevoke()` | "the VPN interface is already deactivated by the system"; delivered on a **binder thread**; the system does not wait for it. |
+| Old TUN after revoke / handover | the fd stays **open and valid**, the interface carries nothing. An open `ParcelFileDescriptor` proves nothing. Closing it only removes a dead interface. |
+| Always-on | `prepare(other)` cannot dethrone an always-on package; the user must change the setting first (then `prepareVpn(LEGACY)` → our `onRevoke`). |
+| Lockdown | system-level block of every uid except the VPN app/allowlist whenever no VPN network is up — the only guarantee that survives AETHONE's process. |
+
+## P1.2-2 Root cause (verdict: CONFIRMED, refined)
+
+1. **The race exists.** Phase 1.1 sampled `consent = prepare()==null`, then
+   called `establish()`, and adopted the session fd on **any** `null`.
+   Because `null` means "not owner / no consent" (P1.2-1), a `null` after a
+   `true` sample *is* a consent loss in between. In the takeover path our
+   interface was already reset before `establish()` ran, so AETHONE adopted
+   a dead fd and reported `blocking` (status, card, Dart resync
+   `killSwitchBlocking`, notification "traffic blocked") until `onRevoke`
+   arrived. Traffic itself was decided by Android (other VPN, Lockdown, or
+   direct) — the bug was a **false BLOCKING claim**, not an extra egress
+   path created by AETHONE.
+2. **Worse, adjacent: the "consent check" was a takeover.** `consentOk()`
+   ran on `enterHold`, `stopSelfUnlessHolding` and — evaluated eagerly — on
+   **every** `startCleanup`. After the user switched to another VPN (or
+   tapped Disconnect in Android settings), a reconnect/failure stop or a
+   failed start could silently re-prepare AETHONE, revoke the user's chosen
+   VPN and establish a blocking hold.
+3. **fd closed under a live reader.** `onRevoke` / `stopFromUser` /
+   `onDestroy` call `releaseHold()` right after `stopTunnel()`, which may
+   return PENDING/JOINED; when the hold was an *adopted session*, native
+   could still read it (the hazard Phase 1.1 rejected for `releaseAll`).
+
+## P1.2-3 Fix
+
+* **No `prepare()` on any stop / hold / cleanup path.** `establish()` is the
+  authority. `prepare()` stays only in the explicit start (`startReserved`,
+  the v4.29 cold-start adoption), behind a gate: a start whose request
+  (`noteStart`) predates a revoke never re-prepares (`abort("revoked")`).
+* **Typed establish** (`TunGuard.Establish`): `Ok` / `NotPrepared` (null) /
+  `Threw`.
+* **Covers** (`TunGuard.Cover`): `NEW_HOLD` (verified), `KEPT_HOLD`
+  (verified), `ADOPTED_UNVERIFIED` (establish threw: the session fd is kept —
+  closing it could only open a path — but nothing proves it blocks),
+  `CONSENT_LOST` (null, a latched revoke, or a result that raced a revoke),
+  `NO_INTERFACE`.
+* **Revoke latch + epoch.** `onRevoke` calls `tun.onRevoked()` **first**
+  (epoch++, `consentLost`, hold released). A cover whose ticket is stale
+  drops its result (a fresh fd is closed) and never re-latches (so a newer
+  explicit session is not clobbered). A start's own `establish()==null`
+  latches too (`onEstablishRefused`). Only `installSession` under the current
+  ticket (an explicit start) clears the latch. `enterHold` re-checks the
+  latch after its bookkeeping.
+* **I2 — no close under a live reader.** The fd handed to the engine is
+  tracked; releasing it before `onEngineStopped` (teardown after
+  `nativeStop`, or an abandoned start whose engine is gone) defers the close
+  to that moment. STOP_FAILED leaves it open (fail-closed, as before).
+* **State** (`net/ProtectionState.kt`, pure): `protected`, `revoked`,
+  `blocking` (verified hold only), `unknown` (unverified hold), `error`,
+  `starting`, `off`. `status()` never says `blocking` for an unverified hold
+  and says `revoked` after a revoke; the notification says "protection state
+  unknown" for an unverified hold. Dart maps `revoked`/`unknown` to their own
+  `ProtectionPhase` values (card text in en/fa/ru/zh, tk→en); no redesign.
+
+Binder / deadlock analysis: `establish()`, `prepare()`, `isAlwaysOn()` and
+`isLockdownEnabled()` are never called under `TunGuard.lock` or `holdLock`;
+descriptors are closed outside the lock; the system sends `onRevoke` one-way
+and never waits for AETHONE, so no cross-process lock cycle exists.
+
+## P1.2-4 Outcome per failure path
+
+| Path | Phase 1.1 | Phase 1.2 |
+|---|---|---|
+| hold `establish()` OK | new hold, engine stops, session closed | unchanged (verified `blocking`) |
+| hold `establish()` → `null` | session adopted, `blocking` | `CONSENT_LOST`: no hold; full teardown; state `revoked` |
+| hold `establish()` throws (early) | session adopted, `blocking` | session kept, **`unknown`** (never `blocking`) |
+| hold `establish()` throws (late, old iface reset) | session adopted, `blocking` (false) | session kept, `unknown` |
+| revoke between check and establish | adopted dead fd, `blocking` | `CONSENT_LOST`, `revoked` |
+| revoke while the hold callback runs | fresh fd kept / dead fd adopted | result dropped (fresh fd closed), `revoked` |
+| reconnect stop / failed start after another VPN took over | `prepare()` took the VPN back | no takeover; `revoked` |
+| `onRevoke` while the stop is PENDING (adopted hold) | adopted fd closed under the reader | close deferred to the engine teardown |
+| `onRevoke` during STARTING | stop recorded; status could show `starting`/`blocking` | same lifecycle; status `revoked` |
+| stale callback after a new explicit session | — | cannot touch the new session or the latch |
+| Kill switch OFF during a hold | hold kept | unchanged (hold kept) |
+
+## P1.2-5 FD ownership model
+
+| Transition | session fd | hold fd | VPN owner (system) |
+|---|---|---|---|
+| explicit start, establish OK | new fd, engine reads it | previous hold released (handover) | AETHONE (new session iface) |
+| RECONNECT/FAILURE stop, hold OK | closed by teardown after `nativeStop` | new fd, verified | AETHONE (hold iface) |
+| stop, establish null | closed by teardown after `nativeStop` | none | another app / none |
+| stop, establish threw | moved to hold role (unverified); never closed early | = former session | unknown (AETHONE or none) |
+| `onRevoke` | stays with the engine; closed by teardown | fresh hold closed at once; adopted one deferred to the teardown | another app / none |
+| new session over a hold | new fd | released after the new iface owns the network | AETHONE |
+| start abandoned during a hold | closed after a new/kept verified hold, kept if establish threw, closed on consent loss | new / kept / former session | AETHONE / unknown / other |
+| user stop / destroy | closed by teardown | closed (deferred if the engine may read it) | none |
+| STOP_FAILED | left open (engine state unknown) | left as is | AETHONE (fail-closed) |
+
+## P1.2-6 Tests
+
+JVM (run locally; `notes/compilecheck` harness): **337 tests, 0 failures**
+(290 before + 47): `VpnConsentRaceTest` 22 (the 16 brief scenarios +
+variants), `TunOwnershipPropertyTest` 9 (300 × 40 randomised lifecycle with
+revoke / takeover / null / early+late exceptions / PENDING stops / stale
+callbacks, invariants S1–S9, plus one test per FD-ownership rule),
+`ProtectionStateTest` 12 (every state row + two source-level guards),
+`TunGuardTest` 22 (18 → 22, rewritten to the AOSP contract). The fake
+(`AospVpnFake`) models the AOSP contract above, not AETHONE's code.
+
+Mutation testing: 16 deliberate mutants (re-adopting on null, no staleness
+check, unverified-as-verified, closing under a reader, no revoke latch,
+re-latching from a stale callback, ticket-less install, latch order, stale
+teardown close, ignored refused establish, REVOKED row removed, unknown as
+blocking, snapshot ignoring the latch, `prepare()` re-check reintroduced,
+revoke gate removed, onRevoke latching late) — **16/16 killed**.
+
+Robolectric (`VpnRevokeRobolectricTest`, 4, CI-only — compiled locally
+against Robolectric 4.14.1): the real service's `onRevoke` / `requestStop`
+/ `status()` / `protection()`. Robolectric has no system VpnManager:
+`establish()`, `prepareInternal` and interface resets are not simulated
+there; that contract lives in `AospVpnFake` and on the device.
+
+Flutter: `security_phase1_2_test` 10 (state mapping + card, en/fa/ru/zh).
+
+CI: all four new suites are in the fail-closed `need` list of both
+workflows, with a minimum test count per suite.
+
+## P1.2-7 OS limits (documented, not fixable in-app)
+
+* Between Android resetting our interface and `onRevoke` being delivered
+  (one-way, binder thread) the process cannot know; status may still say
+  `protected`/`blocking` for that window. The property test states this as
+  the only exception to S1/S2.
+* An explicit connect still calls `prepare()` (it must, v4.29) and therefore
+  takes the VPN from another non-always-on app — that is the user's connect.
+  Dart's Auto walk treats a `revoked` event as a failed candidate; whether an
+  automatic walk may continue (and so re-prepare) after `tunnelRevoked` is an
+  owner decision (see report).
+* A ROM that returned `null` while AETHONE still owned an active interface
+  (contrary to AOSP) would now get a full teardown instead of adoption —
+  fail-safe for reporting, a possible gap for traffic. Device test 19.
+* The hold is in-process only; after process death only Lockdown protects.
+
+## P1.2-8 Device validation — NOT TESTED
+
+No device / emulator was available. New Redmi rows: 18–24 in
+`docs/device-test-plan-redmi-note13.md`.

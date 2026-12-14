@@ -1,4 +1,4 @@
-# Device test plan — Xiaomi Redmi Note 13 4G (Security Phase 1.1)
+# Device test plan — Xiaomi Redmi Note 13 4G (Security Phase 1.1 + 1.2)
 
 Status: **NOT TESTED** (no device was available to the engineering run).
 Every row below must be executed on the reference device before any
@@ -26,7 +26,7 @@ actual, evidence file, limits.
 | 2 | IPv6 leak | IPv6-capable Wi-Fi; `curl -6 ifconfig.co` | fails (blocked) unless shield; PCAP: no v6 to internet |
 | 3 | DNS leak | dnsleaktest.com extended | only tunnel resolvers; PCAP: no UDP/53, no DoT 853 direct |
 | 4 | Protocol switch during transfer | large download, switch protocol in UI | PCAP: zero direct packets during switch; log `protection hold (reconnect)` |
-| 5 | Hold creation failure (CRITICAL #1) | needs a test hook: build with a debug flag forcing `newHoldFd()` → null, then switch protocol | log `hold TUN unavailable — the session TUN stays open as the block`; PCAP: no direct packets |
+| 5 | Hold creation failure (CRITICAL #1; Phase 1.2 semantics) | needs a test hook: build with a debug flag forcing `newHoldFd()` to THROW, then switch protocol | log `hold TUN unavailable (establish threw) — session TUN kept open; protection state UNKNOWN`; card shows "Protection state unknown" (never "traffic blocked"); PCAP: no direct packets expected but NOT claimed |
 | 6 | Failover during transfer (Auto) | block current upstream at router | hold during walk; no direct packets |
 | 7 | Core crash | `adb shell kill -9 <core pid>` if separate, else force a core exit | hold (kill switch ON) / bounded 60 s hold (OFF) |
 | 8 | Abrupt service stop | `adb shell am stopservice com.chakcaad.aethone/.AethoneVpnService` / force-stop app | Android limit: TUN closes; traffic direct unless lockdown — document |
@@ -39,3 +39,11 @@ actual, evidence file, limits.
 | 15 | Doze / wake | `adb shell dumpsys deviceidle force-idle`, wait, `unforce` | tunnel or hold survives; no direct packets |
 | 16 | Kill switch OFF during hold | enter hold, toggle OFF | hold stays; UI says so; Disconnect releases |
 | 17 | VPN settings round-trip | open Android VPN settings from the page, toggle Always-on, return | page updates on resume |
+| 18 | Another VPN takes over while connected (Phase 1.2) | install a second VPN app (e.g. WireGuard), connect AETHONE, then activate the other VPN | AETHONE log `onRevoke: VPN revoked / taken over`; card "VPN permission revoked or another VPN is active"; the OTHER VPN stays connected (AETHONE never takes it back); `adb shell dumpsys connectivity` shows only the other VPN network |
+| 19 | Takeover during a hold | kill switch ON, enter a hold (switch protocol / block the upstream), then activate the other VPN | no "traffic blocked" after the revoke; other VPN stays; log `hold impossible: VPN consent lost` if a stop races it; PCAP per the other VPN's routing (not AETHONE's claim) |
+| 20 | Disconnect in Android settings | Settings › Network › VPN › AETHONE › Disconnect while connected / holding | `revoked` state; AETHONE does not reconnect or re-prepare by itself; no new AETHONE VPN key icon |
+| 21 | Revoke while starting | tap Connect, activate the other VPN within ~1 s | start ends `establish-failed` / `revoked`; other VPN stays; no ANR |
+| 22 | Revoke while the engine is stopping | during a protocol switch on a slow core, activate the other VPN | no crash (no fd closed under zeptun); logcat free of `EBADF`/fd sanitizer aborts |
+| 23 | Always-on AETHONE + other VPN | Always-on set to AETHONE, try to connect the other VPN | Android refuses the other VPN (always-on); AETHONE state unchanged |
+| 24 | Status after takeover | after 18–20, open the security page; `adb shell dumpsys activity services AethoneVpnService` | state `revoked`, interface line "None", no hold notification text "traffic blocked" |
+
