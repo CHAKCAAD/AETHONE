@@ -2719,6 +2719,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   void _startTicker(int gen) {
     _ticker?.cancel();
+    if (_lanternActive && _lanternWatch != null) _watchLantern(every: _statsInterval);
     _tickerGeneration = gen;
     _tickCount = 0;
     _lastTraceAt = null;
@@ -3519,9 +3520,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// Polls the sidecar's liveness once a second so the SYNCHRONOUS
   /// [_pollCoreOnce] (listener wait + probe loop) can follow it.
-  void _watchLantern() {
+  ///
+  /// SDM phase 2 battery audit: once the session reaches its steady state
+  /// ([_startTicker]) the stats tick checks the same liveness every 5 s, so
+  /// the watch drops to that cadence instead of a platform-channel call
+  /// every second for the whole (often screen-off) session.
+  void _watchLantern({Duration every = const Duration(seconds: 1)}) {
     _lanternWatch?.cancel();
-    _lanternWatch = Timer.periodic(const Duration(seconds: 1), (_) async {
+    _lanternWatch = Timer.periodic(every, (_) async {
       if (!_lanternActive) return;
       final failure = await _lanternExitReason();
       if (failure != null) {
