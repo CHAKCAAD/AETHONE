@@ -3989,7 +3989,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (port == TransportModes.lantern.socksEndpoint.port &&
         await _lanternExitReason() == null) {
       _lanternActive = true;
-      _watchLantern();
+      // Battery audit — no 1 s watch here: the connect walk that needed
+      // it is long over, and the steady ticker checks the sidecar every
+      // tick. A resumed Lantern session used to keep a platform-channel
+      // call firing EVERY SECOND until disconnect.
     }
     try {
       final result = await TunnelProbe().trace(

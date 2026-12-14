@@ -25,6 +25,7 @@ import '../../analytics/traffic_models.dart';
 import '../../analytics/traffic_strings.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/hybrid_routing.dart';
+import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -474,6 +475,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   }
 
   Future<void> _pollLive() async {
+    // Battery audit — no channel read while the UI is off screen.
+    if (!AppActivity.uiOnScreen) return;
     try {
       final l = await TrafficClient.instance.live();
       if (!mounted) return;

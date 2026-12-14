@@ -16,6 +16,7 @@ import '../../connection/app_catalog.dart';
 import '../../connection/app_tunnel.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/hybrid_routing.dart';
+import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -52,6 +53,8 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
   }
 
   void _refresh() {
+    // Battery audit — no channel read while the UI is off screen.
+    if (!AppActivity.uiOnScreen) return;
     if (store.hybridLive(profile)) unawaited(store.refreshHybridStatus());
   }
 

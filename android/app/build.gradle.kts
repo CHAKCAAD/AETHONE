@@ -131,6 +131,8 @@ dependencies {
     // v1.1.0 — JVM unit tests of the hybrid-routing policy engine
     // (src/test/kotlin; run by CI's android-apk job).
     testImplementation("junit:junit:4.13.2")
+    // TrafficMeterTest: real Context / BroadcastReceiver / SQLite lifecycle.
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
 
 flutter {

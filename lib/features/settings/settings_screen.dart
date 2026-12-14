@@ -1040,7 +1040,7 @@ class _CoreLogPageState extends State<CoreLogPage> {
   Future<void> _refresh({bool force = false}) async {
     // r33 — no re-read while the desktop window is in the background (the
     // page is not on screen) and never two reads in flight.
-    if (!force && !_loading && !AppActivity.foreground.value) return;
+    if (!force && !_loading && !AppActivity.uiOnScreen) return;
     if (_reading) return;
     _reading = true;
     final CoreLogSnapshot snapshot;
