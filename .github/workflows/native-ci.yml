@@ -2308,7 +2308,16 @@ jobs:
           # component-permission check in ActivityManager. The app, its
           # manifest and its security posture stay UNTOUCHED — only the test
           # harness rises, never the shipped APK.
-          adb root || { echo "::error::adb root rejected by this image"; exit 1; }
+          # `adb root` restarts adbd; the client can lose the socket mid-reply
+          # («adb: unable to connect for root: closed», run 49285265544) even
+          # when the elevation itself succeeds. Retry a bounded number of times;
+          # the uid==0 check below stays the only gate, unchanged.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           # adbd restarts on elevation; wait for it to come back as uid 0.
           adb wait-for-device
           elevated=0
@@ -3434,7 +3443,14 @@ jobs:
           [ -n "$APK" ] || { echo "::error::universal release APK missing"; exit 1; }
           adb install -r "$APK"
           adb shell appops set com.chakcaad.aethone ACTIVATE_VPN allow
-          adb root
+          # Bounded retry: `adb root` may report «closed» while adbd restarts;
+          # the uid==0 assertion below remains the gate.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           adb wait-for-device
           for i in $(seq 1 30); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "0" ] && break; sleep 2; done
           [ "$(adb shell id -u | tr -d '\r')" = "0" ] || { echo "::error::adb root failed"; exit 1; }
