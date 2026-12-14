@@ -246,6 +246,16 @@ class AethoneVpnService : VpnService() {
                         (svc.engine.lastStopError?.let { svc.describeChain(it) } ?: "unknown"),
                 )
             }
+            // Security Phase 1.2: a service object with no engine (STOPPED),
+            // no TUN session and no hold serves nothing — never "running"
+            // (the same picture protection() reports as "off"; before this,
+            // an idle service said running=true and the Dart resync had to
+            // discover the absent listener by probing).
+            if (st == com.chakcaad.aethone.analytics.EngineLifecycle.State.STOPPED &&
+                !snap.session && !snap.hold && !svc.zeptunUp
+            ) {
+                return mapOf("running" to false, "port" to null, "engine" to st.name, "idle" to true)
+            }
             return mapOf("running" to true, "port" to svc.socksPort, "engine" to st.name)
         }
 
