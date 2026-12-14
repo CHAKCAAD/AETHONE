@@ -63,6 +63,14 @@ abstract final class AppActivity {
     foreground.value = state == AppLifecycleState.resumed;
   }
 
+  /// Battery audit — whether the app's UI is on screen on ANY host
+  /// (desktop: visible + focused; mobile: resumed/inactive). Page-scoped
+  /// live pollers (analytics, hybrid status, settings) skip their
+  /// platform-channel reads while this is false; the next tick after the
+  /// UI returns reads again.
+  static bool get uiOnScreen =>
+      isDesktop ? foreground.value : mobileVisible.value;
+
   /// Whether decorative infinite loops may run right now.
   static bool get loopsAllowed => foreground.value;
 }
