@@ -602,6 +602,47 @@ void main() {
       await t.pump(const Duration(seconds: 2));
       expect(t.binding.hasScheduledFrame, isFalse, reason: 'pulse stopped');
     });
+
+    testWidgets('battery: one breath, then a frameless rest, then the next',
+        (t) async {
+      final (store, _) = await mount(t, FakeLocation(fix: tehran));
+      Animation<double> pulse() => (t
+              .widget<CustomPaint>(
+                  find.byKey(const ValueKey('home-map-marker')))
+              .painter! as MapMarkerPainter)
+          .pulse;
+      store.setAnimationsEnabled(true);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 16));
+      expect(pulse().status, AnimationStatus.forward, reason: 'breathing');
+      // Past one 2.6 s breath: the halo rests, its controller idle.
+      await t.pump(const Duration(milliseconds: 2700));
+      await t.pump();
+      expect(pulse().status, AnimationStatus.completed, reason: 'resting');
+      await t.pump(const Duration(milliseconds: 1000));
+      expect(pulse().status, AnimationStatus.completed, reason: 'still resting');
+      // After the 3.4 s rest the next breath starts.
+      await t.pump(const Duration(milliseconds: 2600));
+      await t.pump(const Duration(milliseconds: 16));
+      expect(pulse().status, AnimationStatus.forward,
+          reason: 'breathing again');
+      store.setAnimationsEnabled(false);
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('battery: the marker repaints in its own layer, outside the '
+        'map mask', (t) async {
+      await mount(t, FakeLocation(fix: tehran));
+      final marker = find.byKey(const ValueKey('home-map-marker'));
+      expect(marker, findsOneWidget);
+      expect(
+          find.ancestor(of: marker, matching: find.byType(ShaderMask)),
+          findsNothing);
+      expect(
+          find.ancestor(of: marker, matching: find.byType(RepaintBoundary)),
+          findsWidgets);
+    });
   });
 }
 

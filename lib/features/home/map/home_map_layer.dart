@@ -11,6 +11,7 @@
 /// so it can never cover the connect button.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -93,6 +94,13 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     vsync: this,
     duration: const Duration(milliseconds: MotionDurations.mapPulse),
   );
+  /// Battery (round 34): the halo breathes once, then rests for
+  /// [_pulseRest] with no frames at all, instead of repainting every frame
+  /// for as long as the home is open (2.6 s on / 3.4 s off ≈ 57 % fewer
+  /// frames from the map).
+  static const Duration _pulseRest = Duration(milliseconds: 3400);
+  Timer? _rest;
+  bool _pulsing = false;
   MapCamera _from = kNeutralCamera;
   MapCamera _to = kNeutralCamera;
   MotionStyle _style = MotionStyle.standard;
@@ -155,17 +163,33 @@ class _HomeMapLayerState extends State<HomeMapLayer>
         s.hasPoint &&
         !s.transitional &&
         _style != MotionStyle.off;
-    if (want && !_pulse.isAnimating) {
-      _pulse.repeat();
-    } else if (!want && _pulse.isAnimating) {
+    if (want && !_pulsing) {
+      _pulsing = true;
+      _breathe();
+    } else if (!want && _pulsing) {
+      _pulsing = false;
+      _rest?.cancel();
+      _rest = null;
       _pulse.stop();
       _pulse.value = 0.35; // a calm, static halo
     }
   }
 
+  /// One breath, then a frameless rest, then the next breath.
+  void _breathe() {
+    if (!mounted || !_pulsing) return;
+    _pulse.forward(from: 0).whenCompleteOrCancel(() {
+      if (!mounted || !_pulsing) return;
+      _rest?.cancel();
+      _rest = Timer(_pulseRest, _breathe);
+    });
+  }
+
   @override
   void dispose() {
     widget.controller.removeListener(_onMap);
+    _pulsing = false;
+    _rest?.cancel();
     _cam.dispose();
     _pulse.dispose();
     super.dispose();
@@ -220,24 +244,37 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                           ),
                         ),
                       ),
-                      if (st.hasPoint)
-                        CustomPaint(
-                          key: const ValueKey('home-map-marker'),
-                          painter: MapMarkerPainter(
-                            repaint: Listenable.merge([_cam, _pulse]),
-                            pulse: _pulse,
-                            cameraOf: () => _camera,
-                            point: mercator(st.lat!, st.lng!),
-                            ink: colors,
-                            device: st.kind == HomeMapKind.device,
-                          ),
-                        ),
                     ],
                   ),
                 ),
               ),
             ),
           ),
+          // Battery (round 34): the pulsing marker sits OUTSIDE the
+          // ShaderMask, in its own RepaintBoundary, so a pulse frame repaints
+          // only the marker — not the map band's full-width mask layer (and
+          // not the rest of the home). It rests at the anchor, where the
+          // mask is fully opaque, so it looks the same.
+          if (st.hasPoint)
+            IgnorePointer(
+              child: AnimatedOpacity(
+                duration: motionDuration(_style, MotionDurations.mapDim),
+                opacity: st.transitional ? 0.55 : 1,
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    key: const ValueKey('home-map-marker'),
+                    painter: MapMarkerPainter(
+                      repaint: Listenable.merge([_cam, _pulse]),
+                      pulse: _pulse,
+                      cameraOf: () => _camera,
+                      point: mercator(st.lat!, st.lng!),
+                      ink: colors,
+                      device: st.kind == HomeMapKind.device,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
