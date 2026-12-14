@@ -387,10 +387,25 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     if (killSwitch == on) return;
     killSwitch = on;
     notifyListeners();
-    // Security Phase 1 (B): until now this preference enforced nothing.
-    // The Android VPN service now enforces it (protection hold); native
-    // keeps its own copy so an Always-on start can honour it without UI.
-    unawaited(ProtectionChannel.setConfig(killSwitch: on));
+    // Security Phase 1 (B): the Android VPN service enforces it.
+    // Phase 1.1 (CRITICAL #2): native is the single source of truth — the
+    // value it reports back after the (synchronous) write is adopted, so
+    // the switch can never show a value native does not enforce.
+    unawaited(_syncKillSwitch(on));
+  }
+
+  Future<void> _syncKillSwitch(bool on) async {
+    final st = await ProtectionChannel.setConfig(killSwitch: on);
+    if (st == null) return; // no native layer (desktop / tests)
+    if (killSwitch == on && st.killSwitch != on) applyNativeKillSwitch(st.killSwitch);
+  }
+
+  /// Adopts the kill-switch value native holds (startup reconciliation /
+  /// a refused write) WITHOUT writing it back.
+  void applyNativeKillSwitch(bool v) {
+    if (killSwitch == v) return;
+    killSwitch = v;
+    notifyListeners();
   }
 
   /// v4.41 — per-app tunneling setters (the routing page's section).

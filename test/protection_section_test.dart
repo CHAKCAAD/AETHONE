@@ -42,7 +42,9 @@ void main() {
       }),
     )));
     await tester.pumpAndSettle();
-    expect(find.text(en.protStateBlocking), findsOneWidget);
+    // Phase 1.1: a hold on a captive network is «waiting for a usable
+    // network» (the runtime phase), still a blocking hold.
+    expect(find.text(en.protStateWaiting), findsOneWidget);
     expect(find.text(en.protLevelApp), findsOneWidget);
     expect(find.text('${en.protAlwaysOn}: ${en.protUnknown}'), findsOneWidget);
     expect(find.text('${en.protLockdown}: ${en.protUnknown}'), findsOneWidget);

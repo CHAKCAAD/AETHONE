@@ -50,7 +50,7 @@ class SecuritySettingsPage extends StatelessWidget {
 
         // ---- Security Phase 1: what is really enforced (Android) ----
         SizedBox(height: 16 * s),
-        const ProtectionSection(),
+        ProtectionSection(killSwitch: store.killSwitch),
 
         // ---- Section: diagnostics ----
         SizedBox(height: 24 * s),

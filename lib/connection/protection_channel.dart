@@ -29,10 +29,28 @@ class ProtectionStatus {
     this.ipv6,
     this.scope = const {},
     this.network = const {},
+    this.killSwitchSource,
+    this.tunSession = false,
+    this.tunHold = false,
+    this.holdAdoptions = 0,
   });
 
+  /// Security Phase 1.1 — where native took the kill switch from:
+  /// 'stored' | 'migrated' (an existing user's Flutter preference) |
+  /// 'default' | 'default-after-corrupt'; null = older native half.
+  final String? killSwitchSource;
+
+  /// Runtime truth (TunGuard): a session TUN / a blocking hold TUN is open.
+  final bool tunSession;
+  final bool tunHold;
+
+  /// How often a hold TUN could not be built and the session TUN was kept
+  /// open as the block instead (diagnostics).
+  final int holdAdoptions;
+
   /// 'protected' (engine serving the TUN) | 'blocking' (protection hold:
-  /// tunneled traffic is dropped) | 'off'.
+  /// tunneled traffic is dropped) | 'starting' | 'error' (a hold is wanted
+  /// but no interface is open, or the engine failed to stop) | 'off'.
   final String state;
   final bool killSwitch;
   final String systemExclusions;
@@ -69,7 +87,75 @@ class ProtectionStatus {
       ipv6: m['ipv6'] as String?,
       scope: sub(m['scope']),
       network: sub(m['network']),
+      killSwitchSource: m['killSwitchSource'] as String?,
+      tunSession: m['tunSession'] == true,
+      tunHold: m['tunHold'] == true,
+      holdAdoptions: (m['holdAdoptions'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// Security Phase 1.1 — the ONE protection phase the UI shows, derived
+  /// from the RUNTIME state (never from settings alone).
+  ProtectionPhase get phase => ProtectionPhase.of(this);
+
+  /// A user-stored (or migrated) value — as opposed to a default.
+  bool get killSwitchIsUserChoice =>
+      killSwitchSource == 'stored' || killSwitchSource == 'migrated';
+}
+
+/// Security Phase 1.1 — the protection state model. Four concepts stay
+/// SEPARATE in the UI (kill switch setting, Always-on, Lockdown, TUN
+/// state); this enum is only the runtime headline.
+enum ProtectionPhase {
+  /// No native protection layer (desktop / tests / older native half).
+  unavailable,
+
+  /// Engine serving an open session TUN.
+  active,
+
+  /// A blocking TUN is open and nothing passes (protection hold).
+  holdingTraffic,
+
+  /// Holding, and the underlying network is gone / unvalidated / captive.
+  waitingForNetwork,
+
+  /// Tunnel coming up.
+  starting,
+
+  /// No tunnel; the kill switch or system lockdown is configured, but
+  /// NOTHING blocks traffic right now (unless Android lockdown is on).
+  configured,
+
+  /// No tunnel and nothing configured.
+  disabled,
+
+  /// A hold is wanted but no interface is open, or the engine failed to
+  /// stop — the UI must not claim protection.
+  error;
+
+  static ProtectionPhase of(ProtectionStatus? s) {
+    if (s == null) return ProtectionPhase.unavailable;
+    switch (s.state) {
+      case 'protected':
+        return ProtectionPhase.active;
+      case 'blocking':
+        final n = s.network;
+        // Same rule as NetworkRecoveryPolicy: VALIDATED is not required
+        // (networks that block the connectivity check are usable); an
+        // absent network or a captive portal is not. Unknown = not waiting.
+        final noNet = n['present'] == false || n['captive'] == true;
+        return noNet
+            ? ProtectionPhase.waitingForNetwork
+            : ProtectionPhase.holdingTraffic;
+      case 'starting':
+        return ProtectionPhase.starting;
+      case 'error':
+        return ProtectionPhase.error;
+      default:
+        return (s.killSwitch || s.lockdown == true)
+            ? ProtectionPhase.configured
+            : ProtectionPhase.disabled;
+    }
   }
 }
 
@@ -120,6 +206,32 @@ class ProtectionChannel {
     } on MissingPluginException {
       return null;
     }
+  }
+
+  /// Security Phase 1.1 (CRITICAL #2) — the startup reconciliation. Native
+  /// ([ProtectionStore]) is the single source of truth on Android: it has
+  /// already resolved its value (stored > migrated Flutter preference >
+  /// default ON) and the VpnService enforces exactly that. Returns the
+  /// value the UI must show (null = no native layer: keep the Dart value).
+  ///  * native holds a user choice ('stored' / 'migrated') -> native wins;
+  ///  * native fell back to a default but Dart holds a stored choice (a
+  ///    migration native could not read) -> Dart's choice is written to
+  ///    native and the written-back value is returned;
+  ///  * an older native half (no source) -> Dart's value is pushed (the
+  ///    Phase 1 behaviour).
+  static Future<bool?> reconcileKillSwitch({
+    required bool dartValue,
+    required bool dartStored,
+  }) async {
+    if (!supported) return null;
+    final st = await status();
+    if (st == null) return null;
+    if (st.killSwitchIsUserChoice) return st.killSwitch;
+    if (st.killSwitchSource == null || dartStored) {
+      final w = await setConfig(killSwitch: dartValue);
+      return w?.killSwitch ?? dartValue;
+    }
+    return st.killSwitch;
   }
 
   /// Opens Android's VPN settings (Always-on + «Block connections without

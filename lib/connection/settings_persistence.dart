@@ -135,6 +135,11 @@ class SettingsPersistence {
   final Future<SharedPreferences> _prefsFuture;
   Timer? _saveDebounce;
   bool _restored = false;
+
+  /// Security Phase 1.1 — the native kill-switch reconciliation started by
+  /// [restore] (tests await it; the app does not need to).
+  @visibleForTesting
+  Future<void>? ksReconcile;
   ConnectionStore? _store;
 
   /// Applies the persisted values onto [store]. Missing keys keep the
@@ -242,12 +247,25 @@ class SettingsPersistence {
       store.hybridRules = HybridRouting.decodeAll(
         prefs.getString(SettingsKeys.hybridRules),
       );
-      if (prefs.containsKey(SettingsKeys.killSwitch)) {
-        store.killSwitch = prefs.getBool(SettingsKeys.killSwitch)!;
-      }
-      // Security Phase 1 (B): the native kill switch follows the restored
-      // (or default) preference from the first frame on.
-      unawaited(ProtectionChannel.setConfig(killSwitch: store.killSwitch));
+      // Security Phase 1.1 (CRITICAL #2): a corrupt (non-bool) value no
+      // longer throws out of the restore; it counts as "not stored".
+      final ksRaw = prefs.get(SettingsKeys.killSwitch);
+      final ksStored = ksRaw is bool;
+      if (ksStored) store.killSwitch = ksRaw;
+      // Native is the single source of truth on Android (what the VPN
+      // service enforces, also on an Always-on start without this UI): the
+      // UI adopts native's resolved value; a stored Dart choice native
+      // lacks is written to native first. Awaited after the rest of the
+      // restore so a slow channel never delays the other settings.
+      final dartKs = store.killSwitch;
+      ksReconcile = ProtectionChannel.reconcileKillSwitch(
+        dartValue: dartKs,
+        dartStored: ksStored,
+      ).then((v) {
+        if (v != null && v != store.killSwitch && store.killSwitch == dartKs) {
+          store.applyNativeKillSwitch(v);
+        }
+      });
       final look = prefs.getString(SettingsKeys.homeLook);
       if (look == HomeLook.one.name) {
         store.homeLook = HomeLook.one;

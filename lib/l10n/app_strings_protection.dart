@@ -26,6 +26,17 @@ extension ProtectionStrings on AppStrings {
   String protExclusionsSkipped(int n) =>
       _v['protExclusionsSkipped']!.replaceAll('{n}', '$n');
   String get protDesktopNote => _v['protDesktopNote']!;
+  // Security Phase 1.1 — the runtime state model.
+  String get protStateWaiting => _v['protStateWaiting']!;
+  String get protStateStarting => _v['protStateStarting']!;
+  String get protStateError => _v['protStateError']!;
+  String get protStateConfigured => _v['protStateConfigured']!;
+  String get protHoldKsOff => _v['protHoldKsOff']!;
+  String get protKillSwitchLine => _v['protKillSwitchLine']!;
+  String get protTunLine => _v['protTunLine']!;
+  String get protTunSession => _v['protTunSession']!;
+  String get protTunHold => _v['protTunHold']!;
+  String get protTunNone => _v['protTunNone']!;
 }
 
 const Map<String, String> _protEn = {
@@ -49,6 +60,16 @@ const Map<String, String> _protEn = {
   'protCaptiveNow': 'This Wi-Fi needs sign-in (captive portal).',
   'protExclusionsSkipped': '{n} excluded app(s) not applied: they share a system ID with other apps, so they stay in the tunnel.',
   'protDesktopNote': 'Not enforced on this platform yet.',
+  'protStateWaiting': "Kill switch active — traffic blocked while waiting for a usable network",
+  'protStateStarting': "Tunnel starting…",
+  'protStateError': "Protection error — no blocking interface is open. Reconnect or disconnect.",
+  'protStateConfigured': "Tunnel not running — traffic is NOT protected right now. The kill switch applies once you connect.",
+  'protHoldKsOff': "The kill switch is off, but this hold stays until you connect or tap Disconnect (it is never released silently).",
+  'protKillSwitchLine': "Kill switch (AETHONE)",
+  'protTunLine': "VPN interface",
+  'protTunSession': "Tunnel active",
+  'protTunHold': "Blocking interface (nothing passes)",
+  'protTunNone': "None",
 };
 
 const Map<String, String> _protFa = {
@@ -72,6 +93,16 @@ const Map<String, String> _protFa = {
   'protCaptiveNow': 'این وای‌فای نیاز به ورود دارد (Captive Portal).',
   'protExclusionsSkipped': '\u2066{n}\u2069 برنامه مستثنا اعمال نشد: شناسه سیستمی مشترک با برنامه‌های دیگر دارند، پس داخل تونل می‌مانند.',
   'protDesktopNote': 'روی این پلتفرم هنوز اعمال نمی‌شود.',
+  'protStateWaiting': "Kill Switch فعال است — ترافیک تا پیدا شدن شبکهٔ قابل استفاده مسدود است",
+  'protStateStarting': "در حال راه‌اندازی تونل…",
+  'protStateError': "خطای حفاظت — هیچ رابط مسدودکننده‌ای باز نیست. دوباره وصل شوید یا قطع کنید.",
+  'protStateConfigured': "تونل اجرا نیست — ترافیک الان محافظت نمی‌شود. Kill Switch پس از اتصال اعمال می‌شود.",
+  'protHoldKsOff': "Kill Switch خاموش است، اما این مسدودسازی تا اتصال دوباره یا زدن «قطع اتصال» باقی می‌ماند (هرگز بی‌صدا برداشته نمی‌شود).",
+  'protKillSwitchLine': "Kill Switch (AETHONE)",
+  'protTunLine': "رابط VPN",
+  'protTunSession': "تونل فعال",
+  'protTunHold': "رابط مسدودکننده (هیچ ترافیکی عبور نمی‌کند)",
+  'protTunNone': "هیچ",
 };
 
 const Map<String, String> _protRu = {
@@ -95,6 +126,16 @@ const Map<String, String> _protRu = {
   'protCaptiveNow': 'Этот Wi-Fi требует входа (captive portal).',
   'protExclusionsSkipped': 'Исключения не применены ({n}): у приложений общий системный ID с другими, они остаются в туннеле.',
   'protDesktopNote': 'На этой платформе пока не обеспечивается.',
+  'protStateWaiting': "Kill Switch активен — трафик заблокирован до появления рабочей сети",
+  'protStateStarting': "Туннель запускается…",
+  'protStateError': "Ошибка защиты — блокирующий интерфейс не открыт. Переподключитесь или отключитесь.",
+  'protStateConfigured': "Туннель не запущен — трафик сейчас НЕ защищён. Kill Switch начнёт действовать после подключения.",
+  'protHoldKsOff': "Kill Switch выключен, но эта блокировка сохранится, пока вы не подключитесь или не нажмёте «Отключить» (она никогда не снимается молча).",
+  'protKillSwitchLine': "Kill Switch (AETHONE)",
+  'protTunLine': "VPN-интерфейс",
+  'protTunSession': "Туннель активен",
+  'protTunHold': "Блокирующий интерфейс (ничего не проходит)",
+  'protTunNone': "Нет",
 };
 
 const Map<String, String> _protZh = {
@@ -118,6 +159,16 @@ const Map<String, String> _protZh = {
   'protCaptiveNow': '此 Wi-Fi 需要登录（认证门户）。',
   'protExclusionsSkipped': '{n} 个排除未生效：这些应用与其他应用共享系统 ID，因此仍在隧道内。',
   'protDesktopNote': '此平台尚未强制执行。',
+  'protStateWaiting': "Kill Switch 已生效 — 在等待可用网络期间流量被阻止",
+  'protStateStarting': "隧道正在启动…",
+  'protStateError': "保护错误 — 没有打开的阻断接口。请重新连接或断开。",
+  'protStateConfigured': "隧道未运行 — 当前流量未受保护。Kill Switch 将在连接后生效。",
+  'protHoldKsOff': "Kill Switch 已关闭，但此阻断会保持到您重新连接或点按“断开”为止（绝不会静默解除）。",
+  'protKillSwitchLine': "Kill Switch (AETHONE)",
+  'protTunLine': "VPN 接口",
+  'protTunSession': "隧道已激活",
+  'protTunHold': "阻断接口（没有流量通过）",
+  'protTunNone': "无",
 };
 
 const Map<String, String> _protTk = _protEn;

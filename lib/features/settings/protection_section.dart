@@ -7,6 +7,8 @@
 /// Android only; elsewhere the page shows the desktop caveat instead.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../connection/protection_channel.dart';
@@ -17,32 +19,91 @@ import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
 class ProtectionSection extends StatefulWidget {
-  const ProtectionSection({super.key, this.loader});
+  const ProtectionSection({
+    super.key,
+    this.loader,
+    this.killSwitch,
+    this.pollEvery = const Duration(seconds: 3),
+  });
 
   /// Test seam: the status source (defaults to the platform channel).
   final Future<ProtectionStatus?> Function()? loader;
+
+  /// Security Phase 1.1 — the kill-switch preference the page shows; a
+  /// change re-reads the native status at once (the two never disagree on
+  /// screen for longer than one channel round-trip).
+  final bool? killSwitch;
+
+  /// Live refresh while the page is visible (hold entered / released,
+  /// network lost, Always-on switched in Android settings). null = off.
+  final Duration? pollEvery;
 
   @override
   State<ProtectionSection> createState() => _ProtectionSectionState();
 }
 
-class _ProtectionSectionState extends State<ProtectionSection> {
+class _ProtectionSectionState extends State<ProtectionSection>
+    with WidgetsBindingObserver {
   ProtectionStatus? _status;
   bool _loaded = false;
+  Timer? _poll;
+  bool _inFlight = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+    _startPoll();
+  }
+
+  void _startPoll() {
+    _poll?.cancel();
+    final every = widget.pollEvery;
+    if (every != null) _poll = Timer.periodic(every, (_) => _refresh());
+  }
+
+  @override
+  void didUpdateWidget(ProtectionSection old) {
+    super.didUpdateWidget(old);
+    if (old.killSwitch != widget.killSwitch) _refresh();
+    if (old.pollEvery != widget.pollEvery) _startPoll();
+  }
+
+  /// Phase 1.1 — returning from Android's VPN settings (Always-on /
+  /// lockdown can only change there) re-reads the real state; the old
+  /// code refreshed right after startActivity returned, i.e. BEFORE the
+  /// user changed anything. Paused = no polling (no background work).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _startPoll();
+    } else if (state == AppLifecycleState.paused) {
+      _poll?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _refresh() async {
-    final s = await (widget.loader ?? ProtectionChannel.status)();
-    if (!mounted) return;
-    setState(() {
-      _status = s;
-      _loaded = true;
-    });
+    if (_inFlight) return;
+    _inFlight = true;
+    try {
+      final s = await (widget.loader ?? ProtectionChannel.status)();
+      if (!mounted) return;
+      setState(() {
+        _status = s;
+        _loaded = true;
+      });
+    } finally {
+      _inFlight = false;
+    }
   }
 
   Future<void> _setPublicWifi(bool on) async {
@@ -62,11 +123,23 @@ class _ProtectionSectionState extends State<ProtectionSection> {
       // No native protection layer (desktop / tests / older native half).
       return SubSectionCard(child: SettingInfoText(t.protDesktopNote));
     }
-    final state = switch (st.state) {
-      'protected' => t.protStateProtected,
-      'blocking' => t.protStateBlocking,
+    // Phase 1.1 — the headline is the RUNTIME phase; the kill switch,
+    // Always-on, lockdown and the TUN are four separate lines below.
+    final phase = st.phase;
+    final state = switch (phase) {
+      ProtectionPhase.active => t.protStateProtected,
+      ProtectionPhase.holdingTraffic => t.protStateBlocking,
+      ProtectionPhase.waitingForNetwork => t.protStateWaiting,
+      ProtectionPhase.starting => t.protStateStarting,
+      ProtectionPhase.error => t.protStateError,
+      ProtectionPhase.configured => t.protStateConfigured,
       _ => t.protStateOff,
     };
+    final holding = phase == ProtectionPhase.holdingTraffic ||
+        phase == ProtectionPhase.waitingForNetwork;
+    final tunLine = st.tunSession && phase == ProtectionPhase.active
+        ? t.protTunSession
+        : (st.tunHold ? t.protTunHold : t.protTunNone);
     final level = switch (st.level) {
       'system-lockdown' => t.protLevelLockdown,
       'app-kill-switch' => t.protLevelApp,
@@ -76,9 +149,12 @@ class _ProtectionSectionState extends State<ProtectionSection> {
     final skipped = (st.scope['skippedSharedUid'] as Map?)?.length ?? 0;
     final lines = <String>[
       state,
-      level,
+      if (holding && !st.killSwitch && st.lockdown != true) t.protHoldKsOff,
+      '${t.protKillSwitchLine}: ${st.killSwitch ? t.settingsOn : t.settingsOff}',
       '${t.protAlwaysOn}: ${flag(st.alwaysOn)}',
       '${t.protLockdown}: ${flag(st.lockdown)}',
+      '${t.protTunLine}: $tunLine',
+      level,
       if (st.ipv6 != null)
         '${t.protIpv6}: ${st.ipv6 == 'captured' ? t.protIpv6Captured : t.protIpv6Blocked}',
       if (st.captivePortal) t.protCaptiveNow,
@@ -114,10 +190,8 @@ class _ProtectionSectionState extends State<ProtectionSection> {
                 icon: AppAssets.iconSetting,
                 title: t.protOpenVpnSettings,
                 description: t.protOpenVpnSettingsDesc,
-                onTap: () async {
-                  await ProtectionChannel.openVpnSettings();
-                  await _refresh();
-                },
+                // the refresh happens on resume (didChangeAppLifecycleState)
+                onTap: () => ProtectionChannel.openVpnSettings(),
               ),
               SettingToggleRow(
                 keyId: 'public-wifi',
