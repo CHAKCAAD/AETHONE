@@ -24,6 +24,7 @@ import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/lantern_platform.dart';
+import 'package:aethone/connection/network_recovery.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
@@ -3000,7 +3001,101 @@ void main() {
       expect(adapter.networkPolicy.unusableReason, 'captivePortal');
     });
   });
+  group('Security Phase 1.1 x IAPE phase 2 (integration)', () {
+    test('a captive portal before the Auto walk: no candidate is attempted '
+        '(or learned as failed) until the network is usable', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        final core = _FlakySmartCore(failFirstN: 99);
+        final hub = IapeHub.memory();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        adapter.networkPolicy.onEvent(NetChange.captive, present: true, captive: true);
+        final done = adapter.connect();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(events.whereType<EngineSmartAttempt>(), isEmpty,
+            reason: 'no protocol is tried behind a portal');
+        expect(core.startedArgs, isEmpty);
+        expect(hub.diagnostics.current?.events.join('|'), contains('captivePortal'));
+        adapter.networkPolicy.onEvent(NetChange.validated,
+            present: true, captive: false, validated: true);
+        await done;
+        await pumpEventQueue();
+        expect(events.whereType<EngineSmartAttempt>().where((e) => !e.measuring).length, 6);
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a network loss DURING an attempt: that failure is not learned and '
+        'the same candidate is retried', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        late PlatformEngineAdapter adapter;
+        final core = _HookedSmartCore(failFirstN: 99, onStart: (n) {
+          if (n == 1) {
+            adapter.networkPolicy.onEvent(NetChange.lost, present: false, captive: false);
+            Timer(const Duration(milliseconds: 50), () {
+              adapter.networkPolicy.onEvent(NetChange.available,
+                  present: true, captive: false, validated: true);
+            });
+          }
+        });
+        final hub = IapeHub.memory();
+        adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        await adapter.connect();
+        await pumpEventQueue();
+        final attempts = hub.diagnostics.current!.attempts;
+        expect(attempts.first.failCode, 'networkChanged');
+        expect(attempts[1].candidate, attempts.first.candidate,
+            reason: 'the interrupted candidate is retried, not skipped');
+        expect(core.startedArgs.length, 7, reason: '6 candidates + 1 retry');
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('NetworkRecoveryPolicy.disruptions counts lost / switched / captive only', () {
+      final p = NetworkRecoveryPolicy();
+      p.onEvent(NetChange.available, present: true, captive: false);
+      p.onEvent(NetChange.validated, present: true, captive: false, validated: true);
+      expect(p.disruptions, 0);
+      p.onEvent(NetChange.lost, present: false, captive: false);
+      p.onEvent(NetChange.switched, present: true, captive: false);
+      p.onEvent(NetChange.captive, present: true, captive: true);
+      expect(p.disruptions, 3);
+    });
+  });
 }
+
+class _HookedSmartCore extends _FlakySmartCore {
+  _HookedSmartCore({required super.failFirstN, required this.onStart});
+  final void Function(int n) onStart;
+  @override
+  int coreStart(List<String> args) {
+    final r = super.coreStart(args);
+    onStart(startedArgs.length);
+    return r;
+  }
+}
+
 
 /// The mocked `aethone/engine` channel (v4.26: hoisted to top level — the
 /// round-4 groups share it; it captures nothing group-local).

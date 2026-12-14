@@ -77,6 +77,13 @@ class NetworkRecoveryPolicy {
   String get transport => _transport;
   bool get usable => _present && !_captive;
 
+  /// Security Phase 1.1 — how many disruptive events (lost / switched /
+  /// captive) were seen. A connect attempt that spans a change of this
+  /// counter ran across a network disruption: its outcome must not be
+  /// learned as the candidate's (IAPE integration).
+  int get disruptions => _disruptions;
+  int _disruptions = 0;
+
   /// True while the network changed families/links too often recently.
   bool get flapping {
     _prune();
@@ -102,6 +109,11 @@ class NetworkRecoveryPolicy {
     if (change == NetChange.switched || change == NetChange.lost) {
       _churn.add(now);
       _prune();
+    }
+    if (change == NetChange.switched ||
+        change == NetChange.lost ||
+        change == NetChange.captive) {
+      _disruptions++;
     }
     final wakes = change == NetChange.available ||
         change == NetChange.switched ||

@@ -1237,10 +1237,37 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     ]);
     var lastCode = 'smartExhausted';
     var lastMsg = 'no candidate was ever attempted';
+    // Security Phase 1.1 × IAPE phase 2 — attempts that a network loss /
+    // switch / captive portal interrupted are retried (not learned), at
+    // most this many times per walk.
+    var netRetries = 0;
 
     for (var i = 0; i < entries.length; i++) {
       if (_stale(gen)) return; // cancelled / superseded — silent
       final entry = entries[i];
+      // Security Phase 1.1 × IAPE phase 2 — a lost network / a captive
+      // portal is not a protocol failure: the walk WAITS (bounded,
+      // cancellable) instead of failing every candidate in turn, and the
+      // wait does not burn the overall Auto budget (the budget measures
+      // connection attempts, not time without a network).
+      if (!_net.usable || _net.flapping) {
+        budgetWatch.stop();
+        diag.event('waiting for a usable network '
+            '(${_net.unusableReason ?? 'flapping'})');
+        final w = await _net.waitUsable(
+          budget: _networkWaitBudget,
+          cancelled: () => _stale(gen),
+        );
+        budgetWatch.start();
+        if (w == NetWaitOutcome.cancelled || _stale(gen)) return;
+        if (w == NetWaitOutcome.timedOut) {
+          lastCode = _net.unusableReason ?? 'networkUnavailable';
+          lastMsg = 'no usable network for '
+              '${_networkWaitBudget.inSeconds} s';
+          break;
+        }
+      }
+      final netEpoch = _net.disruptions;
       // Phase 2 — overall connection budget: clamp this window to what is
       // left; stop when less than a useful window (10 s) remains.
       final left = plan.budget - budgetWatch.elapsed;
@@ -1290,6 +1317,20 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       }
       if (ok && entry.candidate.key == 'lantern') {
         diag.lantern(LanternPhase.trafficVerified);
+      }
+      // Security Phase 1.1 × IAPE phase 2 — the network was lost / switched
+      // / turned captive DURING this attempt: its failure says nothing
+      // about the candidate (no learning, no breaker), so the same
+      // candidate is retried once the network is usable again (bounded).
+      if (!ok && failed && _net.disruptions != netEpoch && netRetries < 2) {
+        netRetries++;
+        diag.attemptEnd(ok: false, failCode: 'networkChanged');
+        diag.event('network changed during ${entry.candidate.key} — '
+            'not learned, retrying');
+        await _waitForPortFree(gen, _activePort);
+        if (_stale(gen)) return;
+        i--;
+        continue;
       }
       diag.attemptEnd(ok: ok, failCode: ok ? null : lastCode);
 
