@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- UI-step packaging (v4.9) permissions + the M2 VPN plumbing that
          SHIPPED TOGETHER WITH the real VpnService implementation (honesty
          rule: no permission is declared before the code that needs it). -->
@@ -15,6 +16,16 @@
          system package installer, which always asks the user to confirm
          (ACTION_VIEW via the FileProvider below — never a silent install). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Smart Data Manager (docs/data-manager.md §3): Usage Access — the
+         user grants it in system settings (Settings › Usage access); it
+         lets NetworkStatsManager return per-app Wi-Fi / mobile usage. The
+         app works without it (tunnel-only fallback). Not a runtime grant;
+         declared so the system lists the app on the Usage Access page. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions"/>
+    <!-- Smart Data Manager: re-arm the inexact 30-min quota check after a
+         reboot (QuotaAlarmReceiver; no service is started). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- Family Shield (phase 1): backup rules only EXCLUDE the shield store and
          PIN state (res/xml/backup_rules.xml, data_extraction_rules.xml); all
          other app data keeps its existing backup behaviour. -->
@@ -116,6 +127,17 @@
         <receiver
             android:name=".shield.ShieldTestReceiver"
             android:exported="false"/>
+        <!-- Smart Data Manager — the inexact quota-check alarm + its re-arm
+             after boot / app update. Not exported: only the system (boot,
+             package replaced) and this app's own PendingIntent reach it. -->
+        <receiver
+            android:name=".datamanager.QuotaAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
         <!-- v2.1.0 — the widget power button's toggle receiver. -->
         <receiver
             android:name=".WidgetToggleReceiver"

@@ -590,6 +590,15 @@ class MainActivity : FlutterActivity() {
                     clearCoreLog()
                     result.success(null)
                 }
+                // Smart Data Manager (docs/data-manager.md §7): the two
+                // system-settings intents on the main thread, every other
+                // dm* call on the analytics I/O thread.
+                in com.chakcaad.aethone.datamanager.DataManagerChannel.UI_METHODS -> result.success(
+                    com.chakcaad.aethone.datamanager.DataManagerChannel.openUi(this, call.method, dmArgs(call.arguments)),
+                )
+                in com.chakcaad.aethone.datamanager.DataManagerChannel.METHODS -> analyticsIo(result) {
+                    com.chakcaad.aethone.datamanager.DataManagerChannel.handle(this, call.method, dmArgs(call.arguments))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -666,6 +675,9 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun dmArgs(a: Any?): Map<String, Any?> = (a as? Map<String, Any?>) ?: emptyMap()
 
     private fun <T> analyticsIo(result: MethodChannel.Result, block: () -> T) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())

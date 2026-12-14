@@ -173,11 +173,14 @@ object HybridRouter {
             val p = policy.get()
             val metering = com.chakcaad.aethone.analytics.TrafficMeter.active
             val shieldOn = com.chakcaad.aethone.shield.FamilyShield.active
+            // Smart Data Manager: a quota rule needs the owner uid too
+            // (one shared lookup, never a second one).
+            val quota = com.chakcaad.aethone.datamanager.QuotaGuard.tracking
             val needUid = com.chakcaad.aethone.shield.RouteGate.needsUid(
                 shieldOn && com.chakcaad.aethone.shield.FamilyShield.needsUid,
                 p?.hasAppRules == true,
                 metering,
-            )
+            ) || quota
             // no context yet (should not happen on a routed start): leave the
             // lookup to the meter's own fallback instead of booking INVALID
             val uid = if (needUid && appContext != null) ownerUid(proto, src, sport, dst, dport) else null
@@ -185,6 +188,17 @@ object HybridRouter {
                 com.chakcaad.aethone.shield.FamilyShield.decide(proto, src, sport, dst, dport, name, uid, shield, shieldAware)
             } else {
                 null
+            }
+            // Smart Data Manager (docs/data-manager.md §4): AFTER Family
+            // Shield (a shield block stays a shield block), BEFORE the hybrid
+            // policy and any dial — an over-quota app's flow is refused here
+            // (fail-closed reject, never "direct"); an unknown owner never is.
+            // A failure inside the quota check fails OPEN (the flow goes on as
+            // before): a data limit must never take the whole tunnel down.
+            if (quota && sd !is com.chakcaad.aethone.shield.ShieldDecision.Decision.Block &&
+                runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.refuseFlow(proto, src, sport, dst, dport, uid) }.getOrDefault(false)
+            ) {
+                return ROUTE_REJECT // counted by QuotaGuard, not as a hybrid refusal
             }
             val out = com.chakcaad.aethone.shield.RouteGate.combine(sd, metering) {
                 if (p == null) ROUTE_DEFAULT else hybridAnswer(p, uid, name, dst)

@@ -199,6 +199,26 @@ class AethoneVpnService : VpnService() {
                 "txBytes" to svc.readCounter(STATS_TX_BYTES),
             )
         }
+
+        /// Smart Data Manager — what the RUNNING tunnel covers: whether its
+        /// per-flow callbacks are on (routed start) and its per-app scope.
+        /// null = no tunnel up (VPN off, proxy mode, starting, stopping).
+        data class TunnelScope(val routed: Boolean, val appMode: String, val apps: Set<String>)
+
+        fun tunnelScope(): TunnelScope? {
+            val svc = instance ?: return null
+            if (!svc.zeptunUp || svc.engine.state() != com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING) return null
+            return svc.liveScope
+        }
+
+        /// Smart Data Manager — zeptun_revalidate_flows through the counter
+        /// gate: runs only while the engine is OPEN and can never overlap
+        /// nativeStop's destroy (the same door every counter read uses).
+        fun revalidateFlowsGated(): Boolean {
+            val svc = instance ?: return false
+            if (!svc.zeptunUp) return false
+            return svc.counterGate.read { Zeptun.nativeRevalidateFlows().toLong() } == 0L
+        }
     }
 
     @Volatile private var descriptor: ParcelFileDescriptor? = null
@@ -236,6 +256,10 @@ class AethoneVpnService : VpnService() {
     /// captured, DNS hijack, routed callbacks). Toggling it restarts the
     /// tunnel like a port change; rule edits alone never do.
     @Volatile private var liveShield: Boolean = false
+
+    /// Smart Data Manager — the running tunnel's flow-callback / app scope
+    /// (see [tunnelScope]); null while no engine is published.
+    @Volatile private var liveScope: TunnelScope? = null
 
     /// Family Shield 2.1 — the loopback-gate session zeptun authenticates
     /// with (secret prefix; a new session restarts zeptun).
@@ -739,12 +763,15 @@ class AethoneVpnService : VpnService() {
             return abort("stopped-during-start")
         }
         onNativeCall()
+        val quotaRouted = com.chakcaad.aethone.datamanager.QuotaGuard.wantsRoutedStart(this)
         val rc = if (routing != null) {
             Zeptun.nativeStartRouted(this, fd.fd, toml, routing.routeServers)
-        } else if (metered || shieldPlan.active) {
+        } else if (metered || shieldPlan.active || quotaRouted) {
             // Family Shield is a trigger for the routed start too: the flow
             // callback carries the shield verdict and app restrictions even
             // on a single-tunnel protocol (no route servers, no policy).
+            // Smart Data Manager: so is a Block quota rule (the callback is
+            // the only place Aethone can refuse an app's flow).
             Zeptun.nativeStartRouted(this, fd.fd, toml, "")
         } else {
             Zeptun.nativeStart(this, fd.fd, toml)
@@ -776,6 +803,11 @@ class AethoneVpnService : VpnService() {
         liveRoutingKey = routingKey
         liveShield = shieldPlan.active
         liveGateKey = gateKey
+        liveScope = TunnelScope(
+            routed = routing != null || metered || shieldPlan.active || quotaRouted,
+            appMode = if (appMode == "allow" && !allowApplied) "all" else appMode,
+            apps = apps.toSet(),
+        )
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = true
         // Family Shield phase 2: the list updater fetches through this
         // tunnel's SOCKS listener (the app's own uid is outside the VPN).
@@ -818,6 +850,9 @@ class AethoneVpnService : VpnService() {
                 "(protect callback installed)",
         )
         EngineBridge.emit(upEvent(port))
+        // Smart Data Manager: start the quota loop for this tunnel (never
+        // fatal to the tunnel).
+        runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.onTunnelUp(this) }
         // v1.0.1 — the home widget + the QS tile flip with the real thing:
         // zeptun is serving the TUN now, so the surfaces say CONNECTED.
         AethoneHomeWidget.pushNamed(this, AethoneHomeWidget.STATE_CONNECTED)
@@ -907,6 +942,8 @@ class AethoneVpnService : VpnService() {
         if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.end()
         meteredLive = false
         liveRoutingKey = ""
+        liveScope = null
+        runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.onTunnelDown() }
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = false
         com.chakcaad.aethone.shield.ShieldLists.onTunnelDown()
         if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)

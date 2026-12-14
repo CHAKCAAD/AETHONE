@@ -1,0 +1,269 @@
+package com.chakcaad.aethone.datamanager
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import com.chakcaad.aethone.analytics.TrafficStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.TimeZone
+import java.util.UUID
+
+/// Smart Data Manager — the `aethone/engine` channel methods (prefix `dm`).
+/// Everything except the two settings intents runs on the analytics I/O
+/// thread (MainActivity.analyticsIo); nothing here runs on the main thread.
+/// Results are JSON strings (one decode on the Dart side).
+object DataManagerChannel {
+    val METHODS = setOf(
+        "dmState", "dmUpsertRule", "dmDeleteRule", "dmSetRuleEnabled", "dmPauseRule", "dmGrant", "dmCancelGrant",
+        "dmSetBudget", "dmDeleteBudget", "dmSetSaver", "dmSetExempt", "dmSetStrings", "dmHistory", "dmAppSeries",
+        "dmOverview", "dmOpenUsageAccess", "dmOpenAppData",
+    )
+    val UI_METHODS = setOf("dmOpenUsageAccess", "dmOpenAppData")
+
+    private fun store(ctx: Context) = ConfigStore.get(ctx)
+    private fun history(ctx: Context) = HistoryStore.get(ctx)
+
+    /// Main thread only: opens a system screen. Returns true when started.
+    fun openUi(activity: Activity, method: String, args: Map<String, Any?>): Boolean {
+        val intents = when (method) {
+            "dmOpenUsageAccess" -> listOf(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:${activity.packageName}")),
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+            )
+            "dmOpenAppData" -> listOf(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${args["app"]}")),
+            )
+            else -> emptyList()
+        }
+        for (i in intents) {
+            try {
+                activity.startActivity(i)
+                return true
+            } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    /// Background thread. Returns a JSON string.
+    fun handle(context: Context, method: String, args: Map<String, Any?>): String {
+        val ctx = context.applicationContext
+        val now = System.currentTimeMillis()
+        fun changed(events: List<HistoryStore.Event>): String {
+            history(ctx).add(events, now)
+            QuotaAlarm.sync(ctx)
+            return QuotaGuard.evaluate(ctx, method).toString()
+        }
+        return when (method) {
+            "dmState" -> {
+                history(ctx).compact(now)
+                QuotaAlarm.sync(ctx) // re-arm after a force-stop cleared it
+                QuotaGuard.evaluate(ctx, "ui").toString()
+            }
+            "dmUpsertRule" -> {
+                val o = JSONObject(args["rule"] as String)
+                if (o.optString("id").isEmpty()) o.put("id", UUID.randomUUID().toString())
+                var parsed = store(ctx).ruleFrom(o) ?: return err("invalid-rule")
+                var created = false
+                store(ctx).update { c ->
+                    val old = c.rules.firstOrNull { it.id == parsed.id }
+                    created = old == null
+                    parsed = parsed.copy(createdAt = old?.createdAt ?: now, updatedAt = now)
+                    parsed.problem()?.let { throw IllegalArgumentException("invalid-rule:$it") }
+                    c.copy(
+                        rules = if (old == null) c.rules + parsed else c.rules.map { if (it.id == parsed.id) parsed else it },
+                        // a changed rule starts a fresh alert series
+                        alertLog = if (old != null && (old.limitBytes != parsed.limitBytes || old.period != parsed.period || old.net != parsed.net))
+                            c.alertLog.filterKeys { !it.startsWith("${parsed.id}|") } else c.alertLog,
+                    )
+                }
+                changed(listOf(HistoryStore.Event(if (created) "rule-created" else "rule-updated", parsed.id, parsed.app, describe(parsed))))
+            }
+            "dmDeleteRule" -> {
+                val id = args["id"] as String
+                var app: String? = null
+                store(ctx).update { c ->
+                    app = c.rules.firstOrNull { it.id == id }?.app
+                    c.copy(
+                        rules = c.rules.filter { it.id != id },
+                        grants = c.grants.filter { it.ruleId != id },
+                        alertLog = c.alertLog.filterKeys { !it.startsWith("$id|") },
+                        blockedRules = c.blockedRules - id,
+                    )
+                }
+                changed(listOf(HistoryStore.Event("rule-deleted", id, app, null)))
+            }
+            "dmSetRuleEnabled" -> {
+                val id = args["id"] as String
+                val on = args["enabled"] == true
+                var app: String? = null
+                store(ctx).update { c -> c.copy(rules = c.rules.map { if (it.id == id) it.copy(enabled = on, updatedAt = now).also { r -> app = r.app } else it }) }
+                changed(listOf(HistoryStore.Event(if (on) "rule-enabled" else "rule-disabled", id, app, null)))
+            }
+            "dmPauseRule" -> {
+                val id = args["id"] as String
+                val until = (args["until"] as Number?)?.toLong() ?: 0L
+                var app: String? = null
+                store(ctx).update { c -> c.copy(rules = c.rules.map { if (it.id == id) it.copy(pausedUntil = until, updatedAt = now).also { r -> app = r.app } else it }) }
+                changed(listOf(HistoryStore.Event(if (until > now) "rule-paused" else "rule-resumed", id, app, if (until > now) until.toString() else null)))
+            }
+            "dmGrant" -> {
+                val id = args["id"] as String
+                val kind = args["kind"] as String
+                val extra = (args["bytes"] as Number?)?.toLong() ?: 0L
+                var ev: HistoryStore.Event? = null
+                store(ctx).update { c ->
+                    val r = c.rules.firstOrNull { it.id == id } ?: throw IllegalArgumentException("no-rule")
+                    val tz = TimeZone.getDefault()
+                    val until = if (kind == "extra") {
+                        require(extra in 1..(1L shl 50)) { "invalid-extra" }
+                        Periods.window(r, now, tz).end
+                    } else {
+                        QuotaEvaluator.releaseUntil(kind, r, now, tz) ?: throw IllegalArgumentException("invalid-kind")
+                    }
+                    ev = HistoryStore.Event(kind, id, r.app, if (kind == "extra") extra.toString() else until.toString())
+                    c.copy(grants = c.grants + Grant(c.nextGrantId, id, kind, until, if (kind == "extra") extra else 0, now), nextGrantId = c.nextGrantId + 1)
+                }
+                changed(listOfNotNull(ev))
+            }
+            "dmCancelGrant" -> {
+                val gid = (args["grantId"] as Number).toLong()
+                var ev: HistoryStore.Event? = null
+                store(ctx).update { c ->
+                    c.grants.firstOrNull { it.id == gid }?.let { g ->
+                        ev = HistoryStore.Event("grant-cancelled", g.ruleId, c.rules.firstOrNull { it.id == g.ruleId }?.app, g.kind)
+                    }
+                    c.copy(grants = c.grants.filter { it.id != gid })
+                }
+                changed(listOfNotNull(ev))
+            }
+            "dmSetBudget" -> {
+                val b = store(ctx).budgetFrom(JSONObject(args["budget"] as String)) ?: return err("invalid-budget")
+                if (b.net !in setOf(NetScope.MOBILE, NetScope.WIFI) || b.limitBytes <= 0 || b.startDay !in 1..31) return err("invalid-budget")
+                store(ctx).update { c ->
+                    c.copy(
+                        budgets = c.budgets.filter { it.net != b.net } + b,
+                        alertLog = c.alertLog.filterKeys { !it.startsWith("budget:${b.net.name}|") },
+                    )
+                }
+                changed(listOf(HistoryStore.Event("budget-set", "budget:${b.net.name}", null, "${b.limitBytes}@${b.startDay}")))
+            }
+            "dmDeleteBudget" -> {
+                val net = args["net"] as String
+                store(ctx).update { c -> c.copy(budgets = c.budgets.filter { it.net.name != net }) }
+                changed(listOf(HistoryStore.Event("budget-deleted", "budget:$net", null, null)))
+            }
+            "dmSetSaver" -> {
+                val s = store(ctx).saverFrom(JSONObject(args["saver"] as String))
+                store(ctx).update { c -> c.copy(saver = s) }
+                changed(listOf(HistoryStore.Event("saver-set", null, null, s.manual)))
+            }
+            "dmSetExempt" -> {
+                @Suppress("UNCHECKED_CAST")
+                val apps = (args["apps"] as? List<String>)?.toSet() ?: emptySet()
+                store(ctx).update { c -> c.copy(exempt = apps) }
+                changed(listOf(HistoryStore.Event("exempt-set", null, null, apps.size.toString())))
+            }
+            "dmSetStrings" -> {
+                @Suppress("UNCHECKED_CAST")
+                val m = (args["strings"] as? Map<String, String>) ?: emptyMap()
+                val cur = store(ctx).read().strings
+                if (cur != m) store(ctx).update { c -> c.copy(strings = m) }
+                "{}"
+            }
+            "dmHistory" -> history(ctx).list(args["app"] as String?, (args["limit"] as Number?)?.toInt() ?: 100).toString()
+            "dmAppSeries" -> appSeries(ctx, args)
+            "dmOverview" -> overview(ctx, (args["days"] as Number?)?.toInt() ?: 30)
+            else -> err("unknown-method")
+        }
+    }
+
+    private fun err(code: String) = JSONObject().put("error", code).toString()
+
+    private fun describe(r: QuotaRule) = "${r.limitBytes}/${r.period.name}/${r.net.name}/${r.action.name}"
+
+    private fun tzOffset(t: Long): Long = TimeZone.getDefault().getOffset(t).toLong()
+
+    /// One app's chart: per bucket {t, mobileUp, mobileDown, wifiUp, wifiDown,
+    /// roam} from NetworkStats, or {t, up, down} from the tunnel meter
+    /// (source "tunnel") when Usage Access is missing.
+    private fun appSeries(ctx: Context, a: Map<String, Any?>): String {
+        val app = a["app"] as String
+        val from = (a["from"] as Number).toLong()
+        val to = (a["to"] as Number).toLong()
+        val bucket = ((a["bucketMs"] as Number?)?.toLong() ?: 86_400_000L).coerceAtLeast(3_600_000L)
+        val out = JSONObject()
+        val uid = try { ctx.packageManager.getApplicationInfo(app, 0).uid } catch (_: Exception) { null }
+        val nsm = if (uid != null) UsageSource.uidSeries(ctx, uid, Window(from, to), bucket, ::tzOffset) else null
+        if (nsm != null) {
+            out.put("source", "netstats")
+            out.put("series", JSONArray().apply {
+                nsm.toSortedMap().forEach { (t, nb) ->
+                    put(JSONObject().put("t", t).put("mobileUp", nb.mobileTx).put("mobileDown", nb.mobileRx)
+                        .put("wifiUp", nb.wifiTx).put("wifiDown", nb.wifiRx).put("roam", nb.roamRx + nb.roamTx))
+                }
+            })
+            val shared = try { ctx.packageManager.getPackagesForUid(uid!!)?.toList() ?: emptyList() } catch (_: Exception) { emptyList<String>() }
+            out.put("sharedUid", JSONArray(shared.filter { it != app }))
+        } else {
+            out.put("source", if (uid == null) "not-installed" else "tunnel")
+            val q = JSONObject().put("from", from).put("to", to).put("bucketMs", bucket)
+                .put("tzOffsetMs", tzOffset(System.currentTimeMillis())).put("app", app)
+            val r = try { TrafficStore.get(ctx).query(q) } catch (_: Throwable) { JSONObject() }
+            out.put("series", r.optJSONArray("series") ?: JSONArray())
+        }
+        return out.toString()
+    }
+
+    @Volatile private var overviewCache: Pair<Long, String>? = null
+
+    /// Overview: device totals per day (Mobile / Wi-Fi) for the last [days]
+    /// local days, and the apps of the current month per network. Cached
+    /// 60 s (each day is one platform query per network).
+    private fun overview(ctx: Context, days: Int): String {
+        val now = System.currentTimeMillis()
+        overviewCache?.let { (t, v) -> if (now - t < 60_000) return v }
+        val out = JSONObject().put("usageAccess", UsageSource.hasUsageAccess(ctx))
+        if (!UsageSource.hasUsageAccess(ctx)) return out.toString()
+        val tz = TimeZone.getDefault()
+        val n = days.coerceIn(1, 62)
+        var day = Periods.day(now, tz)
+        val list = ArrayList<JSONObject>()
+        for (i in 0 until n) {
+            val nb = UsageSource.device(ctx, day) ?: break
+            list += JSONObject().put("t", day.start).put("mobileUp", nb.mobileTx).put("mobileDown", nb.mobileRx)
+                .put("wifiUp", nb.wifiTx).put("wifiDown", nb.wifiRx)
+            day = Periods.day(day.start - 1, tz)
+        }
+        out.put("days", JSONArray(list.reversed()))
+        val month = Periods.cycle(now, 1, tz)
+        val prev = Periods.cycle(month.start - 1, 1, tz)
+        fun apps(w: Window): JSONArray {
+            val per = UsageSource.perUid(ctx, w) ?: return JSONArray()
+            val pm = ctx.packageManager
+            val agg = HashMap<String, UsageSource.NetBytes>()
+            for ((uid, nb) in per) {
+                val key = when (uid) {
+                    -4 -> "~removed"
+                    -5 -> "~tethering"
+                    else -> try { pm.getPackagesForUid(uid)?.minOrNull() } catch (_: Exception) { null } ?: "uid:${uid % 100_000}"
+                }
+                agg.getOrPut(key) { UsageSource.NetBytes() }.add(nb)
+            }
+            return JSONArray().apply {
+                agg.entries.sortedByDescending { it.value.up(NetScope.ANY) + it.value.down(NetScope.ANY) }.take(60).forEach { (k, nb) ->
+                    put(JSONObject().put("app", k).put("mobileUp", nb.mobileTx).put("mobileDown", nb.mobileRx)
+                        .put("wifiUp", nb.wifiTx).put("wifiDown", nb.wifiRx).put("roam", nb.roamRx + nb.roamTx))
+                }
+            }
+        }
+        out.put("monthStart", month.start).put("apps", apps(month))
+        out.put("prevApps", apps(Window(prev.start, prev.start + (now - month.start).coerceAtMost(prev.length))))
+        val s = out.toString()
+        overviewCache = now to s
+        return s
+    }
+}

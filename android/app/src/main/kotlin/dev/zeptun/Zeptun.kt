@@ -49,7 +49,10 @@ object Zeptun {
     @JvmStatic
     fun revalidate(proto: Int, family: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int, name: String?, shield: Int): Int =
         try {
-            com.chakcaad.aethone.shield.FamilyShield.revalidate(proto, src, sport, dst, dport, name, shield)
+            val v = com.chakcaad.aethone.shield.FamilyShield.revalidate(proto, src, sport, dst, dport, name, shield)
+            // Smart Data Manager: abort the open flows of an app that just
+            // went over a Block quota (shield verdict first, unchanged).
+            if (v != 0) v else runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.revalidate(proto, src, sport, dst, dport) }.getOrDefault(0)
         } catch (_: Throwable) {
             0
         }

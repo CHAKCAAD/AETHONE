@@ -28,7 +28,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../analytics/traffic_client.dart';
-import '../../analytics/traffic_strings.dart';
+import '../../datamanager/dm_strings.dart';
 import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/core_log.dart';
@@ -43,7 +43,7 @@ import '../../core/motion.dart';
 import '../../core/motion_widgets.dart';
 import '../../l10n/app_strings.dart';
 import '../../shield/shield_client.dart';
-import '../analytics/traffic_analytics_page.dart';
+import '../datamanager/data_manager_page.dart';
 import '../shield/family_shield_page.dart';
 import '../shared/theme_toggle_tile.dart';
 import 'appearance_page.dart';
@@ -755,13 +755,16 @@ class _CategoryList extends StatelessWidget {
         // r31 — Android only: the meter (TrafficMeter.kt) has no desktop
         // twin, so the entry is hidden on Windows/Linux (owner: remove
         // traffic analysis from the Windows build completely).
+        // Smart Data Manager (docs/data-manager.md) — the same entry (same
+        // key) now opens the Data Manager; the tunnel dashboard above is one
+        // tap away inside it («Tunnel analytics»).
         if (TrafficClient.instance.supported)
           _ListRow(
             keyId: 'settings-cat-traffic',
             icon: AppAssets.iconGraphUp,
-            title: TrafficStrings.of(context).title,
-            summary: TrafficStrings.of(context).subtitle,
-            onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
+            title: DmStrings.of(context).g('title'),
+            summary: DmStrings.of(context).g('subtitle'),
+            onTap: () => onOpen(DataManagerPage(store: store)),
           ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
         // hook); the entry is hidden on desktop.

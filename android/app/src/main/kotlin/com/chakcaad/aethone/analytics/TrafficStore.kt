@@ -406,6 +406,19 @@ class TrafficStore private constructor(context: Context) :
         return out
     }
 
+    /// Smart Data Manager fallback (docs/data-manager.md §2): measured
+    /// in-tunnel bytes per app in [from, to) — [up, down]. Read-only;
+    /// attributed apps only (no `~` keys). Additive helper, the query
+    /// contract above is unchanged.
+    fun appTotals(from: Long, to: Long): Map<String, LongArray> {
+        val m = HashMap<String, LongArray>()
+        readableDatabase.rawQuery(
+            "SELECT app, sum(up), sum(down) FROM (${usageUnion(from, to)}) WHERE app NOT LIKE '~%' GROUP BY app",
+            null,
+        ).use { c -> while (c.moveToNext()) m[c.getString(0)] = longArrayOf(c.getLong(1), c.getLong(2)) }
+        return m
+    }
+
     /// Per-app change between two ranges (Comparison): the apps with the
     /// largest absolute change, top [limit].
     fun appChanges(a: JSONObject, b: JSONObject, limit: Int = 5): JSONArray {
