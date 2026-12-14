@@ -116,3 +116,21 @@ Not changed: WireGuard's 250 ms timer tick (boringtun's own cadence),
 persistent keepalive 25 s (NAT), MASQUE's 20 s QUIC keepalive, the netstack's
 250 ms idle tick. To verify, repeat S2 for Psiphon over WARP and for Tor on
 builds before and after round 34 and compare the app's CPU time.
+
+### Round 34 — retest (owner device, 2026-12-15, not controlled)
+
+| Session | Before | After |
+|---|---|---|
+| Psiphon over WARP | 8m51s CPU in ~13 min (~41 s/min) | 2m15s in 15 min (~9 s/min) |
+| MASQUE | 4m14s in ~10 min of YouTube (~25 s/min) | 2m05s in 15 min (~8 s/min, lighter load) |
+
+Psiphon over WARP is now on par with MASQUE.
+
+### Home map (look 2)
+
+The location marker's halo used to `repeat()` for as long as the home was
+open, inside the map band's full-width `ShaderMask`. Now it breathes once
+(2.6 s) and rests 3.4 s with no frames (a `Timer`, cancelled on dispose /
+stop), and the marker paints in its own `RepaintBoundary` outside the mask.
+The map already stops in the background (LoopGate) and its IP lookup is
+cached for 30 min.

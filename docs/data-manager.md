@@ -423,3 +423,14 @@ side-loaded apps until ⋮ › «Allow restricted settings» on the App info pag
 * UI: violet (mobile) / teal (Wi-Fi) everywhere, a split bar, size presets
   in the editors, green / amber (75 %) / red bars. Light theme: text on
   filled accent buttons is white (`AethPal.lightFor` `onAccent`).
+
+### 15.1 Follow-ups in the same round (2026-12-14)
+
+* **Plan restart.** «Count usage from» on a renewed plan offers *keep* or
+  *now*; *now* sends `restart: true` with `setBudget`, which sets
+  `Budget.since` to that instant. A brand-new plan always counts from now.
+* **Home wheel.** Lantern's AUTO entry is centred on short wheels; one
+  flag-wheel physics for every protocol (a fling never lands short of the
+  page rule, a slow release still commits the next flag); MIM follows the
+  MASQUE rule; the wheel commits its pick once, at rest (`_commitAtRest`),
+  so a store echo can no longer cut a fling.
