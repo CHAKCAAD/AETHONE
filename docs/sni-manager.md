@@ -170,3 +170,74 @@ One process-wide gate is shared by the connect path
   side or the UTS 46 mapping: Σ → σ (Python applies Final_Sigma), and
   U+037F, which Dart cannot lower-case and therefore refuses.
 
+
+## SNI Scanner 2.2 — Scan All Domains, Select Top 6, FIFO selection
+
+Built on the 2.0/2.1 pieces unchanged: the same `SniScanController`
+serialized runner, the same `PlatformSniProbe` (`aether_verify_start` →
+`aether_job_poll` → `aether_job_cancel`, `AETHER_MASQUE_SNI` through the
+environment lease and the process gate), the same TLS classification,
+IDNA canonicalisation, reaper and VPN-state cancel. No new FFI path, no
+parallel scanner.
+
+### Scan All Domains («آزمایش همه دامنه‌ها»)
+* Candidates = the whole AVAILABLE list (`availableSnis`: valid custom
+  names — already IDNA/punycode canonical — then the presets, the core
+  default last). Default install: **30** presets (+ any custom names).
+  Normalised, invalid names skipped, duplicates dropped, list frozen for
+  the run. The 6-cap applies to the selection only, never to scanning.
+* One probe at a time (the runner's single loop; `maxActive == 1` is
+  asserted in tests). Refused while any scan runs or a connection owns
+  the core. A restart after Cancel waits for the previous loop to unwind
+  and the generation token drops any late answer.
+* Every result carries the run id (`scanId`, not persisted) and its
+  attempt count; old results are reset to «queued» when the run starts,
+  so nothing old is shown as new.
+* Phases: `idle`, `scanning`, `completed`, `completedWithFailures`
+  (some names had timeout / network error / core error — listed in
+  `SniFullScanReport.errors`), `cancelled` (user or leaving the page),
+  `failed` (a connection took the core, or no eligible candidate).
+* A candidate deleted mid-run leaves the frozen list and the progress
+  total, so the run can still complete consistently.
+
+### Select Top 6 («انتخاب ۶ دامنه برتر»)
+Enabled only after a COMPLETE full run on this page (not cancelled /
+failed / running) and refused when that run is older than
+`kSniResultStaleAfter` (30 min). `rankTopSnis`:
+1. only `valid` with method `core` (Aether/MASQUE gateway verification);
+   TLS-only, timeout, network/handshake error, blocked, core error never;
+2. only names still available;
+3. stability: a first-attempt pass before one that needed a retry;
+4. lower latency; unknown latency last;
+5. tie-break: scan position, then host name (deterministic).
+At most 6; fewer when fewer qualify; zero ⇒ the previous selection is
+kept and the user is told. A success REPLACES the selection, best first
+(`masqueSnis` = core try order).
+
+### FIFO manual selection
+* `CoreSettings.masqueSniOrder` (persisted as `masqueSniOrder`) records
+  the PICK order, oldest first, separately from `masqueSnis` (the core's
+  try order). Always read via `sniSelectionOrder`, which reconciles it
+  with the selection.
+* < 6 ⇒ append. 6 + new ⇒ the oldest pick is evicted from both lists and
+  the new name appended; snackbar «A حذف شد و G اضافه شد». Tapping a
+  selected name deselects (never duplicates); reselecting later makes it
+  the newest pick.
+* **Decision — auto picks:** Top 6 records the picks from the worst up
+  to the best, so rank #6 is the OLDEST pick and a manual 7th evicts the
+  weakest auto pick first; the best name survives longest.
+* Migration: a blob without `masqueSniOrder` (every pre-2.2 install)
+  takes its `masqueSnis` order as the pick order (the 2.0 toggle
+  appended in pick order, so this is exact for manual picks);
+  junk/partial orders are reconciled deterministically.
+* Custom rename keeps a name's pick age; delete removes it.
+
+### Battery / cost (ESTIMATES, not measured)
+Scans run only on an explicit tap; no background or scheduled scan; the
+run is cancelled when the page is left or a connection starts; one probe
+and one core job at a time; polling is the probe's existing 100 ms job
+poll during a probe only (no extra timer). Worst case per name ≈ verify
+timeout 15 s (+1 retry after a network error), so 30 names ≈ 1–8 min of
+wall time on a real network (estimate: ~2–5 s per verified name, 15–30 s
+per timeout). CPU/RAM/battery impact was NOT measured (no device run);
+expect it to be dominated by the radio during the QUIC/TLS handshakes.
