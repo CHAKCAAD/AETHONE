@@ -5,7 +5,6 @@ import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/datamanager/dm_client.dart';
 import 'package:aethone/datamanager/dm_models.dart';
-import 'package:aethone/datamanager/dm_strings.dart';
 import 'package:aethone/features/datamanager/data_manager_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -54,18 +53,13 @@ void main() {
     dm.installMock(t);
     await t.runAsync(_fonts);
     final locale = Platform.environment['SHOT_LOCALE'] ?? 'fa';
-    final s = DmStrings.forCode(locale);
     for (final light in [false, true]) {
       AethThemeSync.palette = light ? AethPal.light : AethPal.night;
       AethThemeSync.light = light;
       final sfx = '${light ? 'light' : 'night'}_$locale';
       final store = ConnectionStore(engine: dm.Engine0());
       await t.pumpWidget(dm.booth(RepaintBoundary(key: _key, child: DataManagerPage(store: store, client: DmClient(), catalog: dm.Catalog0())), locale));
-      await _save(t, 'overview_$sfx');
-      await t.tap(find.byKey(ValueKey('pill-dm-tab-${s.g('tabApps')}')));
-      await _save(t, 'apps_$sfx');
-      await t.tap(find.byKey(ValueKey('pill-dm-tab-${s.g('tabSaver')}')));
-      await _save(t, 'saver_$sfx');
+      await _save(t, 'limits_$sfx');
       final st = DmState.fromJson(dm.stateFixtureJson());
       await t.pumpWidget(dm.booth(
           RepaintBoundary(key: _key, child: DmAppDetailPage(store: store, app: 'org.telegram.messenger', client: DmClient(), initial: st, onChanged: (_) {})),

@@ -102,6 +102,23 @@ object UsageSource {
         false
     }
 
+    /// Android 13+ blocks Usage Access (and other «restricted settings») for
+    /// apps installed outside an app store until the user taps ⋮ › «Allow
+    /// restricted settings» on the app's info page. Read from the
+    /// ACCESS_RESTRICTED_SETTINGS app-op (MODE_ERRORED / IGNORED = still
+    /// restricted). Any failure reads as "not restricted" (the normal
+    /// Usage Access screen is then offered, as before).
+    fun restrictedSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        return try {
+            val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = ops.unsafeCheckOpNoThrow("android:access_restricted_settings", Process.myUid(), context.packageName)
+            mode == AppOpsManager.MODE_ERRORED || mode == AppOpsManager.MODE_IGNORED
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun nsm(context: Context): NetworkStatsManager? =
         context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
 

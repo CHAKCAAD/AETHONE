@@ -87,5 +87,11 @@ class DmClient {
   }
 
   Future<bool> openUsageAccess() async => supported && (await _ch.invokeMethod<bool>('dmOpenUsageAccess') ?? false);
+  /// Aethone's own App info page (⋮ › «Allow restricted settings»).
+  Future<bool> openAppInfo() async => supported && (await _ch.invokeMethod<bool>('dmOpenAppInfo') ?? false);
+
+  /// The system page where the limit alerts can be switched back on.
+  Future<bool> openNotifications() async => supported && (await _ch.invokeMethod<bool>('dmOpenNotifications') ?? false);
+
   Future<bool> openAppData(String app) async => supported && (await _ch.invokeMethod<bool>('dmOpenAppData', {'app': app}) ?? false);
 }

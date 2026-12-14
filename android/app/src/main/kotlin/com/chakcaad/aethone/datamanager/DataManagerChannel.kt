@@ -20,9 +20,9 @@ object DataManagerChannel {
     val METHODS = setOf(
         "dmState", "dmUpsertRule", "dmDeleteRule", "dmSetRuleEnabled", "dmPauseRule", "dmGrant", "dmCancelGrant",
         "dmSetBudget", "dmDeleteBudget", "dmSetSaver", "dmSetExempt", "dmSetStrings", "dmHistory", "dmAppSeries",
-        "dmOverview", "dmOpenUsageAccess", "dmOpenAppData",
+        "dmOverview", "dmOpenUsageAccess", "dmOpenAppData", "dmOpenAppInfo", "dmOpenNotifications",
     )
-    val UI_METHODS = setOf("dmOpenUsageAccess", "dmOpenAppData")
+    val UI_METHODS = setOf("dmOpenUsageAccess", "dmOpenAppData", "dmOpenAppInfo", "dmOpenNotifications")
 
     private fun store(ctx: Context) = ConfigStore.get(ctx)
     private fun history(ctx: Context) = HistoryStore.get(ctx)
@@ -37,6 +37,28 @@ object DataManagerChannel {
             "dmOpenAppData" -> listOf(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${args["app"]}")),
             )
+            // Aethone's own App info page: where Android 13+ hides
+            // ⋮ › «Allow restricted settings» (needed before Usage Access)
+            "dmOpenAppInfo" -> listOf(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${activity.packageName}")),
+            )
+            // app notifications off → the app's notification page; on but
+            // the limit channel muted → that channel's page
+            "dmOpenNotifications" -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appNotificationsOn(activity) && channelExists(activity)) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, QuotaGuard.CHANNEL_ID)
+                } else {
+                    null
+                },
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                } else {
+                    null
+                },
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${activity.packageName}")),
+            )
             else -> emptyList()
         }
         for (i in intents) {
@@ -46,6 +68,20 @@ object DataManagerChannel {
             } catch (_: Exception) {}
         }
         return false
+    }
+
+    private fun appNotificationsOn(ctx: Context): Boolean = try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        Build.VERSION.SDK_INT < 24 || nm.areNotificationsEnabled()
+    } catch (_: Throwable) {
+        true
+    }
+
+    private fun channelExists(ctx: Context): Boolean = try {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).getNotificationChannel(QuotaGuard.CHANNEL_ID) != null
+    } catch (_: Throwable) {
+        false
     }
 
     /// Background thread. Returns a JSON string.
@@ -172,6 +208,7 @@ object DataManagerChannel {
                 val m = (args["strings"] as? Map<String, String>) ?: emptyMap()
                 val cur = store(ctx).read().strings
                 if (cur != m) store(ctx).update { c -> c.copy(strings = m) }
+                QuotaGuard.ensureChannel(ctx)
                 "{}"
             }
             "dmHistory" -> history(ctx).list(args["app"] as String?, (args["limit"] as Number?)?.toInt() ?: 100).toString()
@@ -228,8 +265,26 @@ object DataManagerChannel {
         val now = System.currentTimeMillis()
         overviewCache?.let { (t, v) -> if (now - t < 60_000) return v }
         val out = JSONObject().put("usageAccess", UsageSource.hasUsageAccess(ctx))
-        if (!UsageSource.hasUsageAccess(ctx)) return out.toString()
         val tz = TimeZone.getDefault()
+        if (!UsageSource.hasUsageAccess(ctx)) {
+            // permission-free: whole-phone MOBILE per day from the system's
+            // mobile-interface counters (MobileCounter); Wi-Fi is unknown
+            runCatching { MobileCounter.sample(ctx, now, tz) }
+            if (!MobileCounter.supported()) return out.toString()
+            val n = days.coerceIn(1, 62)
+            var day = Periods.day(now, tz)
+            val since = MobileCounter.since(ctx) ?: now
+            val list = ArrayList<JSONObject>()
+            for (i in 0 until n) {
+                if (day.end <= since) break
+                val m = MobileCounter.usage(ctx, day) ?: break
+                list += JSONObject().put("t", day.start).put("mobileUp", m[1]).put("mobileDown", m[0]).put("wifiUp", 0).put("wifiDown", 0)
+                day = Periods.day(day.start - 1, tz)
+            }
+            out.put("source", "counter").put("days", JSONArray(list.reversed())).put("monthStart", Periods.cycle(now, 1, tz).start)
+            return out.toString()
+        }
+        out.put("source", "netstats")
         val n = days.coerceIn(1, 62)
         var day = Periods.day(now, tz)
         val list = ArrayList<JSONObject>()

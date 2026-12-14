@@ -86,10 +86,12 @@ Map<String, Object?> _status(Map<String, Object?> rule, int used, String state, 
   };
 }
 
-Map<String, Object?> stateFixture({bool access = true}) => {
+Map<String, Object?> stateFixture({bool access = true, bool restricted = false, bool notifications = true}) => {
   'now': _now,
   'reason': 'ui',
   'usageAccess': access,
+  'usageRestricted': restricted,
+  'notifications': notifications,
   'sdk': 34,
   'degraded': null,
   'profile': {'id': 'balanced', 'reason': 'manual', 'scalePct': 100, 'enforce': true},
@@ -152,7 +154,7 @@ Map<String, Object?> overviewFixture() {
 
 final calls = <MethodCall>[];
 
-void installMock(WidgetTester t, {bool access = true}) {
+void installMock(WidgetTester t, {bool access = true, bool restricted = false, bool notifications = true}) {
   calls.clear();
   t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('aethone/engine'), (call) async {
     calls.add(call);
@@ -166,7 +168,7 @@ void installMock(WidgetTester t, {bool access = true}) {
       case 'dmSetSaver':
       case 'dmSetBudget':
       case 'dmSetExempt':
-        return jsonEncode(stateFixture(access: access));
+        return jsonEncode(stateFixture(access: access, restricted: restricted, notifications: notifications));
       case 'dmOverview':
         return jsonEncode(access ? overviewFixture() : {'usageAccess': false});
       case 'dmHistory':
@@ -371,7 +373,7 @@ void main() {
   group('screens', () {
     for (final locale in ['fa', 'en', 'ru', 'zh', 'tk']) {
       for (final light in [false, true]) {
-        testWidgets('all tabs + app details render: $locale ${light ? 'light' : 'dark'}', (t) async {
+        testWidgets('limits view + app details render: $locale ${light ? 'light' : 'dark'}', (t) async {
           t.view.physicalSize = const Size(402, 2600);
           t.view.devicePixelRatio = 1.0;
           addTearDown(t.view.reset);
@@ -389,21 +391,16 @@ void main() {
           expect(find.text(s.g('title')), findsWidgets);
           noError(t);
           // RTL for Persian, LTR otherwise (content blocks)
-          final dir = Directionality.of(t.element(find.text(s.g('insights')).first));
+          final dir = Directionality.of(t.element(find.text(s.g('appLimits')).first));
           expect(dir, locale == 'fa' ? TextDirection.rtl : TextDirection.ltr);
-          // Apps tab
-          await t.tap(find.byKey(ValueKey('pill-dm-tab-${s.g('tabApps')}')));
-          await settle(t);
+          // the live network, the mobile plan and the limited apps
+          expect(find.text(s.f('netNow', {'net': s.g('mobile')})), findsOneWidget);
+          expect(find.text(s.g('mobilePlan')), findsWidgets);
           expect(find.byKey(const ValueKey('dm-app-org.telegram.messenger')), findsOneWidget);
-          noError(t);
-          // Data Saver tab
-          await t.tap(find.byKey(ValueKey('pill-dm-tab-${s.g('tabSaver')}')));
-          await settle(t);
-          expect(find.text(s.g('mobileBudget')), findsWidgets);
+          // Usage Access granted: no optional card
+          expect(find.byKey(const ValueKey('action-dm-usage-access')), findsNothing);
           noError(t);
           // App details
-          await t.tap(find.byKey(ValueKey('pill-dm-tab-${s.g('tabApps')}')));
-          await settle(t);
           await t.tap(find.byKey(const ValueKey('dm-app-org.telegram.messenger')));
           await settle(t);
           await settle(t);
@@ -415,7 +412,7 @@ void main() {
       }
     }
 
-    testWidgets('missing Usage Access shows onboarding and the tunnel-only note', (t) async {
+    testWidgets('without Usage Access the page still works and offers it as optional', (t) async {
       t.view.physicalSize = const Size(402, 2600);
       t.view.devicePixelRatio = 1.0;
       addTearDown(t.view.reset);
@@ -433,10 +430,69 @@ void main() {
       await settle(t);
       final s = DmStrings.forCode('en');
       expect(find.text(s.g('usageAccessTitle')), findsOneWidget);
-      expect(find.text(s.g('tunnelOnlyNote')), findsOneWidget);
+      expect(find.text(s.g('accessOptional')), findsOneWidget);
+      expect(find.text(s.g('mobilePlan')), findsWidgets);
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-usage-access')));
       await t.tap(find.byKey(const ValueKey('action-dm-usage-access')));
       await t.pump();
       expect(calls.any((c) => c.method == 'dmOpenUsageAccess'), isTrue);
+    });
+
+    testWidgets('Android 13 restricted settings: the card walks to App info', (t) async {
+      t.view.physicalSize = const Size(402, 2600);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      installMock(t, access: false, restricted: true);
+      await t.pumpWidget(booth(DataManagerPage(store: ConnectionStore(engine: Engine0()), client: DmClient(), catalog: Catalog0()), 'en'));
+      await settle(t);
+      final s = DmStrings.forCode('en');
+      expect(find.text(s.g('restrictedSteps')), findsOneWidget);
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-usage-access')));
+      await t.tap(find.byKey(const ValueKey('action-dm-usage-access')));
+      await t.pump();
+      expect(calls.any((c) => c.method == 'dmOpenAppInfo'), isTrue);
+      expect(calls.any((c) => c.method == 'dmOpenUsageAccess'), isFalse);
+    });
+
+    testWidgets('muted alerts are reported with a way to turn them on', (t) async {
+      t.view.physicalSize = const Size(402, 2600);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      installMock(t, notifications: false);
+      await t.pumpWidget(booth(DataManagerPage(store: ConnectionStore(engine: Engine0()), client: DmClient(), catalog: Catalog0()), 'en'));
+      await settle(t);
+      final s = DmStrings.forCode('en');
+      expect(find.text(s.g('notifOffTitle')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('action-dm-notifications')));
+      await t.pump();
+      expect(calls.any((c) => c.method == 'dmOpenNotifications'), isTrue);
+    });
+
+    testWidgets('add a limit: pick an app, the short form, saved with two alerts', (t) async {
+      t.view.physicalSize = const Size(402, 2600);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      installMock(t);
+      await t.pumpWidget(booth(DataManagerPage(store: ConnectionStore(engine: Engine0()), client: DmClient(), catalog: Catalog0()), 'en'));
+      await settle(t);
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-add-app-limit')));
+      await t.tap(find.byKey(const ValueKey('action-dm-add-app-limit')));
+      await settle(t);
+      await t.tap(find.byKey(const ValueKey('dm-pick-com.whatsapp')));
+      await settle(t);
+      await t.enterText(find.byKey(const ValueKey('dm-amount')), '300');
+      await t.pump();
+      await t.ensureVisible(find.byKey(const ValueKey('action-dm-rule-save')));
+      await t.tap(find.byKey(const ValueKey('action-dm-rule-save')));
+      await settle(t);
+      final call = calls.lastWhere((c) => c.method == 'dmUpsertRule');
+      final rule = jsonDecode((call.arguments as Map)['rule'] as String) as Map<String, dynamic>;
+      expect(rule['app'], 'com.whatsapp');
+      expect(rule['limit'], 300 * kMB);
+      expect(rule['period'], 'DAILY');
+      expect(rule['net'], 'MOBILE');
+      expect(rule['action'], 'NOTIFY');
+      expect(rule['thresholds'], [80, 100]);
     });
 
     testWidgets('adding a limit sends exact bytes to the native side', (t) async {

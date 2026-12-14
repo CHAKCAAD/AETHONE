@@ -369,9 +369,30 @@ class DmState {
     required this.exempt,
     required this.grants,
     required this.evalMs,
+    this.usageRestricted = false,
+    this.notifications = true,
+    this.mobileCounter = false,
   });
 
   final bool usageAccess;
+
+  /// Android 13+: Usage Access is greyed out until «Allow restricted
+  /// settings» is turned on in Aethone's App info (side-loaded installs).
+  final bool usageRestricted;
+
+  /// Limit alerts can reach the screen (app notifications + the channel).
+  final bool notifications;
+
+  /// The permission-free whole-phone mobile counter works on this phone.
+  final bool mobileCounter;
+
+  /// The network the phone uses right now: MOBILE | WIFI | ROAMING | null.
+  DmNet? get currentNet => switch (tunnelNet) {
+    'MOBILE' => DmNet.mobile,
+    'WIFI' => DmNet.wifi,
+    'ROAMING' => DmNet.roaming,
+    _ => null,
+  };
   final int sdk;
   final String? degraded;
   final String profileId;
@@ -448,6 +469,9 @@ class DmState {
       exempt: [for (final e in (j['exempt'] as List? ?? const [])) e as String],
       grants: [for (final g in (j['grants'] as List? ?? const [])) DmGrant.fromJson((g as Map).cast<String, dynamic>())],
       evalMs: _i((j['perf'] as Map?)?['evalMs']),
+      usageRestricted: j['usageRestricted'] as bool? ?? false,
+      notifications: j['notifications'] as bool? ?? true,
+      mobileCounter: j['mobileCounter'] as bool? ?? false,
     );
   }
 }
@@ -488,8 +512,12 @@ class DmUsage {
 }
 
 class DmOverview {
-  const DmOverview({required this.usageAccess, required this.days, required this.monthStart, required this.apps, required this.prevApps});
+  const DmOverview({required this.usageAccess, required this.days, required this.monthStart, required this.apps, required this.prevApps, this.source = 'netstats'});
   final bool usageAccess;
+
+  /// netstats (per network, per app) | counter (whole-phone mobile only,
+  /// no permission) — the days of a `counter` overview carry no Wi-Fi.
+  final String source;
   final List<DmUsage> days;
   final int monthStart;
   final List<DmUsage> apps;
@@ -499,6 +527,7 @@ class DmOverview {
 
   factory DmOverview.fromJson(Map<String, dynamic> j) => DmOverview(
     usageAccess: j['usageAccess'] as bool? ?? false,
+    source: j['source'] as String? ?? 'netstats',
     days: [for (final d in (j['days'] as List? ?? const [])) DmUsage.fromJson((d as Map).cast<String, dynamic>())],
     monthStart: _i(j['monthStart']),
     apps: [for (final d in (j['apps'] as List? ?? const [])) DmUsage.fromJson((d as Map).cast<String, dynamic>())],

@@ -75,7 +75,11 @@ import java.util.concurrent.atomic.AtomicLong
 /// say why.
 object QuotaGuard {
     private const val TAG = "AethoneDM"
-    const val CHANNEL_ID = "aethone_data_manager"
+    /// v2: IMPORTANCE_HIGH (heads-up on screen). A channel's importance can
+    /// never be raised after it was created, so the alert channel got a new
+    /// id; the old DEFAULT-importance channel is deleted on first use.
+    const val CHANNEL_ID = "aethone_data_alerts_v2"
+    private const val OLD_CHANNEL_ID = "aethone_data_manager"
     /// Owner lookups one revalidation pass may spend on flows the table does
     /// not know (each is one binder call on an engine worker thread).
     private const val REVAL_LOOKUP_BUDGET = 512
@@ -382,14 +386,18 @@ object QuotaGuard {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                onNetwork(context, network, scopeOf(caps))
+                // a default network that carries no Wi-Fi / cellular transport
+                // of its own (a VPN on old Android, a transition) is resolved
+                // from the underlying networks instead of "unknown"
+                onNetwork(context, network, scopeOf(caps, roamingHint(context)) ?: readNet(context))
             }
 
             override fun onLost(network: Network) {
                 // only the network we are on: on a switch the new default's
                 // onAvailable / onCapabilitiesChanged can come BEFORE the old
-                // one's onLost
-                if (network == currentNetwork) onNetwork(context, null, null)
+                // one's onLost. The next default (if any) is read at once so
+                // the gap is not reported as "unknown" until its callback.
+                if (network == currentNetwork) onNetwork(context, null, readNet(context))
             }
         }
         try {
@@ -423,24 +431,71 @@ object QuotaGuard {
         val cb = netCallback ?: return
         netCallback = null
         currentNetwork = null
+        // without the callback nothing keeps the value fresh: a stale
+        // Wi-Fi/Mobile from the last session must never be reported again
+        currentNet = null
         try {
             appContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
             netCallbacksUnregistered.incrementAndGet()
         } catch (_: Throwable) {}
     }
 
-    fun scopeOf(caps: NetworkCapabilities?): NetScope? = when {
+    /// Wi-Fi / Mobile / Roaming of one network's capabilities.
+    ///  * A VPN network (Android 12+) carries its UNDERLYING transports, so
+    ///    a VPN's caps are resolved to the real Wi-Fi / cellular network
+    ///    instead of "unknown".
+    ///  * NET_CAPABILITY_NOT_ROAMING exists only since Android 9 (API 28):
+    ///    on Android 7–8 its absence used to turn EVERY mobile network into
+    ///    «Roaming» (so Mobile rules never matched). Older releases ask the
+    ///    TelephonyManager instead ([roamingHint]).
+    fun scopeOf(caps: NetworkCapabilities?, roamingHint: (() -> Boolean)? = null): NetScope? = when {
         caps == null -> null
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> null
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
-            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) NetScope.MOBILE else NetScope.ROAMING
         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetScope.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+            val roaming = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+            } else {
+                roamingHint?.invoke() == true
+            }
+            if (roaming) NetScope.ROAMING else NetScope.MOBILE
+        }
         else -> null
     }
 
+    private fun roamingHint(context: Context): () -> Boolean = {
+        try {
+            (context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.isNetworkRoaming == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /// The network the phone really uses right now (never the TUN).
+    /// Aethone's own uid is outside its VPN, so its default network normally
+    /// IS the underlying one; when it is not (another VPN app, a transition
+    /// with no default yet), the non-VPN internet networks are inspected:
+    /// validated first, Wi-Fi preferred (Android itself prefers it).
     fun readNet(context: Context): NetScope? = try {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        scopeOf(cm?.getNetworkCapabilities(cm.activeNetwork))
+        if (cm == null) {
+            null
+        } else {
+            val hint = roamingHint(context)
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            val direct = if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) scopeOf(activeCaps, hint) else null
+            direct ?: (if (activeCaps != null) scopeOf(activeCaps, hint) else null) ?: run {
+                @Suppress("DEPRECATION")
+                val nets = cm.allNetworks.mapNotNull { n ->
+                    cm.getNetworkCapabilities(n)?.takeIf {
+                        !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    }
+                }
+                val validated = nets.filter { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }.ifEmpty { nets }
+                val pick = validated.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } ?: validated.firstOrNull()
+                scopeOf(pick, hint)
+            }
+        }
     } catch (_: Throwable) {
         null
     }
@@ -565,6 +620,8 @@ object QuotaGuard {
         val access = UsageSource.hasUsageAccess(ctx)
         val pm = ctx.packageManager
         val events = ArrayList<HistoryStore.Event>()
+        // the permission-free whole-phone mobile counter (MobileCounter.kt)
+        runCatching { MobileCounter.sample(ctx, now, tz) }
 
         // --- usage, one NetworkStats query per distinct window -------------
         val uids = cfg.rules.map { it.app }.distinct().associateWith { uidFor(pm, it) }
@@ -584,7 +641,13 @@ object QuotaGuard {
         val deviceByWindow = HashMap<Window, UsageSource.NetBytes?>()
         for (b in budgetRules) {
             val w = Periods.window(b, now, tz)
-            if (!access) { budgetUsage[b.id] = Usage.unmeasured("no-usage-access"); continue }
+            if (!access) {
+                // no Usage Access: the Mobile plan still works from the
+                // system's own mobile-interface counters (no permission)
+                val m = if (b.net == NetScope.MOBILE) runCatching { MobileCounter.usage(ctx, w) }.getOrNull() else null
+                budgetUsage[b.id] = if (m != null) Usage(m[1], m[0], "counter") else Usage.unmeasured("no-usage-access")
+                continue
+            }
             val nb = deviceByWindow.getOrPut(w) { UsageSource.device(ctx, w) }
             budgetUsage[b.id] = if (nb == null) Usage.unmeasured("netstats-error") else Usage(nb.up(b.net), nb.down(b.net), "netstats")
         }
@@ -601,7 +664,9 @@ object QuotaGuard {
         val critical = defaultCritical(ctx)
         val degraded = store.degraded != null
         val caps = HashMap<String, Capability>()
-        val netNow = currentNet ?: if (netCallback == null) readNet(ctx) else null
+        // the live callback value while it runs; otherwise a FRESH read on
+        // every pass (never a value left over from an earlier session)
+        val netNow = if (netCallback != null) currentNet ?: readNet(ctx) else readNet(ctx)
         val res = QuotaEvaluator.evaluate(
             cfg.rules, usage, cfg.grants, cfg.alertLog,
             { app -> caps.getOrPut(app) { capability(ctx, app, cfg.exempt, degraded, critical) } },
@@ -682,6 +747,9 @@ object QuotaGuard {
         val out = JSONObject()
         out.put("now", now).put("reason", reason)
         out.put("usageAccess", access)
+        out.put("usageRestricted", !access && UsageSource.restrictedSettings(ctx))
+        out.put("notifications", notificationsOn(ctx))
+        out.put("mobileCounter", MobileCounter.supported())
         out.put("analytics", TrafficMeter.recordingEnabled(ctx))
         out.put("sdk", Build.VERSION.SDK_INT)
         out.put("degraded", store.degraded ?: JSONObject.NULL)
@@ -690,7 +758,7 @@ object QuotaGuard {
         val ts: AethoneVpnService.Companion.TunnelScope? = liveScope()
         out.put("tunnel", JSONObject().put("up", tunnelUp && ts != null).put("routed", ts?.routed == true)
             .put("appMode", ts?.appMode ?: "off").put("armed", armed)
-            .put("net", (currentNet ?: netNow)?.name ?: JSONObject.NULL)
+            .put("net", netNow?.name ?: JSONObject.NULL)
             .put("refusedFlows", refusedFlows.get()).put("abortedFlows", abortedFlows.get())
             .put("unresolvedOpenFlows", if (armed && !blockSet.isEmpty) unresolvedOpenFlows.get() else 0L)
             .put("error", lastError ?: JSONObject.NULL))
@@ -786,8 +854,14 @@ object QuotaGuard {
     private fun channel(ctx: Context, strings: Map<String, String>): NotificationManager? {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) nm.deleteNotificationChannel(OLD_CHANNEL_ID) }
+            // IMPORTANCE_HIGH = heads-up banner over whatever is on screen,
+            // with sound / vibration, so a limit or a block is never missed
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, strings["channelName"] ?: "Data limits", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_ID, strings["channelName"] ?: "Data limits", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                },
             )
         }
         return nm
@@ -810,7 +884,14 @@ object QuotaGuard {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            // heads-up on Android 7.x (no channels): high priority + sound /
+            // vibration. NOT «only alert once»: the 75 % → 90 % → 100 %
+            // alerts reuse one id per rule and each must pop up again.
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(true)
             .apply { if (pi != null) setContentIntent(pi) }
             .build()
         try { nm.notify(TAG, id, n) } catch (t: Throwable) { Log.w(TAG, "notify failed", t) }
@@ -835,6 +916,27 @@ object QuotaGuard {
         val vars = mapOf("net" to net, "pct" to "${a.threshold}", "used" to formatBytes(a.used), "limit" to formatBytes(a.limit))
         notifyText(ctx, if (a.ruleId.endsWith("WIFI")) 8001 else 8002,
             fmt(s["budgetTitle"] ?: "{net} budget: {pct}%", vars), fmt(s["alertBody"] ?: "{used} of {limit} used.", vars))
+    }
+
+    /// Creates (or renames, in the app language) the alert channel ahead of
+    /// the first alert, so it is listed in the system settings at once.
+    fun ensureChannel(ctx: Context) {
+        runCatching { channel(ctx, ConfigStore.get(ctx).read().strings) }
+    }
+
+    /// Whether a limit alert can reach the screen: app notifications on and
+    /// the alert channel not muted by the user.
+    fun notificationsOn(ctx: Context): Boolean = try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        when {
+            nm == null -> false
+            Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled() -> false
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                nm.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+            else -> true
+        }
+    } catch (_: Throwable) {
+        true
     }
 
     fun state(): JSONObject? = lastState
