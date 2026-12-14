@@ -481,9 +481,20 @@ class AethoneVpnService : VpnService() {
             return START_NOT_STICKY
         }
         startForegroundCompat()
+        val incomingSession = intent.getIntExtra(EXTRA_SESSION, 0)
+        // Security Phase 1.1 — a straggler start of an OLD session must not
+        // touch a NEWER live tunnel/hold: it used to overwrite sessionId and
+        // socksPort and then stopTunnel() the running engine (closing its
+        // TUN = direct traffic while the UI showed Connected). Ignore it.
+        if (incomingSession != 0 && incomingSession <= stopGeneration &&
+            (zeptunUp || holdState.current != null) && sessionId > incomingSession
+        ) {
+            Log.i(TAG, "stale start (session $incomingSession) ignored: session $sessionId is live")
+            return START_NOT_STICKY
+        }
         val port = intent.getIntExtra(EXTRA_PORT, 1819)
         socksPort = port
-        sessionId = intent?.getIntExtra(EXTRA_SESSION, 0) ?: 0
+        sessionId = incomingSession
         val tcpOnly = intent?.getBooleanExtra(EXTRA_TCP_ONLY, false) ?: false
         val socksStrict = intent?.getBooleanExtra(EXTRA_SOCKS_STRICT, false) ?: false
         // v4.41 — the per-app tunneling pick (older Dart halves send
