@@ -153,6 +153,7 @@ class ConfigStore(private val prefs: SharedPreferences) {
         .put("customFrom", r.customFrom).put("customTo", r.customTo)
         .put("thresholds", JSONArray(r.thresholds)).put("pausedUntil", r.pausedUntil)
         .put("createdAt", r.createdAt).put("updatedAt", r.updatedAt)
+        .put("countFrom", r.countFrom).put("baseRx", r.baseRx).put("baseTx", r.baseTx)
 
     /// null for an unreadable rule (an unknown enum from a NEWER app version
     /// is skipped here but stays in the stored document until rewritten).
@@ -173,17 +174,22 @@ class ConfigStore(private val prefs: SharedPreferences) {
             pausedUntil = o.optLong("pausedUntil"),
             createdAt = o.optLong("createdAt"),
             updatedAt = o.optLong("updatedAt"),
+            countFrom = o.optLong("countFrom"),
+            baseRx = o.optLong("baseRx"),
+            baseTx = o.optLong("baseTx"),
         )
     } catch (_: Exception) { null }
 
     fun budgetJson(b: Budget): JSONObject = JSONObject()
         .put("net", b.net.name).put("limit", b.limitBytes).put("startDay", b.startDay)
         .put("enabled", b.enabled).put("thresholds", JSONArray(b.thresholds))
+        .put("since", b.since).put("sinceRx", b.sinceRx).put("sinceTx", b.sinceTx)
 
     fun budgetFrom(o: JSONObject): Budget? = try {
         Budget(
             NetScope.valueOf(o.getString("net")), o.getLong("limit"), o.optInt("startDay", 1),
             o.optBoolean("enabled", true), ints(o.optJSONArray("thresholds")) ?: QuotaRule.DEFAULT_THRESHOLDS,
+            since = o.optLong("since", 0), sinceRx = o.optLong("sinceRx", 0), sinceTx = o.optLong("sinceTx", 0),
         )
     } catch (_: Exception) { null }
 

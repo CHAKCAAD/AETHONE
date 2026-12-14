@@ -75,7 +75,11 @@ import java.util.concurrent.atomic.AtomicLong
 /// say why.
 object QuotaGuard {
     private const val TAG = "AethoneDM"
-    const val CHANNEL_ID = "aethone_data_manager"
+    /// v2: IMPORTANCE_HIGH (heads-up on screen). A channel's importance can
+    /// never be raised after it was created, so the alert channel got a new
+    /// id; the old DEFAULT-importance channel is deleted on first use.
+    const val CHANNEL_ID = "aethone_data_alerts_v2"
+    private const val OLD_CHANNEL_ID = "aethone_data_manager"
     /// Owner lookups one revalidation pass may spend on flows the table does
     /// not know (each is one binder call on an engine worker thread).
     private const val REVAL_LOOKUP_BUDGET = 512
@@ -124,6 +128,10 @@ object QuotaGuard {
     @Volatile private var lastFullAt = 0L
     @Volatile private var lastFullTunnelBytes: Long? = null
     @Volatile private var headroom: Long? = null
+    @Volatile private var lastTickBytes: Long? = null
+    /// rule id → (window start, the usage the last pass settled on).
+    private val lastEstimate = ConcurrentHashMap<String, Pair<Long, Long>>()
+    @Volatile private var lastTickAt = 0L
     @Volatile private var nearLimit = false
     @Volatile private var nextBoundary: Long? = null
     @Volatile private var anyEnabled = false
@@ -269,7 +277,10 @@ object QuotaGuard {
     /// Whether the next tunnel start must run routed (callbacks on) so a
     /// Block rule can be enforced. Cheap (cached config).
     fun wantsRoutedStart(context: Context): Boolean = try {
-        ConfigStore.get(context).read().rules.any { it.enabled && it.action == OverAction.BLOCK }
+        // owner round 2: any enabled app limit — the per-app meter
+        // (AppMeter) needs the flow callbacks for on-time alerts and for
+        // Mobile / Wi-Fi limits without Usage Access, not only Block
+        ConfigStore.get(context).read().rules.any { it.enabled }
     } catch (_: Throwable) {
         false
     }
@@ -288,8 +299,19 @@ object QuotaGuard {
         val routed = liveScope()?.routed == true
         armed = routed && cfg?.rules?.any { it.enabled && it.action == OverAction.BLOCK } == true
         anyEnabled = cfg != null && (cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled })
-        if (armed) registerNet(context)
+        syncMeter(context, routed && cfg?.rules?.any { it.enabled } == true)
+        if (armed || AppMeter.active) registerNet(context)
         if (anyEnabled) reschedule(0)
+    }
+
+    /// Starts / stops the per-app meter (tunnel routed + an enabled rule).
+    private fun syncMeter(context: Context, want: Boolean) {
+        val ctx = context.applicationContext
+        if (want && !AppMeter.active) {
+            AppMeter.start { requestEvaluate(ctx, "live") }
+        } else if (!want && AppMeter.active) {
+            AppMeter.stop(ctx)
+        }
     }
 
     @Synchronized
@@ -303,6 +325,7 @@ object QuotaGuard {
         lastFullTunnelBytes = null
         loop?.cancel(false)
         loop = null
+        AppMeter.stop(appContext)
         unregisterNet()
         appContext?.let { QuotaAlarm.sync(it) }
     }
@@ -356,7 +379,16 @@ object QuotaGuard {
         if (s != session.get()) return
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val base = GuardSchedule.cadence(tunnelUp, anyEnabled, armed, nearLimit, pm?.isInteractive != false)
-        GuardSchedule.nextDelay(base, nextBoundary, now())?.let { synchronized(this) { if (s == session.get()) reschedule(it) } }
+        // owner round 2: the next tick comes sooner while the tunnel moves
+        // fast relative to what is left (a video near a 20 MB limit), later
+        // when idle. A tick is one in-process counter read; NetworkStats is
+        // queried only when the gate says a limit / alert may be crossed.
+        val rate = if (bytes != null && lastTickBytes != null && now > lastTickAt) (bytes - lastTickBytes!!).toDouble() / (now - lastTickAt) else null
+        lastTickBytes = bytes
+        lastTickAt = now
+        val left = headroom?.let { h -> (h - (if (bytes != null && lastFullTunnelBytes != null) bytes - lastFullTunnelBytes!! else 0L)).coerceAtLeast(0) }
+        val adapted = GuardSchedule.adaptiveDelay(base, left, rate)
+        GuardSchedule.nextDelay(adapted, nextBoundary, now())?.let { synchronized(this) { if (s == session.get()) reschedule(it) } }
     }
 
     /// Asynchronous re-evaluation (config changed, network changed).
@@ -382,14 +414,18 @@ object QuotaGuard {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                onNetwork(context, network, scopeOf(caps))
+                // a default network that carries no Wi-Fi / cellular transport
+                // of its own (a VPN on old Android, a transition) is resolved
+                // from the underlying networks instead of "unknown"
+                onNetwork(context, network, scopeOf(caps, roamingHint(context)) ?: readNet(context))
             }
 
             override fun onLost(network: Network) {
                 // only the network we are on: on a switch the new default's
                 // onAvailable / onCapabilitiesChanged can come BEFORE the old
-                // one's onLost
-                if (network == currentNetwork) onNetwork(context, null, null)
+                // one's onLost. The next default (if any) is read at once so
+                // the gap is not reported as "unknown" until its callback.
+                if (network == currentNetwork) onNetwork(context, null, readNet(context))
             }
         }
         try {
@@ -423,24 +459,71 @@ object QuotaGuard {
         val cb = netCallback ?: return
         netCallback = null
         currentNetwork = null
+        // without the callback nothing keeps the value fresh: a stale
+        // Wi-Fi/Mobile from the last session must never be reported again
+        currentNet = null
         try {
             appContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
             netCallbacksUnregistered.incrementAndGet()
         } catch (_: Throwable) {}
     }
 
-    fun scopeOf(caps: NetworkCapabilities?): NetScope? = when {
+    /// Wi-Fi / Mobile / Roaming of one network's capabilities.
+    ///  * A VPN network (Android 12+) carries its UNDERLYING transports, so
+    ///    a VPN's caps are resolved to the real Wi-Fi / cellular network
+    ///    instead of "unknown".
+    ///  * NET_CAPABILITY_NOT_ROAMING exists only since Android 9 (API 28):
+    ///    on Android 7–8 its absence used to turn EVERY mobile network into
+    ///    «Roaming» (so Mobile rules never matched). Older releases ask the
+    ///    TelephonyManager instead ([roamingHint]).
+    fun scopeOf(caps: NetworkCapabilities?, roamingHint: (() -> Boolean)? = null): NetScope? = when {
         caps == null -> null
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> null
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
-            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) NetScope.MOBILE else NetScope.ROAMING
         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetScope.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+            val roaming = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+            } else {
+                roamingHint?.invoke() == true
+            }
+            if (roaming) NetScope.ROAMING else NetScope.MOBILE
+        }
         else -> null
     }
 
+    private fun roamingHint(context: Context): () -> Boolean = {
+        try {
+            (context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.isNetworkRoaming == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /// The network the phone really uses right now (never the TUN).
+    /// Aethone's own uid is outside its VPN, so its default network normally
+    /// IS the underlying one; when it is not (another VPN app, a transition
+    /// with no default yet), the non-VPN internet networks are inspected:
+    /// validated first, Wi-Fi preferred (Android itself prefers it).
     fun readNet(context: Context): NetScope? = try {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        scopeOf(cm?.getNetworkCapabilities(cm.activeNetwork))
+        if (cm == null) {
+            null
+        } else {
+            val hint = roamingHint(context)
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            val direct = if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) scopeOf(activeCaps, hint) else null
+            direct ?: (if (activeCaps != null) scopeOf(activeCaps, hint) else null) ?: run {
+                @Suppress("DEPRECATION")
+                val nets = cm.allNetworks.mapNotNull { n ->
+                    cm.getNetworkCapabilities(n)?.takeIf {
+                        !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    }
+                }
+                val validated = nets.filter { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }.ifEmpty { nets }
+                val pick = validated.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } ?: validated.firstOrNull()
+                scopeOf(pick, hint)
+            }
+        }
     } catch (_: Throwable) {
         null
     }
@@ -510,6 +593,7 @@ object QuotaGuard {
         analyticsOn: () -> Boolean,
         tunnelTotals: (Window) -> Map<String, LongArray>?,
         tunnelKey: (Int) -> String,
+        meter: ((Int, QuotaRule, Window) -> LongArray?)? = null,
     ): Map<String, Usage> {
         val perWindow = HashMap<Window, Map<Int, UsageSource.NetBytes>?>()
         val tunnelWin = HashMap<Window, Map<String, LongArray>?>()
@@ -517,13 +601,19 @@ object QuotaGuard {
         for (r in rules) {
             val uid = uids[r.app]
             if (uid == null) { out[r.id] = Usage.unmeasured("not-installed"); continue }
-            val w = Periods.window(r, now, tz)
+            val w = r.counted(Periods.window(r, now, tz))
             out[r.id] = when {
                 access -> {
                     val m = perWindow.getOrPut(w) { netstats(w) }
                     if (m == null) Usage.unmeasured("netstats-error")
                     else m[uid].let { nb -> Usage(nb?.up(r.net) ?: 0L, nb?.down(r.net) ?: 0L, "netstats") }
                 }
+                // owner round 2: Aethone's own per-app, per-network meter
+                // (AppMeter) — Mobile / Wi-Fi / Roaming limits work without
+                // Usage Access for apps in the tunnel (a lower bound: TCP
+                // payload in the tunnel only)
+                meter != null -> meter(uid, r, w)?.let { v -> Usage(v[1], v[0], "meter", lowerBound = true) }
+                    ?: Usage.unmeasured("tunnel-error")
                 r.net != NetScope.ANY -> Usage.unmeasured("no-usage-access")
                 !analyticsOn() -> Usage.unmeasured("analytics-off")
                 else -> {
@@ -565,16 +655,50 @@ object QuotaGuard {
         val access = UsageSource.hasUsageAccess(ctx)
         val pm = ctx.packageManager
         val events = ArrayList<HistoryStore.Event>()
+        // the permission-free whole-phone mobile counter (MobileCounter.kt)
+        runCatching { MobileCounter.sample(ctx, now, tz) }
 
         // --- usage, one NetworkStats query per distinct window -------------
         val uids = cfg.rules.map { it.app }.distinct().associateWith { uidFor(pm, it) }
-        val usage = measure(
+        val since = AppMeter.takeSince()
+        runCatching { AppMeter.flush(ctx) }
+        val measured = measure(
             cfg.rules, uids, access, now, tz,
             netstats = { w -> UsageSource.perUid(ctx, w) },
             analyticsOn = { TrafficMeter.recordingEnabled(ctx) },
             tunnelTotals = { w -> try { TrafficStore.get(ctx).appTotals(w.start, w.end) } catch (t: Throwable) { null } },
             tunnelKey = { uid -> try { pm.getPackagesForUid(uid)?.minOrNull() } catch (_: Exception) { null } ?: "uid:${uid % 100_000}" },
+            meter = { uid, r, w ->
+                runCatching {
+                    if (r.countFrom > 0 && w.start == r.countFrom) {
+                        // the meter keeps whole days: the first day starts at
+                        // what that day had already used when counting began
+                        val v = AppMeter.usage(ctx, uid, r.net, Window(Periods.day(w.start, tz).start, w.end))
+                        longArrayOf((v[0] - r.baseRx).coerceAtLeast(0), (v[1] - r.baseTx).coerceAtLeast(0))
+                    } else {
+                        AppMeter.usage(ctx, uid, r.net, w)
+                    }
+                }.getOrNull()
+            },
         )
+        // NetworkStats lags behind the platform poll: the bytes the meter
+        // saw since the previous pass are added to that pass's figure, and
+        // the larger of the two counts — never a double count (only bytes
+        // after the previous pass are added), and an alert / block comes
+        // on time instead of one platform poll later.
+        val usage = HashMap(measured)
+        for (r in cfg.rules) {
+            val u = measured[r.id] ?: continue
+            if (u.source != "netstats") { lastEstimate.remove(r.id); continue }
+            val w = r.counted(Periods.window(r, now, tz))
+            val prev = lastEstimate[r.id]?.takeIf { it.first == w.start }?.second
+            val uid = uids[r.app]
+            val est = if (prev != null && uid != null) prev + AppMeter.since(since[uid], r.net) else 0L
+            val best = if (est > u.total) u.copy(down = u.down + (est - u.total)) else u
+            usage[r.id] = best
+            lastEstimate[r.id] = w.start to best.total
+        }
+        lastEstimate.keys.retainAll(cfg.rules.map { it.id }.toSet())
 
         // --- global budgets (device totals; the same single source) ---------
         val budgetRules = cfg.budgets.filter { it.enabled && it.limitBytes > 0 && it.net in setOf(NetScope.MOBILE, NetScope.WIFI) }.map {
@@ -583,8 +707,27 @@ object QuotaGuard {
         val budgetUsage = HashMap<String, Usage>()
         val deviceByWindow = HashMap<Window, UsageSource.NetBytes?>()
         for (b in budgetRules) {
-            val w = Periods.window(b, now, tz)
-            if (!access) { budgetUsage[b.id] = Usage.unmeasured("no-usage-access"); continue }
+            val conf = cfg.budgets.first { "budget:${it.net.name}" == b.id }
+            // owner round 2: only what was used after the plan was added
+            val w = conf.counted(Periods.window(b, now, tz))
+            if (!access) {
+                // no Usage Access: the Mobile plan still works from the
+                // system's own mobile-interface counters (no permission).
+                // The counter keeps whole days: the plan's first day starts
+                // at the bytes that day had already used when it was added.
+                val m = if (b.net == NetScope.MOBILE) runCatching {
+                    if (w.start == conf.since) {
+                        val d = Periods.day(conf.since, tz).start
+                        MobileCounter.usage(ctx, Window(d, w.end))?.let { v ->
+                            longArrayOf((v[0] - conf.sinceRx).coerceAtLeast(0), (v[1] - conf.sinceTx).coerceAtLeast(0))
+                        }
+                    } else {
+                        MobileCounter.usage(ctx, w)
+                    }
+                }.getOrNull() else null
+                budgetUsage[b.id] = if (m != null) Usage(m[1], m[0], "counter") else Usage.unmeasured("no-usage-access")
+                continue
+            }
             val nb = deviceByWindow.getOrPut(w) { UsageSource.device(ctx, w) }
             budgetUsage[b.id] = if (nb == null) Usage.unmeasured("netstats-error") else Usage(nb.up(b.net), nb.down(b.net), "netstats")
         }
@@ -601,7 +744,9 @@ object QuotaGuard {
         val critical = defaultCritical(ctx)
         val degraded = store.degraded != null
         val caps = HashMap<String, Capability>()
-        val netNow = currentNet ?: if (netCallback == null) readNet(ctx) else null
+        // the live callback value while it runs; otherwise a FRESH read on
+        // every pass (never a value left over from an earlier session)
+        val netNow = if (netCallback != null) currentNet ?: readNet(ctx) else readNet(ctx)
         val res = QuotaEvaluator.evaluate(
             cfg.rules, usage, cfg.grants, cfg.alertLog,
             { app -> caps.getOrPut(app) { capability(ctx, app, cfg.exempt, degraded, critical) } },
@@ -627,12 +772,25 @@ object QuotaGuard {
         val routedNow = tunnelUp && liveScope()?.routed == true
         val wantArmed = routedNow && cfg.rules.any { it.enabled && it.action == OverAction.BLOCK }
         val nextSet = if (wantArmed) BlockSet(scopeByUid, boundary ?: Long.MAX_VALUE) else BlockSet.EMPTY
-        // headroom of the enforceable Block rules not over yet (counter gate)
-        headroom = res.statuses.filter {
-            it.rule.action == OverAction.BLOCK && it.rule.enabled && !it.blocking && !it.blockCandidate &&
-                it.state in setOf(QuotaEvaluator.State.OK, QuotaEvaluator.State.WARN, QuotaEvaluator.State.NEAR) &&
-                caps[it.rule.app]?.blockable == true
-        }.minOfOrNull { (it.effLimit - it.used).coerceAtLeast(0) }
+        // owner round 2: bytes each app may still move before its next alert
+        // threshold or its limit (Notify rules too). Armed into the per-app
+        // meter (an evaluation the instant an app crosses) and the smallest
+        // one is the tunnel-counter gate of the loop.
+        val trig = HashMap<Int, MutableList<Pair<NetScope, Long>>>()
+        for (st in res.statuses) {
+            val r = st.rule
+            if (!r.enabled || st.blocking || st.effLimit <= 0) continue
+            if (st.state !in setOf(QuotaEvaluator.State.OK, QuotaEvaluator.State.WARN, QuotaEvaluator.State.NEAR, QuotaEvaluator.State.OVER)) continue
+            val uid = uids[r.app] ?: continue
+            val marks = (r.thresholds + if (r.action == OverAction.BLOCK) listOf(100) else emptyList()).distinct()
+            val next = marks.map { t -> st.effLimit * t / 100 }.filter { it > st.used }.minOrNull()
+                // over 100 % on a Block rule that is not blocking yet (other
+                // network): nothing to wait for in bytes
+                ?: continue
+            trig.getOrPut(uid) { ArrayList() } += r.net to (next - st.used).coerceAtLeast(1)
+        }
+        AppMeter.arm(trig)
+        headroom = trig.values.flatten().minOfOrNull { it.second }
         nearLimit = res.statuses.any { it.rule.action == OverAction.BLOCK && !it.blocking && it.percent >= 90.0 && it.state == QuotaEvaluator.State.NEAR }
         nextBoundary = boundary
         // publish into THIS tunnel session only (a reconnect / stop that
@@ -682,6 +840,9 @@ object QuotaGuard {
         val out = JSONObject()
         out.put("now", now).put("reason", reason)
         out.put("usageAccess", access)
+        out.put("usageRestricted", !access && UsageSource.restrictedSettings(ctx))
+        out.put("notifications", notificationsOn(ctx))
+        out.put("mobileCounter", MobileCounter.supported())
         out.put("analytics", TrafficMeter.recordingEnabled(ctx))
         out.put("sdk", Build.VERSION.SDK_INT)
         out.put("degraded", store.degraded ?: JSONObject.NULL)
@@ -690,7 +851,7 @@ object QuotaGuard {
         val ts: AethoneVpnService.Companion.TunnelScope? = liveScope()
         out.put("tunnel", JSONObject().put("up", tunnelUp && ts != null).put("routed", ts?.routed == true)
             .put("appMode", ts?.appMode ?: "off").put("armed", armed)
-            .put("net", (currentNet ?: netNow)?.name ?: JSONObject.NULL)
+            .put("net", netNow?.name ?: JSONObject.NULL)
             .put("refusedFlows", refusedFlows.get()).put("abortedFlows", abortedFlows.get())
             .put("unresolvedOpenFlows", if (armed && !blockSet.isEmpty) unresolvedOpenFlows.get() else 0L)
             .put("error", lastError ?: JSONObject.NULL))
@@ -727,7 +888,9 @@ object QuotaGuard {
         if (!wantArmed) flows.clear()
         anyEnabled = cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled }
         if (tunnelUp) {
-            if (wantArmed) registerNet(ctx) else unregisterNet()
+            syncMeter(ctx, liveScope()?.routed == true && cfg.rules.any { it.enabled })
+            // the meter books bytes per network, so it needs the live one too
+            if (wantArmed || AppMeter.active) registerNet(ctx) else unregisterNet()
             // the loop's own tick schedules its successor; any other pass
             // (UI, edit, network) re-plans it from the state it just made —
             // one future at most, never a second loop
@@ -786,8 +949,14 @@ object QuotaGuard {
     private fun channel(ctx: Context, strings: Map<String, String>): NotificationManager? {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) nm.deleteNotificationChannel(OLD_CHANNEL_ID) }
+            // IMPORTANCE_HIGH = heads-up banner over whatever is on screen,
+            // with sound / vibration, so a limit or a block is never missed
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, strings["channelName"] ?: "Data limits", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_ID, strings["channelName"] ?: "Data limits", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                },
             )
         }
         return nm
@@ -810,7 +979,14 @@ object QuotaGuard {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            // heads-up on Android 7.x (no channels): high priority + sound /
+            // vibration. NOT «only alert once»: the 75 % → 90 % → 100 %
+            // alerts reuse one id per rule and each must pop up again.
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(true)
             .apply { if (pi != null) setContentIntent(pi) }
             .build()
         try { nm.notify(TAG, id, n) } catch (t: Throwable) { Log.w(TAG, "notify failed", t) }
@@ -835,6 +1011,27 @@ object QuotaGuard {
         val vars = mapOf("net" to net, "pct" to "${a.threshold}", "used" to formatBytes(a.used), "limit" to formatBytes(a.limit))
         notifyText(ctx, if (a.ruleId.endsWith("WIFI")) 8001 else 8002,
             fmt(s["budgetTitle"] ?: "{net} budget: {pct}%", vars), fmt(s["alertBody"] ?: "{used} of {limit} used.", vars))
+    }
+
+    /// Creates (or renames, in the app language) the alert channel ahead of
+    /// the first alert, so it is listed in the system settings at once.
+    fun ensureChannel(ctx: Context) {
+        runCatching { channel(ctx, ConfigStore.get(ctx).read().strings) }
+    }
+
+    /// Whether a limit alert can reach the screen: app notifications on and
+    /// the alert channel not muted by the user.
+    fun notificationsOn(ctx: Context): Boolean = try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        when {
+            nm == null -> false
+            Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled() -> false
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                nm.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+            else -> true
+        }
+    } catch (_: Throwable) {
+        true
     }
 
     fun state(): JSONObject? = lastState

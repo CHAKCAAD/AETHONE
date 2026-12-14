@@ -131,3 +131,36 @@ Persistence key: `aethone.settings.hybridRules.v110` (profile → rule list).
 Family Shield **before** this policy: a flow the shield blocks is rejected before `HybridPolicy.decide`
 and before any SOCKS dial. With the shield off the routing behaviour above is unchanged. Details:
 `docs/family-shield-architecture.md`.
+
+## Round 33 — the Iran profile from Iran-v2ray-rules (2026-12-14)
+
+`assets/routing/direct-ir.txt` is now generated, not hand-written:
+`python3 scripts/update_routing_ir.py` rebuilds it from the `release`
+branch of [FDeghy/Iran-v2ray-rules](https://github.com/FDeghy/Iran-v2ray-rules):
+
+| Part | Source | Size (2026-12-13 release) |
+|---|---|---|
+| IP ranges | `text/ir.txt` = geoip:ir (MaxMind GeoLite2 + IP2Location LITE, ITO messenger IPs, ArvanCloud / Derak / IranServer / ParsPack CDNs) | 2052 IPv4 + 685 IPv6 |
+| Names | `ir.txt` = geosite:ir (bootmortis/iran-hosted-domains) | ~57.6k on non-.ir TLDs |
+| Head | `private`, `ir`, both `.ایران` IDN TLDs, the 19 hand-curated services | — |
+
+Before: the ipdeny IPv4 zone (1972 ranges, fetched 2026-11-08, no IPv6) and
+19 curated names. The generator refuses to write when the release looks
+broken (fewer than 1500 IPv4 ranges or 20000 names, a range wider than /8,
+or a well-known foreign domain such as google.com). The weekly workflow
+`routing-ir-update.yml` reruns it and opens a pull request when the rules
+changed.
+
+Performance: every matcher used to scan its list per connection. All three
+now index the lists, with the same decision (block > direct > proxy):
+
+* aether core — `scripts/aether-routing-index.patch` (routing.rs: suffix and
+  exact rules in hash sets, CIDRs as sorted merged ranges per family, binary
+  search; keyword / regex / port / private keep the scan). Applied by
+  `build_native.sh`, `build_native_desktop.sh` and native-ci before cargo test.
+* Lantern front — `routefront.go` `routeIndex` (same layout).
+* Windows front — `proxy_text` `suffixIndex` / `fullIndex` hash sets (IPv6
+  ranges stay with the core, as before).
+
+Licences: the project is GPL-3.0 (compatible with AETHONE's AGPL-3.0); the
+MaxMind / IP2Location data is CC BY-SA 4.0 and is credited in the file header.

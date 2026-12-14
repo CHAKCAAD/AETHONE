@@ -581,7 +581,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       setNat64ExitCode(code);
       return;
     }
-    if (effective == ProtocolId.masque) {
+    if (usesHandshakeWheel(effective)) {
       if (masqueWheelLock != MasqueWheelLock.none) return;
       setHandshakeViaCountry(code);
       return;
@@ -608,7 +608,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   String get wheelAnchorCode {
     final effective = effectiveProtocol;
     if (effective == ProtocolId.gool) return nat64WheelCode(coreSettings.nat64Exit);
-    if (effective == ProtocolId.masque &&
+    if (usesHandshakeWheel(effective) &&
         masqueWheelLock == MasqueWheelLock.none) {
       return coreSettings.handshakeViaCountry.toLowerCase();
     }
@@ -624,9 +624,18 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// (v4.15 #3 hide rule).
   bool get wheelSelectable => switch (effectiveProtocol) {
         ProtocolId.gool => true,
-        ProtocolId.masque => masqueWheelLock == MasqueWheelLock.none,
+        ProtocolId.masque ||
+        ProtocolId.mim => masqueWheelLock == MasqueWheelLock.none,
         final id => LocationWheelPolicy.selectable(id),
       };
+
+  /// Owner round (2026-12-14): MIM runs the same HTTP/3 MASQUE hop, and the
+  /// core honours `--handshake-via` there too (see
+  /// [AetherArguments.handshakeViaValue]), so its home wheel follows
+  /// MASQUE's rule exactly: selectable only with HTTP/2 OFF and «handshake
+  /// via» = country; locked with HTTP/2 on, «via» off, or a custom proxy.
+  static bool usesHandshakeWheel(ProtocolId id) =>
+      id == ProtocolId.masque || id == ProtocolId.mim;
 
   /// Aether 2.5.0 — why the home wheel is locked for MASQUE: the wheel
   /// picks the `--handshake-via` region, which the core honours only on
@@ -683,7 +692,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   List<String>? get wheelAllowedCodes {
     final effective = effectiveProtocol;
     if (effective == ProtocolId.gool) return nat64WheelCodes;
-    if (effective == ProtocolId.masque &&
+    if (usesHandshakeWheel(effective) &&
         masqueWheelLock == MasqueWheelLock.none) {
       return handshakeCountryCodes;
     }

@@ -12,8 +12,12 @@
 ///
 /// Each profile (`assets/routing/direct-<cc>.txt`) sends the country's own
 /// traffic DIRECT (ccTLD + IDN TLD suffix rules covering every subdomain,
-/// a curated domestic-domain list, and the country's aggregated IPv4 space
-/// from the RIR delegation data) while everything else keeps tunneling;
+/// a curated domestic-domain list, and the country's IP space) while
+/// everything else keeps tunneling. Round 33: the Iran profile is generated
+/// by scripts/update_routing_ir.py from FDeghy/Iran-v2ray-rules (geoip:ir,
+/// IPv4 + IPv6, and geosite:ir, ~57k Iranian services on non-.ir TLDs); the
+/// cores match it through an index (scripts/aether-routing-index.patch, the
+/// Lantern front, the Windows front), so its size costs no per-flow scan;
 /// `private` keeps LAN/loopback/CGNAT local. SNI sniffing is on by default
 /// in the pinned core (AETHER_ROUTE_SNIFF), so the domain rules apply to
 /// real traffic through the TUN, not just explicit SOCKS names.

@@ -44,7 +44,7 @@ import '../../core/motion_widgets.dart';
 import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
 import '../../shield/shield_client.dart';
-import '../datamanager/data_manager_page.dart';
+import '../analytics/traffic_analytics_page.dart';
 import '../shield/family_shield_page.dart';
 import '../shared/theme_toggle_tile.dart';
 import 'appearance_page.dart';
@@ -763,9 +763,10 @@ class _CategoryList extends StatelessWidget {
           _ListRow(
             keyId: 'settings-cat-traffic',
             icon: AppAssets.iconGraphUp,
-            title: DmStrings.of(context).g('title'),
-            summary: DmStrings.of(context).g('subtitle'),
-            onTap: () => onOpen(DataManagerPage(store: store)),
+            title: DmStrings.of(context).g('hubTitle'),
+            summary: DmStrings.of(context).g('hubSubtitle'),
+            // one page for usage AND limits (docs/data-manager.md §14)
+            onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
           ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
         // hook); the entry is hidden on desktop.

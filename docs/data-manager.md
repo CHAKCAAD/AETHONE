@@ -330,3 +330,107 @@ without a full pass. Instrumentation in the state document `perf`:
 the build sandbox. All cost statements are reasoning + unit-test counters; see
 `docs/battery-measurement.md` for how to measure on a device.
 
+
+## 14. Owner round — one data page, simpler limits, reliable network & alerts (2026-12)
+
+Branch `fix/data-manager-unified`. Not device tested.
+
+**A. One page (Traffic Analytics + Data Manager merged).** Settings › «مصرف
+داده» opens `TrafficAnalyticsPage` (the hub) with two tabs:
+* **مصرف (Usage)** — `DmDeviceCard` (this phone: the live network, today /
+  this month, Mobile vs Wi-Fi, the mobile plan bar) above the unchanged
+  tunnel dashboard («داخل تونل»: range, totals, chart, live, routes, apps).
+* **محدودیت‌ها (Limits)** — `DmLimitsView`: the mobile data plan (size +
+  renewal day), the list of limited apps, «افزودن محدودیت» (pick an app →
+  short form), and only the notices that need the user.
+The old three-tab Data Manager (Overview / Apps / Data Saver) is gone; the
+tunnel app page links to the same app's limit («محدودیت مصرف این برنامه»).
+`DataManagerPage` stays as a thin standalone wrapper of `DmLimitsView`.
+
+**B. Simple limit form.** How much · every day / week / month · Mobile /
+Wi-Fi / all networks · «just alert» or «block». New limits alert at 80 % and
+100 %. Billing cycle / custom dates, roaming, «system settings» action and
+alert steps are behind «More options» (opened automatically for a rule that
+already uses one). Data Saver profiles, schedules and the «never block» list
+are no longer in the UI; a Data Saver left on from older settings is shown
+with a one-tap «Turn it off».
+
+**C. Network detection (Wi-Fi vs mobile).** Fixed in `QuotaGuard`:
+* a stale network: `currentNet` survived `unregisterNet()` (tunnel down /
+  last Block rule removed), so later passes kept reporting the old network.
+  It is now cleared, and every pass without the live callback reads the
+  network fresh;
+* Android 7–8: `NET_CAPABILITY_NOT_ROAMING` exists only since API 28, so
+  every cellular network read as **Roaming** (Mobile rules never matched).
+  Older releases now ask `TelephonyManager.isNetworkRoaming`;
+* a VPN / missing default network: resolved from the VPN's underlying
+  transports, else from the validated non-VPN internet networks (Wi-Fi
+  preferred), instead of «unknown»; `onLost` reads the next default at once.
+
+**D. Alerts on screen.** New channel `aethone_data_alerts_v2` with
+IMPORTANCE_HIGH (heads-up; a channel's importance cannot be raised after
+creation, so the old DEFAULT channel is deleted), PRIORITY_HIGH + sound /
+vibration for Android 7, public on the lock screen, and no more
+`setOnlyAlertOnce` (the 80 % → 100 % alerts reuse one id per rule and each
+must pop up). The channel is created as soon as the page hands over its
+texts. The state reports `notifications`; when alerts are muted the Limits
+tab shows a card that opens the right system page (`dmOpenNotifications`).
+
+**E. Usage Access is optional.** Android 13+ greys Usage Access out for
+side-loaded apps until ⋮ › «Allow restricted settings» on the App info page.
+* The mobile plan now works with **no permission**: `MobileCounter` reads
+  `TrafficStats.getMobile{Rx,Tx}Bytes` (whole phone, mobile interfaces) at
+  every evaluation and keeps per-day deltas (reboot-safe, 70 days). Budget
+  source `counter`; the overview's days come from it too (no Wi-Fi split).
+* App limits without the permission count «all networks» from the tunnel
+  meter (as before; needs Traffic Analytics recording).
+* The permission is offered only as an optional card at the bottom. The
+  state reports `usageRestricted` (app-op `android:access_restricted_settings`
+  ERRORED/IGNORED); the card then shows the three steps and opens Aethone's
+  App info (`dmOpenAppInfo`) instead of the greyed-out switch.
+
+## 15. Owner round 2 — on-time alerts, per-network limits without permission, counting from «now»
+
+* **On time (the 20 MB / 30 MB case).** Notify rules were checked every
+  15 min and Block rules every 60 s, and NetworkStats lags its platform
+  poll. Now:
+  * `AppMeter` (new) counts every in-tunnel TCP flow per app × network from
+    the tunnel's own per-flow meter and is armed after each pass with the
+    bytes each app may still move before its next alert / its limit; the
+    meter report that crosses requests ONE evaluation (event-driven, no
+    polling). Any enabled rule (not only Block) now starts the tunnel routed
+    so these callbacks exist.
+  * With Usage Access, NetworkStats stays the source but each pass adds the
+    meter bytes seen since the previous pass to that pass's figure and keeps
+    the larger (no double count) — the platform-poll lag no longer delays an
+    alert.
+  * UDP (QUIC video) has no meter hook: the loop's counter gate now covers
+    Notify rules too (headroom = bytes to the next alert), the Notify base is
+    2 min, and `GuardSchedule.adaptiveDelay` ticks sooner (down to 3 s) while
+    the tunnel moves fast relative to what is left. A tick is one in-process
+    counter read; NetworkStats only when the gate opens.
+* **Mobile / Wi-Fi limits without Usage Access** come from `AppMeter`
+  (source `meter`, «at least»: TCP in the tunnel). Usage Access still gives
+  exact numbers (all traffic, outside the tunnel too).
+* **Count from now.** A new mobile plan, or «Count usage from: now» when a
+  plan is renewed, counts only traffic after that instant (`Budget.since`;
+  the day-bucketed counter subtracts what the day had used at that moment).
+  App limits likewise count from their creation, or from a change of their
+  network / period (`QuotaRule.countFrom`, `baseRx/baseTx`).
+* **One limit per app × period × network** (native `sameSlot` refuses a
+  duplicate; the editor says so). The list shows every limit of an app on
+  its own line with its network icon and bar.
+* UI: violet (mobile) / teal (Wi-Fi) everywhere, a split bar, size presets
+  in the editors, green / amber (75 %) / red bars. Light theme: text on
+  filled accent buttons is white (`AethPal.lightFor` `onAccent`).
+
+### 15.1 Follow-ups in the same round (2026-12-14)
+
+* **Plan restart.** «Count usage from» on a renewed plan offers *keep* or
+  *now*; *now* sends `restart: true` with `setBudget`, which sets
+  `Budget.since` to that instant. A brand-new plan always counts from now.
+* **Home wheel.** Lantern's AUTO entry is centred on short wheels; one
+  flag-wheel physics for every protocol (a fling never lands short of the
+  page rule, a slow release still commits the next flag); MIM follows the
+  MASQUE rule; the wheel commits its pick once, at rest (`_commitAtRest`),
+  so a store echo can no longer cut a fling.

@@ -1097,6 +1097,12 @@ jobs:
           rm -f "$src/aether/src/loopback_gate.rs"
           git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-loopback-gate.patch"
           echo "aether loopback-gate patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-loopback-gate.patch" | cut -c1-16)"
+          # Round 33 — the indexed rule set (routing.rs), so cargo test covers it.
+          git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-routing-index.patch"
+          echo "aether routing-index patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-routing-index.patch" | cut -c1-16)"
+          # Round 34 — battery (psiphon.rs, wireguard.rs, tor.rs), so cargo test covers it.
+          git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-battery.patch"
+          echo "aether battery patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-battery.patch" | cut -c1-16)"
 
       - name: Fetch locked sources and apply the boring-sys 5.3.0 patch (byte-identical to build_native.sh)
         run: |

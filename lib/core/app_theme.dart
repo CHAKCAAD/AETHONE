@@ -407,6 +407,10 @@ class AethPal {
   static AethPal lightFor(AccentTones tones) {
     const bg = Color(0xFFF3F5F9);
     const card = Color(0xFFFFFFFF);
+    // Owner round 2: text on a filled accent (blue) button is WHITE in the
+    // light theme; only a very light accent (yellow / mint) keeps the dark
+    // contrast ink, where white would be unreadable.
+    final onFill = tones.primary.computeLuminance() > 0.55 ? tones.onAccent : const Color(0xFFFFFFFF);
     return AethPal(
       bgScreen: bg,
       cardDark: card,
@@ -419,7 +423,7 @@ class AethPal {
       textPrimary: const Color(0xFF0F172A),
       textSecondary: const Color(0xFF5F6B80),
       statLabel: const Color(0xFF5F6B80),
-      onPillConnected: tones.onAccent,
+      onPillConnected: onFill,
       onPillDisconnected: const Color(0xFFFFFFFF),
       statDownBg: tones.primary.withValues(alpha: 0.14),
       statUpBg: const Color(0x24E63946),
@@ -451,7 +455,7 @@ class AethPal {
       accentContainer: Color.lerp(card, tones.pale, 0.85)!,
       accentBorder: tones.primary.withValues(alpha: 0.45),
       accentGlow: tones.primary.withValues(alpha: 0.28),
-      onAccent: tones.onAccent,
+      onAccent: onFill,
       accentGradFrom: tones.gradientFrom,
       accentGradTo: tones.gradientTo,
       accentDisabled: tones.disabled,

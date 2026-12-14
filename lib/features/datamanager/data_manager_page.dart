@@ -1,13 +1,16 @@
-/// «مدیریت داده» — Smart Data Manager (docs/data-manager.md).
+/// «مصرف داده» — Smart Data Manager, merged into the Traffic Analytics hub
+/// (docs/data-manager.md §14).
 ///
-/// The Traffic Analytics entry of Settings now opens this page; the tunnel
-/// dashboard (live speed, routes, domains) is unchanged and one tap away.
-///   * Overview — today / this month / remaining budget, Mobile vs Wi-Fi,
-///     30-day trend, insights, limits & alerts, top apps;
-///   * Apps — every app with its usage, limit %, status; sort and search;
-///   * Data Saver — profile, schedule, auto-Economy, budgets, exemptions;
-///   * [DmAppDetailPage] — one app: chart per range, Mobile/Wi-Fi split,
-///     its limits (add / edit / pause / release / extra), alert history.
+/// One place for everything about data:
+///   * [TrafficAnalyticsPage] (the hub) — tab «مصرف»: what the phone used
+///     ([DmDeviceCard]: current network, today / this month, Mobile vs
+///     Wi-Fi, the mobile plan) above the tunnel dashboard; tab
+///     «محدودیت‌ها»: [DmLimitsView];
+///   * [DmLimitsView] — the mobile data plan (size + renewal day), the app
+///     limits list, «add a limit» (pick an app → a short form), and only
+///     the notices that need the user (alerts muted, optional Usage Access);
+///   * [DmAppDetailPage] — one app: chart, its limits (add / edit / pause /
+///     release / extra), alert history.
 /// Every figure is a read of the native side; an absent figure is «—» /
 /// «not measured», never zero. No string is hard-coded (DmStrings).
 library;
@@ -26,7 +29,7 @@ import '../../core/motion.dart';
 import '../../datamanager/dm_client.dart';
 import '../../datamanager/dm_models.dart';
 import '../../datamanager/dm_strings.dart';
-import '../analytics/traffic_analytics_page.dart' show AppIconBox, TrafficAnalyticsPage;
+import '../analytics/traffic_analytics_page.dart' show AppIconBox;
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'dm_widgets.dart';
@@ -66,11 +69,182 @@ DmStatus? _worst(List<DmStatus> st) {
   return act.first;
 }
 
+/// The thresholds a limit created from the simple form alerts at: one
+/// early warning and the limit itself (every alert is a heads-up now, so
+/// four of them per period would be noise).
+const List<int> kSimpleThresholds = [80, 100];
+
+/// The current network as the user knows it.
+String dmNetNow(DmStrings s, DmNet? n) => n == null ? s.g('netUnknown') : dmNetName(s, n);
+
+IconData _netIcon(DmNet? n) => switch (n) {
+  DmNet.wifi => Icons.wifi_rounded,
+  DmNet.mobile => Icons.signal_cellular_alt_rounded,
+  DmNet.roaming => Icons.public_rounded,
+  DmNet.any => Icons.all_inclusive_rounded,
+  null => Icons.signal_wifi_off_rounded,
+};
+
+/// «Now on: Wi-Fi» — the live underlying network (never the tunnel).
+class DmNetNowChip extends StatelessWidget {
+  const DmNetNowChip({super.key, required this.net});
+  final DmNet? net;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = DmStrings.of(context);
+    final sc = dmScale(context);
+    final color = net == null
+        ? AethColors.textSecondary
+        : net == DmNet.wifi
+        ? DmPalette.wifi
+        : DmPalette.mobile;
+    return Container(
+      key: const ValueKey('dm-net-now'),
+      padding: EdgeInsets.symmetric(horizontal: 10 * sc, vertical: 6 * sc),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12 * sc),
+        border: Border.all(color: color.withValues(alpha: 0.4), width: 0.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_netIcon(net), size: 15 * sc, color: color),
+          SizedBox(width: 6 * sc),
+          Flexible(
+            child: Text(
+              s.f('netNow', {'net': dmNetNow(s, net)}),
+              overflow: TextOverflow.ellipsis,
+              style: dmText(context, 11.5, w: FontWeight.w600, color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
-// The page
+// Device card (the hub's «Usage» tab)
 // ---------------------------------------------------------------------------
 
-class DataManagerPage extends StatefulWidget {
+/// What the PHONE used (every app, in or out of the tunnel): the current
+/// network, today / this month, Mobile vs Wi-Fi and the mobile plan. Reads
+/// Android's own counters; without Usage Access the mobile total still
+/// comes from the permission-free counter (no Wi-Fi split then).
+class DmDeviceCard extends StatefulWidget {
+  const DmDeviceCard({super.key, this.client, this.onOpenLimits});
+  final DmClient? client;
+
+  /// Switches the hub to its «Limits» tab.
+  final VoidCallback? onOpenLimits;
+
+  @override
+  State<DmDeviceCard> createState() => _DmDeviceCardState();
+}
+
+class _DmDeviceCardState extends State<DmDeviceCard> {
+  late final DmClient _c = widget.client ?? DmClient.instance;
+  late final AppLifecycleListener _life;
+  DmState? _st;
+  DmOverview _ov = DmOverview.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    _life = AppLifecycleListener(onResume: () => unawaited(_load()));
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (!_c.supported) return;
+    try {
+      final st = await _c.state();
+      final ov = await _c.overview(days: 31);
+      if (!mounted) return;
+      setState(() {
+        _st = st;
+        _ov = ov;
+      });
+    } catch (e) {
+      debugPrint('DataManager: device card load failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = DmStrings.of(context);
+    final sc = dmScale(context);
+    final st = _st;
+    if (!_c.supported || st == null) return const SizedBox.shrink();
+    final days = _ov.days;
+    final today = days.isNotEmpty ? days.last : null;
+    final month = days
+        .where((d) => d.t >= _ov.monthStart)
+        .fold<DmUsage>(
+          const DmUsage(),
+          (a, b) => DmUsage(mobileUp: a.mobileUp + b.mobileUp, mobileDown: a.mobileDown + b.mobileDown, wifiUp: a.wifiUp + b.wifiUp, wifiDown: a.wifiDown + b.wifiDown),
+        );
+    final split = _ov.source != 'counter';
+    final mb = st.budgetOf(DmNet.mobile);
+    final hasDays = days.isNotEmpty;
+    return SubSectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(s.g('devicePhone'), style: dmText(context, 13, w: FontWeight.w700))),
+              Flexible(child: DmNetNowChip(net: st.currentNet)),
+            ],
+          ),
+          SizedBox(height: 12 * sc),
+          if (hasDays) ...[
+            Row(
+              children: [
+                Expanded(child: DmStat(split ? s.g('today') : '${s.g('today')} · ${s.g('mobile')}', today == null ? '—' : dmBytes(split ? today.total : today.mobile), big: true)),
+                Expanded(child: DmStat(split ? s.g('thisMonth') : '${s.g('thisMonth')} · ${s.g('mobile')}', dmBytes(split ? month.total : month.mobile), big: true)),
+              ],
+            ),
+            if (split) ...[
+              SizedBox(height: 12 * sc),
+              DmSplitBar(mobile: month.mobile, wifi: month.wifi, mobileLabel: s.g('mobile'), wifiLabel: s.g('wifi')),
+            ],
+          ] else
+            Text(s.g('deviceNoData'), style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
+          if (mb != null && mb.state != 'UNMEASURED') ...[
+            SizedBox(height: 12 * sc),
+            DmStat('${s.g('mobilePlan')} · ${s.f('left', {'x': dmBytes(mb.remaining)})}', s.f('ofLimit', {'used': dmBytes(mb.used), 'limit': dmBytes(mb.effLimit)})),
+            SizedBox(height: 6 * sc),
+            DmProgress(pct: mb.percent, height: 9),
+          ],
+          if (widget.onOpenLimits != null) ...[
+            SizedBox(height: 10 * sc),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: DmPillButton(mb == null ? s.g('setPlan') : s.g('manageLimits'), keyId: 'open-limits', onTap: widget.onOpenLimits!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Limits (the hub's «Limits» tab, and the standalone [DataManagerPage])
+// ---------------------------------------------------------------------------
+
+/// The standalone page (kept for deep links and tests): the same
+/// [DmLimitsView] the hub shows in its «Limits» tab.
+class DataManagerPage extends StatelessWidget {
   const DataManagerPage({super.key, required this.store, this.client, this.catalog});
   final ConnectionStore store;
 
@@ -79,12 +253,29 @@ class DataManagerPage extends StatefulWidget {
   final AppCatalogChannel? catalog;
 
   @override
-  State<DataManagerPage> createState() => _DataManagerPageState();
+  Widget build(BuildContext context) {
+    final s = DmStrings.of(context);
+    return SubPageFrame(
+      store: store,
+      title: s.g('title'),
+      icon: AppAssets.iconChart,
+      subtitle: s.g('subtitle'),
+      children: () => _dir(context, [DmLimitsView(store: store, client: client, catalog: catalog)]),
+    );
+  }
 }
 
-enum _Sort { usage, percent, remaining }
+class DmLimitsView extends StatefulWidget {
+  const DmLimitsView({super.key, required this.store, this.client, this.catalog});
+  final ConnectionStore store;
+  final DmClient? client;
+  final AppCatalogChannel? catalog;
 
-class _DataManagerPageState extends State<DataManagerPage> {
+  @override
+  State<DmLimitsView> createState() => _DmLimitsViewState();
+}
+
+class _DmLimitsViewState extends State<DmLimitsView> {
   late final DmClient _c = widget.client ?? DmClient.instance;
   late final AppCatalogChannel _cat = widget.catalog ?? MethodChannelAppCatalog();
   late final AppLifecycleListener _life;
@@ -93,19 +284,16 @@ class _DataManagerPageState extends State<DataManagerPage> {
   List<({String pkg, String label})> _installed = const [];
   bool _loading = true;
   bool _error = false;
-  int _tab = 0;
-  _Sort _sort = _Sort.usage;
-  String _q = '';
+  String? _stringsFor;
 
   @override
   void initState() {
     super.initState();
-    // reload after returning from the Usage Access screen
+    // reload after returning from a system screen (Usage Access, App info,
+    // notification settings)
     _life = AppLifecycleListener(onResume: () => unawaited(_load()));
     unawaited(_load());
   }
-
-  String? _stringsFor;
 
   /// Native notifications follow the in-app language: hand the texts over
   /// whenever the language (and so this dependency) changes.
@@ -128,7 +316,7 @@ class _DataManagerPageState extends State<DataManagerPage> {
 
   Future<void> _load() async {
     if (!_c.supported) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
       return;
     }
     try {
@@ -157,423 +345,266 @@ class _DataManagerPageState extends State<DataManagerPage> {
 
   void _apply(DmState st) => setState(() => _st = st);
 
-  @override
-  Widget build(BuildContext context) {
-    final s = DmStrings.of(context);
-    final sc = dmScale(context);
-    return SubPageFrame(
-      store: widget.store,
-      title: s.g('title'),
-      icon: AppAssets.iconChart,
-      subtitle: s.g('subtitle'),
-      children: () => _dir(context, [
-        if (!_c.supported)
-          DmNote(s.g('notAvailable'))
-        else ...[
-          SettingSegmented<int>(
-            keyId: 'dm-tab',
-            options: [(0, s.g('tabOverview')), (1, s.g('tabApps')), (2, s.g('tabSaver'))],
-            selected: _tab,
-            onSelect: (t) => setState(() => _tab = t),
-          ),
-          SizedBox(height: 14 * sc),
-          if (_loading)
-            Padding(
-              padding: EdgeInsets.all(24 * sc),
-              child: Center(child: Text('…', style: dmText(context, 14))),
-            )
-          else if (_error)
-            DmNote(s.g('errorLoading'), icon: Icons.error_outline_rounded)
-          else
-            ...switch (_tab) {
-              0 => _overview(context),
-              1 => _apps(context),
-              _ => _saver(context),
-            },
-          SizedBox(height: 24 * sc),
-        ],
-      ]),
-    );
-  }
-
-  // ------------------------------------------------------------ overview --
-
-  List<Widget> _overview(BuildContext context) {
-    final s = DmStrings.of(context);
-    final sc = dmScale(context);
-    final st = _st ?? DmState.empty;
-    final days = _ov.days;
-    final today = days.isNotEmpty ? days.last : null;
-    final month = days
-        .where((d) => d.t >= _ov.monthStart)
-        .fold<DmUsage>(
-          const DmUsage(),
-          (a, b) => DmUsage(
-            mobileUp: a.mobileUp + b.mobileUp,
-            mobileDown: a.mobileDown + b.mobileDown,
-            wifiUp: a.wifiUp + b.wifiUp,
-            wifiDown: a.wifiDown + b.wifiDown,
-          ),
-        );
-    final mb = st.budgetOf(DmNet.mobile);
-    final totals = [for (final d in days) d.total];
-    final spikes = DmInsights.spikes(totals);
-    final shown = days.length > 30 ? days.length - 30 : 0;
-    final avg = DmInsights.dailyAverage(totals);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final monthEnd = DateTime(DateTime.now().year, DateTime.now().month + 1).millisecondsSinceEpoch;
-    final cur = _ov.apps.fold<int>(0, (a, b) => a + b.total);
-    final prev = _ov.prevApps.fold<int>(0, (a, b) => a + b.total);
-    final change = DmInsights.changePct(cur, prev);
-    final near = DmInsights.nearLimit(st.rules);
-    return [
-      if (!st.usageAccess) ...[_UsageAccessCard(onGrant: () => unawaited(_c.openUsageAccess())), const SubSectionGap.cardToHeading()],
-      if (st.degraded != null) DmNote(s.g('cap_store-degraded'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
-      if (st.enforcementError != null) DmNote(s.g('enforcementError'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
-      if (st.unresolvedOpenFlows > 0)
-        DmNote(s.f('partialEnforcement', {'n': st.unresolvedOpenFlows}), icon: Icons.info_outline_rounded, color: AethColors.semanticWarning),
-      if (!st.usageAccess && !st.analytics) DmNote(s.g('um_analytics-off'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning),
-      if (st.usageAccess) ...[
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: DmStat(s.g('today'), today == null ? '—' : dmBytes(today.total), big: true)),
-                  Expanded(child: DmStat(s.g('thisMonth'), dmBytes(month.total), big: true)),
-                ],
-              ),
-              SizedBox(height: 12 * sc),
-              Row(
-                children: [
-                  Expanded(child: DmStat(s.g('mobile'), dmBytes(month.mobile), dot: DmPalette.mobile)),
-                  Expanded(child: DmStat(s.g('wifi'), dmBytes(month.wifi), dot: DmPalette.wifi)),
-                ],
-              ),
-              if (mb != null) ...[
-                SizedBox(height: 12 * sc),
-                DmStat('${s.g('remaining')} · ${s.g('mobileBudget')}', dmBytes(mb.remaining)),
-                SizedBox(height: 6 * sc),
-                DmProgress(pct: mb.percent),
-              ],
-            ],
-          ),
-        ),
-        const SubSectionGap.cardToHeading(),
-        SubSectionHeading(icon: AppAssets.iconGraphUp, title: s.g('trend')),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: DmStackedBars(
-            days: days.length > 30 ? days.sublist(days.length - 30) : days,
-            mobileLabel: s.g('mobile'),
-            wifiLabel: s.g('wifi'),
-            marks: {
-              for (final i in spikes)
-                if (i >= shown) i - shown,
-            },
-          ),
-        ),
-        const SubSectionGap.cardToHeading(),
-        SubSectionHeading(icon: AppAssets.iconActivity4, title: s.g('insights')),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (avg != null) DmNote(s.f('avgDay', {'x': dmBytes(avg.round())}), icon: Icons.calendar_today_rounded),
-              if (_ov.monthStart > 0)
-                DmNote(
-                  s.f('monthEstimate', {'x': dmBytes(DmInsights.periodEstimate(used: month.total, start: _ov.monthStart, end: monthEnd, now: now))}),
-                  icon: Icons.trending_up_rounded,
-                ),
-              if (change != null) DmNote(s.f(change <= 0 ? 'lessThanLast' : 'moreThanLast', {'n': change.abs().round()}), icon: Icons.compare_arrows_rounded),
-              if (spikes.isNotEmpty) DmNote(s.f('spike', {'d': dmDay(days[spikes.last].t)}), icon: Icons.bolt_rounded, color: AethColors.semanticWarning),
-            ],
-          ),
-        ),
-      ] else
-        DmNote(s.g('tunnelOnlyNote')),
-      const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconNotification, title: s.g('quotaStatus')),
-      const SubSectionGap.headingToCard(),
-      SubSectionCard(
-        child: st.rules.isEmpty
-            ? Column(
-                children: [
-                  Icon(Icons.data_usage_rounded, size: 28 * sc, color: AethColors.textSecondary.withValues(alpha: 0.5)),
-                  SizedBox(height: 8 * sc),
-                  Text(
-                    s.g('noRules'),
-                    textAlign: TextAlign.center,
-                    style: dmText(context, 13, w: FontWeight.w600),
-                  ),
-                  SizedBox(height: 4 * sc),
-                  Text(
-                    s.g('noRulesBody'),
-                    textAlign: TextAlign.center,
-                    style: dmText(context, 10.5, color: AethColors.textSecondary, height: 1.6),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final r in (near.isEmpty ? st.rules.take(4) : near.take(6))) _StatusRow(st: r, onTap: () => _openApp(r.rule.app)),
-                  if (st.refusedFlows > 0) DmNote(s.f('refused', {'n': st.refusedFlows}), icon: Icons.block_rounded),
-                ],
-              ),
-      ),
-      if (st.usageAccess && _ov.apps.isNotEmpty) ...[
-        const SubSectionGap.cardToHeading(),
-        SubSectionHeading(icon: AppAssets.iconFilter5, title: s.g('topConsumers')),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: Column(
-            children: [
-              for (final a in DmInsights.top(_ov.apps, DmNet.any)) _UsageRow(app: a.app, usage: a, statuses: st.rulesOf(a.app), onTap: () => _openApp(a.app)),
-            ],
-          ),
-        ),
-      ],
-      const SubSectionGap.cardToHeading(),
-      SubSectionCard(
-        child: SettingNavRow(
-          keyId: 'dm-tunnel-analytics',
-          icon: AppAssets.iconGraphUp,
-          title: s.g('tunnelAnalytics'),
-          description: s.g('tunnelAnalyticsDesc'),
-          onTap: () => _push(context, widget.store, TrafficAnalyticsPage(store: widget.store)),
-        ),
-      ),
-    ];
-  }
-
   void _openApp(String app) {
     if (app.startsWith('~') || app.startsWith('uid:')) return;
     _push(context, widget.store, DmAppDetailPage(store: widget.store, app: app, client: _c, initial: _st ?? DmState.empty, onChanged: (st) => _apply(st)));
   }
 
-  // ---------------------------------------------------------------- apps --
-
-  List<Widget> _apps(BuildContext context) {
+  /// «Add a limit»: pick an app, then the short form; saved at once.
+  Future<void> _addLimit() async {
     final s = DmStrings.of(context);
-    final sc = dmScale(context);
     final st = _st ?? DmState.empty;
-    final usage = {for (final a in _ov.apps) a.app: a};
-    final pkgs = <String>{
-      ...st.rules.map((r) => r.rule.app),
-      ...usage.keys.where((k) => !k.startsWith('~') && !k.startsWith('uid:')),
-      ..._installed.map((i) => i.pkg),
-    };
-    final labels = {for (final i in _installed) i.pkg: i.label};
-    String label(String p) => labels[p] ?? _label(context, p);
-    final q = _q.trim().toLowerCase();
-    final rows = [
-      for (final p in pkgs)
-        if (q.isEmpty || label(p).toLowerCase().contains(q) || p.contains(q)) (pkg: p, use: usage[p], worst: _worst(st.rulesOf(p))),
-    ];
-    int used(({String pkg, DmUsage? use, DmStatus? worst}) r) => r.use?.total ?? r.worst?.used ?? 0;
-    rows.sort(
-      (a, b) => switch (_sort) {
-        _Sort.usage => used(b).compareTo(used(a)),
-        _Sort.percent => (b.worst?.percent ?? -1).compareTo(a.worst?.percent ?? -1),
-        _Sort.remaining => (a.worst?.remaining ?? 1 << 62).compareTo(b.worst?.remaining ?? 1 << 62),
-      },
+    final usage = {for (final a in _ov.apps) a.app: a.total};
+    final apps = [..._installed]..sort((a, b) => (usage[b.pkg] ?? 0).compareTo(usage[a.pkg] ?? 0));
+    final pkg = await showAppPicker(context, apps: apps, usage: usage);
+    if (pkg == null || !mounted) return;
+    final r = await showRuleEditor(
+      context,
+      initial: DmRule(app: pkg, limitBytes: 0, net: DmNet.mobile, period: DmPeriod.daily, thresholds: kSimpleThresholds),
+      usageAccess: st.usageAccess,
+      appLabel: apps.where((a) => a.pkg == pkg).firstOrNull?.label ?? _label(context, pkg),
+      existing: [for (final x in st.rulesOf(pkg)) x.rule],
     );
-    return [
-      if (!st.usageAccess) ...[DmNote(s.g('tunnelOnlyNote')), SizedBox(height: 8 * sc)],
-      _SearchField(hint: s.g('searchApps'), onChanged: (v) => setState(() => _q = v)),
-      SizedBox(height: 10 * sc),
-      SettingPills<_Sort>(
-        keyId: 'dm-sort',
-        options: [(_Sort.usage, s.g('sortUsage')), (_Sort.percent, s.g('sortPercent')), (_Sort.remaining, s.g('sortRemaining'))],
-        selected: _sort,
-        onSelect: (v) => setState(() => _sort = v),
-      ),
-      SizedBox(height: 12 * sc),
-      SubSectionCard(
-        child: Column(
-          children: [
-            for (final r in rows.take(150)) _UsageRow(app: r.pkg, label: label(r.pkg), usage: r.use, statuses: st.rulesOf(r.pkg), onTap: () => _openApp(r.pkg)),
-          ],
-        ),
-      ),
-    ];
+    if (r == null || r.limitBytes <= 0 || !mounted) return;
+    try {
+      _apply(await _c.saveRule(r));
+      if (mounted) _toast(context, s.g('saved'));
+    } catch (_) {
+      if (mounted) _toast(context, s.g('invalid'));
+    }
   }
 
-  // ---------------------------------------------------------------- saver --
-
-  List<Widget> _saver(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final s = DmStrings.of(context);
     final sc = dmScale(context);
+    if (!_c.supported) return DmNote(s.g('notAvailable'));
+    if (_loading) {
+      return Padding(
+        padding: EdgeInsets.all(24 * sc),
+        child: Center(child: Text('…', style: dmText(context, 14))),
+      );
+    }
+    if (_error) return DmNote(s.g('errorLoading'), icon: Icons.error_outline_rounded);
     final st = _st ?? DmState.empty;
     final sv = st.saver;
-    final night = sv.schedules.any((x) => x.profile == 'economy' && x.fromMin == 0 && x.toMin == 7 * 60);
-    final reason = switch (st.profileReason) {
-      'auto' => s.g('reasonAuto'),
-      'schedule' => s.g('reasonSchedule'),
-      _ => s.g('reasonManual'),
-    };
-    Future<void> save(DmSaver n) async {
-      try {
-        _apply(await _c.setSaver(n));
-      } catch (_) {
-        if (context.mounted) _toast(context, s.g('invalid'));
-      }
-    }
-
-    final monthlyDays = [for (final d in _ov.days) d.mobile];
-    return [
-      SubSectionHeading(icon: AppAssets.iconFilter1, title: s.g('profile'), subtitle: '${s.g(st.profileId)} · $reason'),
-      const SubSectionGap.headingToCard(),
-      SubSectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SettingPills<String>(
-              keyId: 'dm-profile',
-              options: [('economy', s.g('economy')), ('balanced', s.g('balanced')), ('unlimited', s.g('unlimited'))],
-              selected: sv.manual,
-              onSelect: (p) => unawaited(save(sv.copyWith(manual: p))),
-            ),
-            SizedBox(height: 8 * sc),
-            DmNote(switch (sv.manual) {
-              'economy' => s.f('economyDesc', {'n': sv.economyScalePct}),
-              'unlimited' => s.g('unlimitedDesc'),
-              _ => s.g('balancedDesc'),
-            }),
-            SizedBox(height: 6 * sc),
-            Text(s.g('economyScale'), style: dmText(context, 11, color: AethColors.textSecondary)),
-            SizedBox(height: 6 * sc),
-            SettingPills<int>(
-              keyId: 'dm-scale',
-              options: [
-                for (final p in const [60, 70, 80, 90]) (p, '$p%'),
-              ],
-              selected: sv.economyScalePct,
-              onSelect: (p) => unawaited(save(sv.copyWith(economyScalePct: p))),
-            ),
-            const SubSectionDivider(),
-            SettingToggleRow(
-              keyId: 'dm-auto-economy',
-              title: s.g('autoEconomy'),
-              description: s.f('autoEconomyDesc', {'n': sv.autoEconomyPct}),
-              value: sv.autoEconomy,
-              onChanged: (v) => unawaited(save(sv.copyWith(autoEconomy: v))),
-            ),
-            if (sv.autoEconomy) ...[
-              SizedBox(height: 6 * sc),
-              SettingPills<int>(
-                keyId: 'dm-auto-pct',
-                options: [
-                  for (final p in const [75, 80, 90, 95]) (p, s.f('autoAtPct', {'n': p})),
-                ],
-                selected: sv.autoEconomyPct,
-                onSelect: (p) => unawaited(save(sv.copyWith(autoEconomyPct: p))),
-              ),
-            ],
-            const SubSectionDivider(),
-            SettingToggleRow(
-              keyId: 'dm-night',
-              title: s.g('scheduleNight'),
-              description: s.g('scheduleNightDesc'),
-              value: night,
-              onChanged: (v) => unawaited(
-                save(
-                  sv.copyWith(
-                    schedules: v
-                        ? [...sv.schedules, const DmSchedule(profile: 'economy', fromMin: 0, toMin: 7 * 60)]
-                        : [
-                            for (final x in sv.schedules)
-                              if (!(x.profile == 'economy' && x.fromMin == 0 && x.toMin == 7 * 60)) x,
-                          ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconWifi, title: s.g('budgets'), subtitle: s.g('budgetsDesc')),
-      const SubSectionGap.headingToCard(),
-      if (!st.usageAccess) _UsageAccessCard(onGrant: () => unawaited(_c.openUsageAccess())),
-      if (st.usageAccess)
+    final saverOn = sv.manual != 'balanced' || sv.autoEconomy || sv.schedules.isNotEmpty;
+    final apps = <String>{for (final r in st.rules) r.rule.app}.toList();
+    final usage = {for (final a in _ov.apps) a.app: a};
+    final labels = {for (final i in _installed) i.pkg: i.label};
+    apps.sort((a, b) => (_worst(st.rulesOf(b))?.percent ?? -1).compareTo(_worst(st.rulesOf(a))?.percent ?? -1));
+    final mobileDays = [for (final d in _ov.days) d.mobile];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(alignment: AlignmentDirectional.centerStart, child: DmNetNowChip(net: st.currentNet)),
+        SizedBox(height: 10 * sc),
+        if (st.degraded != null) DmNote(s.g('cap_store-degraded'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
+        if (st.enforcementError != null) DmNote(s.g('enforcementError'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
+        if (st.unresolvedOpenFlows > 0)
+          DmNote(s.f('partialEnforcement', {'n': st.unresolvedOpenFlows}), icon: Icons.info_outline_rounded, color: AethColors.semanticWarning),
+        // app limits without Usage Access are counted by the tunnel meter,
+        // which only exists while Traffic Analytics records
+        if (!st.usageAccess && !st.analytics && st.rules.isNotEmpty)
+          DmNote(s.g('um_analytics-off'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning),
+        if (!st.notifications) ...[
+          _NoticeCard(
+            icon: Icons.notifications_off_outlined,
+            title: s.g('notifOffTitle'),
+            body: s.g('notifOffBody'),
+            button: s.g('notifOffButton'),
+            keyId: 'dm-notifications',
+            warn: true,
+            onTap: () => unawaited(_c.openNotifications()),
+          ),
+          const SubSectionGap.cardToHeading(),
+        ],
+        // --- the mobile data plan -------------------------------------
+        SubSectionHeading(icon: AppAssets.iconWifi, title: s.g('mobilePlan'), subtitle: s.g('mobilePlanDesc')),
+        const SubSectionGap.headingToCard(),
         SubSectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final net in const [DmNet.mobile, DmNet.wifi]) ...[
-                _BudgetRow(
-                  net: net,
-                  status: st.budgetOf(net),
-                  config: st.budgetConfig.where((b) => b.net == net).firstOrNull,
-                  suggestion: DmInsights.suggestQuota(net == DmNet.mobile ? monthlyDays : [for (final d in _ov.days) d.wifi], DmPeriod.monthly),
-                  onEdit: (b) async {
-                    try {
-                      _apply(await _c.setBudget(b));
-                      if (context.mounted) _toast(context, s.g('saved'));
-                    } catch (_) {
-                      if (context.mounted) _toast(context, s.g('invalid'));
-                    }
-                  },
-                  onDelete: () async => _apply(await _c.deleteBudget(net)),
-                ),
-                if (net == DmNet.mobile) const SubSectionDivider(),
-              ],
+              for (final net in const [DmNet.mobile, DmNet.wifi])
+                if (net == DmNet.mobile || st.budgetConfig.any((b) => b.net == DmNet.wifi)) ...[
+                  if (net == DmNet.wifi) const SubSectionDivider(),
+                  _BudgetRow(
+                    net: net,
+                    status: st.budgetOf(net),
+                    config: st.budgetConfig.where((b) => b.net == net).firstOrNull,
+                    suggestion: _ov.source == 'netstats' || net == DmNet.mobile
+                        ? DmInsights.suggestQuota(net == DmNet.mobile ? mobileDays : [for (final d in _ov.days) d.wifi], DmPeriod.monthly)
+                        : null,
+                    onEdit: (b) async {
+                      try {
+                        _apply(await _c.setBudget(b));
+                        if (context.mounted) _toast(context, s.g('saved'));
+                      } catch (_) {
+                        if (context.mounted) _toast(context, s.g('invalid'));
+                      }
+                    },
+                    onDelete: () async => _apply(await _c.deleteBudget(net)),
+                  ),
+                ],
             ],
           ),
         ),
-      const SubSectionGap.cardToHeading(),
-      SubSectionHeading(icon: AppAssets.iconShield1, title: s.g('exempt'), subtitle: s.g('exemptDesc')),
-      const SubSectionGap.headingToCard(),
-      SubSectionCard(
-        child: st.exempt.isEmpty
-            ? DmNote(s.g('exemptDesc'))
-            : Column(
-                children: [
-                  for (final e in st.exempt)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4 * sc),
-                      child: Row(
-                        children: [
-                          AppIconBox(app: e, size: 28),
-                          SizedBox(width: 10 * sc),
-                          Expanded(
-                            child: Text(_label(context, e), overflow: TextOverflow.ellipsis, style: dmText(context, 12)),
-                          ),
-                          DmPillButton(
-                            s.g('delete'),
-                            danger: true,
-                            onTap: () async => _apply(
-                              await _c.setExempt([
-                                for (final x in st.exempt)
-                                  if (x != e) x,
-                              ]),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-      ),
-      if (st.evalMs > 0) ...[
+        // --- app limits -------------------------------------------------
+        const SubSectionGap.cardToHeading(),
+        SubSectionHeading(icon: AppAssets.iconNotification, title: s.g('appLimits'), subtitle: s.g('appLimitsDesc')),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (apps.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6 * sc),
+                  child: Column(
+                    children: [
+                      Icon(Icons.data_usage_rounded, size: 28 * sc, color: AethColors.textSecondary.withValues(alpha: 0.5)),
+                      SizedBox(height: 8 * sc),
+                      Text(s.g('noRules'), textAlign: TextAlign.center, style: dmText(context, 13, w: FontWeight.w600)),
+                      SizedBox(height: 4 * sc),
+                      Text(s.g('appLimitsEmpty'), textAlign: TextAlign.center, style: dmText(context, 10.5, color: AethColors.textSecondary, height: 1.6)),
+                    ],
+                  ),
+                )
+              else
+                for (final a in apps)
+                  _UsageRow(app: a, label: labels[a], usage: usage[a], statuses: st.rulesOf(a), onTap: () => _openApp(a)),
+              if (st.refusedFlows > 0) DmNote(s.f('refused', {'n': st.refusedFlows}), icon: Icons.block_rounded),
+              SizedBox(height: 10 * sc),
+              SettingActionButton(keyId: 'dm-add-app-limit', label: s.g('addAppLimit'), onTap: () => unawaited(_addLimit())),
+            ],
+          ),
+        ),
+        if (saverOn) ...[
+          const SubSectionGap.cardToHeading(),
+          _NoticeCard(
+            icon: Icons.tune_rounded,
+            title: s.f('saverOnTitle', {'p': s.g(st.profileId)}),
+            body: s.g('saverOnBody'),
+            button: s.g('saverOff'),
+            keyId: 'dm-saver-off',
+            onTap: () async {
+              try {
+                _apply(await _c.setSaver(DmSaver(economyScalePct: sv.economyScalePct, autoEconomyPct: sv.autoEconomyPct, customs: sv.customs)));
+              } catch (_) {
+                if (context.mounted) _toast(context, s.g('invalid'));
+              }
+            },
+          ),
+        ],
+        // --- optional precision (Usage Access) ---------------------------
+        if (!st.usageAccess) ...[
+          const SubSectionGap.cardToHeading(),
+          _UsageAccessCard(
+            restricted: st.usageRestricted,
+            onGrant: () => unawaited(st.usageRestricted ? _c.openAppInfo() : _c.openUsageAccess()),
+          ),
+        ],
         SizedBox(height: 8 * sc),
-        DmNote(s.f('perfNote', {'n': st.evalMs}), icon: Icons.speed_rounded),
       ],
-    ];
+    );
   }
+}
+
+/// A notice that needs one tap from the user.
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({required this.icon, required this.title, required this.body, required this.button, required this.onTap, this.keyId, this.warn = false});
+  final IconData icon;
+  final String title;
+  final String body;
+  final String button;
+  final VoidCallback onTap;
+  final String? keyId;
+  final bool warn;
+
+  @override
+  Widget build(BuildContext context) {
+    final sc = dmScale(context);
+    final color = warn ? AethColors.semanticWarning : AethColors.accentInk;
+    return SubSectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18 * sc, color: color),
+              SizedBox(width: 8 * sc),
+              Expanded(child: Text(title, style: dmText(context, 13, w: FontWeight.w700))),
+            ],
+          ),
+          SizedBox(height: 6 * sc),
+          Text(body, style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
+          SizedBox(height: 10 * sc),
+          SettingActionButton(keyId: keyId, label: button, onTap: onTap),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pick the app a new limit is for (most used this month first).
+Future<String?> showAppPicker(BuildContext context, {required List<({String pkg, String label})> apps, Map<String, int> usage = const {}}) {
+  var q = '';
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final s = DmStrings.of(ctx);
+        final sc = dmScale(ctx);
+        final ql = q.trim().toLowerCase();
+        final rows = [
+          for (final a in apps)
+            if (ql.isEmpty || a.label.toLowerCase().contains(ql) || a.pkg.contains(ql)) a,
+        ];
+        return _sheet(ctx, [
+          Text(s.g('pickApp'), style: dmText(ctx, 15, w: FontWeight.w700)),
+          SizedBox(height: 10 * sc),
+          _SearchField(hint: s.g('searchApps'), onChanged: (v) => set(() => q = v)),
+          SizedBox(height: 8 * sc),
+          for (final a in rows.take(80))
+            GestureDetector(
+              key: ValueKey('dm-pick-${a.pkg}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(ctx).pop(a.pkg),
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 7 * sc),
+                child: Row(
+                  children: [
+                    AppIconBox(app: a.pkg, size: 32),
+                    SizedBox(width: 10 * sc),
+                    Expanded(
+                      child: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: dmText(ctx, 12.5, w: FontWeight.w600)),
+                    ),
+                    if ((usage[a.pkg] ?? 0) > 0) Text(dmBytes(usage[a.pkg]!), style: dmText(ctx, 10.5, color: AethColors.textSecondary)),
+                  ],
+                ),
+              ),
+            ),
+        ]);
+      },
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
 
+/// Optional precision: Usage Access. Nothing on this page needs it; it adds
+/// each app's Mobile / Wi-Fi split (also outside the tunnel). On Android
+/// 13+ a side-loaded install must first «Allow restricted settings» on its
+/// App info page — the card walks through exactly that.
 class _UsageAccessCard extends StatelessWidget {
-  const _UsageAccessCard({required this.onGrant});
+  const _UsageAccessCard({required this.onGrant, this.restricted = false});
   final VoidCallback onGrant;
+  final bool restricted;
 
   @override
   Widget build(BuildContext context) {
@@ -585,7 +616,7 @@ class _UsageAccessCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.lock_open_rounded, size: 18 * sc, color: AethColors.accentInk),
+              Icon(Icons.insights_rounded, size: 18 * sc, color: AethColors.accentInk),
               SizedBox(width: 8 * sc),
               Expanded(
                 child: Text(s.g('usageAccessTitle'), style: dmText(context, 13, w: FontWeight.w700)),
@@ -593,11 +624,11 @@ class _UsageAccessCard extends StatelessWidget {
             ],
           ),
           SizedBox(height: 6 * sc),
-          Text(s.g('usageAccessBody'), style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
+          Text(s.g('accessOptional'), style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
           SizedBox(height: 4 * sc),
-          Text(s.g('usageAccessSteps'), style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
+          Text(restricted ? s.g('restrictedSteps') : s.g('usageAccessSteps'), style: dmText(context, 11, color: AethColors.textSecondary, height: 1.6)),
           SizedBox(height: 10 * sc),
-          SettingActionButton(keyId: 'dm-usage-access', label: s.g('usageAccessGrant'), onTap: onGrant),
+          SettingActionButton(keyId: 'dm-usage-access', label: restricted ? s.g('openAppInfo') : s.g('usageAccessGrant'), onTap: onGrant),
         ],
       ),
     );
@@ -641,6 +672,12 @@ class _SearchField extends StatelessWidget {
 }
 
 /// An app row: icon, name, month usage (Mobile/Wi-Fi), its tightest limit.
+Color _netColor(DmNet n) => switch (n) {
+  DmNet.mobile || DmNet.roaming => DmPalette.mobile,
+  DmNet.wifi => DmPalette.wifi,
+  DmNet.any => AethColors.textSecondary,
+};
+
 class _UsageRow extends StatelessWidget {
   const _UsageRow({required this.app, this.label, this.usage, required this.statuses, required this.onTap});
   final String app;
@@ -682,18 +719,37 @@ class _UsageRow extends StatelessWidget {
                       if (w != null) ...[SizedBox(width: 6 * sc), Flexible(child: DmChip(s.g('st${w.state}'), color: DmPalette.state(w.state)))],
                     ],
                   ),
-                  SizedBox(height: 3 * sc),
-                  Text(
-                    w != null
-                        ? '${s.f('ofLimit', {'used': dmBytes(w.used), 'limit': dmBytes(w.effLimit)})} · ${dmNetName(s, w.rule.net)}'
-                        : u != null
-                        ? '${dmBytes(u.total)} · ${s.g('mobile')} ${dmBytes(u.mobile)} · ${s.g('wifi')} ${dmBytes(u.wifi)}'
-                        : s.g('noLimit'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: dmText(context, 10.5, color: AethColors.textSecondary),
-                  ),
-                  if (w != null) ...[SizedBox(height: 5 * sc), DmProgress(pct: w.percent, height: 4)],
+                  if (statuses.isEmpty) ...[
+                    SizedBox(height: 3 * sc),
+                    Text(
+                      u != null ? '${dmBytes(u.total)} · ${s.g('mobile')} ${dmBytes(u.mobile)} · ${s.g('wifi')} ${dmBytes(u.wifi)}' : s.g('noLimit'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: dmText(context, 10.5, color: AethColors.textSecondary),
+                    ),
+                  ],
+                  // owner round 2: EVERY limit of the app on its own line
+                  // (a Mobile and a Wi-Fi limit are two different things)
+                  for (final x in [...statuses]..sort((a, b) => b.percent.compareTo(a.percent))) ...[
+                    SizedBox(height: 6 * sc),
+                    Row(
+                      children: [
+                        Icon(_netIcon(x.rule.net), size: 13 * sc, color: _netColor(x.rule.net)),
+                        SizedBox(width: 5 * sc),
+                        Expanded(
+                          child: Text(
+                            '${dmNetName(s, x.rule.net)} · ${dmPeriodName(s, x.rule.period)} · ${s.f('ofLimit', {'used': dmBytes(x.used), 'limit': dmBytes(x.effLimit)})}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: dmText(context, 10.5, color: AethColors.textSecondary),
+                          ),
+                        ),
+                        if (x.rule.action == DmAction.block) Icon(Icons.block_rounded, size: 12 * sc, color: AethColors.textSecondary),
+                      ],
+                    ),
+                    SizedBox(height: 4 * sc),
+                    DmProgress(pct: x.percent, height: 5),
+                  ],
                 ],
               ),
             ),
@@ -702,15 +758,6 @@ class _UsageRow extends StatelessWidget {
       ),
     );
   }
-}
-
-class _StatusRow extends StatelessWidget {
-  const _StatusRow({required this.st, required this.onTap});
-  final DmStatus st;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => _UsageRow(app: st.rule.app, statuses: [st], onTap: onTap);
 }
 
 class _BudgetRow extends StatelessWidget {
@@ -727,7 +774,7 @@ class _BudgetRow extends StatelessWidget {
     final s = DmStrings.of(context);
     final sc = dmScale(context);
     final st = status;
-    final name = net == DmNet.mobile ? s.g('mobileBudget') : s.g('wifiBudget');
+    final name = net == DmNet.mobile ? s.g('mobilePlan') : s.g('wifiBudget');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -736,11 +783,13 @@ class _BudgetRow extends StatelessWidget {
             Expanded(
               child: Text(name, style: dmText(context, 12.5, w: FontWeight.w700)),
             ),
-            if (st != null) Flexible(child: DmChip(s.f('used', {'pct': st.percent.round()}), color: DmPalette.state(st.state))),
+            if (st != null && st.state != 'UNMEASURED') Flexible(child: DmChip(s.f('used', {'pct': st.percent.round()}), color: DmPalette.state(st.state))),
           ],
         ),
         SizedBox(height: 6 * sc),
-        if (st != null) ...[
+        if (st != null && st.state == 'UNMEASURED')
+          DmNote(s.g('um_${st.unmeasured ?? 'unmeasured'}'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning)
+        else if (st != null) ...[
           DmProgress(pct: st.percent),
           SizedBox(height: 6 * sc),
           Text(
@@ -753,16 +802,17 @@ class _BudgetRow extends StatelessWidget {
           ),
           if (st.forecast > st.effLimit)
             DmNote(s.f('forecast', {'x': dmBytes(st.forecast)}), icon: Icons.trending_up_rounded, color: AethColors.semanticWarning),
+          if (st.source == 'counter') DmNote(s.g('counterNote'), icon: Icons.verified_outlined),
         ] else
-          Text(s.g('noBudget'), style: dmText(context, 10.5, color: AethColors.textSecondary)),
-        if (suggestion != null) Text(s.f('suggested', {'x': dmBytes(suggestion!)}), style: dmText(context, 10.5, color: AethColors.textSecondary)),
+          Text(net == DmNet.mobile ? s.g('noPlan') : s.g('noBudget'), style: dmText(context, 10.5, color: AethColors.textSecondary, height: 1.6)),
+        if (suggestion != null && config == null) Text(s.f('suggested', {'x': dmBytes(suggestion!)}), style: dmText(context, 10.5, color: AethColors.textSecondary)),
         SizedBox(height: 8 * sc),
         Wrap(
           spacing: 8 * sc,
           runSpacing: 6 * sc,
           children: [
             DmPillButton(
-              config == null ? s.g('setBudget') : s.g('budgetEdit'),
+              config == null ? (net == DmNet.mobile ? s.g('setPlan') : s.g('setBudget')) : s.g('budgetEdit'),
               keyId: 'budget-${net.name}',
               onTap: () async {
                 final b = await showBudgetEditor(context, net: net, initial: config, suggestion: suggestion);
@@ -810,9 +860,13 @@ Widget _caption(BuildContext context, String t) => Padding(
 );
 
 class _AmountField extends StatefulWidget {
-  const _AmountField({super.key, required this.bytes, required this.onChanged});
+  const _AmountField({super.key, required this.bytes, required this.onChanged, this.presets = const []});
   final int bytes;
   final ValueChanged<int> onChanged;
+
+  /// One-tap sizes under the field (owner round 2: most users pick a round
+  /// number; typing stays possible).
+  final List<int> presets;
 
   @override
   State<_AmountField> createState() => _AmountFieldState();
@@ -839,7 +893,7 @@ class _AmountFieldState extends State<_AmountField> {
   Widget build(BuildContext context) {
     final s = DmStrings.of(context);
     final sc = dmScale(context);
-    return Row(
+    final field = Row(
       children: [
         Expanded(
           child: Container(
@@ -877,12 +931,38 @@ class _AmountFieldState extends State<_AmountField> {
         ),
       ],
     );
+    if (widget.presets.isEmpty) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field,
+        SizedBox(height: 8 * sc),
+        Wrap(
+          spacing: 6 * sc,
+          runSpacing: 6 * sc,
+          children: [
+            for (final p in widget.presets)
+              DmPillButton(
+                dmBytes(p),
+                keyId: 'preset-$p',
+                onTap: () {
+                  final v = unitValueOf(p);
+                  setState(() => _v = v);
+                  _t.text = _fmt(v.$1);
+                  widget.onChanged(p);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
 Future<DmBudget?> showBudgetEditor(BuildContext context, {required DmNet net, DmBudget? initial, int? suggestion}) {
   var limit = initial?.limitBytes ?? 0;
   var day = initial?.startDay ?? 1;
+  var restart = false;
   return showModalBottomSheet<DmBudget>(
     context: context,
     isScrollControlled: true,
@@ -891,9 +971,11 @@ Future<DmBudget?> showBudgetEditor(BuildContext context, {required DmNet net, Dm
       builder: (ctx, set) {
         final s = DmStrings.of(ctx);
         return _sheet(ctx, [
-          Text(net == DmNet.mobile ? s.g('mobileBudget') : s.g('wifiBudget'), style: dmText(ctx, 15, w: FontWeight.w700)),
-          _caption(ctx, s.g('limit')),
-          _AmountField(key: ValueKey('b$limit'), bytes: limit, onChanged: (b) => limit = b),
+          Text(net == DmNet.mobile ? s.g('mobilePlan') : s.g('wifiBudget'), style: dmText(ctx, 15, w: FontWeight.w700)),
+          SizedBox(height: 4 * dmScale(ctx)),
+          Text(s.g('mobilePlanDesc'), style: dmText(ctx, 11, color: AethColors.textSecondary, height: 1.6)),
+          _caption(ctx, s.g('planSize')),
+          _AmountField(key: ValueKey('b$limit'), bytes: limit, onChanged: (b) => limit = b, presets: const [kGB, 3 * kGB, 5 * kGB, 10 * kGB, 20 * kGB]),
           if (suggestion != null) ...[
             SizedBox(height: 6 * dmScale(ctx)),
             Align(
@@ -901,15 +983,27 @@ Future<DmBudget?> showBudgetEditor(BuildContext context, {required DmNet net, Dm
               child: DmPillButton('${s.g('useSuggested')} · ${dmBytes(suggestion)}', onTap: () => set(() => limit = suggestion)),
             ),
           ],
-          SettingStepperRow(icon: AppAssets.iconTimeCircle1, label: s.g('billingDay'), value: day, min: 1, max: 31, onChanged: (v) => set(() => day = v)),
+          SettingStepperRow(icon: AppAssets.iconTimeCircle1, label: s.g('planRenewDay'), value: day, min: 1, max: 31, onChanged: (v) => set(() => day = v)),
           DmNote(s.g('billingDayNote')),
+          // owner round 2: a new plan counts from now; an edited one keeps
+          // its start unless the user restarts the count (a renewed plan)
+          if (initial != null) ...[
+            _caption(ctx, s.g('countFrom')),
+            SettingPills<bool>(
+              keyId: 'dm-plan-from',
+              options: [(false, s.g('countKeep')), (true, s.g('countNow'))],
+              selected: restart,
+              onSelect: (v) => set(() => restart = v),
+            ),
+          ] else
+            DmNote(s.g('countNewPlan'), icon: Icons.restart_alt_rounded),
           SizedBox(height: 12 * dmScale(ctx)),
           SettingActionButton(
             keyId: 'dm-budget-save',
             label: s.g('save'),
             onTap: () {
               if (limit <= 0) return;
-              Navigator.of(ctx).pop(DmBudget(net: net, limitBytes: limit, startDay: day, thresholds: initial?.thresholds ?? const [50, 75, 90, 100]));
+              Navigator.of(ctx).pop(DmBudget(net: net, limitBytes: limit, startDay: day, thresholds: initial?.thresholds ?? const [75, 90, 100], restart: restart));
             },
           ),
         ]);
@@ -918,10 +1012,34 @@ Future<DmBudget?> showBudgetEditor(BuildContext context, {required DmNet net, Dm
   );
 }
 
+/// Same app, period and network (mirrors DataManagerChannel.sameSlot).
+bool dmSameSlot(DmRule a, DmRule b) =>
+    a.app == b.app &&
+    a.net == b.net &&
+    a.period == b.period &&
+    switch (a.period) {
+      DmPeriod.billing => a.startDay == b.startDay,
+      DmPeriod.custom => a.customFrom == b.customFrom && a.customTo == b.customTo,
+      DmPeriod.weekly => a.weekStart == b.weekStart,
+      _ => true,
+    };
+
 /// The rule editor; returns the rule to save, or `null` (cancel). A rule
 /// with id and `limitBytes == -1` is the delete request.
-Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, int? suggestion}) {
+///
+/// Simple by default — how much, how often, which network, and «just
+/// alert» or «cut its internet»; the rarely needed choices (billing cycle /
+/// custom dates, roaming, «open system settings», alert steps) sit behind
+/// «More options» and open by themselves when the rule already uses one.
+Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, int? suggestion, bool usageAccess = true, String? appLabel, List<DmRule> existing = const []}) {
   var r = initial;
+  const simplePeriods = [DmPeriod.daily, DmPeriod.weekly, DmPeriod.monthly];
+  const simpleNets = [DmNet.mobile, DmNet.wifi, DmNet.any];
+  const simpleActions = [DmAction.notify, DmAction.block];
+  var more = !simplePeriods.contains(initial.period) ||
+      (usageAccess ? !simpleNets.contains(initial.net) : initial.net != DmNet.any) ||
+      !simpleActions.contains(initial.action) ||
+      (initial.id.isNotEmpty && initial.thresholds.join(',') != kSimpleThresholds.join(','));
   return showModalBottomSheet<DmRule>(
     context: context,
     isScrollControlled: true,
@@ -930,13 +1048,27 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
       builder: (ctx, set) {
         final s = DmStrings.of(ctx);
         final sc = dmScale(ctx);
+        final periods = more ? DmPeriod.values : simplePeriods;
+        final nets = more ? DmNet.values : simpleNets;
+        final actions = more ? DmAction.values : simpleActions;
         return _sheet(ctx, [
           Text(initial.id.isEmpty ? s.g('addRule') : s.g('editRule'), style: dmText(ctx, 15, w: FontWeight.w700)),
-          _caption(ctx, s.g('limit')),
+          if (appLabel != null) ...[
+            SizedBox(height: 4 * sc),
+            Row(
+              children: [
+                AppIconBox(app: initial.app, size: 24),
+                SizedBox(width: 8 * sc),
+                Expanded(child: Text(appLabel, overflow: TextOverflow.ellipsis, style: dmText(ctx, 12.5, w: FontWeight.w600))),
+              ],
+            ),
+          ],
+          _caption(ctx, s.g('limitHowMuch')),
           _AmountField(
             key: ValueKey('r${r.limitBytes}'),
             bytes: r.limitBytes,
             onChanged: (b) => r = r.copyWith(limitBytes: b),
+            presets: const [20 * kMB, 50 * kMB, 100 * kMB, 200 * kMB, 500 * kMB, kGB],
           ),
           if (suggestion != null) ...[
             SizedBox(height: 6 * sc),
@@ -948,7 +1080,7 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
           _caption(ctx, s.g('period')),
           SettingPills<DmPeriod>(
             keyId: 'dm-period',
-            options: [for (final p in DmPeriod.values) (p, dmPeriodName(s, p))],
+            options: [for (final p in periods) (p, dmPeriodName(s, p))],
             selected: r.period,
             onSelect: (p) => set(() => r = r.copyWith(period: p)),
           ),
@@ -963,7 +1095,7 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
             ),
             DmNote(s.g('billingDayNote')),
           ],
-          if (r.period == DmPeriod.weekly) ...[
+          if (r.period == DmPeriod.weekly && more) ...[
             _caption(ctx, s.g('weekStart')),
             SettingPills<int>(
               keyId: 'dm-week',
@@ -1001,14 +1133,17 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
           _caption(ctx, s.g('network')),
           SettingPills<DmNet>(
             keyId: 'dm-net',
-            options: [for (final n in DmNet.values) (n, dmNetName(s, n))],
+            options: [for (final n in nets) (n, dmNetName(s, n))],
             selected: r.net,
             onSelect: (n) => set(() => r = r.copyWith(net: n)),
           ),
+          // without Usage Access Aethone counts the app itself, per network,
+          // inside the tunnel (owner round 2)
+          if (!usageAccess) DmNote(s.g('netNeedsAccess'), icon: Icons.info_outline_rounded),
           _caption(ctx, s.g('overAction')),
           SettingPills<DmAction>(
             keyId: 'dm-action',
-            options: [for (final a in DmAction.values) (a, dmActionName(s, a))],
+            options: [for (final a in actions) (a, dmActionName(s, a))],
             selected: r.action,
             onSelect: (a) => set(() => r = r.copyWith(action: a)),
           ),
@@ -1017,32 +1152,40 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
             DmAction.block => s.g('actBlockDesc'),
             DmAction.guide => s.g('actGuideDesc'),
           }),
-          _caption(ctx, s.g('alertsAt')),
-          Wrap(
-            spacing: 6 * sc,
-            runSpacing: 6 * sc,
-            children: [
-              for (final t in const [50, 75, 90, 100])
-                FilterChip(
-                  key: ValueKey('dm-th-$t'),
-                  label: Text(
-                    '$t%',
-                    textDirection: TextDirection.ltr,
-                    style: dmText(ctx, 11, w: FontWeight.w600),
+          if (more) ...[
+            _caption(ctx, s.g('alertsAt')),
+            Wrap(
+              spacing: 6 * sc,
+              runSpacing: 6 * sc,
+              children: [
+                for (final t in const [50, 75, 80, 90, 100])
+                  FilterChip(
+                    key: ValueKey('dm-th-$t'),
+                    label: Text(
+                      '$t%',
+                      textDirection: TextDirection.ltr,
+                      style: dmText(ctx, 11, w: FontWeight.w600),
+                    ),
+                    selected: r.thresholds.contains(t),
+                    selectedColor: AethColors.accentContainer,
+                    checkmarkColor: AethColors.accentInk,
+                    backgroundColor: AethColors.sheetDescCard,
+                    side: BorderSide(color: AethColors.hairline),
+                    onSelected: (on) => set(() {
+                      final ts = {...r.thresholds};
+                      on ? ts.add(t) : ts.remove(t);
+                      r = r.copyWith(thresholds: (ts.toList()..sort()));
+                    }),
                   ),
-                  selected: r.thresholds.contains(t),
-                  selectedColor: AethColors.accentContainer,
-                  checkmarkColor: AethColors.accentInk,
-                  backgroundColor: AethColors.sheetDescCard,
-                  side: BorderSide(color: AethColors.hairline),
-                  onSelected: (on) => set(() {
-                    final ts = {...r.thresholds};
-                    on ? ts.add(t) : ts.remove(t);
-                    r = r.copyWith(thresholds: (ts.toList()..sort()));
-                  }),
-                ),
-            ],
-          ),
+              ],
+            ),
+          ] else ...[
+            SizedBox(height: 8 * sc),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: DmPillButton(s.g('moreOptions'), keyId: 'more-options', onTap: () => set(() => more = true)),
+            ),
+          ],
           SizedBox(height: 16 * sc),
           SettingActionButton(
             keyId: 'dm-rule-save',
@@ -1050,6 +1193,11 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
             onTap: () {
               if (r.problem() != null) {
                 _toast(ctx, s.g('invalid'));
+                return;
+              }
+              // one limit per app × period × network (owner round 2)
+              if (existing.any((e) => e.id != r.id && dmSameSlot(e, r))) {
+                _toast(ctx, s.g('duplicateRule'));
                 return;
               }
               Navigator.of(ctx).pop(r);
@@ -1107,8 +1255,11 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
       final to = DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch;
       final r = await _c.appSeries(widget.app, from: from, to: to, bucketMs: dayMsDm);
       final h = await _c.history(app: widget.app, limit: 50);
+      // opened from the tunnel dashboard there is no state yet: read it
+      final st = identical(_st, DmState.empty) ? await _c.state() : null;
       if (!mounted) return;
       setState(() {
+        if (st != null) _st = st;
         _source = r.source;
         _series = r.series;
         _tunnel = r.tunnel;
@@ -1134,7 +1285,7 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
   Future<void> _edit(DmRule initial) async {
     final daily = [for (final d in _series) d.of(initial.net)];
     final sug = DmInsights.suggestQuota(daily, initial.period);
-    final r = await showRuleEditor(context, initial: initial, suggestion: sug);
+    final r = await showRuleEditor(context, initial: initial, suggestion: sug, usageAccess: _st.usageAccess, existing: [for (final x in _st.rulesOf(widget.app)) x.rule]);
     if (r == null || !mounted) return;
     if (r.limitBytes == -1) {
       await _run(() => _c.deleteRule(r.id));
@@ -1150,12 +1301,12 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
     final rules = _st.rulesOf(widget.app);
     final mobile = _series.fold<int>(0, (a, b) => a + b.mobile);
     final wifi = _series.fold<int>(0, (a, b) => a + b.wifi);
-    final exempt = _st.exempt.contains(widget.app);
     return SubPageFrame(
       store: widget.store,
       title: _label(context, widget.app),
       subtitle: switch (_source) {
         'netstats' => s.g('sourceNetstats'),
+        'meter' => s.g('sourceMeter'),
         'tunnel' => s.g('sourceTunnel'),
         _ => s.g('sourceNone'),
       },
@@ -1174,7 +1325,7 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
         ),
         SizedBox(height: 10 * sc),
         SubSectionCard(
-          child: _source == 'netstats'
+          child: _source == 'netstats' || _source == 'meter'
               ? DmStackedBars(days: _series, mobileLabel: s.g('mobile'), wifiLabel: s.g('wifi'))
               : _source == 'tunnel'
               // tunnel meter: one series, no Mobile/Wi-Fi split is known
@@ -1184,9 +1335,9 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
                 )
               : DmNote(s.g('sourceNone')),
         ),
-        if (_source == 'netstats') ...[
-          SizedBox(height: 8 * sc),
-          DmNote('${s.g('split')}: ${dmBytes(mobile)} / ${dmBytes(wifi)}', icon: Icons.swap_vert_rounded),
+        if (_source == 'netstats' || _source == 'meter') ...[
+          SizedBox(height: 10 * sc),
+          DmSplitBar(mobile: mobile, wifi: wifi, mobileLabel: s.g('mobile'), wifiLabel: s.g('wifi')),
         ],
         if (_source == 'tunnel') DmNote('${s.g('sourceTunnel')}: ${dmBytes(_tunnel.fold<int>(0, (a, b) => a + b.bytes))}'),
         const SubSectionGap.cardToHeading(),
@@ -1211,38 +1362,7 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
         SettingActionButton(
           keyId: 'dm-add-rule',
           label: s.g('addRule'),
-          onTap: () => _edit(DmRule(app: widget.app, limitBytes: 0, net: _st.usageAccess ? DmNet.mobile : DmNet.any)),
-        ),
-        SizedBox(height: 10 * sc),
-        SubSectionCard(
-          child: Column(
-            children: [
-              SettingToggleRow(
-                keyId: 'dm-exempt',
-                title: s.g('neverBlockApp'),
-                description: s.g('exemptDesc'),
-                value: exempt,
-                onChanged: (v) => _run(
-                  () => _c.setExempt(
-                    v
-                        ? [..._st.exempt, widget.app]
-                        : [
-                            for (final e in _st.exempt)
-                              if (e != widget.app) e,
-                          ],
-                  ),
-                ),
-              ),
-              const SubSectionDivider(),
-              SettingNavRow(
-                keyId: 'dm-system-data',
-                icon: AppAssets.iconSetting,
-                title: s.g('openSystemData'),
-                description: s.g('actGuideDesc'),
-                onTap: () => unawaited(_c.openAppData(widget.app)),
-              ),
-            ],
-          ),
+          onTap: () => _edit(DmRule(app: widget.app, limitBytes: 0, net: DmNet.mobile, thresholds: kSimpleThresholds)),
         ),
         const SubSectionGap.cardToHeading(),
         SubSectionHeading(icon: AppAssets.iconTimeCircle1, title: s.g('history')),
@@ -1253,7 +1373,7 @@ class _DmAppDetailPageState extends State<DmAppDetailPage> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final e in _history.take(30))
+                    for (final e in _history.take(15))
                       Padding(
                         padding: EdgeInsets.symmetric(vertical: 4 * sc),
                         child: Row(
@@ -1343,6 +1463,7 @@ class _RuleCard extends StatelessWidget {
           ),
           Text(s.f('resets', {'t': dmTime(st.windowEnd)}), style: dmText(context, 10.5, color: AethColors.textSecondary)),
           if (st.source == 'tunnel') DmNote(s.g('sourceTunnel')),
+          if (st.source == 'meter') DmNote(s.g('sourceMeter'), icon: Icons.info_outline_rounded),
           if (st.lowerBound) DmNote(s.g('lowerBound'), icon: Icons.south_east_rounded),
           if (st.state == 'UNMEASURED')
             DmNote(s.g('um_${st.unmeasured ?? 'unmeasured'}'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning),

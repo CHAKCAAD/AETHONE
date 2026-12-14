@@ -12,6 +12,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -78,6 +79,11 @@ struct RouteRuleSet {
   };
   std::vector<std::string> suffixes;
   std::vector<std::string> fulls;
+  // Round 33 — the same suffix / exact rules as hash sets (filled by the
+  // parser beside the vectors), so a country profile of ~60k names costs a
+  // few lookups per connection instead of a linear scan.
+  std::unordered_set<std::string> suffixIndex;
+  std::unordered_set<std::string> fullIndex;
   std::vector<std::string> keywords;
   std::vector<Net> nets;
   std::vector<std::pair<int, int>> ports;

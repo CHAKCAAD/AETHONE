@@ -93,6 +93,30 @@ void main() {
       expect(store.wheelSelectable, isFalse);
     });
 
+    test('MIM follows the MASQUE wheel rule exactly', () {
+      final store = ConnectionStore(engine: _Engine());
+      store.selectProtocol(ProtocolId.mim);
+      // HTTP/3 but «handshake via» off → locked
+      expect(store.wheelSelectable, isFalse);
+      store.updateCore((c) => c.handshakeViaMode = HandshakeViaMode.country);
+      expect(store.wheelSelectable, isTrue);
+      expect(store.wheelAllowedCodes, store.handshakeCountryCodes);
+      store.selectLocation('nl');
+      expect(store.coreSettings.handshakeViaCountry, 'nl');
+      expect(store.wheelAnchorCode, 'nl');
+      // HTTP/2 on → locked, a pick is ignored
+      store.updateCore((c) => c.h2Transport = true);
+      expect(store.wheelSelectable, isFalse);
+      store.selectLocation('fr');
+      expect(store.coreSettings.handshakeViaCountry, 'nl');
+      // a custom proxy → locked
+      store.updateCore((c) {
+        c.h2Transport = false;
+        c.handshakeViaMode = HandshakeViaMode.proxy;
+      });
+      expect(store.wheelSelectable, isFalse);
+    });
+
     test('other protocols keep their policy', () {
       final store = ConnectionStore(engine: _Engine());
       store.selectProtocol(ProtocolId.psiphonChain);

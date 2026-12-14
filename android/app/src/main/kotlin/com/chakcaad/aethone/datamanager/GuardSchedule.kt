@@ -35,8 +35,14 @@ object GuardSchedule {
     const val NORMAL_MS = 60_000L
     /// Screen off, armed, not near a limit.
     const val SCREEN_OFF_MS = 300_000L
-    /// Tunnel up, only Notify / Guide rules: alerts are not latency-critical.
-    const val NOTIFY_ONLY_MS = 900_000L
+    /// Tunnel up, only Notify / Guide rules. Owner round 2: an alert that
+    /// comes 15 min late is useless (20 MB limit, 30 MB used before the
+    /// alert), so Notify rules get the gated loop too; the base is slower
+    /// than Block and [adaptiveDelay] pulls it in while data moves fast.
+    const val NOTIFY_ONLY_MS = 120_000L
+    /// The fastest the loop ticks (heavy traffic close to a limit). A tick
+    /// is one in-process counter read; no binder call.
+    const val MIN_TICK_MS = 3_000L
     /// The longest the loop trusts the counter gate without a full pass.
     const val MAX_STALE_MS = 900_000L
     /// A boundary wake lands this long after the edge (Calendar rounding).
@@ -69,9 +75,22 @@ object GuardSchedule {
     fun needsFullEvaluation(tunnelDelta: Long?, headroom: Long?, sinceFullMs: Long, armed: Boolean): Boolean {
         if (sinceFullMs >= MAX_STALE_MS || sinceFullMs < 0) return true
         if (tunnelDelta == null || tunnelDelta < 0) return true
-        if (!armed) return false
+        // owner round 2: the headroom now covers Notify rules' next alert
+        // too, so the gate applies whether or not a Block rule is armed
         if (headroom == null) return false
         return tunnelDelta * 4 >= headroom
+    }
+
+    /// Owner round 2 — the base cadence pulled in so the tunnel cannot move
+    /// more than a quarter of what is [left] (bytes to the nearest alert /
+    /// limit, after the bytes already moved) between two ticks at the
+    /// current [rateBytesPerMs]; never faster than [MIN_TICK_MS], never
+    /// slower than [base]. Idle tunnel / nothing to watch = [base].
+    fun adaptiveDelay(base: Long?, left: Long?, rateBytesPerMs: Double?): Long? {
+        if (base == null) return null
+        if (left == null || rateBytesPerMs == null || rateBytesPerMs <= 0.0) return base
+        val t = (left / 4.0 / rateBytesPerMs).toLong()
+        return t.coerceIn(MIN_TICK_MS, base)
     }
 
     /// The next instant after [now] at which an evaluation could answer

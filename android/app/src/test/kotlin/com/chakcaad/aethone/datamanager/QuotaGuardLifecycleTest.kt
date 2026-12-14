@@ -138,16 +138,23 @@ class QuotaGuardLifecycleTest {
         assertFalse(QuotaGuard.loopScheduledForTest)
     }
 
-    @Test fun notifyOnlyRuleNeedsNoNetworkCallbackAndNoPerFlowWork() {
+    @Test fun notifyOnlyRuleRunsTheMeterButNeverBlocks() {
+        // owner round 2: a Notify rule needs on-time alerts and per-network
+        // counting, so the per-app meter (and its network callback) runs,
+        // but nothing is armed for blocking
         setRules(listOf(blockRule().copy(action = OverAction.NOTIFY)))
         up()
         assertFalse(QuotaGuard.armed)
         assertFalse(QuotaGuard.tracking)
+        assertTrue(AppMeter.active)
+        assertEquals(1, callbacks())
+        assertTrue(QuotaGuard.loopScheduledForTest)
+        QuotaGuard.onTunnelDown()
+        assertFalse(AppMeter.active)
         assertEquals(0, callbacks())
-        assertTrue(QuotaGuard.loopScheduledForTest) // slow notify cadence only
     }
 
-    @Test fun analyticsOffWithoutUsageAccessIsUnmeasuredWithItsReason() {
+    @Test fun analyticsOffWithoutUsageAccessIsCountedByTheOwnMeter() {
         denyUsageAccess()
         app.getSharedPreferences("aethone_traffic_analytics", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
         setRules(listOf(blockRule()))
@@ -156,8 +163,9 @@ class QuotaGuardLifecycleTest {
         assertFalse(st.getBoolean("usageAccess"))
         assertFalse(st.getBoolean("analytics"))
         val r = st.getJSONArray("rules").getJSONObject(0)
-        assertEquals("UNMEASURED", r.getString("state"))
-        assertEquals("analytics-off", r.getString("unmeasured"))
+        // owner round 2: AppMeter needs neither Usage Access nor analytics
+        assertEquals("meter", r.getString("source"))
+        assertTrue(r.getBoolean("lowerBound"))
         assertFalse(r.getBoolean("blocking"))
     }
 
@@ -166,7 +174,7 @@ class QuotaGuardLifecycleTest {
         setRules(listOf(blockRule()))
         up()
         val r = QuotaGuard.evaluate(app, "ui").getJSONArray("rules").getJSONObject(0)
-        assertEquals("tunnel", r.getString("source"))
+        assertEquals("meter", r.getString("source"))
         assertTrue(r.getBoolean("lowerBound"))
     }
 

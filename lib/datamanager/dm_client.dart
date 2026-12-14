@@ -39,7 +39,7 @@ class DmClient {
   /// [kind]: release-15m | release-1h | release-day | release-reset | extra
   Future<DmState> grant(String id, String kind, {int bytes = 0}) => _state('dmGrant', {'id': id, 'kind': kind, 'bytes': bytes});
   Future<DmState> cancelGrant(int grantId) => _state('dmCancelGrant', {'grantId': grantId});
-  Future<DmState> setBudget(DmBudget b) => _state('dmSetBudget', {'budget': jsonEncode(b.toJson())});
+  Future<DmState> setBudget(DmBudget b) => _state('dmSetBudget', {'budget': jsonEncode(b.toJson()), 'restart': b.restart});
   Future<DmState> deleteBudget(DmNet net) => _state('dmDeleteBudget', {'net': net.name.toUpperCase()});
   Future<DmState> setSaver(DmSaver s) => _state('dmSetSaver', {'saver': jsonEncode(s.toJson())});
   Future<DmState> setExempt(List<String> apps) => _state('dmSetExempt', {'apps': apps});
@@ -78,7 +78,7 @@ class DmClient {
     final rows = (j['series'] as List? ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
     return (
       source: src,
-      series: src == 'netstats' ? [for (final r in rows) DmUsage.fromJson(r)] : const <DmUsage>[],
+      series: src == 'netstats' || src == 'meter' ? [for (final r in rows) DmUsage.fromJson(r)] : const <DmUsage>[],
       tunnel: src == 'tunnel'
           ? [for (final r in rows) (t: (r['t'] as num).toInt(), bytes: ((r['up'] as num?) ?? 0).toInt() + ((r['down'] as num?) ?? 0).toInt())]
           : const <({int t, int bytes})>[],
@@ -87,5 +87,11 @@ class DmClient {
   }
 
   Future<bool> openUsageAccess() async => supported && (await _ch.invokeMethod<bool>('dmOpenUsageAccess') ?? false);
+  /// Aethone's own App info page (⋮ › «Allow restricted settings»).
+  Future<bool> openAppInfo() async => supported && (await _ch.invokeMethod<bool>('dmOpenAppInfo') ?? false);
+
+  /// The system page where the limit alerts can be switched back on.
+  Future<bool> openNotifications() async => supported && (await _ch.invokeMethod<bool>('dmOpenNotifications') ?? false);
+
   Future<bool> openAppData(String app) async => supported && (await _ch.invokeMethod<bool>('dmOpenAppData', {'app': app}) ?? false);
 }

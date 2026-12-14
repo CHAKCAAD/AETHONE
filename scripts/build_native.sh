@@ -229,7 +229,8 @@ AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
 [ -f "$AETHER_ROUTES_PATCH" ] || die "aether routes patch not found: $AETHER_ROUTES_PATCH"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs \
   aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs \
-  aether/src/carrier.rs aether/src/handoff.rs
+  aether/src/carrier.rs aether/src/handoff.rs aether/src/routing.rs \
+  aether/src/wireguard.rs aether/src/tor.rs
 rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
   || die "aether routes patch does not apply to $AETHER_SHA"
@@ -249,6 +250,24 @@ AETHER_COMPAT_PATCH="$SCRIPT_DIR/aether-gate-routing-compat.patch"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_COMPAT_PATCH" \
   || die "aether gate/routing compat patch does not apply on top of routes + gate"
 echo "[aether] gate/routing compat patch applied ($(sha256sum "$AETHER_COMPAT_PATCH" | cut -c1-16))"
+# Round 33 — the indexed rule set (routing.rs only): suffix / exact rules in
+# hash sets and CIDR rules in sorted merged ranges, so a country profile of
+# ~60k entries costs a few lookups per connection instead of a linear scan.
+# Same decision as upstream (block > direct > proxy); routing.rs is reset above.
+AETHER_INDEX_PATCH="$SCRIPT_DIR/aether-routing-index.patch"
+[ -f "$AETHER_INDEX_PATCH" ] || die "aether routing-index patch not found: $AETHER_INDEX_PATCH"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_INDEX_PATCH" \
+  || die "aether routing-index patch does not apply to $AETHER_SHA"
+echo "[aether] routing-index patch applied ($(sha256sum "$AETHER_INDEX_PATCH" | cut -c1-16))"
+# Round 34 — battery: Psiphon diagnostic notices only at debug/trace, WARP
+# health probe skipped while traffic flows and backed off (to 24 s) when idle,
+# Tor (arti) put to soft sleep after 2 min with no new stream.
+# psiphon.rs / wireguard.rs / tor.rs are reset above.
+AETHER_BATTERY_PATCH="$SCRIPT_DIR/aether-battery.patch"
+[ -f "$AETHER_BATTERY_PATCH" ] || die "aether battery patch not found: $AETHER_BATTERY_PATCH"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_BATTERY_PATCH" \
+  || die "aether battery patch does not apply to $AETHER_SHA"
+echo "[aether] battery patch applied ($(sha256sum "$AETHER_BATTERY_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')

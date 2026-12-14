@@ -164,11 +164,19 @@ int main() {
       while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
       std::fclose(f);
       const aethone::RouteRules ir = aethone::ParseRouteRules(text);
-      CHECK(ir.direct.nets.size() == 1972);
-      CHECK(ir.direct.unsupported == 0);
+      // Round 33 — geoip:ir + geosite:ir (scripts/update_routing_ir.py):
+      // well over 1500 IPv4 ranges and 20000 names; the IPv6 ranges are
+      // counted as unsupported here (the core routes those).
+      CHECK(ir.direct.nets.size() > 1500);
+      CHECK(ir.direct.suffixes.size() > 20000);
+      CHECK(ir.direct.unsupported > 0);
       CHECK(aethone::FrontDialsDirect(ir, "ipmyp.ir", 443));
       CHECK(aethone::FrontDialsDirect(ir, "www.aparat.com", 443));
+      CHECK(aethone::FrontDialsDirect(ir, "snapp.taxi", 443));
+      CHECK(aethone::FrontDialsDirect(ir, "api.snapp.taxi", 443));
       CHECK(!aethone::FrontDialsDirect(ir, "www.google.com", 443));
+      CHECK(!aethone::FrontDialsDirect(ir, "telegram.org", 443));
+      CHECK(!aethone::FrontDialsDirect(ir, "taxi", 443));
       const auto ex = aethone::SelectTunExcludes(aethone::ParseRouteCidrs(text), 8, true);
       CHECK(ex.size() == 8);
     }

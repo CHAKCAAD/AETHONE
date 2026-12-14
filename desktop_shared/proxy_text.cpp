@@ -395,12 +395,12 @@ void AddRule(RouteRuleSet* set, const std::string& e) {
   SplitKind(e, &kind, &value);
   if (kind == "domain" || kind == "suffix") {
     const std::string d = NormalizeDomain(value);
-    if (!d.empty()) set->suffixes.push_back(d);
+    if (!d.empty() && set->suffixIndex.insert(d).second) set->suffixes.push_back(d);
     return;
   }
   if (kind == "full" || kind == "exact") {
     const std::string d = NormalizeDomain(value);
-    if (!d.empty()) set->fulls.push_back(d);
+    if (!d.empty() && set->fullIndex.insert(d).second) set->fulls.push_back(d);
     return;
   }
   if (kind == "keyword") {
@@ -446,7 +446,7 @@ void AddRule(RouteRuleSet* set, const std::string& e) {
     return;
   }
   const std::string d = NormalizeDomain(value);
-  if (!d.empty()) set->suffixes.push_back(d);
+  if (!d.empty() && set->suffixIndex.insert(d).second) set->suffixes.push_back(d);
 }
 
 bool IsPrivateV4Strict(unsigned v) {
@@ -505,15 +505,15 @@ bool RouteRuleSetMatches(const RouteRuleSet& set, const std::string& rawHost,
            host.rfind("fea", 0) == 0 || host.rfind("feb", 0) == 0;
   }
   if (set.privateRanges && host == "localhost") return true;
-  for (const std::string& full : set.fulls) {
-    if (host == full) return true;
-  }
-  for (const std::string& suffix : set.suffixes) {
-    if (host == suffix) return true;
-    if (host.size() > suffix.size() &&
-        host.compare(host.size() - suffix.size(), suffix.size(), suffix) == 0 &&
-        host[host.size() - suffix.size() - 1] == '.') {
-      return true;
+  if (set.fullIndex.count(host) != 0) return true;
+  if (!set.suffixIndex.empty()) {
+    // the name itself, then every parent after a '.'
+    size_t from = 0;
+    while (true) {
+      if (set.suffixIndex.count(host.substr(from)) != 0) return true;
+      const size_t dot = host.find('.', from);
+      if (dot == std::string::npos) break;
+      from = dot + 1;
     }
   }
   for (const std::string& needle : set.keywords) {

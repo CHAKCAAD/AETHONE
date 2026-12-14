@@ -239,6 +239,16 @@ class _LocationHeaderState extends State<LocationHeader> {
         if (!mounted) return;
         final c = _pageController;
         if (c != null && c.hasClients) {
+          // The store echoing the wheel's OWN rest commit (anchor only,
+          // same set) is not a re-anchor: the wheel already rests on that
+          // flag, and a jump here would cut a fling the user just started.
+          final p = _safeController()?.page;
+          if (!setChanged &&
+              p != null &&
+              (p - p.round()).abs() < 0.01 &&
+              _codeAt(p.round()) == _selected) {
+            return;
+          }
           _epoch++; // invalidate any in-flight programmatic spin
           _programmatic = true;
           c.jumpToPage(_lapBase + _indexOf(_selected));
@@ -378,7 +388,7 @@ class _LocationHeaderState extends State<LocationHeader> {
     if (allowed == null && widget.autoEntry) {
       filtered = [LocationWheelPolicy.autoCode, ..._allCodes];
     }
-    _codes = filtered.isEmpty ? _allCodes : filtered;
+    _codes = _centerAuto(filtered.isEmpty ? _allCodes : filtered);
     if (!_codes.contains(_selected)) {
       _selected = _codes.contains(widget.anchorCode)
           ? widget.anchorCode
@@ -403,8 +413,29 @@ class _LocationHeaderState extends State<LocationHeader> {
   void _ensureDisplayCode(String? code) {
     if (code == null || code.length != 2) return;
     if (_codes.contains(code)) return;
-    final next = [..._codes, code]..sort();
-    setState(() => _codes = next);
+    final hasAuto = _codes.contains(LocationWheelPolicy.autoCode);
+    final next = [
+      if (hasAuto) LocationWheelPolicy.autoCode,
+      ...([..._codes.where((c) => c != LocationWheelPolicy.autoCode), code]..sort()),
+    ];
+    setState(() => _codes = _centerAuto(next));
+  }
+
+  /// Owner round (2026-12-14): on a SHORT (bounded) strip that carries the
+  /// AUTO entry — Lantern's «AUTO · DE · NL» — AUTO sits in the MIDDLE and
+  /// the countries flank it (it used to be the first page, so every other
+  /// flag piled up on one side). With an odd number of countries the extra
+  /// one goes to the right: [de, nl] → de · AUTO · nl; [de, nl, fr] →
+  /// de · AUTO · nl · fr. A long (cycling) strip wraps, so AUTO already has
+  /// neighbours on both sides there and the order is kept.
+  static List<String> _centerAuto(List<String> codes) {
+    const auto = LocationWheelPolicy.autoCode;
+    if (codes.length < 2 || codes.length >= _wheelSpan || !codes.contains(auto)) {
+      return codes;
+    }
+    final others = codes.where((c) => c != auto).toList();
+    final left = others.length ~/ 2;
+    return [...others.sublist(0, left), auto, ...others.sublist(left)];
   }
 
   static bool _sameCodeSet(List<String>? a, List<String>? b) {
@@ -426,6 +457,14 @@ class _LocationHeaderState extends State<LocationHeader> {
     if (_selected == code) return;
     setState(() => _selected = code);
     if (notify) widget.onCountrySelected(code);
+  }
+
+  /// The rest commit of a user scroll: the header already shows [code]
+  /// (onPageChanged kept it live), so the store is told whenever its pick
+  /// differs — even though `_selected` already matches.
+  void _commitAtRest(String code) {
+    if (_selected != code) setState(() => _selected = code);
+    if (widget.anchorCode != code) widget.onCountrySelected(code);
   }
 
   void _ensureController(double s) {
@@ -888,17 +927,20 @@ class _LocationHeaderState extends State<LocationHeader> {
         // (outside the flag window) is the one legitimate programmatic
         // recenter and still runs.
         if (!_programmatic) {
-          _select(_codeAt(page));
+          _commitAtRest(_codeAt(page));
           _recenterIfFar();
         }
       },
+      // Owner round (2026-12-14, «دونه دونه جابه‌جا میشه»): while the
+      // finger or a fling is moving the wheel, a page change only updates
+      // the header. It used to commit to the store on EVERY flag passed —
+      // the store echoed it back as a new anchor, the anchor re-jump
+      // killed the running fling, and the wheel could only move one flag
+      // per swipe. The store now hears the pick once, when the wheel
+      // rests (onPageSettled above).
       onPageChanged: (page) {
         final code = _codeAt(page);
-        if (_programmatic) {
-          if (_selected != code) setState(() => _selected = code);
-        } else {
-          _select(code);
-        }
+        if (_selected != code) setState(() => _selected = code);
       },
     );
 
@@ -1300,9 +1342,14 @@ class _FlagsWheelState extends State<_FlagsWheel>
             animate: widget.style != MotionStyle.off,
             child: PageView.builder(
               controller: controller,
+              // Owner round (2026-12-14) — smoother wheel for every
+              // protocol: momentum carries a fling across several flags
+              // and a critically damped spring settles on the nearest one
+              // (the stock page physics snapped one flag per swipe, hard).
+              pageSnapping: false,
               physics: widget.locked
                   ? const NeverScrollableScrollPhysics()
-                  : null,
+                  : FlagWheelPhysics(viewportFraction: controller.viewportFraction),
               onPageChanged: widget.onPageChanged,
               // Unbounded both directions — except a short set, which shows
               // each flag ONCE instead of repeating it across the strip.
@@ -1423,6 +1470,63 @@ class _FlagsWheelState extends State<_FlagsWheel>
         ),
       ),
     );
+  }
+}
+
+/// The flag wheel's scroll physics: free momentum (light friction, capped
+/// at [maxPagesPerFling] flags) projected to its resting point, rounded to
+/// the nearest flag, and reached on a soft critically damped spring that
+/// keeps the finger's velocity — no hard snap, no bounce-back.
+class FlagWheelPhysics extends ScrollPhysics {
+  const FlagWheelPhysics({required this.viewportFraction, super.parent});
+
+  final double viewportFraction;
+
+  static const int maxPagesPerFling = 8;
+
+  /// Friction for the fling projection (lower = travels further).
+  static const double _drag = 0.02;
+
+  @override
+  FlagWheelPhysics applyTo(ScrollPhysics? ancestor) =>
+      FlagWheelPhysics(viewportFraction: viewportFraction, parent: buildParent(ancestor));
+
+  @override
+  SpringDescription get spring =>
+      SpringDescription.withDampingRatio(mass: 0.6, stiffness: 140, ratio: 1.0);
+
+  @override
+  double get minFlingVelocity => 60;
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    if (position.outOfRange) return super.createBallisticSimulation(position, velocity);
+    final pitch = position.viewportDimension * viewportFraction;
+    if (pitch <= 0) return super.createBallisticSimulation(position, velocity);
+    final tol = toleranceFor(position);
+    final x = position.pixels;
+    // The stock page rule: any release moving past the velocity tolerance
+    // commits the flag it was heading to (half a page of bias, as
+    // PageScrollPhysics). A fling may travel FURTHER on its momentum, but
+    // never lands short of that flag — a weak flick whose friction
+    // projection rounds back must not spring to where it started.
+    var page = x / pitch;
+    if (velocity < -tol.velocity) {
+      page -= 0.5;
+    } else if (velocity > tol.velocity) {
+      page += 0.5;
+    }
+    page = page.roundToDouble();
+    if (velocity.abs() >= minFlingVelocity) {
+      final cap = pitch * maxPagesPerFling;
+      final end = FrictionSimulation(_drag, x, velocity).finalX.clamp(x - cap, x + cap);
+      final projected = (end / pitch).roundToDouble();
+      page = velocity > 0 ? math.max(page, projected) : math.min(page, projected);
+    }
+    var target = page * pitch;
+    target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - x).abs() < tol.distance && velocity.abs() < tol.velocity) return null;
+    return ScrollSpringSimulation(spring, x, target, velocity, tolerance: tol);
   }
 }
 
