@@ -40,6 +40,7 @@ import 'core_settings.dart';
 import 'durable_prefs_store.dart';
 import 'egress_locations.dart';
 import 'transport_modes.dart';
+import 'protection_channel.dart';
 
 abstract final class SettingsKeys {
   static const protocol = 'aethone.settings.protocol';
@@ -244,6 +245,9 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.killSwitch)) {
         store.killSwitch = prefs.getBool(SettingsKeys.killSwitch)!;
       }
+      // Security Phase 1 (B): the native kill switch follows the restored
+      // (or default) preference from the first frame on.
+      unawaited(ProtectionChannel.setConfig(killSwitch: store.killSwitch));
       final look = prefs.getString(SettingsKeys.homeLook);
       if (look == HomeLook.one.name) {
         store.homeLook = HomeLook.one;

@@ -2852,6 +2852,154 @@ void main() {
       }
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Security Phase 1 — stop reasons, protection hold, network events
+  // -------------------------------------------------------------------------
+  group('Security Phase 1', () {
+    test('a resumed tunnel disconnected by the USER stops with reason user '
+        '(the one stop that tears the protection hold down)', () async {
+      final reasons = <Object?>[];
+      mockChannel(
+        vpnStatus: () => <String, Object?>{'running': true, 'port': 1819},
+        getCoreJob: () => 42,
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        await adapter.debugResync();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(reasons, ['user']);
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('resync: a protection hold is reported as failed(killSwitchBlocking), '
+        'never adopted as Connected and never stopped behind the user', () async {
+      var stops = 0;
+      mockChannel(
+        vpnStatus: () => <String, Object?>{
+          'running': false,
+          'port': null,
+          'blocking': true,
+          'holdReason': 'always-on-start',
+        },
+        onStopVpn: () => stops++,
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      final failed = events.whereType<EngineStateChanged>().last;
+      expect(failed.state, VpnState.failed);
+      expect(failed.errorCode, 'killSwitchBlocking');
+      expect(stops, 0);
+      expect(statesOf(events), isNot(contains(VpnState.connected)));
+    });
+
+    test('resync: a zombie tunnel (core gone) is stopped as a FAILURE — the '
+        'kill switch decides natively whether traffic stays blocked', () async {
+      final reasons = <Object?>[];
+      var statusCalls = 0;
+      mockChannel(
+        // port 9 (discard) has no listener in the test host
+        vpnStatus: () {
+          statusCalls++;
+          return statusCalls == 1
+              ? <String, Object?>{'running': true, 'port': 9}
+              : <String, Object?>{'running': false, 'port': null, 'blocking': true};
+        },
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      expect(reasons, ['failure']);
+      expect(events.whereType<EngineStateChanged>().last.errorCode,
+          'killSwitchBlocking');
+    });
+
+    test('a tunnel walk replacing a tunnel session stops with reason '
+        'reconnect (protection hold, no gap); a PROXY walk after it stops '
+        'with reason user (no hold left blocking proxy mode)', () async {
+      final reasons = <Object?>[];
+      mockChannel(onStopVpnArgs: (a) => reasons.add(a?['reason']));
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(reasons, isEmpty);
+
+        // the same tunnel again (e.g. a protocol switch): reconnect
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'reconnect');
+        expect(statesOf(events).last, VpnState.connected);
+
+        // now the user picks PROXY mode and connects
+        reasons.clear();
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'user');
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('onNetworkEvent reaches the recovery policy (no MissingPlugin)', () async {
+      mockChannel();
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      adapter.bind(_FixedConfig());
+      expect(adapter.networkPolicy.usable, isTrue);
+      final data = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('onNetworkEvent', <String, Object?>{
+          'change': 'captive',
+          'present': true,
+          'captive': true,
+          'validated': false,
+          'transport': 'wifi',
+        }),
+      );
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(_channelName, data, (ByteData? _) {});
+      expect(adapter.networkPolicy.captive, isTrue);
+      expect(adapter.networkPolicy.usable, isFalse);
+      expect(adapter.networkPolicy.unusableReason, 'captivePortal');
+    });
+  });
 }
 
 /// The mocked `aethone/engine` channel (v4.26: hoisted to top level — the
@@ -2863,6 +3011,8 @@ void mockChannel({
   // rides here): the port-only callback stays for the older tests.
   void Function(Map<Object?, Object?> args)? onStartVpnArgs,
   void Function()? onStopVpn,
+  // Security Phase 1 — the stopVpn ARGUMENTS (the stop reason rides here).
+  void Function(Map<Object?, Object?>? args)? onStopVpnArgs,
   Map<Object?, Object?> Function()? counters,
   Map<Object?, Object?> Function()? vpnStatus,
   Map<Object?, Object?> Function()? coreHoldStatus,
@@ -2911,6 +3061,7 @@ void mockChannel({
             return null;
           case 'stopVpn':
             onStopVpn?.call();
+            onStopVpnArgs?.call((call.arguments as Map?)?.cast<Object?, Object?>());
             return null;
           // v4.26 — the process-durable job-id seam.
           case 'setCoreJob':

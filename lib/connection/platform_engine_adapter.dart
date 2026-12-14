@@ -13,8 +13,10 @@
 ///    produces the real ping and exit-country values.
 ///
 /// Honest gaps (documented, not hidden): SMART auto mode is not implemented
-/// in the pinned core (SMART_AUTO_SPEC.md); the OS kill-switch/always-on
-/// integration lands with a later step. Proxy mode serves the local SOCKS
+/// in the pinned core (SMART_AUTO_SPEC.md). Security Phase 1: the Android
+/// kill switch / Always-on integration lives in the VPN service's protection
+/// hold (docs/security-network-reliability.md) — this adapter names the stop
+/// reason ('user' | 'reconnect' | 'failure'). Proxy mode serves the local SOCKS
 /// listener only. The core's own log lines are captured process-wide by the
 /// Kotlin layer (stderr → filesDir/logs/core-log.txt) and shown by the
 /// settings diagnostics page.
@@ -72,6 +74,8 @@ import 'engine.dart';
 import 'hybrid_routing.dart';
 import 'iape/iape_hub.dart';
 import 'lantern_platform.dart';
+import 'network_recovery.dart';
+import 'protection_channel.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -847,6 +851,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// failover policy acts.
   static const Duration _recoveryGrace = Duration(seconds: 20);
 
+  /// Security Phase 1 (E) — how long a recovery waits for a usable
+  /// physical network (lost / captive portal) before it falls back to the
+  /// normal probe-and-failover path. Bounded: never an endless wait.
+  static const Duration _networkWaitBudget = Duration(seconds: 120);
+
+  /// Security Phase 1 (C + E) — the underlying network as the VPN service
+  /// reports it (`onNetworkEvent`); see network_recovery.dart.
+  final NetworkRecoveryPolicy _net = NetworkRecoveryPolicy();
+
+  @visibleForTesting
+  NetworkRecoveryPolicy get networkPolicy => _net;
+
   /// v4.34 — a trace failure over a LIVE listener is DEGRADED, not dead
   /// (tor circuits legitimately exceed the 20 s trace budget while real
   /// traffic flows — owner round 10: «روی حالت تور اپ میره روی اتصال مجدد
@@ -1402,9 +1418,23 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// the session clock keeps its start, the UI never claims a fake
   /// success — the probe really passed). Otherwise the failover policy.
   Future<void> _iapeRecover(_IapeSession s) async {
+    bool gone() => _disconnecting || _connecting || !identical(_iapeSession, s);
+    // Security Phase 1 (E): no physical network / a captive portal is not
+    // a protocol failure — wait (bounded, cancellable) for a usable network
+    // before probing, instead of failing over to candidates that are fine.
+    if (!_net.usable || _net.flapping) {
+      _debugLog('IAPE: network not usable (present=${_net.present} '
+          'captive=${_net.captive} flapping=${_net.flapping}) — waiting');
+      final w = await _net.waitUsable(
+        budget: _networkWaitBudget,
+        cancelled: gone,
+      );
+      if (w == NetWaitOutcome.cancelled || gone()) return;
+    }
     final deadline = DateTime.now().add(_recoveryGrace);
     for (final wait in const [Duration(seconds: 4), Duration(seconds: 10)]) {
-      await Future<void>.delayed(wait);
+      // A usable network change (switch, portal signed in) probes at once.
+      await _net.waitForChange(wait);
       if (_disconnecting || _connecting || !identical(_iapeSession, s)) return;
       if (!DateTime.now().isBefore(deadline)) break;
       try {
@@ -1536,7 +1566,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // hold 127.0.0.1:1819 for a few scheduler turns and the fresh core
     // died instantly on "address already in use".
     final hadPreviousSession = _jobId != null;
-    await _hardCleanup();
+    // Security Phase 1 (B): a tunnel walk replaces the session under a
+    // protection hold (no gap); a PROXY walk ends the tunnel for good — a
+    // hold would block the device while the user is in proxy mode.
+    await _hardCleanup(
+      stopReason: config.connectionMode == ConnectionMode.tunnel
+          ? 'reconnect'
+          : 'user',
+    );
     // v4.26 — THE LOST-CANCEL FIX: a cancel that lands while this walk is
     // parked in the cleanup above (or in the permission round-trip below)
     // has already bumped the generation; the walk dies HERE, before any
@@ -2531,7 +2568,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_permissionAnswer != null && !_permissionAnswer!.isCompleted) {
       _permissionAnswer!.complete(false);
     }
-    await _hardCleanup();
+    // Security Phase 1 (B): the user's own disconnect is the one stop that
+    // always tears the tunnel (and any protection hold) down completely.
+    await _hardCleanup(stopReason: 'user');
     if (!_controller.isClosed) {
       _emitState(VpnState.disconnected);
     }
@@ -2574,7 +2613,26 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // network's egress-region notice (it fires before establishment); a
     // failed connect must not lose the freshest real list we have.
     unawaited(_harvestPsiphonEgressRegions());
+    // Security Phase 1 (B): the single terminal-failure seam tells the VPN
+    // service; a reconnect hold becomes the kill-switch block (kill switch
+    // / lockdown on) or is released (off) — never a silent 60 s block.
+    unawaited(_notifyTerminalFailure());
     _emit(EngineStateChanged(VpnState.failed, errorCode: code, message: message));
+  }
+
+  /// `stopVpn` arguments (the desktop runners ignore them).
+  static Map<String, Object?> _stopArgs(String reason) =>
+      <String, Object?>{'reason': reason};
+
+  Future<void> _notifyTerminalFailure() async {
+    if (!ProtectionChannel.supported) return;
+    try {
+      await _channel.invokeMethod<void>('vpnTerminalFailure');
+    } on PlatformException {
+      // service already gone
+    } on MissingPluginException {
+      // older native half / no platform
+    }
   }
 
   /// v4.28 — reads the captured core log and extracts the LAST
@@ -2996,6 +3054,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _ticker = null;
       _tickerGeneration = null;
       _emit(const EngineHealthProbeFailed());
+      // Security Phase 1 (E): a core that died with the network gone /
+      // behind a portal would only fail every candidate in turn.
+      if (!_net.usable) {
+        final w = await _net.waitUsable(
+          budget: _networkWaitBudget,
+          cancelled: () => _disconnecting || !identical(_iapeSession, session),
+        );
+        if (w == NetWaitOutcome.cancelled) return;
+      }
       if (await _iapeFailover(session, coreDied: true)) return;
     } else if (session != null) {
       session.drops += 1; // learned; the honest failure below stands
@@ -3008,7 +3075,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_activeMode == ConnectionMode.tunnel) {
       _tornDownTunnelSession = _tunnelSession;
       try {
-        await _channel.invokeMethod<void>('stopVpn');
+        // Security Phase 1 (B): a terminal failure — the kill switch /
+        // lockdown keeps tunneled traffic blocked; otherwise a teardown.
+        await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
       } on PlatformException {
         // already down — nothing else to do
       }
@@ -3030,7 +3099,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// registry entry is only freed after the job actually reached `done`
   /// (or the grace ran out), so a slow abort can no longer leak a live job
   /// with bound listeners into the "disconnected" state.
-  Future<void> _hardCleanup() async {
+  ///
+  /// Security Phase 1 (B): [stopReason] tells the VPN service WHO ends the
+  /// tunnel — 'user' (full teardown), 'reconnect' (default: the walk is
+  /// replacing the session, so the service keeps a blocking TUN up and
+  /// there is no direct-traffic gap; bounded without the kill switch) or
+  /// 'failure'. See android …/net/ProtectionPolicy.kt.
+  Future<void> _hardCleanup({String stopReason = 'reconnect'}) async {
     // Windows «Tor over WARP» — tor.exe goes down first (it rides the WARP
     // leg the job cancel below tears down).
     final tor = _torExe;
@@ -3068,7 +3143,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // failure after a clean disconnect.
       _tornDownTunnelSession = _tunnelSession;
       try {
-        await _channel.invokeMethod<void>('stopVpn');
+        await _channel.invokeMethod<void>('stopVpn', _stopArgs(stopReason));
       } on PlatformException {
         // already stopped
       } on MissingPluginException {
@@ -3884,6 +3959,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           onNotificationDisconnect?.call();
           return;
         }
+        // Security Phase 1 (C + E) — the VPN service's settled change of
+        // the physical network (no addresses; flags + transport only).
+        if (call.method == 'onNetworkEvent') {
+          final args = (call.arguments as Map?)?.cast<Object?, Object?>();
+          if (args != null) _net.onPlatformEvent(args);
+          return;
+        }
         if (call.method == 'quickConnect') {
           onQuickConnect?.call();
           return;
@@ -3935,6 +4017,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           await _channel.invokeMethod<Map<Object?, Object?>>('vpnStatus') ??
           const {};
       if (_stale(gen)) return; // a user action superseded the resync
+      // Security Phase 1 (B): a protection hold (kill switch / Always-on
+      // start) is NOT a session — no engine serves it. Say so: tunneled
+      // traffic is blocked; Connect replaces the hold, Disconnect ends it.
+      if (status['blocking'] == true) {
+        _activeMode = ConnectionMode.tunnel;
+        _emitFail(
+          'killSwitchBlocking',
+          'traffic is blocked by the kill switch '
+              '(${status['holdReason'] ?? 'hold'}) — connect or disconnect',
+        );
+        return;
+      }
       if (status['running'] == true) {
         final port = (status['port'] as num?)?.toInt() ?? 1819;
         // v4.26 — the holder identity is known BEFORE the probe: a
@@ -3944,9 +4038,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (!await TunnelProbe.isListenerReady(port)) {
           if (_stale(gen)) return;
           // Service alive but the core is gone — stop the zombie service; the
-          // user reconnects through the normal flow.
-          await _channel.invokeMethod<void>('stopVpn');
+          // user reconnects through the normal flow. Security Phase 1: a
+          // FAILURE stop (the kill switch keeps traffic blocked and the
+          // failed state says so).
+          await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
           await _clearCoreJob();
+          final after = await _channel
+                  .invokeMethod<Map<Object?, Object?>>('vpnStatus') ??
+              const {};
+          if (!_stale(gen) && after['blocking'] == true) {
+            _emitFail('killSwitchBlocking',
+                'the tunnel core was gone; traffic is blocked by the kill switch');
+          }
           return;
         }
         if (_stale(gen)) return;
