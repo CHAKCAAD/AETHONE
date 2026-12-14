@@ -313,6 +313,9 @@ object QuotaGuard {
     internal val loopScheduledForTest: Boolean get() = loop?.let { !it.isDone } == true
     internal val netCallbackForTest: ConnectivityManager.NetworkCallback? get() = netCallback
 
+    // one executor for the process: created under the monitor (the network
+    // callback, the channel thread and the loop can race to create it)
+    @Synchronized
     private fun executor(): ScheduledThreadPoolExecutor = exec ?: ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "aethone-dm").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }.apply {
