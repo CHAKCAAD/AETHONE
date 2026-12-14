@@ -353,7 +353,12 @@ void main() {
         'usage-unreliable',
         'network-unknown',
         'other-network',
+        // phase 2
+        'shared-uid',
       ];
+      for (final u in ['no-usage-access', 'analytics-off', 'netstats-error', 'tunnel-error', 'not-installed', 'unmeasured']) {
+        expect(en.containsKey('um_$u'), isTrue, reason: u);
+      }
       for (final r in reasons) {
         expect(en.containsKey('cap_$r'), isTrue, reason: r);
       }

@@ -229,6 +229,10 @@ class _DataManagerPageState extends State<DataManagerPage> {
     return [
       if (!st.usageAccess) ...[_UsageAccessCard(onGrant: () => unawaited(_c.openUsageAccess())), const SubSectionGap.cardToHeading()],
       if (st.degraded != null) DmNote(s.g('cap_store-degraded'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
+      if (st.enforcementError != null) DmNote(s.g('enforcementError'), icon: Icons.warning_amber_rounded, color: AethColors.semanticWarning),
+      if (st.unresolvedOpenFlows > 0)
+        DmNote(s.f('partialEnforcement', {'n': st.unresolvedOpenFlows}), icon: Icons.info_outline_rounded, color: AethColors.semanticWarning),
+      if (!st.usageAccess && !st.analytics) DmNote(s.g('um_analytics-off'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning),
       if (st.usageAccess) ...[
         SubSectionCard(
           child: Column(
@@ -1339,6 +1343,11 @@ class _RuleCard extends StatelessWidget {
           ),
           Text(s.f('resets', {'t': dmTime(st.windowEnd)}), style: dmText(context, 10.5, color: AethColors.textSecondary)),
           if (st.source == 'tunnel') DmNote(s.g('sourceTunnel')),
+          if (st.lowerBound) DmNote(s.g('lowerBound'), icon: Icons.south_east_rounded),
+          if (st.state == 'UNMEASURED')
+            DmNote(s.g('um_${st.unmeasured ?? 'unmeasured'}'), icon: Icons.help_outline_rounded, color: AethColors.semanticWarning),
+          if (st.sharedWith.isNotEmpty) DmNote(s.f('sharedUid', {'apps': st.sharedWith.join(', ')}), icon: Icons.group_work_outlined),
+          if (r.action == DmAction.block && st.candidate) DmNote(s.g('candidateNote'), icon: Icons.swap_horiz_rounded),
           if (st.depletionAt != null)
             DmNote(s.f('depletes', {'t': dmTime(st.depletionAt!)}), icon: Icons.hourglass_bottom_rounded, color: AethColors.semanticWarning)
           else if (st.forecast > st.effLimit && st.state != 'OVER' && st.state != 'BLOCKED')

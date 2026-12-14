@@ -174,6 +174,10 @@ class DmStatus {
     required this.blocking,
     required this.blockable,
     this.capReason,
+    this.unmeasured,
+    this.lowerBound = false,
+    this.candidate = false,
+    this.sharedWith = const [],
   });
 
   final DmRule rule;
@@ -201,6 +205,19 @@ class DmStatus {
   final bool blockable;
   final String? capReason;
 
+  /// UNMEASURED: why (no-usage-access, analytics-off, netstats-error, …).
+  final String? unmeasured;
+
+  /// The usage is a lower bound (tunnel meter): shown as «at least».
+  final bool lowerBound;
+
+  /// Over its limit on its own network, which is not the current one: the
+  /// VPN path blocks it the moment that network becomes current.
+  final bool candidate;
+
+  /// Packages Android counts under the same (shared) uid.
+  final List<String> sharedWith;
+
   int get remaining => math.max(0, effLimit - used);
 
   factory DmStatus.fromJson(Map<String, dynamic> j) => DmStatus(
@@ -222,6 +239,10 @@ class DmStatus {
     blocking: j['blocking'] as bool? ?? false,
     blockable: j['blockable'] as bool? ?? false,
     capReason: j['capReason'] as String?,
+    unmeasured: j['unmeasured'] as String?,
+    lowerBound: j['lowerBound'] as bool? ?? false,
+    candidate: j['candidate'] as bool? ?? false,
+    sharedWith: [for (final x in (j['sharedWith'] as List? ?? const [])) x as String],
   );
 }
 
@@ -338,6 +359,9 @@ class DmState {
     required this.tunnelArmed,
     this.tunnelNet,
     required this.refusedFlows,
+    this.analytics = true,
+    this.unresolvedOpenFlows = 0,
+    this.enforcementError,
     required this.rules,
     required this.budgets,
     required this.budgetConfig,
@@ -357,6 +381,15 @@ class DmState {
   final bool tunnelArmed;
   final String? tunnelNet;
   final int refusedFlows;
+
+  /// Traffic Analytics records (the tunnel fallback source exists).
+  final bool analytics;
+
+  /// Open flows a block could not attribute (partial until reconnect).
+  final int unresolvedOpenFlows;
+
+  /// The last evaluation failed: nothing is blocked (fail-open) — why.
+  final String? enforcementError;
   final List<DmStatus> rules;
   final List<DmStatus> budgets;
   final List<DmBudget> budgetConfig;
@@ -405,6 +438,9 @@ class DmState {
       tunnelArmed: t['armed'] as bool? ?? false,
       tunnelNet: t['net'] as String?,
       refusedFlows: _i(t['refusedFlows']),
+      analytics: j['analytics'] as bool? ?? true,
+      unresolvedOpenFlows: _i(t['unresolvedOpenFlows']),
+      enforcementError: t['error'] as String?,
       rules: st(j['rules']),
       budgets: st(j['budgets']),
       budgetConfig: [for (final b in (j['budgetConfig'] as List? ?? const [])) DmBudget.fromJson((b as Map).cast<String, dynamic>())],
