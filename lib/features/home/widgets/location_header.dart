@@ -239,6 +239,16 @@ class _LocationHeaderState extends State<LocationHeader> {
         if (!mounted) return;
         final c = _pageController;
         if (c != null && c.hasClients) {
+          // The store echoing the wheel's OWN rest commit (anchor only,
+          // same set) is not a re-anchor: the wheel already rests on that
+          // flag, and a jump here would cut a fling the user just started.
+          final p = _safeController()?.page;
+          if (!setChanged &&
+              p != null &&
+              (p - p.round()).abs() < 0.01 &&
+              _codeAt(p.round()) == _selected) {
+            return;
+          }
           _epoch++; // invalidate any in-flight programmatic spin
           _programmatic = true;
           c.jumpToPage(_lapBase + _indexOf(_selected));
@@ -447,6 +457,14 @@ class _LocationHeaderState extends State<LocationHeader> {
     if (_selected == code) return;
     setState(() => _selected = code);
     if (notify) widget.onCountrySelected(code);
+  }
+
+  /// The rest commit of a user scroll: the header already shows [code]
+  /// (onPageChanged kept it live), so the store is told whenever its pick
+  /// differs — even though `_selected` already matches.
+  void _commitAtRest(String code) {
+    if (_selected != code) setState(() => _selected = code);
+    if (widget.anchorCode != code) widget.onCountrySelected(code);
   }
 
   void _ensureController(double s) {
@@ -909,17 +927,20 @@ class _LocationHeaderState extends State<LocationHeader> {
         // (outside the flag window) is the one legitimate programmatic
         // recenter and still runs.
         if (!_programmatic) {
-          _select(_codeAt(page));
+          _commitAtRest(_codeAt(page));
           _recenterIfFar();
         }
       },
+      // Owner round (2026-12-14, «دونه دونه جابه‌جا میشه»): while the
+      // finger or a fling is moving the wheel, a page change only updates
+      // the header. It used to commit to the store on EVERY flag passed —
+      // the store echoed it back as a new anchor, the anchor re-jump
+      // killed the running fling, and the wheel could only move one flag
+      // per swipe. The store now hears the pick once, when the wheel
+      // rests (onPageSettled above).
       onPageChanged: (page) {
         final code = _codeAt(page);
-        if (_programmatic) {
-          if (_selected != code) setState(() => _selected = code);
-        } else {
-          _select(code);
-        }
+        if (_selected != code) setState(() => _selected = code);
       },
     );
 
