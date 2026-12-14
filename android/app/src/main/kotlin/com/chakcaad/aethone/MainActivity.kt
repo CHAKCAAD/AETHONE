@@ -382,8 +382,42 @@ class MainActivity : FlutterActivity() {
                     // AethoneVpnService.requestStop). The old bare
                     // `stopService()` left the straggler-start and
                     // slow-onDestroy windows open.
-                    AethoneVpnService.requestStop(this)
+                    // Security Phase 1 (B): Dart names WHO stops the tunnel
+                    // ("user" | "reconnect" | "failure"); a reconnect keeps a
+                    // blocking TUN up (no gap) — see ProtectionPolicy.
+                    AethoneVpnService.requestStop(
+                        this,
+                        com.chakcaad.aethone.net.ProtectionPolicy.StopKind.parse(
+                            call.argument<String>("reason"),
+                        ),
+                    )
                     result.success(null)
+                }
+                // Security Phase 1 — the protection status / settings.
+                "protectionStatus" -> result.success(AethoneVpnService.protection(this))
+                "setProtectionConfig" -> {
+                    com.chakcaad.aethone.net.ProtectionStore.save(
+                        this,
+                        call.argument<Boolean>("killSwitch"),
+                        call.argument<String>("systemExclusions"),
+                    )
+                    AethoneVpnService.onProtectionConfigChanged(this)
+                    result.success(AethoneVpnService.protection(this))
+                }
+                "vpnTerminalFailure" -> {
+                    AethoneVpnService.terminalFailure(this)
+                    result.success(null)
+                }
+                // The system VPN page (Always-on + "Block connections
+                // without VPN" live there; only the user can turn them on).
+                "openVpnSettings" -> {
+                    val ok = runCatching {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.isSuccess
+                    result.success(ok)
                 }
                 // v4.26 — the process-durable aether job id (see the
                 // companion doc): recorded at every coreStart, adopted by a

@@ -15,6 +15,21 @@ import androidx.core.app.ServiceCompat
 import java.io.File
 
 import dev.zeptun.Zeptun
+import com.chakcaad.aethone.net.AppScopePlan
+import com.chakcaad.aethone.net.AppScopePlanner
+import com.chakcaad.aethone.net.HoldState
+import com.chakcaad.aethone.net.Ipv6Outcome
+import com.chakcaad.aethone.net.Ipv6Policy
+import com.chakcaad.aethone.net.NetworkChange
+import com.chakcaad.aethone.net.NetworkSnapshot
+import com.chakcaad.aethone.net.NetworkWatch
+import com.chakcaad.aethone.net.PackageFacts
+import com.chakcaad.aethone.net.ProtectionLevel
+import com.chakcaad.aethone.net.ProtectionPolicy
+import com.chakcaad.aethone.net.ProtectionStore
+import com.chakcaad.aethone.net.SystemExclusions
+import com.chakcaad.aethone.net.TunPlan
+import com.chakcaad.aethone.net.TunSink
 
 /// The whole-device tunnel («حالت اتصال: تونل»): establishes the TUN
 /// interface through [VpnService.Builder] and hands its descriptor to the
@@ -160,9 +175,19 @@ class AethoneVpnService : VpnService() {
         ///     down right now — `stopService()` alone only asks the system
         ///     to schedule onDestroy;
         ///  3. stopService as the belt-and-braces lifecycle call.
-        fun requestStop(context: Context) {
+        ///
+        /// Security Phase 1 (B): [kind] says WHO wants the tunnel gone. A
+        /// RECONNECT (and, with the kill switch / lockdown, a FAILURE) keeps
+        /// a blocking TUN up instead of opening a direct-traffic gap — see
+        /// [ProtectionPolicy]. A USER stop is always the full teardown.
+        fun requestStop(
+            context: Context,
+            kind: ProtectionPolicy.StopKind = ProtectionPolicy.StopKind.USER,
+        ) {
             if (liveSession > stopGeneration) stopGeneration = liveSession
-            instance?.stopFromUser()
+            val svc = instance
+            if (svc != null && svc.holdInsteadOfStop(kind)) return
+            svc?.stopFromUser()
             try {
                 context.stopService(
                     Intent(context, AethoneVpnService::class.java),
@@ -174,6 +199,17 @@ class AethoneVpnService : VpnService() {
 
         fun status(): Map<String, Any?> {
             val svc = instance ?: return mapOf("running" to false, "port" to null)
+            // Security Phase 1 (B): a protection hold is NOT a running
+            // tunnel (no engine serves it) — never adopted as Connected.
+            val hold = svc.holdState.current
+            if (hold != null && !svc.zeptunUp) {
+                return mapOf(
+                    "running" to false,
+                    "port" to null,
+                    "blocking" to true,
+                    "holdReason" to hold.reason,
+                )
+            }
             // Battery 2.4: STOP_FAILED is neither a healthy tunnel nor a
             // clean disconnect — never report it as running (the Dart resync
             // would adopt it as Connected); say what it is instead.
@@ -189,6 +225,76 @@ class AethoneVpnService : VpnService() {
                 )
             }
             return mapOf("running" to true, "port" to svc.socksPort, "engine" to st.name)
+        }
+
+        /// Security Phase 1 — the honest protection picture for the UI:
+        /// what is enforced now, by whom, and what is merely configured.
+        /// `alwaysOn` / `lockdown` are only knowable from a RUNNING service
+        /// (VpnService.isAlwaysOn / isLockdownEnabled, API 29+): null =
+        /// unknown, never guessed.
+        fun protection(context: Context): Map<String, Any?> {
+            val svc = instance
+            val killSwitch = ProtectionStore.killSwitch(context)
+            val alwaysOn = svc?.alwaysOnOrNull()
+            val lockdown = svc?.lockdownOrNull()
+            val hold = svc?.holdState?.current
+            val state = when {
+                svc == null -> "off"
+                svc.zeptunUp && svc.engine.state() ==
+                    com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING -> "protected"
+                hold != null -> "blocking"
+                else -> "off"
+            }
+            return mapOf(
+                "state" to state,
+                "killSwitch" to killSwitch,
+                "systemExclusions" to ProtectionStore.systemExclusions(context),
+                "alwaysOn" to alwaysOn,
+                "lockdown" to lockdown,
+                "level" to ProtectionLevel.of(killSwitch, lockdown).wire,
+                "holdReason" to hold?.reason,
+                "holdSinceMs" to hold?.sinceMs,
+                "holdDeadlineMs" to hold?.deadlineMs,
+                "ipv6" to (svc?.liveIpv6?.name?.lowercase()),
+                "scope" to svc?.liveScopeReport?.toMap(),
+                "network" to svc?.netWatch?.current?.toMap(),
+                "apiLevel" to Build.VERSION.SDK_INT,
+            )
+        }
+
+        /// Security Phase 1 (B) — the Dart walk ended in a TERMINAL failure
+        /// (its single failure seam, _emitFail). A reconnect hold left by the
+        /// walk's cleanup becomes indefinite with the kill switch / lockdown,
+        /// and is released otherwise (no 60 s of blocked traffic after an
+        /// honest failure without the kill switch).
+        fun terminalFailure(context: Context) {
+            val svc = instance ?: return
+            if (svc.holdState.current == null || svc.zeptunUp) return
+            val decision = ProtectionPolicy.decide(
+                ProtectionPolicy.StopKind.FAILURE,
+                ProtectionStore.killSwitch(context),
+                svc.lockdownOrNull() == true,
+                System.currentTimeMillis(),
+            )
+            if (decision is ProtectionPolicy.Decision.Hold) {
+                synchronized(svc.holdLock) { svc.holdState.makeIndefinite("failure") }
+                svc.refreshHoldNotification()
+            } else {
+                svc.stopFromUser()
+            }
+        }
+
+        /// The kill switch was switched at runtime: a bounded hold becomes
+        /// indefinite when it turns on; when it turns off nothing is torn
+        /// down here (the running hold keeps its own lifecycle).
+        fun onProtectionConfigChanged(context: Context) {
+            val svc = instance ?: return
+            if (ProtectionStore.killSwitch(context) && svc.holdState.current != null) {
+                synchronized(svc.holdLock) {
+                    svc.holdState.makeIndefinite(svc.holdState.current?.reason ?: "kill-switch")
+                }
+                svc.refreshHoldNotification()
+            }
         }
 
         fun counters(): Map<String, Any?> {
@@ -234,6 +340,24 @@ class AethoneVpnService : VpnService() {
     }
 
     @Volatile private var descriptor: ParcelFileDescriptor? = null
+
+    // ---- Security Phase 1 (B) — the protection hold -----------------------
+    /// The hold bookkeeping (mutated under [holdLock]).
+    internal val holdState = HoldState()
+    private val holdLock = Any()
+    /// The blocking TUN's fd while a hold owns the VPN network (nobody reads
+    /// it: every tunneled packet is dropped — the kill switch).
+    @Volatile private var holdFd: ParcelFileDescriptor? = null
+    /// The app scope the hold mirrors (the last real tunnel's scope): an
+    /// app the user excluded stays direct during a hold, a tunneled app is
+    /// blocked. null = whole-device (+ configured system exclusions).
+    @Volatile private var holdScope: AppScopePlan? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // ---- Security Phase 1 — what the running TUN really is (status) -------
+    @Volatile internal var liveIpv6: Ipv6Outcome? = null
+    @Volatile internal var liveScopeReport: AppScopePlan.Report? = null
+    @Volatile internal var netWatch: NetworkWatch? = null
     private var socksPort: Int = 1819
     @Volatile private var zeptunUp = false
     @Volatile private var meteredLive = false
@@ -297,6 +421,9 @@ class AethoneVpnService : VpnService() {
         // v2.1.0 — the control-center surfaces: the tile/widget read
         // this instance's existence as their LIVE state; announce it.
         runCatching { AethoneWidgetProvider.pushUpdate(this) }
+        // Security Phase 1 (C + E): the underlying-network sensor lives
+        // exactly as long as this service (stopped in onDestroy).
+        netWatch = NetworkWatch(this, ::onNetworkChange).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -313,14 +440,26 @@ class AethoneVpnService : VpnService() {
             // grace window (process killed), stop the tunnel ourselves.
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                 {
-                    if (instance === this && zeptunUp) stopFromUser()
+                    // Security Phase 1: a protection hold is released by the
+                    // same action (a blocked device must always have a way
+                    // out that needs no app UI).
+                    if (instance === this && (zeptunUp || holdState.current != null)) stopFromUser()
                 },
                 600,
             )
             return START_NOT_STICKY
         }
+        // Security Phase 1 (B) — a start AETHONE's UI did not send (the
+        // system's Always-on VPN after boot / a restart: action
+        // android.net.VpnService, no session stamp). It used to start zeptun
+        // on the default port with NO core behind it and report
+        // running=true (a black hole that claimed to be Connected).
+        if (intent == null || !intent.hasExtra(EXTRA_SESSION)) {
+            handleExternalStart()
+            return START_NOT_STICKY
+        }
         startForegroundCompat()
-        val port = intent?.getIntExtra(EXTRA_PORT, 1819) ?: 1819
+        val port = intent.getIntExtra(EXTRA_PORT, 1819)
         socksPort = port
         sessionId = intent?.getIntExtra(EXTRA_SESSION, 0) ?: 0
         val tcpOnly = intent?.getBooleanExtra(EXTRA_TCP_ONLY, false) ?: false
@@ -347,7 +486,7 @@ class AethoneVpnService : VpnService() {
                 "stale tunnel start (session $sessionId ≤ stop $stopGeneration) — refusing",
             )
             stopTunnel("stale-start")
-            stopSelf()
+            stopSelfUnlessHolding()
             return START_NOT_STICKY
         }
         // v4.28 — the zeptun PRE-FLIGHT (owner round 5: «tunnel start
@@ -374,7 +513,7 @@ class AethoneVpnService : VpnService() {
                 t,
             )
             EngineBridge.emit(downEvent("zeptun-load-failed:${describeChain(t)}"))
-            stopSelf()
+            stopSelfUnlessHolding()
             return START_NOT_STICKY
         }
         // v4.19 (#1 hardening): the tunnel leg is the one place where a
@@ -398,17 +537,176 @@ class AethoneVpnService : VpnService() {
             if (failReason != null) {
                 Log.e(TAG, "tunnel start refused: $failReason")
                 EngineBridge.emit(downEvent(failReason))
-                stopSelf()
+                stopSelfUnlessHolding()
                 return START_NOT_STICKY
             }
         } catch (t: Throwable) {
             Log.e(TAG, "tunnel start threw", t)
             EngineBridge.emit(downEvent("start-threw:${describeChain(t)}"))
             stopTunnel("start-threw")
-            stopSelf()
+            stopSelfUnlessHolding()
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    // ---- Security Phase 1 (B) — protection hold ---------------------------
+
+    private fun nowMs() = System.currentTimeMillis()
+
+    /// VpnService.isAlwaysOn (API 29+); null = unknowable on this device.
+    internal fun alwaysOnOrNull(): Boolean? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching { isAlwaysOn }.getOrNull() else null
+
+    /// VpnService.isLockdownEnabled (API 29+); null = unknowable.
+    internal fun lockdownOrNull(): Boolean? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching { isLockdownEnabled }.getOrNull() else null
+
+    private fun packageFacts(): PackageFacts = object : PackageFacts {
+        override fun uidOf(pkg: String): Int? = try {
+            packageManager.getApplicationInfo(pkg, 0).uid
+        } catch (_: Exception) {
+            null
+        }
+
+        override fun packagesForUid(uid: Int): List<String> =
+            runCatching { packageManager.getPackagesForUid(uid)?.toList() }.getOrNull() ?: emptyList()
+
+        @Suppress("DEPRECATION") // sharedUserId: deprecated for NEW apps, still reported
+        override fun declaresSharedUid(pkg: String): Boolean = runCatching {
+            packageManager.getPackageInfo(pkg, 0).sharedUserId != null
+        }.getOrDefault(false)
+    }
+
+    private fun planScope(appMode: String, apps: List<String>, systemProfile: String): AppScopePlan =
+        AppScopePlanner.plan(
+            appMode, apps, SystemExclusions.packagesFor(systemProfile), packageName, packageFacts(),
+        )
+
+    /// The production [TunSink]: a VpnService.Builder.
+    private class BuilderSink(val builder: VpnService.Builder) : TunSink {
+        override fun setSession(name: String) { builder.setSession(name) }
+        override fun setMtu(mtu: Int) { builder.setMtu(mtu) }
+        override fun addAddress(address: String, prefix: Int) { builder.addAddress(address, prefix) }
+        override fun addRoute(address: String, prefix: Int) { builder.addRoute(address, prefix) }
+        override fun addDnsServer(address: String) { builder.addDnsServer(address) }
+        override fun addAllowedApplication(pkg: String) { builder.addAllowedApplication(pkg) }
+        override fun addDisallowedApplication(pkg: String) { builder.addDisallowedApplication(pkg) }
+    }
+
+    /// Establishes the blocking TUN (IPv4 + default route, IPv6 left
+    /// unconfigured = blocked, the last real scope). Nobody reads it, so
+    /// every tunneled packet is dropped. Establishing it while another TUN
+    /// is up is the documented seamless handover: the old interface is
+    /// deactivated, traffic never falls back to the physical network.
+    private fun establishHoldFd(): Boolean {
+        if (VpnService.prepare(this) != null) {
+            Log.w(TAG, "hold impossible: VPN consent missing / revoked")
+            return false
+        }
+        val scope = holdScope ?: planScope("all", emptyList(), ProtectionStore.systemExclusions(this))
+        val fd = try {
+            val (sink, _) = TunPlan(Ipv6Policy.BLOCK, scope).apply { BuilderSink(Builder()) }
+            (sink as BuilderSink).builder.establish()
+        } catch (t: Throwable) {
+            Log.e(TAG, "hold TUN establish threw", t)
+            null
+        } ?: return false
+        val old = synchronized(holdLock) { holdFd.also { holdFd = fd } }
+        runCatching { old?.close() }
+        return true
+    }
+
+    /// RECONNECT / FAILURE stops that the policy turns into a hold.
+    internal fun holdInsteadOfStop(kind: ProtectionPolicy.StopKind): Boolean {
+        val active = zeptunUp || descriptor != null || holdState.current != null
+        if (!active) return false
+        val d = ProtectionPolicy.decide(
+            kind, ProtectionStore.killSwitch(this), lockdownOrNull() == true, nowMs(),
+        )
+        if (d !is ProtectionPolicy.Decision.Hold) return false
+        return enterHold(kind.wire, d.deadlineMs)
+    }
+
+    /// Hold FIRST (the blocking TUN takes the VPN network over), engine
+    /// down second — the order is the whole point: no direct-traffic gap.
+    private fun enterHold(reason: String, deadlineMs: Long?): Boolean {
+        if (!establishHoldFd()) return false
+        val h = synchronized(holdLock) { holdState.enter(reason, nowMs(), deadlineMs) }
+        Log.i(TAG, "protection hold ($reason) deadline=${deadlineMs?.let { it - nowMs() } ?: "none"}")
+        stopTunnel(reason)
+        h.deadlineMs?.let { deadline ->
+            main.postDelayed({ onHoldExpired(h.generation) }, (deadline - nowMs()).coerceAtLeast(0))
+        }
+        refreshHoldNotification()
+        return true
+    }
+
+    private fun onHoldExpired(generation: Int) {
+        val expired = synchronized(holdLock) { holdState.isExpired(generation, nowMs()) }
+        if (!expired || zeptunUp) return
+        Log.i(TAG, "protection hold expired (no kill switch) — releasing")
+        stopFromUser()
+    }
+
+    /// Closes the hold's fd without ending the logical hold (a new real TUN
+    /// just replaced it; a failure of that start re-establishes the hold).
+    private fun closeHoldFdOnly() {
+        val fd = synchronized(holdLock) { holdFd.also { holdFd = null } }
+        runCatching { fd?.close() }
+    }
+
+    private fun releaseHold() {
+        val fd = synchronized(holdLock) {
+            holdState.release()
+            holdFd.also { holdFd = null }
+        }
+        runCatching { fd?.close() }
+    }
+
+    /// The service only stops itself when no hold owns the VPN network: a
+    /// failed start during a hold leaves the device BLOCKED, never direct.
+    private fun stopSelfUnlessHolding() {
+        if (holdState.current == null) {
+            stopSelf()
+        } else {
+            if (holdFd == null && !establishHoldFd()) {
+                // consent gone: nothing can hold — honest teardown
+                stopFromUser()
+                return
+            }
+            refreshHoldNotification()
+        }
+    }
+
+    /// The system started the service by itself (Always-on).
+    private fun handleExternalStart() {
+        startForegroundCompat()
+        if (zeptunUp || holdState.current != null) return
+        val d = ProtectionPolicy.decide(
+            ProtectionPolicy.StopKind.EXTERNAL,
+            ProtectionStore.killSwitch(this), lockdownOrNull() == true, nowMs(),
+        )
+        if (d is ProtectionPolicy.Decision.Hold && enterHold("always-on-start", d.deadlineMs)) {
+            Log.i(TAG, "external (Always-on) start: holding a blocking TUN until the user connects")
+            return
+        }
+        // No kill switch, no lockdown: there is no core without the app, so
+        // step aside instead of pretending (no black-hole "Connected").
+        Log.i(TAG, "external (Always-on) start without kill switch/lockdown — not establishing")
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun onNetworkChange(change: NetworkChange, snap: NetworkSnapshot) {
+        Log.i(TAG, "network ${change.wire}: ${snap.transport} validated=${snap.validated} captive=${snap.captive}")
+        EngineBridge.invoke("onNetworkEvent", snap.toMap() + ("change" to change.wire))
+        if (holdState.current != null) refreshHoldNotification()
+    }
+
+    internal fun refreshHoldNotification() {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
     /// v4.28 — the full throwable chain for the emitted reason:
@@ -436,6 +734,7 @@ class AethoneVpnService : VpnService() {
     /// onDestroy's own stopTunnel is idempotent.
     fun stopFromUser() {
         stopTunnel("user-stop")
+        releaseHold()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -479,7 +778,18 @@ class AethoneVpnService : VpnService() {
         // TUN exists; the snapshot is in force before the first packet. A
         // shield the user enabled that can not be installed refuses the
         // start (fail-closed) instead of connecting unfiltered.
-        val shieldPlan = com.chakcaad.aethone.shield.FamilyShield.prepareStart(this, appMode, apps, port)
+        // Security Phase 1 (D): the app scope is decided once, here, and the
+        // shield / Smart Data Manager see what the TUN REALLY covers
+        // (curated system exclusions included, shared-UID picks that were
+        // not applied excluded).
+        val systemProfile = ProtectionStore.systemExclusions(this)
+        val scopePlan = planScope(appMode, apps, systemProfile)
+        val tunMode = scopePlan.report.effectiveMode.let {
+            if (it == "all" && scopePlan.report.systemExcluded.isNotEmpty()) "disallow" else it
+        }
+        val tunApps = if (tunMode == "allow") scopePlan.report.applied
+            else scopePlan.report.applied + scopePlan.report.systemExcluded
+        val shieldPlan = com.chakcaad.aethone.shield.FamilyShield.prepareStart(this, tunMode, tunApps, port)
         shieldPlan.error?.let { return it }
         if (zeptunUp) {
             // v4.20: a mode switch (e.g. 1819 → 1820) between connects used
@@ -496,7 +806,7 @@ class AethoneVpnService : VpnService() {
             // v4.41 — the per-app set counts as part of the target too:
             // an established TUN cannot be re-scoped, so a changed app
             // mode/list restarts it (same semantics as a port change).
-            val appsKey = "$appMode|${apps.sorted().joinToString(",")}"
+            val appsKey = "$appMode|${apps.sorted().joinToString(",")}|sys=$systemProfile"
             if (port != socksPort || tcpOnly != socksTcpOnly ||
                 socksStrict != socksStrictLive || appsKey != liveAppsKey ||
                 routingKey != liveRoutingKey || shieldPlan.active != liveShield ||
@@ -508,7 +818,19 @@ class AethoneVpnService : VpnService() {
                         "$liveAppsKey -> $port/$tcpOnly/$socksStrict/$appsKey; " +
                         "restarting zeptun",
                 )
-                stopTunnel("port-change")
+                // Security Phase 1 (A/B): the old code closed the TUN here
+                // and established the new one only after the restart — a
+                // window with NO VPN network (all traffic direct). The hold
+                // TUN takes over first (seamless handover), then the engine
+                // stops; the new TUN replaces the hold.
+                val d = ProtectionPolicy.decide(
+                    ProtectionPolicy.StopKind.RECONNECT,
+                    ProtectionStore.killSwitch(this), lockdownOrNull() == true,
+                    System.currentTimeMillis(),
+                )
+                if (d !is ProtectionPolicy.Decision.Hold || !enterHold("port-change", d.deadlineMs)) {
+                    stopTunnel("port-change")
+                }
             } else {
                 // Same tunnel: only the rules may differ — apply them live.
                 if (routing != null) {
@@ -551,7 +873,7 @@ class AethoneVpnService : VpnService() {
         return try {
             startReserved(
                 token, port, tcpOnly, socksStrict, appMode, apps, routing,
-                gate, gateKey, routingKey, shieldPlan,
+                gate, gateKey, routingKey, shieldPlan, scopePlan, tunMode, tunApps,
                 onNativeCall = { nativeCalled = true },
                 onNativeOk = { nativeOk = true },
             )
@@ -593,6 +915,9 @@ class AethoneVpnService : VpnService() {
         gateKey: String,
         routingKey: String,
         shieldPlan: com.chakcaad.aethone.shield.FamilyShield.StartPlan,
+        scopePlan: AppScopePlan,
+        tunMode: String,
+        tunApps: List<String>,
         onNativeCall: () -> Unit,
         onNativeOk: () -> Unit,
     ): String? {
@@ -623,79 +948,38 @@ class AethoneVpnService : VpnService() {
             Log.e(TAG, "consent missing (prepare returned an intent) — refusing to establish")
             return abort("establish-failed")
         }
-        val builder = Builder()
-            .setSession("AETHONE")
-            .setMtu(1500)
-            .addAddress("172.19.0.1", 30)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer("172.19.0.2")
-        // Family Shield, bypass (B): without an IPv6 route every IPv6 flow
-        // leaves through the physical network and never meets the shield.
-        // zeptun carries IPv6 natively (fake range fc00::/18, device address
-        // fdfe:dcba:9876::1/126 = its preset default, DNS on ::2), so the
-        // TUN takes ::/0 while the shield is on. Shield off: unchanged
-        // (IPv4-only TUN, exactly as before).
-        var ipv6Captured = !shieldPlan.active
-        if (shieldPlan.captureIpv6) {
-            try {
-                builder.addAddress("fdfe:dcba:9876::1", 126)
-                builder.addRoute("::", 0)
-                builder.addDnsServer("fdfe:dcba:9876::2")
-                ipv6Captured = true
-            } catch (e: Exception) {
-                // explicit, never silent: the shield status turns Degraded
-                // («ipv6-not-captured») — IPv6 traffic would bypass it.
-                Log.e(TAG, "Family Shield: IPv6 capture failed — IPv6 bypasses the shield", e)
-            }
+        // Security Phase 1 (A + D) — the TUN is a pure, tested plan
+        // (net/TunPlan.kt): IPv4 always; IPv6 CAPTURED (address + ::/0 +
+        // DNS, atomically) only when the shield asks for it, otherwise left
+        // completely unconfigured, which makes Android BLOCK IPv6 for every
+        // tunneled app (Builder.allowFamily contract). A failed capture is
+        // never half-applied: the plan rebuilds the builder IPv4-only, so
+        // the outcome is CAPTURED or BLOCKED — never "allowed, unrouted"
+        // (the old sequence leaked IPv6 to the physical network if the
+        // address was added but ::/0 threw). The app scope comes from the
+        // planner (shared-UID safe, system exclusions, real report).
+        val tunPlan = TunPlan(
+            ipv6 = if (shieldPlan.captureIpv6) Ipv6Policy.CAPTURE else Ipv6Policy.BLOCK,
+            scope = scopePlan,
+        )
+        val (sink, applied) = tunPlan.apply { BuilderSink(Builder()) }
+        applied.ipv6Error?.let {
+            // explicit, never silent: the shield status turns Degraded
+            // («ipv6-not-captured»); IPv6 is BLOCKED, not bypassing.
+            Log.e(TAG, "IPv6 capture failed ($it) — IPv6 blocked for tunneled apps (fail-closed)")
         }
-        // v4.41 (owner round 17, item 4) — per-app tunneling. The two
-        // Builder lists are mutually exclusive (mixing them throws), so:
-        //  * "allow": every VALID selected package joins the allow-list —
-        //    the app's own uid is then outside the list and implicitly
-        //    excluded from the TUN (loop prevention without an explicit
-        //    disallow, which the Builder would reject);
-        //  * "disallow": every valid selected package joins the
-        //    disallow-list, and the app itself is always appended to it;
-        //  * anything else ("all", a degenerate/empty allow-list): the
-        //    standing whole-device rule — only the app itself is
-        //    disallowed.
-        // Uninstalled/invisible packages throw NameNotFoundException per
-        // entry — recorded and skipped, never fatal to the tunnel.
-        var allowApplied = false
-        if (appMode == "allow" && apps.isNotEmpty()) {
-            for (pkg in apps) {
-                if (pkg == packageName) continue
-                try {
-                    builder.addAllowedApplication(pkg)
-                    allowApplied = true
-                } catch (e: Exception) {
-                    Log.w(TAG, "addAllowedApplication($pkg) failed — uninstalled?", e)
-                }
-            }
-        } else if (appMode == "disallow") {
-            for (pkg in apps) {
-                if (pkg == packageName) continue
-                try {
-                    builder.addDisallowedApplication(pkg)
-                } catch (e: Exception) {
-                    Log.w(TAG, "addDisallowedApplication($pkg) failed — uninstalled?", e)
-                }
-            }
+        if (applied.refusedPackages.isNotEmpty()) {
+            Log.w(TAG, "app scope: ${applied.refusedPackages.size} package(s) refused by the Builder")
         }
-        if (!allowApplied) {
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (e: Exception) {
-                // Only possible for a missing package name — record and
-                // continue; zeptun's protect() callback is the second loop
-                // guard.
-                Log.w(TAG, "addDisallowedApplication failed", e)
-            }
-        }
-        val fd: ParcelFileDescriptor = builder.establish() ?: run {
+        val ipv6Captured = applied.ipv6 == Ipv6Outcome.CAPTURED
+        val fd: ParcelFileDescriptor = (sink as BuilderSink).builder.establish() ?: run {
             Log.e(TAG, "Builder.establish() returned null (revoked or no permission)")
             return abort("establish-failed")
         }
+        // Seamless handover (Builder.establish contract): a protection hold
+        // TUN, if any, was deactivated by this establish — release its fd
+        // now; the logical hold ends only when the engine is RUNNING.
+        closeHoldFdOnly()
         descriptor = fd
 
         // Must match ZeptunConfigToml.build on the Dart side (single source
@@ -811,15 +1095,18 @@ class AethoneVpnService : VpnService() {
         zeptunUp = true
         socksTcpOnly = tcpOnly
         socksStrictLive = socksStrict
-        liveAppsKey = "$appMode|${apps.sorted().joinToString(",")}"
+        liveAppsKey = "$appMode|${apps.sorted().joinToString(",")}|sys=${ProtectionStore.systemExclusions(this)}"
         liveRoutingKey = routingKey
         liveShield = shieldPlan.active
         liveGateKey = gateKey
         liveScope = TunnelScope(
             routed = routing != null || metered || shieldPlan.active || quotaRouted,
-            appMode = if (appMode == "allow" && !allowApplied) "all" else appMode,
-            apps = apps.toSet(),
+            appMode = if (applied.allowListFellBack) "all" else tunMode,
+            apps = if (applied.allowListFellBack) emptySet() else tunApps.toSet(),
         )
+        liveIpv6 = applied.ipv6
+        liveScopeReport = scopePlan.report
+        holdScope = scopePlan
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = true
         // Family Shield phase 2: the list updater fetches through this
         // tunnel's SOCKS listener (the app's own uid is outside the VPN).
@@ -861,6 +1148,15 @@ class AethoneVpnService : VpnService() {
                 "loopback-gate=${if (gate != null) "armed" else "off"} " +
                 "(protect callback installed)",
         )
+        // Security Phase 1 (B): the engine serves the new TUN — the hold (if
+        // any) is over; the notification is the normal one again.
+        if (holdState.current != null) {
+            releaseHold()
+            runCatching {
+                (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                    .notify(NOTIFICATION_ID, buildNotification())
+            }
+        }
         EngineBridge.emit(upEvent(port))
         // Smart Data Manager: start the quota loop for this tunnel (never
         // fatal to the tunnel).
@@ -887,6 +1183,10 @@ class AethoneVpnService : VpnService() {
         meteredLive = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)
         val fd = descriptor
+        // Security Phase 1 (B): the failed start's TUN had replaced the
+        // hold's; while the hold is logically on, a fresh blocking TUN takes
+        // the network back BEFORE the failed fd closes (no gap).
+        if (holdState.current != null && holdFd == null) establishHoldFd()
         runCatching { fd?.close() }
         descriptor = null
     }
@@ -977,6 +1277,8 @@ class AethoneVpnService : VpnService() {
     /// STARTING and the starting thread carries it out after nativeStart.
     override fun onRevoke() {
         stopTunnel("revoked")
+        // another VPN owns the network now: a hold is impossible
+        releaseHold()
         EngineBridge.emit(
             mapOf("event" to "revoked", "session" to sessionId),
         )
@@ -986,6 +1288,9 @@ class AethoneVpnService : VpnService() {
 
     override fun onDestroy() {
         stopTunnel("destroy")
+        releaseHold()
+        netWatch?.stop()
+        netWatch = null
         EngineBridge.emit(downEvent("destroy"))
         instance = null
         // v2.1.0 — the tile/widget go IDLE the moment the service dies.
@@ -997,6 +1302,25 @@ class AethoneVpnService : VpnService() {
         counterGate.read { Zeptun.nativeCounter(index) }
 
     private fun startForegroundCompat() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // specialUse + PROPERTY_SPECIAL_USE_FGS_SUBTYPE=vpn-tunnel in the
+            // manifest (the only honest type for a VpnService FGS on 14+).
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    /// The foreground notification; Security Phase 1: during a protection
+    /// hold it says so (traffic BLOCKED), and names a captive portal when
+    /// the physical network has one.
+    private fun buildNotification(): android.app.Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -1024,10 +1348,18 @@ class AethoneVpnService : VpnService() {
                 .setAction(ACTION_DISCONNECT),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val holding = holdState.current != null && !zeptunUp
+        val captive = netWatch?.current?.captive == true
+        val title = if (holding) getString(R.string.vpn_hold_title) else getString(R.string.vpn_notification_title)
+        val text = when {
+            holding && captive -> getString(R.string.vpn_hold_text_captive)
+            holding -> getString(R.string.vpn_hold_text)
+            else -> getString(R.string.vpn_notification_text)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_aethone)
-            .setContentTitle(getString(R.string.vpn_notification_title))
-            .setContentText(getString(R.string.vpn_notification_text))
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setContentIntent(contentIntent)
             .addAction(
@@ -1036,17 +1368,5 @@ class AethoneVpnService : VpnService() {
                 disconnectIntent,
             )
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // specialUse + PROPERTY_SPECIAL_USE_FGS_SUBTYPE=vpn-tunnel in the
-            // manifest (the only honest type for a VpnService FGS on 14+).
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
     }
 }

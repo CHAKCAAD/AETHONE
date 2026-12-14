@@ -27,4 +27,7 @@
     <string name="widget_status_idle">متصل نیستید</string>
     <string name="widget_action_connect">اتصال</string>
     <string name="widget_action_disconnect">قطع اتصال</string>
+    <string name="vpn_hold_title">AETHONE — ترافیک مسدود است</string>
+    <string name="vpn_hold_text">نگه‌داشت حفاظت: تا برگشتن تونل، ترافیک برنامه‌های داخل تونل مسدود است. برای باز کردن لمس کنید یا قطع اتصال را بزنید.</string>
+    <string name="vpn_hold_text_captive">این وای‌فای نیاز به ورود دارد. ترافیک مسدود می‌ماند؛ وارد شوید و دوباره وصل شوید.</string>
 </resources>
