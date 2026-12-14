@@ -294,6 +294,37 @@ class TunGuardTest {
 
     /** Phase 1.2 (I2): the replaced session may still be read by its engine,
      *  so it closes once the engine stopped — not before, never twice. */
+    /** Phase 1.2: a refused establish latches; a verified hold is then
+     *  neither kept nor reported as verified. */
+    @Test fun latchedConsentLoss_beatsAVerifiedHold() {
+        startSession(); enterHold()
+        assertTrue(g.snapshot().holdVerified)
+        g.onEstablishRefused(g.ticket()) // a start's own establish() returned null
+        assertFalse("a latched loss is never a verified hold", g.snapshot().holdVerified)
+        assertEquals(TunGuard.Cover.CONSENT_LOST, g.coverBeforeStop { vpn.typed() })
+    }
+
+    /** Phase 1.2: a session whose establish() predates a revoke stays revoked. */
+    @Test fun installSessionUnderAStaleTicket_keepsTheRevokeLatched() {
+        val t = g.ticket()
+        val fd = vpn.establish()!!
+        g.onRevoked() // the revoke landed between establish() and install
+        g.installSession(fd, t)
+        assertTrue(g.consentLost)
+        assertEquals(TunGuard.Cover.CONSENT_LOST, g.coverBeforeStop { vpn.typed() })
+        val t2 = g.ticket() // a NEW explicit start clears it
+        g.installSession(vpn.establish()!!, t2)
+        assertFalse(g.consentLost)
+    }
+
+    @Test fun refusedUnderAStaleTicket_doesNotLatchANewerSession() {
+        val stale = g.ticket()
+        g.onRevoked()
+        startSession() // a newer explicit session (clears the latch)
+        g.onEstablishRefused(stale)
+        assertFalse(g.consentLost)
+    }
+
     @Test fun installSessionClosesStaleSession_afterItsEngine() {
         val a = startSession(); val b = startSession()
         assertTrue(a.open); assertTrue(b.open); assertNotNull(g.session)

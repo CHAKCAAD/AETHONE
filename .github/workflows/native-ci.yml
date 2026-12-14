@@ -1971,7 +1971,7 @@ jobs:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
           # Security Phase 1.2 — the consent-race / revocation suites must
           # really run (a suite that compiles to zero tests fails closed).
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 19}
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22}
           for name, least in floor.items():
               got = 0
               for f in files:
