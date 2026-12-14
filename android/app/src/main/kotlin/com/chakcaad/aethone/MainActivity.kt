@@ -396,13 +396,16 @@ class MainActivity : FlutterActivity() {
                 // Security Phase 1 — the protection status / settings.
                 "protectionStatus" -> result.success(AethoneVpnService.protection(this))
                 "setProtectionConfig" -> {
-                    com.chakcaad.aethone.net.ProtectionStore.save(
+                    // Security Phase 1.1: a synchronous commit; the returned
+                    // status carries the AUTHORITATIVE value (Dart adopts it,
+                    // so the UI can never show a value native does not hold).
+                    val saved = com.chakcaad.aethone.net.ProtectionStore.save(
                         this,
                         call.argument<Boolean>("killSwitch"),
                         call.argument<String>("systemExclusions"),
                     )
                     AethoneVpnService.onProtectionConfigChanged(this)
-                    result.success(AethoneVpnService.protection(this))
+                    result.success(AethoneVpnService.protection(this) + ("saved" to saved))
                 }
                 "vpnTerminalFailure" -> {
                     AethoneVpnService.terminalFailure(this)

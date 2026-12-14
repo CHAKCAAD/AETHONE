@@ -28,6 +28,7 @@ import com.chakcaad.aethone.net.ProtectionLevel
 import com.chakcaad.aethone.net.ProtectionPolicy
 import com.chakcaad.aethone.net.ProtectionStore
 import com.chakcaad.aethone.net.SystemExclusions
+import com.chakcaad.aethone.net.TunGuard
 import com.chakcaad.aethone.net.TunPlan
 import com.chakcaad.aethone.net.TunSink
 
@@ -234,20 +235,37 @@ class AethoneVpnService : VpnService() {
         /// unknown, never guessed.
         fun protection(context: Context): Map<String, Any?> {
             val svc = instance
-            val killSwitch = ProtectionStore.killSwitch(context)
+            val ks = ProtectionStore.resolveKillSwitch(context)
+            val killSwitch = ks.value
             val alwaysOn = svc?.alwaysOnOrNull()
             val lockdown = svc?.lockdownOrNull()
             val hold = svc?.holdState?.current
+            val engineState = svc?.engine?.state()
+            // Security Phase 1.1 — the RUNTIME state, from the interfaces that
+            // really exist (TunGuard), never from settings alone:
+            //  protected = engine RUNNING on an open session TUN;
+            //  blocking  = a hold is wanted AND a blocking TUN is open;
+            //  error     = a hold is wanted but NO interface is open, or the
+            //              engine failed to stop (STOP_FAILED);
+            //  starting  = engine coming up;
+            //  off       = no interface (traffic follows Android's own rules).
             val state = when {
                 svc == null -> "off"
-                svc.zeptunUp && svc.engine.state() ==
-                    com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING -> "protected"
-                hold != null -> "blocking"
+                engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.STOP_FAILED -> "error"
+                svc.zeptunUp && svc.tun.session != null &&
+                    engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING -> "protected"
+                hold != null && svc.tun.hold != null -> "blocking"
+                hold != null -> "error"
+                svc.zeptunUp || svc.tun.session != null -> "starting"
                 else -> "off"
             }
             return mapOf(
                 "state" to state,
                 "killSwitch" to killSwitch,
+                "killSwitchSource" to ks.source.wire,
+                "tunSession" to (svc?.tun?.session != null),
+                "tunHold" to (svc?.tun?.hold != null),
+                "holdAdoptions" to (svc?.tun?.adoptions ?: 0),
                 "systemExclusions" to ProtectionStore.systemExclusions(context),
                 "alwaysOn" to alwaysOn,
                 "lockdown" to lockdown,
@@ -339,7 +357,11 @@ class AethoneVpnService : VpnService() {
         }
     }
 
-    @Volatile private var descriptor: ParcelFileDescriptor? = null
+    /// Security Phase 1.1 — the ONE owner of the session TUN and the hold
+    /// TUN (net/TunGuard.kt): no path closes the last interface owning the
+    /// VPN network while a hold is wanted, and no two holds coexist.
+    internal val tun = TunGuard<ParcelFileDescriptor> { it.close() }
+    private val descriptor: ParcelFileDescriptor? get() = tun.session
 
     // ---- Security Phase 1 (B) — the protection hold -----------------------
     /// The hold bookkeeping (mutated under [holdLock]).
@@ -347,7 +369,7 @@ class AethoneVpnService : VpnService() {
     private val holdLock = Any()
     /// The blocking TUN's fd while a hold owns the VPN network (nobody reads
     /// it: every tunneled packet is dropped — the kill switch).
-    @Volatile private var holdFd: ParcelFileDescriptor? = null
+    private val holdFd: ParcelFileDescriptor? get() = tun.hold
     /// The app scope the hold mirrors (the last real tunnel's scope): an
     /// app the user excluded stays direct during a hold, a tunneled app is
     /// blocked. null = whole-device (+ configured system exclusions).
@@ -599,27 +621,44 @@ class AethoneVpnService : VpnService() {
     /// every tunneled packet is dropped. Establishing it while another TUN
     /// is up is the documented seamless handover: the old interface is
     /// deactivated, traffic never falls back to the physical network.
-    private fun establishHoldFd(): Boolean {
-        if (VpnService.prepare(this) != null) {
-            Log.w(TAG, "hold impossible: VPN consent missing / revoked")
-            return false
-        }
+    private fun newHoldFd(): ParcelFileDescriptor? {
         val scope = holdScope ?: planScope("all", emptyList(), ProtectionStore.systemExclusions(this))
-        val fd = try {
+        return try {
             val (sink, _) = TunPlan(Ipv6Policy.BLOCK, scope).apply { BuilderSink(Builder()) }
-            (sink as BuilderSink).builder.establish()
+            (sink as BuilderSink).builder.establish().also {
+                if (it == null) Log.e(TAG, "hold TUN: Builder.establish() returned null")
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "hold TUN establish threw", t)
             null
-        } ?: return false
-        val old = synchronized(holdLock) { holdFd.also { holdFd = fd } }
-        runCatching { old?.close() }
-        return true
+        }
+    }
+
+    /// VPN consent still ours (VpnService.prepare returns no intent).
+    private fun consentOk(): Boolean = runCatching { VpnService.prepare(this) == null }.getOrDefault(false)
+
+    /// Security Phase 1.1 (CRITICAL #1) — secure a blocking interface: a
+    /// fresh hold TUN, the existing hold, or — when no TUN can be built
+    /// (establish() null / threw) — the still-open session TUN itself (its
+    /// engine stops, nobody reads it: it blocks). Phase 1 fell back to the
+    /// full teardown here = direct egress. False only when nothing can
+    /// block (consent gone — Android already removed our interface — or no
+    /// interface exists at all).
+    private fun coverWithHold(): Boolean {
+        val c = tun.coverBeforeStop(consentOk(), ::newHoldFd)
+        when (c) {
+            TunGuard.Cover.ADOPTED_SESSION ->
+                Log.w(TAG, "hold TUN unavailable — the session TUN stays open as the block")
+            TunGuard.Cover.NONE ->
+                Log.w(TAG, "hold impossible: VPN consent missing / revoked, or no interface")
+            else -> Unit
+        }
+        return c != TunGuard.Cover.NONE
     }
 
     /// RECONNECT / FAILURE stops that the policy turns into a hold.
     internal fun holdInsteadOfStop(kind: ProtectionPolicy.StopKind): Boolean {
-        val active = zeptunUp || descriptor != null || holdState.current != null
+        val active = zeptunUp || tun.anyOpen || holdState.current != null
         if (!active) return false
         val d = ProtectionPolicy.decide(
             kind, ProtectionStore.killSwitch(this), lockdownOrNull() == true, nowMs(),
@@ -631,7 +670,7 @@ class AethoneVpnService : VpnService() {
     /// Hold FIRST (the blocking TUN takes the VPN network over), engine
     /// down second — the order is the whole point: no direct-traffic gap.
     private fun enterHold(reason: String, deadlineMs: Long?): Boolean {
-        if (!establishHoldFd()) return false
+        if (!coverWithHold()) return false
         val h = synchronized(holdLock) { holdState.enter(reason, nowMs(), deadlineMs) }
         Log.i(TAG, "protection hold ($reason) deadline=${deadlineMs?.let { it - nowMs() } ?: "none"}")
         stopTunnel(reason)
@@ -649,19 +688,9 @@ class AethoneVpnService : VpnService() {
         stopFromUser()
     }
 
-    /// Closes the hold's fd without ending the logical hold (a new real TUN
-    /// just replaced it; a failure of that start re-establishes the hold).
-    private fun closeHoldFdOnly() {
-        val fd = synchronized(holdLock) { holdFd.also { holdFd = null } }
-        runCatching { fd?.close() }
-    }
-
     private fun releaseHold() {
-        val fd = synchronized(holdLock) {
-            holdState.release()
-            holdFd.also { holdFd = null }
-        }
-        runCatching { fd?.close() }
+        synchronized(holdLock) { holdState.release() }
+        tun.releaseHold()
     }
 
     /// The service only stops itself when no hold owns the VPN network: a
@@ -670,7 +699,7 @@ class AethoneVpnService : VpnService() {
         if (holdState.current == null) {
             stopSelf()
         } else {
-            if (holdFd == null && !establishHoldFd()) {
+            if (holdFd == null && !coverWithHold()) {
                 // consent gone: nothing can hold — honest teardown
                 stopFromUser()
                 return
@@ -979,8 +1008,7 @@ class AethoneVpnService : VpnService() {
         // Seamless handover (Builder.establish contract): a protection hold
         // TUN, if any, was deactivated by this establish — release its fd
         // now; the logical hold ends only when the engine is RUNNING.
-        closeHoldFdOnly()
-        descriptor = fd
+        tun.installSession(fd)
 
         // Must match ZeptunConfigToml.build on the Dart side (single source
         // of truth: the zeptun config keys at the frozen pin). v4.31 — the
@@ -1182,13 +1210,11 @@ class AethoneVpnService : VpnService() {
         com.chakcaad.aethone.analytics.TrafficMeter.end()
         meteredLive = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)
-        val fd = descriptor
-        // Security Phase 1 (B): the failed start's TUN had replaced the
-        // hold's; while the hold is logically on, a fresh blocking TUN takes
-        // the network back BEFORE the failed fd closes (no gap).
-        if (holdState.current != null && holdFd == null) establishHoldFd()
-        runCatching { fd?.close() }
-        descriptor = null
+        // Security Phase 1 (B) / 1.1: the failed start's TUN had replaced the
+        // hold's; while the hold is logically on, a blocking interface takes
+        // the network back BEFORE the failed fd closes — or, if no hold TUN
+        // can be built, the failed start's own TUN stays open as the block.
+        tun.onStartAbandoned(holdState.current != null, consentOk(), ::newHoldFd)
     }
 
     /// nativeStop that also surfaces a failure (STOP_FAILED) to Dart as a
@@ -1261,8 +1287,7 @@ class AethoneVpnService : VpnService() {
         if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
         liveShield = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)
-        runCatching { fdAtStop?.close() }
-        if (descriptor === fdAtStop) descriptor = null
+        tun.closeSessionIf(fdAtStop) // never closes a session adopted as the hold
         Log.i(TAG, "tunnel down ($reason)")
         // v1.0.1 — every teardown road (user stop, revoke, destroy, refused
         // straggler start) runs through here: the surfaces say IDLE. A
