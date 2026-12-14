@@ -276,24 +276,101 @@ List<String> selectedSnis(CoreSettings c) {
   return out;
 }
 
-enum SniToggleOutcome { selected, deselected, capReached, unknown }
+enum SniToggleOutcome {
+  selected,
+  deselected,
 
-/// Selects or deselects ONE name; nothing else in the list changes. A
-/// new selection is appended (the core tries names in list order, so the
-/// order the user picked is kept). Refuses a 7th name.
-SniToggleOutcome toggleSni(CoreSettings c, String host) {
+  /// SNI Scanner 2.2 — the list was full: the OLDEST pick was evicted
+  /// (FIFO, by real pick order) and the new name appended.
+  replaced,
+
+  /// Kept for API compatibility; the FIFO selection no longer refuses a
+  /// 7th name, so [toggleSni] never returns it.
+  capReached,
+  unknown,
+}
+
+/// The outcome of one selection tap, with the name a full list evicted.
+class SniToggleResult {
+  const SniToggleResult(this.outcome, {this.evicted, this.added});
+
+  final SniToggleOutcome outcome;
+
+  /// The oldest pick that made room ([SniToggleOutcome.replaced] only).
+  final String? evicted;
+
+  /// The name that was appended (selected / replaced).
+  final String? added;
+}
+
+/// Selects or deselects ONE name (SNI Scanner 2.2, FIFO, cap
+/// [kMaxMasqueSnis]):
+///  * not selected and fewer than six → appended (core order and pick
+///    order both get it last: it is the newest pick);
+///  * not selected and six already → the OLDEST pick by real pick order
+///    ([CoreSettings.sniSelectionOrder] — never alphabetical, latency or
+///    screen order) is removed from both lists, then the new name is
+///    appended;
+///  * already selected → deselected (removed from both lists); picking it
+///    again later makes it the newest pick. A name is never duplicated.
+SniToggleResult toggleSniFifo(CoreSettings c, String host) {
   final name = normalizeSni(host);
   if (!availableSnis(c).any((a) => a.host == name)) {
-    return SniToggleOutcome.unknown;
+    return const SniToggleResult(SniToggleOutcome.unknown);
   }
   final current = selectedSnis(c);
+  final order = c.sniSelectionOrder;
   if (current.contains(name)) {
     c.masqueSnis = [for (final n in current) if (n != name) n];
-    return SniToggleOutcome.deselected;
+    c.masqueSniOrder = [for (final n in order) if (n != name) n];
+    return const SniToggleResult(SniToggleOutcome.deselected);
   }
-  if (current.length >= kMaxMasqueSnis) return SniToggleOutcome.capReached;
-  c.masqueSnis = [...current, name];
-  return SniToggleOutcome.selected;
+  String? evicted;
+  var core = current;
+  var picks = order;
+  if (current.length >= kMaxMasqueSnis) {
+    evicted = picks.first;
+    core = [for (final n in core) if (n != evicted) n];
+    picks = picks.sublist(1);
+  }
+  c.masqueSnis = [...core, name];
+  c.masqueSniOrder = [...picks, name];
+  return SniToggleResult(
+    evicted == null ? SniToggleOutcome.selected : SniToggleOutcome.replaced,
+    evicted: evicted,
+    added: name,
+  );
+}
+
+/// [toggleSniFifo] without the evicted name (the 2.0 call shape).
+SniToggleOutcome toggleSni(CoreSettings c, String host) =>
+    toggleSniFifo(c, host).outcome;
+
+/// SNI Scanner 2.2 — «Select Top 6»: REPLACES the whole selection with
+/// [ranked] (best first, already capped/filtered by the caller —
+/// `rankTopSnis` in sni_scan.dart). The core tries the names best first.
+///
+/// FIFO rule for an auto-selection (documented decision): the picks are
+/// recorded as if the user had chosen them from the WORST up to the best,
+/// so the best-ranked name is the NEWEST pick and the lowest-ranked one
+/// is the OLDEST. A later manual 7th pick therefore evicts the weakest
+/// auto-pick first and the best name survives longest.
+///
+/// An empty [ranked] changes nothing (zero verified names keep the
+/// previous selection) and returns false.
+bool applyTopSnis(CoreSettings c, List<String> ranked) {
+  final names = <String>[];
+  final avail = {for (final a in availableSnis(c)) a.host};
+  for (final raw in ranked) {
+    final n = normalizeSni(raw);
+    if (!isValidSni(n) || !avail.contains(n) || names.contains(n)) continue;
+    names.add(n);
+    if (names.length == kMaxMasqueSnis) break;
+  }
+  if (names.isEmpty) return false;
+  c.masqueSnis = names;
+  c.masqueSniOrder = names.reversed.toList();
+  return true;
 }
 
 /// Adds a custom entry (NOT selected). Returns the validation result; on
@@ -325,9 +402,12 @@ SniInputResult editCustomSni(CoreSettings c, String id, String raw) {
   final next = [...c.customSnis];
   next[idx] = next[idx].copyWith(host: r.host);
   c.customSnis = next;
+  final order = c.sniSelectionOrder;
   c.masqueSnis = [
     for (final n in selectedSnis(c)) n == old ? r.host! : n,
   ];
+  // The renamed entry keeps its age in the FIFO order.
+  c.masqueSniOrder = [for (final n in order) n == old ? r.host! : n];
   return r;
 }
 
@@ -338,6 +418,7 @@ String? deleteCustomSni(CoreSettings c, String id) {
   if (idx < 0) return null;
   final host = c.customSnis[idx].host;
   c.customSnis = [...c.customSnis]..removeAt(idx);
+  c.masqueSniOrder = [for (final n in c.sniSelectionOrder) if (n != host) n];
   c.masqueSnis = [for (final n in selectedSnis(c)) if (n != host) n];
   return host;
 }

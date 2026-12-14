@@ -41,20 +41,21 @@ void main() {
       expect(c.effectiveMasqueSnis, ['github.com', 'grok.com']);
     });
 
-    test('4-5 the 7th is refused unchanged; a freed slot takes it', () {
+    // SNI Scanner 2.2 — spec change: the 7th pick is no longer refused;
+    // it evicts the OLDEST pick (FIFO). Full coverage: sni_fifo_test.dart.
+    test('4-5 the 7th evicts the oldest pick (FIFO); a freed slot appends', () {
       final c = CoreSettings()..masqueSnis = [];
       final six = kMasqueSniPresets.take(6).toList();
       for (final n in six) {
         expect(toggleSni(c, n), SniToggleOutcome.selected);
       }
-      final before = List.of(c.masqueSnis);
-      expect(toggleSni(c, kMasqueSniPresets[6]), SniToggleOutcome.capReached);
-      expect(c.masqueSnis, before);
+      expect(toggleSni(c, kMasqueSniPresets[6]), SniToggleOutcome.replaced);
+      expect(selectedSnis(c), [...six.skip(1), kMasqueSniPresets[6]]);
       expect(selectedSnis(c).length, kMaxMasqueSnis);
       toggleSni(c, six[2]);
-      expect(toggleSni(c, kMasqueSniPresets[6]), SniToggleOutcome.selected);
+      expect(toggleSni(c, kMasqueSniPresets[7]), SniToggleOutcome.selected);
       expect(selectedSnis(c).length, 6);
-      expect(selectedSnis(c).last, kMasqueSniPresets[6]);
+      expect(selectedSnis(c).last, kMasqueSniPresets[7]);
     });
 
     test('6 the selection (and an empty one) survives a restart', () {

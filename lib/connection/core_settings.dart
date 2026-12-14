@@ -261,6 +261,8 @@ class CoreSettings {
     List<String>? masqueSnis,
     // SNI Manager 2.0 — the user's own names (available, NOT selected).
     List<CustomSni>? customSnis,
+    // SNI Scanner 2.2 — the FIFO selection order (oldest first).
+    List<String>? masqueSniOrder,
     // v1.1 — scan reuse: true ⇒ `--quick-reconnect` (verify + reuse the
     // last working gateway), false ⇒ `--no-quick-reconnect` (fresh scan
     // on every connect). Both are explicit, so the core never asks stdin.
@@ -315,7 +317,8 @@ class CoreSettings {
     this.handshakeViaProxy = '',
     this.nat64Exit = Nat64Exit.auto,
   })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
-        customSnis = customSnis ?? <CustomSni>[];
+        customSnis = customSnis ?? <CustomSni>[],
+        masqueSniOrder = masqueSniOrder ?? <String>[];
 
   // ---- TLS ClientHello fragmentation (the owner's headline section) ----
   FragmentPreset fragmentPreset;
@@ -349,6 +352,37 @@ class CoreSettings {
   /// SNI Manager 2.0 — the user's custom names (part of the AVAILABLE
   /// list; selecting one is a separate act). Stable ids survive edits.
   List<CustomSni> customSnis;
+
+  /// SNI Scanner 2.2 — WHEN each selected name was picked, oldest first
+  /// (the FIFO order that decides which name a 7th pick evicts). It is a
+  /// separate list from [masqueSnis] on purpose: [masqueSnis] is the
+  /// order the CORE tries the names in (best first after «Select Top 6»),
+  /// this is the order the USER picked them in. Never read it raw — use
+  /// [sniSelectionOrder], which reconciles it with the selection (a name
+  /// no longer selected is dropped, a selected name it lacks — an old blob,
+  /// or a write that only touched [masqueSnis] — is appended in
+  /// [masqueSnis] order).
+  List<String> masqueSniOrder;
+
+  /// The reconciled FIFO order: exactly the selected names, oldest first.
+  List<String> get sniSelectionOrder {
+    final sel = <String>[];
+    for (final raw in masqueSnis) {
+      if (!isValidSni(raw)) continue;
+      final n = normalizeSni(raw);
+      if (!sel.contains(n)) sel.add(n);
+      if (sel.length == kMaxMasqueSnis) break;
+    }
+    final out = <String>[];
+    for (final raw in masqueSniOrder) {
+      final n = normalizeSni(raw);
+      if (sel.contains(n) && !out.contains(n)) out.add(n);
+    }
+    for (final n in sel) {
+      if (!out.contains(n)) out.add(n);
+    }
+    return out;
+  }
 
   /// The primary (first) MASQUE server name. Setting it replaces the
   /// whole list with that one name (the pre-2.5.0 single-name model).
@@ -574,6 +608,9 @@ class CoreSettings {
         // SNI Manager 2.0 — its presence also marks an explicit (possibly
         // empty) selection list; older builds ignore the key.
         'customSnis': [for (final c in customSnis) c.toJson()],
+        // SNI Scanner 2.2 — the FIFO pick order (oldest first), always the
+        // reconciled form; older builds ignore the key.
+        'masqueSniOrder': sniSelectionOrder,
         // Kept for a downgrade to a pre-2.5.0 build (it reads this key).
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
@@ -694,6 +731,18 @@ class CoreSettings {
       }
     }
     s.customSnis = customs;
+    // SNI Scanner 2.2 — the FIFO pick order. A blob without it (every
+    // pre-2.2 install) migrates deterministically to the selection order
+    // itself (the order the names were appended in by the 2.0 toggle), so
+    // the earliest-listed name is the oldest pick; the getter reconciles
+    // anything partial or invalid the same way.
+    final rawOrder = m['masqueSniOrder'];
+    s.masqueSniOrder = <String>[
+      if (rawOrder is List)
+        for (final e in rawOrder)
+          if (e is String && isValidSni(e)) normalizeSni(e),
+    ];
+    s.masqueSniOrder = s.sniSelectionOrder;
     if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
     // v2.1.0 — the retired custom-resolver key ('dns') is deliberately
