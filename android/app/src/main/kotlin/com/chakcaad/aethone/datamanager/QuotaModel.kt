@@ -61,10 +61,22 @@ data class QuotaRule(
     val pausedUntil: Long = 0,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /// Owner round 2 — where counting starts (the rule's creation, or the
+    /// last change of its network / period); usage before it never counts,
+    /// so a limit added at 3 pm does not start «already over» from the
+    /// morning's traffic. 0 = the window start.
+    val countFrom: Long = 0,
+    /// The day-bucketed own meter (AppMeter): bytes [countFrom]'s day had
+    /// already used on [net] at [countFrom].
+    val baseRx: Long = 0,
+    val baseTx: Long = 0,
 ) {
     companion object {
         val DEFAULT_THRESHOLDS = listOf(50, 75, 90, 100)
     }
+
+    /// The counted part of the window [w].
+    fun counted(w: Window): Window = if (countFrom > w.start && countFrom < w.end) Window(countFrom, w.end) else w
 
     /// Why a rule is not valid, or null. The store refuses invalid rules.
     fun problem(): String? = when {
@@ -86,7 +98,18 @@ data class Budget(
     val startDay: Int = 1,
     val enabled: Boolean = true,
     val thresholds: List<Int> = QuotaRule.DEFAULT_THRESHOLDS,
-)
+    /// Owner round 2: when the plan was added (or its count restarted).
+    /// Usage before this instant never counts, so a plan registered today
+    /// starts at 0 instead of the cycle's earlier traffic. 0 = cycle start.
+    val since: Long = 0,
+    /// The permission-free counter keeps whole local days: the bytes of
+    /// [since]'s day that were already used at [since] ([rx, tx]).
+    val sinceRx: Long = 0,
+    val sinceTx: Long = 0,
+) {
+    /// The counted part of the cycle [w].
+    fun counted(w: Window): Window = if (since > w.start && since < w.end) Window(since, w.end) else w
+}
 
 /// A [start, end) window in epoch ms.
 data class Window(val start: Long, val end: Long) {

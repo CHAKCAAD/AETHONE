@@ -388,3 +388,38 @@ side-loaded apps until ⋮ › «Allow restricted settings» on the App info pag
   state reports `usageRestricted` (app-op `android:access_restricted_settings`
   ERRORED/IGNORED); the card then shows the three steps and opens Aethone's
   App info (`dmOpenAppInfo`) instead of the greyed-out switch.
+
+## 15. Owner round 2 — on-time alerts, per-network limits without permission, counting from «now»
+
+* **On time (the 20 MB / 30 MB case).** Notify rules were checked every
+  15 min and Block rules every 60 s, and NetworkStats lags its platform
+  poll. Now:
+  * `AppMeter` (new) counts every in-tunnel TCP flow per app × network from
+    the tunnel's own per-flow meter and is armed after each pass with the
+    bytes each app may still move before its next alert / its limit; the
+    meter report that crosses requests ONE evaluation (event-driven, no
+    polling). Any enabled rule (not only Block) now starts the tunnel routed
+    so these callbacks exist.
+  * With Usage Access, NetworkStats stays the source but each pass adds the
+    meter bytes seen since the previous pass to that pass's figure and keeps
+    the larger (no double count) — the platform-poll lag no longer delays an
+    alert.
+  * UDP (QUIC video) has no meter hook: the loop's counter gate now covers
+    Notify rules too (headroom = bytes to the next alert), the Notify base is
+    2 min, and `GuardSchedule.adaptiveDelay` ticks sooner (down to 3 s) while
+    the tunnel moves fast relative to what is left. A tick is one in-process
+    counter read; NetworkStats only when the gate opens.
+* **Mobile / Wi-Fi limits without Usage Access** come from `AppMeter`
+  (source `meter`, «at least»: TCP in the tunnel). Usage Access still gives
+  exact numbers (all traffic, outside the tunnel too).
+* **Count from now.** A new mobile plan, or «Count usage from: now» when a
+  plan is renewed, counts only traffic after that instant (`Budget.since`;
+  the day-bucketed counter subtracts what the day had used at that moment).
+  App limits likewise count from their creation, or from a change of their
+  network / period (`QuotaRule.countFrom`, `baseRx/baseTx`).
+* **One limit per app × period × network** (native `sameSlot` refuses a
+  duplicate; the editor says so). The list shows every limit of an app on
+  its own line with its network icon and bar.
+* UI: violet (mobile) / teal (Wi-Fi) everywhere, a split bar, size presets
+  in the editors, green / amber (75 %) / red bars. Light theme: text on
+  filled accent buttons is white (`AethPal.lightFor` `onAccent`).

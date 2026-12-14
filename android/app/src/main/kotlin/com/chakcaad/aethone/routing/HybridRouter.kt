@@ -181,7 +181,8 @@ object HybridRouter {
                 shieldOn && com.chakcaad.aethone.shield.FamilyShield.needsUid,
                 p?.hasAppRules == true,
                 metering,
-            ) || (quota && com.chakcaad.aethone.datamanager.QuotaGuard.needsUid)
+            ) || (quota && com.chakcaad.aethone.datamanager.QuotaGuard.needsUid) ||
+                com.chakcaad.aethone.datamanager.AppMeter.active
             // no context yet (should not happen on a routed start): leave the
             // lookup to the meter's own fallback instead of booking INVALID
             val uid = if (needUid && appContext != null) ownerUid(proto, src, sport, dst, dport) else null
@@ -200,6 +201,11 @@ object HybridRouter {
                 runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.refuseFlow(proto, src, sport, dst, dport, uid) }.getOrDefault(false)
             ) {
                 return ROUTE_REJECT // counted by QuotaGuard, not as a hybrid refusal
+            }
+            // Smart Data Manager: the per-app meter learns the owner of every
+            // flow that was not refused (one shared lookup, above)
+            if (sd !is com.chakcaad.aethone.shield.ShieldDecision.Decision.Block) {
+                runCatching { com.chakcaad.aethone.datamanager.AppMeter.onFlowOpen(proto, src, sport, dst, dport, uid) }
             }
             val out = com.chakcaad.aethone.shield.RouteGate.combine(sd, metering) {
                 if (p == null) ROUTE_DEFAULT else hybridAnswer(p, uid, name, dst)

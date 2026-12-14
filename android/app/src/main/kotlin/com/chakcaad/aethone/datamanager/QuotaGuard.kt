@@ -128,6 +128,10 @@ object QuotaGuard {
     @Volatile private var lastFullAt = 0L
     @Volatile private var lastFullTunnelBytes: Long? = null
     @Volatile private var headroom: Long? = null
+    @Volatile private var lastTickBytes: Long? = null
+    /// rule id → (window start, the usage the last pass settled on).
+    private val lastEstimate = ConcurrentHashMap<String, Pair<Long, Long>>()
+    @Volatile private var lastTickAt = 0L
     @Volatile private var nearLimit = false
     @Volatile private var nextBoundary: Long? = null
     @Volatile private var anyEnabled = false
@@ -273,7 +277,10 @@ object QuotaGuard {
     /// Whether the next tunnel start must run routed (callbacks on) so a
     /// Block rule can be enforced. Cheap (cached config).
     fun wantsRoutedStart(context: Context): Boolean = try {
-        ConfigStore.get(context).read().rules.any { it.enabled && it.action == OverAction.BLOCK }
+        // owner round 2: any enabled app limit — the per-app meter
+        // (AppMeter) needs the flow callbacks for on-time alerts and for
+        // Mobile / Wi-Fi limits without Usage Access, not only Block
+        ConfigStore.get(context).read().rules.any { it.enabled }
     } catch (_: Throwable) {
         false
     }
@@ -292,8 +299,19 @@ object QuotaGuard {
         val routed = liveScope()?.routed == true
         armed = routed && cfg?.rules?.any { it.enabled && it.action == OverAction.BLOCK } == true
         anyEnabled = cfg != null && (cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled })
-        if (armed) registerNet(context)
+        syncMeter(context, routed && cfg?.rules?.any { it.enabled } == true)
+        if (armed || AppMeter.active) registerNet(context)
         if (anyEnabled) reschedule(0)
+    }
+
+    /// Starts / stops the per-app meter (tunnel routed + an enabled rule).
+    private fun syncMeter(context: Context, want: Boolean) {
+        val ctx = context.applicationContext
+        if (want && !AppMeter.active) {
+            AppMeter.start { requestEvaluate(ctx, "live") }
+        } else if (!want && AppMeter.active) {
+            AppMeter.stop(ctx)
+        }
     }
 
     @Synchronized
@@ -307,6 +325,7 @@ object QuotaGuard {
         lastFullTunnelBytes = null
         loop?.cancel(false)
         loop = null
+        AppMeter.stop(appContext)
         unregisterNet()
         appContext?.let { QuotaAlarm.sync(it) }
     }
@@ -360,7 +379,16 @@ object QuotaGuard {
         if (s != session.get()) return
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val base = GuardSchedule.cadence(tunnelUp, anyEnabled, armed, nearLimit, pm?.isInteractive != false)
-        GuardSchedule.nextDelay(base, nextBoundary, now())?.let { synchronized(this) { if (s == session.get()) reschedule(it) } }
+        // owner round 2: the next tick comes sooner while the tunnel moves
+        // fast relative to what is left (a video near a 20 MB limit), later
+        // when idle. A tick is one in-process counter read; NetworkStats is
+        // queried only when the gate says a limit / alert may be crossed.
+        val rate = if (bytes != null && lastTickBytes != null && now > lastTickAt) (bytes - lastTickBytes!!).toDouble() / (now - lastTickAt) else null
+        lastTickBytes = bytes
+        lastTickAt = now
+        val left = headroom?.let { h -> (h - (if (bytes != null && lastFullTunnelBytes != null) bytes - lastFullTunnelBytes!! else 0L)).coerceAtLeast(0) }
+        val adapted = GuardSchedule.adaptiveDelay(base, left, rate)
+        GuardSchedule.nextDelay(adapted, nextBoundary, now())?.let { synchronized(this) { if (s == session.get()) reschedule(it) } }
     }
 
     /// Asynchronous re-evaluation (config changed, network changed).
@@ -565,6 +593,7 @@ object QuotaGuard {
         analyticsOn: () -> Boolean,
         tunnelTotals: (Window) -> Map<String, LongArray>?,
         tunnelKey: (Int) -> String,
+        meter: ((Int, QuotaRule, Window) -> LongArray?)? = null,
     ): Map<String, Usage> {
         val perWindow = HashMap<Window, Map<Int, UsageSource.NetBytes>?>()
         val tunnelWin = HashMap<Window, Map<String, LongArray>?>()
@@ -572,13 +601,19 @@ object QuotaGuard {
         for (r in rules) {
             val uid = uids[r.app]
             if (uid == null) { out[r.id] = Usage.unmeasured("not-installed"); continue }
-            val w = Periods.window(r, now, tz)
+            val w = r.counted(Periods.window(r, now, tz))
             out[r.id] = when {
                 access -> {
                     val m = perWindow.getOrPut(w) { netstats(w) }
                     if (m == null) Usage.unmeasured("netstats-error")
                     else m[uid].let { nb -> Usage(nb?.up(r.net) ?: 0L, nb?.down(r.net) ?: 0L, "netstats") }
                 }
+                // owner round 2: Aethone's own per-app, per-network meter
+                // (AppMeter) — Mobile / Wi-Fi / Roaming limits work without
+                // Usage Access for apps in the tunnel (a lower bound: TCP
+                // payload in the tunnel only)
+                meter != null -> meter(uid, r, w)?.let { v -> Usage(v[1], v[0], "meter", lowerBound = true) }
+                    ?: Usage.unmeasured("tunnel-error")
                 r.net != NetScope.ANY -> Usage.unmeasured("no-usage-access")
                 !analyticsOn() -> Usage.unmeasured("analytics-off")
                 else -> {
@@ -625,13 +660,45 @@ object QuotaGuard {
 
         // --- usage, one NetworkStats query per distinct window -------------
         val uids = cfg.rules.map { it.app }.distinct().associateWith { uidFor(pm, it) }
-        val usage = measure(
+        val since = AppMeter.takeSince()
+        runCatching { AppMeter.flush(ctx) }
+        val measured = measure(
             cfg.rules, uids, access, now, tz,
             netstats = { w -> UsageSource.perUid(ctx, w) },
             analyticsOn = { TrafficMeter.recordingEnabled(ctx) },
             tunnelTotals = { w -> try { TrafficStore.get(ctx).appTotals(w.start, w.end) } catch (t: Throwable) { null } },
             tunnelKey = { uid -> try { pm.getPackagesForUid(uid)?.minOrNull() } catch (_: Exception) { null } ?: "uid:${uid % 100_000}" },
+            meter = { uid, r, w ->
+                runCatching {
+                    if (r.countFrom > 0 && w.start == r.countFrom) {
+                        // the meter keeps whole days: the first day starts at
+                        // what that day had already used when counting began
+                        val v = AppMeter.usage(ctx, uid, r.net, Window(Periods.day(w.start, tz).start, w.end))
+                        longArrayOf((v[0] - r.baseRx).coerceAtLeast(0), (v[1] - r.baseTx).coerceAtLeast(0))
+                    } else {
+                        AppMeter.usage(ctx, uid, r.net, w)
+                    }
+                }.getOrNull()
+            },
         )
+        // NetworkStats lags behind the platform poll: the bytes the meter
+        // saw since the previous pass are added to that pass's figure, and
+        // the larger of the two counts — never a double count (only bytes
+        // after the previous pass are added), and an alert / block comes
+        // on time instead of one platform poll later.
+        val usage = HashMap(measured)
+        for (r in cfg.rules) {
+            val u = measured[r.id] ?: continue
+            if (u.source != "netstats") { lastEstimate.remove(r.id); continue }
+            val w = r.counted(Periods.window(r, now, tz))
+            val prev = lastEstimate[r.id]?.takeIf { it.first == w.start }?.second
+            val uid = uids[r.app]
+            val est = if (prev != null && uid != null) prev + AppMeter.since(since[uid], r.net) else 0L
+            val best = if (est > u.total) u.copy(down = u.down + (est - u.total)) else u
+            usage[r.id] = best
+            lastEstimate[r.id] = w.start to best.total
+        }
+        lastEstimate.keys.retainAll(cfg.rules.map { it.id }.toSet())
 
         // --- global budgets (device totals; the same single source) ---------
         val budgetRules = cfg.budgets.filter { it.enabled && it.limitBytes > 0 && it.net in setOf(NetScope.MOBILE, NetScope.WIFI) }.map {
@@ -640,11 +707,24 @@ object QuotaGuard {
         val budgetUsage = HashMap<String, Usage>()
         val deviceByWindow = HashMap<Window, UsageSource.NetBytes?>()
         for (b in budgetRules) {
-            val w = Periods.window(b, now, tz)
+            val conf = cfg.budgets.first { "budget:${it.net.name}" == b.id }
+            // owner round 2: only what was used after the plan was added
+            val w = conf.counted(Periods.window(b, now, tz))
             if (!access) {
                 // no Usage Access: the Mobile plan still works from the
-                // system's own mobile-interface counters (no permission)
-                val m = if (b.net == NetScope.MOBILE) runCatching { MobileCounter.usage(ctx, w) }.getOrNull() else null
+                // system's own mobile-interface counters (no permission).
+                // The counter keeps whole days: the plan's first day starts
+                // at the bytes that day had already used when it was added.
+                val m = if (b.net == NetScope.MOBILE) runCatching {
+                    if (w.start == conf.since) {
+                        val d = Periods.day(conf.since, tz).start
+                        MobileCounter.usage(ctx, Window(d, w.end))?.let { v ->
+                            longArrayOf((v[0] - conf.sinceRx).coerceAtLeast(0), (v[1] - conf.sinceTx).coerceAtLeast(0))
+                        }
+                    } else {
+                        MobileCounter.usage(ctx, w)
+                    }
+                }.getOrNull() else null
                 budgetUsage[b.id] = if (m != null) Usage(m[1], m[0], "counter") else Usage.unmeasured("no-usage-access")
                 continue
             }
@@ -692,12 +772,25 @@ object QuotaGuard {
         val routedNow = tunnelUp && liveScope()?.routed == true
         val wantArmed = routedNow && cfg.rules.any { it.enabled && it.action == OverAction.BLOCK }
         val nextSet = if (wantArmed) BlockSet(scopeByUid, boundary ?: Long.MAX_VALUE) else BlockSet.EMPTY
-        // headroom of the enforceable Block rules not over yet (counter gate)
-        headroom = res.statuses.filter {
-            it.rule.action == OverAction.BLOCK && it.rule.enabled && !it.blocking && !it.blockCandidate &&
-                it.state in setOf(QuotaEvaluator.State.OK, QuotaEvaluator.State.WARN, QuotaEvaluator.State.NEAR) &&
-                caps[it.rule.app]?.blockable == true
-        }.minOfOrNull { (it.effLimit - it.used).coerceAtLeast(0) }
+        // owner round 2: bytes each app may still move before its next alert
+        // threshold or its limit (Notify rules too). Armed into the per-app
+        // meter (an evaluation the instant an app crosses) and the smallest
+        // one is the tunnel-counter gate of the loop.
+        val trig = HashMap<Int, MutableList<Pair<NetScope, Long>>>()
+        for (st in res.statuses) {
+            val r = st.rule
+            if (!r.enabled || st.blocking || st.effLimit <= 0) continue
+            if (st.state !in setOf(QuotaEvaluator.State.OK, QuotaEvaluator.State.WARN, QuotaEvaluator.State.NEAR, QuotaEvaluator.State.OVER)) continue
+            val uid = uids[r.app] ?: continue
+            val marks = (r.thresholds + if (r.action == OverAction.BLOCK) listOf(100) else emptyList()).distinct()
+            val next = marks.map { t -> st.effLimit * t / 100 }.filter { it > st.used }.minOrNull()
+                // over 100 % on a Block rule that is not blocking yet (other
+                // network): nothing to wait for in bytes
+                ?: continue
+            trig.getOrPut(uid) { ArrayList() } += r.net to (next - st.used).coerceAtLeast(1)
+        }
+        AppMeter.arm(trig)
+        headroom = trig.values.flatten().minOfOrNull { it.second }
         nearLimit = res.statuses.any { it.rule.action == OverAction.BLOCK && !it.blocking && it.percent >= 90.0 && it.state == QuotaEvaluator.State.NEAR }
         nextBoundary = boundary
         // publish into THIS tunnel session only (a reconnect / stop that
@@ -795,7 +888,9 @@ object QuotaGuard {
         if (!wantArmed) flows.clear()
         anyEnabled = cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled }
         if (tunnelUp) {
-            if (wantArmed) registerNet(ctx) else unregisterNet()
+            syncMeter(ctx, liveScope()?.routed == true && cfg.rules.any { it.enabled })
+            // the meter books bytes per network, so it needs the live one too
+            if (wantArmed || AppMeter.active) registerNet(ctx) else unregisterNet()
             // the loop's own tick schedules its successor; any other pass
             // (UI, edit, network) re-plans it from the state it just made —
             // one future at most, never a second loop

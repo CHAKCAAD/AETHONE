@@ -170,7 +170,11 @@ void main() {
           expect(pal.accent, tones.primary);
           expect(pal.accentLight, tones.light);
           expect(pal.accentDeep, tones.deep);
-          expect(pal.onPillConnected, tones.onAccent);
+          // light theme: white text on a filled accent unless the accent
+          // itself is very light (owner round 2)
+          final want = light && tones.primary.computeLuminance() <= 0.55 ? const Color(0xFFFFFFFF) : tones.onAccent;
+          expect(pal.onPillConnected, want);
+          expect(pal.onAccent, want);
           expect(pal.accentGradFrom, tones.gradientFrom);
         }
       }

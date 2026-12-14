@@ -67,6 +67,12 @@ object Zeptun {
             com.chakcaad.aethone.analytics.TrafficMeter.onMeter(proto, src, sport, dst, dport, route, up, down, closed)
         } catch (_: Throwable) {
         }
+        // Smart Data Manager: the per-app, per-network meter (on-time
+        // alerts, Mobile / Wi-Fi limits without Usage Access)
+        try {
+            com.chakcaad.aethone.datamanager.AppMeter.onMeter(proto, src, sport, dst, dport, up, down, closed)
+        } catch (_: Throwable) {
+        }
         // Smart Data Manager: a closed TCP flow leaves the owner table
         // (cheap no-op unless a Block rule is armed).
         if (closed) try {

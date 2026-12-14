@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../analytics/traffic_models.dart' show formatBytes;
+import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
 import '../../datamanager/dm_models.dart';
 import '../../datamanager/dm_strings.dart';
@@ -16,11 +17,13 @@ double dmScale(BuildContext c) => MediaQuery.sizeOf(c).width / AethGeometry.refW
 TextStyle dmText(BuildContext c, double size, {FontWeight w = FontWeight.w400, Color? color, double? height}) =>
     TextStyle(fontFamily: 'IRANYekanX', fontSize: size * dmScale(c), fontWeight: w, color: color ?? AethColors.textPrimary, height: height);
 
-/// Mobile = the accent, Wi-Fi = a neutral ink: distinct in both palettes,
-/// and every chart carries a text legend (never colour-only).
+/// Owner round 2 — two fixed, clearly different hues for the two networks
+/// (violet = mobile, teal = Wi-Fi): readable in both themes, never confused
+/// with the state colours (green / amber / red) or the accent, and every
+/// chart still carries a text legend (never colour-only).
 abstract final class DmPalette {
-  static Color get mobile => AethColors.accentConnected;
-  static Color get wifi => AethColors.textSecondary.withValues(alpha: 0.55);
+  static Color get mobile => AethThemeSync.light ? const Color(0xFF7C3AED) : const Color(0xFFA78BFA);
+  static Color get wifi => AethThemeSync.light ? const Color(0xFF0D9488) : const Color(0xFF2DD4BF);
   static Color get track => AethColors.textSecondary.withValues(alpha: 0.14);
 
   static Color state(String s) => switch (s) {
@@ -85,9 +88,9 @@ class DmProgress extends StatelessWidget {
         color ??
         (pct >= 100
             ? AethColors.semanticError
-            : pct >= 90
+            : pct >= 75
             ? AethColors.semanticWarning
-            : AethColors.accentConnected);
+            : AethColors.semanticSuccess);
     return Semantics(
       value: '${pct.round()}%',
       child: Container(
@@ -378,4 +381,59 @@ class _BarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BarsPainter o) => o.d != d || o.max != max || o.sel != sel || o.mobile != mobile || o.wifi != wifi;
+}
+
+/// Owner round 2 — one bar split Mobile | Wi-Fi with its legend: the share
+/// of each network at a glance.
+class DmSplitBar extends StatelessWidget {
+  const DmSplitBar({super.key, required this.mobile, required this.wifi, required this.mobileLabel, required this.wifiLabel});
+  final int mobile;
+  final int wifi;
+  final String mobileLabel;
+  final String wifiLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = dmScale(context);
+    final total = mobile + wifi;
+    final fm = total <= 0 ? 0.0 : mobile / total;
+    Widget legend(Color c, String label, int v) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 8 * s, height: 8 * s, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+        SizedBox(width: 5 * s),
+        Flexible(
+          child: Text('$label · ${dmBytes(v)}', overflow: TextOverflow.ellipsis, style: dmText(context, 10.5, color: AethColors.textSecondary)),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6 * s),
+          child: SizedBox(
+            height: 10 * s,
+            child: total <= 0
+                ? ColoredBox(color: DmPalette.track)
+                : Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Row(
+                      children: [
+                        if (mobile > 0) Expanded(flex: (fm * 1000).round().clamp(1, 1000), child: ColoredBox(color: DmPalette.mobile)),
+                        if (wifi > 0) Expanded(flex: ((1 - fm) * 1000).round().clamp(1, 1000), child: ColoredBox(color: DmPalette.wifi)),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+        SizedBox(height: 6 * s),
+        Wrap(
+          spacing: 14 * s,
+          runSpacing: 4 * s,
+          children: [legend(DmPalette.mobile, mobileLabel, mobile), legend(DmPalette.wifi, wifiLabel, wifi)],
+        ),
+      ],
+    );
+  }
 }

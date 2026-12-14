@@ -247,8 +247,14 @@ class DmStatus {
 }
 
 class DmBudget {
-  const DmBudget({required this.net, required this.limitBytes, this.startDay = 1, this.enabled = true, this.thresholds = const [50, 75, 90, 100]});
+  const DmBudget({required this.net, required this.limitBytes, this.startDay = 1, this.enabled = true, this.thresholds = const [50, 75, 90, 100], this.since = 0, this.restart = false});
   final DmNet net;
+
+  /// When the plan was added / its count restarted (0 = the cycle start).
+  final int since;
+
+  /// Ask the native side to count from now (not stored).
+  final bool restart;
   final int limitBytes;
   final int startDay;
   final bool enabled;
@@ -264,6 +270,7 @@ class DmBudget {
     thresholds: [
       for (final t in (j['thresholds'] as List? ?? const [50, 75, 90, 100])) _i(t),
     ],
+    since: _i(j['since'] ?? 0),
   );
 }
 
