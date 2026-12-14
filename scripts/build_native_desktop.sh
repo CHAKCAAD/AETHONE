@@ -251,7 +251,8 @@ clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
 # itself (#180), so the round-28 aether-psiphon-routing.patch is retired.
 # socks.rs is reset first, so a restored source cache never double-applies.
 [ -f "$SCRIPT_DIR/aether-routes-reload.patch" ] || die "aether patch not found: $SCRIPT_DIR/aether-routes-reload.patch"
-git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs aether/src/routing.rs
+git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs aether/src/routing.rs \
+  aether/src/wireguard.rs aether/src/tor.rs
 # On the Windows runner actions/checkout leaves autocrlf=true, so the committed
 # .patch files land with CRLF while the pinned clone is raw LF (clone_pin):
 # git apply then rejects every hunk. Feed an LF-normalised copy instead.
@@ -266,6 +267,12 @@ tr -d '\r' < "$SCRIPT_DIR/aether-routing-index.patch" > "$AETHER_PATCH_TMP/aethe
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-routing-index.patch" \
   || die "aether routing-index patch does not apply to $AETHER_SHA"
 echo "[aether] routing-index patch applied"
+# Round 34 — battery patch, as build_native.sh.
+[ -f "$SCRIPT_DIR/aether-battery.patch" ] || die "aether patch not found: $SCRIPT_DIR/aether-battery.patch"
+tr -d '\r' < "$SCRIPT_DIR/aether-battery.patch" > "$AETHER_PATCH_TMP/aether-battery.patch"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-battery.patch" \
+  || die "aether battery patch does not apply to $AETHER_SHA"
+echo "[aether] battery patch applied"
 (
   cd "$AETHER_SRC/aether"
   # The boring-sys 5.3.0 enum-name fix (identical to build_native.sh — the

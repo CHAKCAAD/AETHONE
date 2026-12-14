@@ -1,0 +1,273 @@
+diff --git a/aether/src/psiphon.rs b/aether/src/psiphon.rs
+index 1e62f90..f8356f3 100644
+--- a/aether/src/psiphon.rs
++++ b/aether/src/psiphon.rs
+@@ -655,13 +655,18 @@ fn build_config_in(
+         "LocalSocksProxyPort".into(),
+         serde_json::Value::from(socks.port()),
+     );
++    // Diagnostic notices are Psiphon's chattiest stream (every candidate dial, every network
++    // parameter), each one a JSON line this core parses. Asked for only when the core itself logs
++    // at debug or trace: at the default level they cost CPU and wakeups for lines nobody reads.
++    // The notices the core acts on (Tunnels, ListeningSocksProxyPort) are not diagnostic.
++    let diagnostic = psiphon_diagnostics();
+     map.insert(
+         "EmitDiagnosticNotices".into(),
+-        serde_json::Value::from(true),
++        serde_json::Value::from(diagnostic),
+     );
+     map.insert(
+         "EmitDiagnosticNetworkParameters".into(),
+-        serde_json::Value::from(true),
++        serde_json::Value::from(diagnostic),
+     );
+     map.insert("EmitServerAlerts".into(), serde_json::Value::from(true));
+     map.insert(
+@@ -803,6 +808,26 @@ impl Drop for Running {
+     }
+ }
+ 
++/// Whether Psiphon is asked for its diagnostic notices: only when the core logs at debug or
++/// trace (`AETHER_LOG_LEVEL`), or `AETHER_PSIPHON_DIAGNOSTICS` is set to 1/true.
++fn psiphon_diagnostics() -> bool {
++    let forced = crate::settings::var("AETHER_PSIPHON_DIAGNOSTICS")
++        .ok()
++        .map(|v| v.trim().to_ascii_lowercase());
++    match forced.as_deref() {
++        Some("1") | Some("true") | Some("on") => return true,
++        Some("0") | Some("false") | Some("off") => return false,
++        _ => {}
++    }
++    matches!(
++        crate::settings::var("AETHER_LOG_LEVEL")
++            .ok()
++            .map(|v| v.trim().to_ascii_lowercase())
++            .as_deref(),
++        Some("debug") | Some("trace")
++    )
++}
++
+ fn note(kind: &str, data: &serde_json::Value) {
+     let message = data
+         .get("message")
+diff --git a/aether/src/tor.rs b/aether/src/tor.rs
+index ed6ee2e..97575ea 100644
+--- a/aether/src/tor.rs
++++ b/aether/src/tor.rs
+@@ -481,6 +481,59 @@ mod with_tor {
+         }
+     }
+ 
++    /// Streams quiet for this long put arti to soft sleep.
++    const TOR_IDLE: Duration = Duration::from_secs(120);
++    const TOR_IDLE_CHECK: Duration = Duration::from_secs(30);
++
++    #[derive(Clone)]
++    struct IdleSleep {
++        client: Client,
++        started: std::time::Instant,
++        last_use: std::sync::Arc<std::sync::atomic::AtomicU64>,
++        dormant: std::sync::Arc<std::sync::atomic::AtomicBool>,
++    }
++
++    impl IdleSleep {
++        fn new(client: Client) -> Self {
++            Self {
++                client,
++                started: std::time::Instant::now(),
++                last_use: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
++                dormant: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
++            }
++        }
++
++        fn touch(&self) {
++            use std::sync::atomic::Ordering;
++            self.last_use
++                .store(self.started.elapsed().as_secs(), Ordering::Relaxed);
++            if self.dormant.swap(false, Ordering::AcqRel) {
++                self.client.set_dormant(arti_client::DormantMode::Normal);
++                log::debug!("[*] tor woke for a new stream");
++            }
++        }
++
++        fn watch(&self) -> AbortOnDrop {
++            let this = self.clone();
++            let task = tokio::spawn(async move {
++                use std::sync::atomic::Ordering;
++                loop {
++                    tokio::time::sleep(TOR_IDLE_CHECK).await;
++                    let quiet = this
++                        .started
++                        .elapsed()
++                        .as_secs()
++                        .saturating_sub(this.last_use.load(Ordering::Relaxed));
++                    if quiet >= TOR_IDLE.as_secs() && !this.dormant.swap(true, Ordering::AcqRel) {
++                        this.client.set_dormant(arti_client::DormantMode::Soft);
++                        log::debug!("[*] tor is idle; background work sleeps until the next stream");
++                    }
++                }
++            });
++            AbortOnDrop(task.abort_handle())
++        }
++    }
++
+     fn watch_progress(
+         client: Client,
+         label: &'static str,
+@@ -850,8 +903,14 @@ mod with_tor {
+         kind: &'static str,
+         rules: bool,
+     ) -> Result<()> {
++        // Arti's background work (directory refreshes, preemptive circuits, channel padding)
++        // runs whether or not anyone dials. After TOR_IDLE with no new stream it is put to soft
++        // sleep; the next stream wakes it (arti also wakes itself on use).
++        let idle = IdleSleep::new(client.clone());
++        let _idle_watch = idle.watch();
+         let connector = move |host: String, port: u16| {
+             let client = client.clone();
++            idle.touch();
+             async move {
+                 client
+                     .connect((host.as_str(), port))
+diff --git a/aether/src/wireguard.rs b/aether/src/wireguard.rs
+index 63d00f9..0818a6c 100644
+--- a/aether/src/wireguard.rs
++++ b/aether/src/wireguard.rs
+@@ -162,6 +162,14 @@ impl WgTunnel {
+         let last_valid_rx: Arc<StdMutex<Instant>> = Arc::new(StdMutex::new(Instant::now()));
+         let last_valid_rx_r = last_valid_rx.clone();
+         let last_valid_rx_h = last_valid_rx.clone();
++        // When the user last sent through the tunnel, and a nudge for the health task when the
++        // tunnel wakes from a quiet spell, so an idle tunnel can probe rarely (see health_task).
++        let last_user_tx: Arc<StdMutex<Instant>> = Arc::new(StdMutex::new(Instant::now()));
++        let last_user_tx_w = last_user_tx.clone();
++        let last_user_tx_h = last_user_tx.clone();
++        let woke = Arc::new(tokio::sync::Notify::new());
++        let woke_w = woke.clone();
++        let woke_h = woke.clone();
+ 
+         let recv_task = tokio::spawn(async move {
+             let mut buf = vec![0u8; MAX_PACKET];
+@@ -223,6 +231,13 @@ impl WgTunnel {
+             let mut out_buf = vec![0u8; MAX_PACKET];
+             let mut post_hs_junk_sent = false;
+             while let Some(ip_packet) = outbound_rx.recv().await {
++                {
++                    let now = Instant::now();
++                    let before = std::mem::replace(&mut *last_user_tx_w.lock(), now);
++                    if now.saturating_duration_since(before) >= WG_IDLE_AFTER {
++                        woke_w.notify_one();
++                    }
++                }
+                 let mut tunn = tunn_w.lock().await;
+ 
+                 match tunn.encapsulate(&ip_packet, &mut out_buf) {
+@@ -280,17 +295,47 @@ impl WgTunnel {
+         let stale_timeout = wg_stale_timeout();
+         let health_task = tokio::spawn(async move {
+             let mut out_buf = vec![0u8; MAX_PACKET];
++            // When the oldest probe still waiting for an answer went out. The tunnel is dead when
++            // no valid packet came back within `stale_timeout` of it.
++            let mut asked_at: Option<Instant> = None;
++            let mut quiet_rounds: u32 = 0;
++            let mut pause = health_check_pause();
+             loop {
+-                tokio::time::sleep(health_check_pause()).await;
+-
+-                let idle = last_valid_rx_h.lock().elapsed();
+-                if idle >= stale_timeout {
+-                    log::warn!(
+-                        "[wg] no valid data from peer {} in {:?}; tunnel considered dead",
+-                        peer,
+-                        idle
+-                    );
+-                    return Err::<(), AetherError>(AetherError::from(WireGuardError::Stale));
++                tokio::select! {
++                    _ = tokio::time::sleep(pause) => {}
++                    _ = woke_h.notified() => { quiet_rounds = 0; }
++                }
++
++                let now = Instant::now();
++                let last_rx = *last_valid_rx_h.lock();
++                if asked_at.is_some_and(|sent| last_rx >= sent) {
++                    asked_at = None;
++                }
++                if let Some(sent) = asked_at {
++                    let idle = now.saturating_duration_since(sent);
++                    if idle >= stale_timeout {
++                        log::warn!(
++                            "[wg] no valid data from peer {} in {:?}; tunnel considered dead",
++                            peer,
++                            idle
++                        );
++                        return Err::<(), AetherError>(AetherError::from(WireGuardError::Stale));
++                    }
++                }
++
++                let user_quiet = now.saturating_duration_since(*last_user_tx_h.lock());
++                if user_quiet < WG_IDLE_AFTER {
++                    quiet_rounds = 0;
++                }
++
++                // A packet from the peer since the last look already proves the tunnel: no probe,
++                // no extra radio wakeup. Busy tunnels never probe; idle ones probe ever more rarely.
++                if asked_at.is_none() && now.saturating_duration_since(last_rx) < WG_HEALTHCHECK_INTERVAL {
++                    pause = idle_pause(quiet_rounds);
++                    if user_quiet >= WG_IDLE_AFTER {
++                        quiet_rounds = quiet_rounds.saturating_add(1);
++                    }
++                    continue;
+                 }
+ 
+                 let probe = build_dataplane_probe(local_ipv4);
+@@ -301,6 +346,13 @@ impl WgTunnel {
+                 {
+                     log::trace!("[wg] health probe send failed: {e}");
+                 }
++                drop(tunn);
++                if asked_at.is_none() {
++                    asked_at = Some(now);
++                }
++                // An unanswered probe is checked at the normal pace, so a dead tunnel is still
++                // found within `stale_timeout` of the first probe it ignored.
++                pause = health_check_pause();
+             }
+         });
+ 
+@@ -338,6 +390,16 @@ impl WgTunnel {
+ }
+ 
+ const WG_HEALTHCHECK_INTERVAL: Duration = Duration::from_secs(3);
++/// With nothing sent by the user for this long the tunnel counts as idle, and its health probe
++/// backs off (3 s, 6 s, 12 s, then every 24 s) instead of waking the radio every 3 s.
++const WG_IDLE_AFTER: Duration = Duration::from_secs(20);
++const WG_IDLE_PROBE_MAX: Duration = Duration::from_secs(24);
++
++fn idle_pause(quiet_rounds: u32) -> Duration {
++    let base = health_check_pause();
++    let scaled = base.saturating_mul(1u32 << quiet_rounds.min(4));
++    scaled.min(WG_IDLE_PROBE_MAX)
++}
+ const WG_HEALTHCHECK_JITTER: Duration = Duration::from_millis(500);
+ 
+ fn health_check_pause() -> Duration {
+@@ -825,6 +887,19 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn an_idle_tunnel_probes_ever_more_rarely_but_never_past_the_cap() {
++        let first = idle_pause(0);
++        assert!(first <= WG_HEALTHCHECK_INTERVAL + WG_HEALTHCHECK_JITTER);
++        for rounds in 0..40 {
++            let pause = idle_pause(rounds);
++            assert!(pause <= WG_IDLE_PROBE_MAX, "{rounds}: {pause:?}");
++            assert!(pause >= WG_HEALTHCHECK_INTERVAL - WG_HEALTHCHECK_JITTER);
++        }
++        assert_eq!(idle_pause(4), WG_IDLE_PROBE_MAX);
++        assert!(WG_IDLE_PROBE_MAX < Duration::from_secs(25) + Duration::from_secs(1));
++    }
++
+     #[test]
+     fn every_health_probe_is_a_fresh_packet() {
+         let local = Ipv4Addr::new(172, 16, 0, 2);

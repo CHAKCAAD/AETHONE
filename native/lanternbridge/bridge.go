@@ -227,18 +227,40 @@ func startRetentionPolling() {
 	state.retentionPollCancel = cancel
 	state.trafficMu.Unlock()
 	go func() {
-		ticker := time.NewTicker(150 * time.Millisecond)
-		defer ticker.Stop()
+		// Battery (round 34): 150 ms only while some connection is open. With
+		// none open for a few polls there are no bytes to fold, so the poller
+		// relaxes to retentionIdlePoll instead of waking ~7 times a second for
+		// the whole session (screen off included). The first poll that sees a
+		// connection snaps it back to 150 ms.
+		timer := time.NewTimer(retentionBusyPoll)
+		defer timer.Stop()
+		quiet := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				_ = TrafficJSON()
+			case <-timer.C:
+				_, _, open := foldTraffic()
+				if open > 0 {
+					quiet = 0
+				} else if quiet < retentionQuietPolls {
+					quiet++
+				}
+				next := retentionBusyPoll
+				if quiet >= retentionQuietPolls {
+					next = retentionIdlePoll
+				}
+				timer.Reset(next)
 			}
 		}
 	}()
 }
+
+const (
+	retentionBusyPoll   = 150 * time.Millisecond
+	retentionIdlePoll   = 1 * time.Second
+	retentionQuietPolls = 20 // ~3 s with nothing open
+)
 
 // CancelConnect interrupts a connection attempt without waiting for the
 // backend's tunnel lock. It is safe to call from Android's service main thread.
@@ -295,13 +317,31 @@ func Status() string {
 // Radiance exposes active connection byte counters; this wrapper retains the
 // last observed totals when a connection closes between polling intervals.
 func TrafficJSON() string {
+	up, down, open := foldTraffic()
+	if open < 0 {
+		if currentBackend() == nil {
+			return "{\"tx\":0,\"rx\":0}"
+		}
+		return currentTrafficJSON()
+	}
+	encoded, err := json.Marshal(map[string]int64{"tx": up, "rx": down})
+	if err != nil {
+		return "{\"tx\":0,\"rx\":0}"
+	}
+	return string(encoded)
+}
+
+// foldTraffic folds closed connections into the retained totals and returns
+// the totals with the number of open connections; open is -1 when the
+// backend is missing or cannot list its connections (nothing folded).
+func foldTraffic() (int64, int64, int) {
 	b := currentBackend()
 	if b == nil {
-		return "{\"tx\":0,\"rx\":0}"
+		return 0, 0, -1
 	}
 	connections, err := b.VPNConnections()
 	if err != nil {
-		return currentTrafficJSON()
+		return 0, 0, -1
 	}
 
 	current := make(map[string]byteTotals, len(connections))
@@ -324,12 +364,7 @@ func TrafficJSON() string {
 	up := state.completedUp + liveUp
 	down := state.completedDn + liveDown
 	state.trafficMu.Unlock()
-
-	encoded, err := json.Marshal(map[string]int64{"tx": up, "rx": down})
-	if err != nil {
-		return "{\"tx\":0,\"rx\":0}"
-	}
-	return string(encoded)
+	return up, down, len(connections)
 }
 
 func currentTrafficJSON() string {

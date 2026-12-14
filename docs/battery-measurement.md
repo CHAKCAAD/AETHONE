@@ -93,3 +93,26 @@ bounded at 4 096 entries); Energy profiler (API 26+) for wakeups/alarms.
 * `data_manager_phase2_test.dart`: 10× open/close of the Data Manager = 10
   state reads, 0 timers left; `VisiblePeriodic` makes zero wakeups while the
   UI is off screen.
+
+## Round 34 — tunnel cores (2026-12-14)
+
+Field report (owner device, 2026-12-14, NOT a controlled measurement):
+Psiphon over WARP, ~15 min mostly in the background, Android showed 8m51s
+CPU for the app; MASQUE with ~10 min of YouTube showed 4m14s. Per minute,
+the near-idle Psiphon-over-WARP session cost more than MASQUE under a video
+load, so the idle paths were audited.
+
+Changes (`scripts/aether-battery.patch`, applied after the routing index in
+`build_native.sh`, `build_native_desktop.sh` and `native-ci.yml`):
+
+| Where | Before | After |
+|---|---|---|
+| WARP (`wireguard.rs` health task) | a DNS probe through the tunnel every ~3 s for the whole session, idle or not: the radio never rests | no probe while the peer is already sending; idle (20 s with nothing sent) backs off 3 → 6 → 12 → 24 s; the first user packet resets it. A dead tunnel is still found within `AETHER_WG_STALE_SECS` (10 s) of the first unanswered probe |
+| Psiphon (`psiphon.rs`) | diagnostic notices and network parameters always on, every line parsed as JSON by the core | only when `AETHER_LOG_LEVEL` is debug/trace, or `AETHER_PSIPHON_DIAGNOSTICS=1`. `Tunnels` and `ListeningSocksProxyPort` are not diagnostic, so connection tracking is unchanged |
+| Tor (`tor.rs`, arti) | background work (directory refresh, preemptive circuits, channel padding) all session | after 2 min with no new stream arti goes to `DormantMode::Soft`; the next stream wakes it (`Normal`) |
+| Lantern (`lanternbridge/bridge.go`) | retention poller every 150 ms for the whole session | 150 ms while a connection is open; 1 s after ~3 s with none open |
+
+Not changed: WireGuard's 250 ms timer tick (boringtun's own cadence),
+persistent keepalive 25 s (NAT), MASQUE's 20 s QUIC keepalive, the netstack's
+250 ms idle tick. To verify, repeat S2 for Psiphon over WARP and for Tor on
+builds before and after round 34 and compare the app's CPU time.
