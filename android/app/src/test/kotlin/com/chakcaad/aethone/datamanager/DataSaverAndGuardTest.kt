@@ -67,8 +67,10 @@ class DataSaverAndGuardTest {
         QuotaGuard.setForTest(setOf(uidBlocked), armed = true, tracking = true)
         assertTrue(QuotaGuard.refuseFlow(tcp, app, 40000, dst, 443, uidBlocked))
         assertTrue(QuotaGuard.refuseFlow(udp, app, 40001, dst, 443, uidBlocked))
-        // work profile / secondary user copy of the same app (same appId)
-        assertTrue(QuotaGuard.refuseFlow(tcp, app, 40002, dst, 443, 1_000_000 + uidBlocked))
+        // phase 2: the block is keyed by the FULL uid — the same package in
+        // a work profile / another user is a different identity whose usage
+        // this quota never measured, so it is not refused
+        assertFalse(QuotaGuard.refuseFlow(tcp, app, 40002, dst, 443, 1_000_000 + uidBlocked))
         assertFalse(QuotaGuard.refuseFlow(tcp, app, 40003, dst, 443, uidOther))
     }
 
@@ -100,21 +102,25 @@ class DataSaverAndGuardTest {
         assertFalse(QuotaGuard.refuseFlow(udp, app, 41001, dst, 3478, uidBlocked))
         assertFalse(QuotaGuard.refuseFlow(tcp, app, 41002, dst, 443, uidOther))
         // the app crosses its limit: same flow table, new block set
-        val f = QuotaGuard::class.java.getDeclaredField("blockedAppIds").apply { isAccessible = true }
-        f.set(QuotaGuard, setOf(uidBlocked))
-        assertEquals(1, QuotaGuard.revalidate(tcp, app, 41000, dst, 443))
-        assertEquals(1, QuotaGuard.revalidate(udp, app, 41001, dst, 3478))
-        assertEquals(0, QuotaGuard.revalidate(tcp, app, 41002, dst, 443))
-        // a flow the guard never saw is kept (never guessed)
-        assertEquals(0, QuotaGuard.revalidate(tcp, app, 49999, dst, 443))
+        QuotaGuard.setBlockSetForTest(BlockSet(mapOf(uidBlocked to setOf(NetScope.ANY)), Long.MAX_VALUE), armed = true)
+        // a flow the table does not know is looked up; unresolved -> kept
+        QuotaGuard.ownerLookupForTest = { _, _, _, _, _ -> -1 }
+        try {
+            assertEquals(1, QuotaGuard.revalidate(tcp, app, 41000, dst, 443))
+            assertEquals(1, QuotaGuard.revalidate(udp, app, 41001, dst, 3478))
+            assertEquals(0, QuotaGuard.revalidate(tcp, app, 41002, dst, 443))
+            // a flow the guard never saw and cannot resolve is kept (never guessed)
+            assertEquals(0, QuotaGuard.revalidate(tcp, app, 49999, dst, 443))
+        } finally {
+            QuotaGuard.ownerLookupForTest = null
+        }
     }
 
     @Test fun releaseUnblocksNewFlows() {
         QuotaGuard.setForTest(setOf(uidBlocked), armed = true, tracking = true)
         assertTrue(QuotaGuard.refuseFlow(tcp, app, 42000, dst, 443, uidBlocked))
         // evaluation after a release grant leaves the block set empty
-        val f = QuotaGuard::class.java.getDeclaredField("blockedAppIds").apply { isAccessible = true }
-        f.set(QuotaGuard, emptySet<Int>())
+        QuotaGuard.setBlockSetForTest(BlockSet.EMPTY, armed = true)
         assertFalse(QuotaGuard.refuseFlow(tcp, app, 42001, dst, 443, uidBlocked))
     }
 }

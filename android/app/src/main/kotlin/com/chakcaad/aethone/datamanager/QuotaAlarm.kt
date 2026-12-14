@@ -59,6 +59,9 @@ class QuotaAlarmReceiver : BroadcastReceiver() {
             QuotaAlarm.ACTION -> Unit
             else -> return
         }
+        // The in-tunnel loop already evaluates (and more often): a second
+        // pass here would only repeat its NetworkStats queries.
+        if (QuotaGuard.loopActive && System.currentTimeMillis() - QuotaGuard.lastEvalAt < 10 * 60_000L) return
         val done = goAsync()
         Thread({
             try {

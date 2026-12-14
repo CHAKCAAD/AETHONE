@@ -211,6 +211,18 @@ class AethoneVpnService : VpnService() {
             return svc.liveScope
         }
 
+        /// Smart Data Manager (phase 2) — the tunnel's total TUN bytes (rx +
+        /// tx) through the counter gate: an in-process read used to skip
+        /// NetworkStats queries while the tunnel is idle. null = no engine /
+        /// unreadable (the caller then never skips).
+        fun tunnelBytes(): Long? {
+            val svc = instance ?: return null
+            if (!svc.zeptunUp) return null
+            val rx = svc.readCounter(STATS_RX_BYTES)
+            val tx = svc.readCounter(STATS_TX_BYTES)
+            return if (rx < 0 || tx < 0) null else rx + tx
+        }
+
         /// Smart Data Manager — zeptun_revalidate_flows through the counter
         /// gate: runs only while the engine is OPEN and can never overlap
         /// nativeStop's destroy (the same door every counter read uses).

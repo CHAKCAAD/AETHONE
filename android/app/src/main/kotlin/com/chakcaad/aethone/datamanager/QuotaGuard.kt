@@ -17,77 +17,134 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.chakcaad.aethone.AethoneVpnService
 import com.chakcaad.aethone.R
+import com.chakcaad.aethone.analytics.TrafficMeter
 import com.chakcaad.aethone.analytics.TrafficStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ScheduledExecutorService
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/// Smart Data Manager — the runtime (docs/data-manager.md §4–§6).
+/// Smart Data Manager — the runtime (docs/data-manager.md §4–§6, §8).
 ///
 /// ENFORCEMENT (Block) happens in exactly one place: the per-flow route
 /// callback Aethone already owns (HybridRouter.route, called by zeptun for
 /// every NEW TCP/UDP flow BEFORE the upstream dial). A flow whose owner uid
 /// (ConnectivityManager.getConnectionOwnerUid — the same lookup Hybrid
-/// Routing and Family Shield use) belongs to a blocked app is answered
-/// ROUTE_REJECT (TCP RST / ICMP unreachable) — it never leaves the phone.
-/// Flows already open are aborted through zeptun_revalidate_flows (the
-/// Family Shield hook), asked through the VPN service's counter gate so the
-/// call can never overlap the engine's destroy.
+/// Routing and Family Shield use) is in the current [BlockSet] for the
+/// CURRENT underlying network is answered ROUTE_REJECT (TCP RST / ICMP
+/// unreachable) — it never leaves the phone. Flows already open are aborted
+/// through zeptun_revalidate_flows (the Family Shield hook), asked through
+/// the VPN service's counter gate so the call can never overlap the
+/// engine's destroy.
+///
+/// Phase 2 (hardening + battery):
+///  * open flows: a flow opened before its app was blocked (even before the
+///    rule existed, or while no layer needed its owner) is resolved at
+///    revalidation through the same platform lookup ([revalidate]); the
+///    [FlowTable] is only a bounded LRU cache of owners. A flow whose owner
+///    cannot be resolved is never attributed — it is counted and the UI says
+///    enforcement is partial until that connection reconnects;
+///  * the owner lookup per NEW flow happens only while some app is really
+///    blocked (or another layer needs it anyway) — no binder call per flow
+///    just because a rule exists;
+///  * network switch: blocks carry their rule's network scope and are
+///    matched per flow against [currentNet] (BlockSet) — no stale Wi-Fi
+///    block on mobile, no window where the old block set applies; the
+///    network is tracked by its Network handle (an onLost of the OLD network
+///    after the new one arrived does not blank the new one);
+///  * one session generation: work started for an earlier tunnel never
+///    publishes into a later one (VPN reconnect, stop during evaluation);
+///  * scheduling (GuardSchedule): event-driven + exact clock edges; polling
+///    only while a tunnel runs and an enabled rule exists, gated by the
+///    tunnel's own byte counter so an idle tunnel makes no NetworkStats
+///    query; the guard thread exits when nothing is scheduled.
 ///
 /// Never used for blocking: VpnService.Builder.addAllowedApplication /
 /// addDisallowedApplication (an excluded app would simply bypass the tunnel
 /// to the normal network). An app OUTSIDE the tunnel, the VPN off, proxy
-/// mode, an unknown owner uid, Aethone itself and critical system
-/// components are never "blocked": those rules degrade to Notify and say why.
-///
-/// Cost: evaluation is a few NetworkStatsManager binder calls on ONE
-/// low-priority thread — every 60 s while the tunnel runs and a Block rule
-/// exists (15 s when such an app is >= 90 %, 5 min with the screen off),
-/// otherwise only when the UI asks or an inexact 30-min alarm fires. The
-/// route callback does one hash-set lookup per new flow.
+/// mode, an unknown owner uid, a shared uid, Aethone itself and critical
+/// system components are never "blocked": those rules degrade to Notify and
+/// say why.
 object QuotaGuard {
     private const val TAG = "AethoneDM"
     const val CHANNEL_ID = "aethone_data_manager"
-    private const val FLOW_MAX = 4096
-    private const val FAST_MS = 15_000L
-    private const val NORMAL_MS = 60_000L
-    private const val SLOW_MS = 300_000L
+    /// Owner lookups one revalidation pass may spend on flows the table does
+    /// not know (each is one binder call on an engine worker thread).
+    private const val REVAL_LOOKUP_BUDGET = 512
+    /// A uid resolved as "unknown" is cached with this marker.
+    private const val UID_UNRESOLVED = -1
 
     @Volatile private var appContext: Context? = null
-    /// appIds (uid % 100000) whose new flows are refused. Immutable set.
-    @Volatile private var blockedAppIds: Set<Int> = emptySet()
-    /// true while a routed tunnel runs and at least one Block rule exists.
+    /// The enforcement snapshot of the last evaluation (immutable).
+    @Volatile private var blockSet: BlockSet = BlockSet.EMPTY
+    /// true while a routed tunnel runs and at least one enabled Block rule
+    /// exists: new flows are checked and recorded.
     @Volatile var armed: Boolean = false
         private set
-    /// true while a routed tunnel runs and any rule exists: new flows' owner
-    /// uids are remembered so a block that starts LATER can also abort the
-    /// flows opened before it (zeptun_revalidate_flows).
-    @Volatile var tracking: Boolean = false
-        private set
+    /// Kept for the route callback: same as [armed] since phase 2 (Notify /
+    /// Guide rules need no per-flow work at all).
+    val tracking: Boolean get() = armed
+    /// Whether the route callback must resolve every new flow's owner for
+    /// the quota: only while some app is blocked now (to refuse it). When no
+    /// app is blocked the owner is recorded only if another layer looked it
+    /// up anyway; the rest is resolved at revalidation.
+    val needsUid: Boolean get() = armed && !blockSet.isEmpty
     @Volatile private var tunnelUp = false
     @Volatile var currentNet: NetScope? = null
         private set
-    private val flowUids = ConcurrentHashMap<String, Int>()
+    @Volatile private var currentNetwork: Network? = null
+    /// Bumped on every tunnel up / down: an evaluation publishes its runtime
+    /// state only into the session it started in.
+    private val session = AtomicLong()
+    /// Bumped on every underlying-network change.
+    private val netGeneration = AtomicLong()
+    private val flows = FlowTable()
     val refusedFlows = AtomicLong()
     val abortedFlows = AtomicLong()
+    /// Open flows a revalidation could not attribute (owner unknown / lookup
+    /// budget spent) since the current block began — the UI's «partial».
+    val unresolvedOpenFlows = AtomicLong()
+    val resolvedByLookup = AtomicLong()
+    private val revalBudget = AtomicInteger(0)
     private val evalLock = Any()
-    private var exec: ScheduledExecutorService? = null
+    private var exec: ScheduledThreadPoolExecutor? = null
     private var loop: ScheduledFuture<*>? = null
+    private val evalQueued = AtomicBoolean(false)
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile var lastEvalAt = 0L
         private set
+    @Volatile private var lastFullAt = 0L
+    @Volatile private var lastFullTunnelBytes: Long? = null
+    @Volatile private var headroom: Long? = null
     @Volatile private var nearLimit = false
+    @Volatile private var nextBoundary: Long? = null
+    @Volatile private var anyEnabled = false
     @Volatile private var lastState: JSONObject? = null
+    @Volatile private var lastError: String? = null
     /// Evaluation cost bookkeeping for the performance report.
     @Volatile var lastEvalMs = 0L
         private set
     val evalCount = AtomicLong()
+    /// Instrumentation (battery tests / perf report).
+    val ticks = AtomicLong()
+    val gatedSkips = AtomicLong()
+    val netCallbacksRegistered = AtomicLong()
+    val netCallbacksUnregistered = AtomicLong()
+
+    /// Unit-test seams.
+    @Volatile internal var ownerLookupForTest: ((Int, ByteArray, Int, ByteArray, Int) -> Int)? = null
+    @Volatile internal var nowForTest: (() -> Long)? = null
+    @Volatile internal var scopeForTest: AethoneVpnService.Companion.TunnelScope? = null
+    private fun now(): Long = nowForTest?.invoke() ?: System.currentTimeMillis()
+    private fun liveScope(): AethoneVpnService.Companion.TunnelScope? = scopeForTest ?: AethoneVpnService.tunnelScope()
 
     /// Packages that are never blocked, whatever the user configured:
     /// connectivity, telephony, system UI, Play services / Store.
@@ -105,42 +162,107 @@ object QuotaGuard {
 
     // ------------------------------------------------------ engine path --
 
-    private fun flowKey(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int): String {
-        val sb = StringBuilder(48).append(proto).append('|')
-        for (b in src) sb.append(b.toInt() and 0xff).append('.')
-        sb.append(':').append(sport).append('>')
-        for (b in dst) sb.append(b.toInt() and 0xff).append('.')
-        return sb.append(':').append(dport).toString()
-    }
-
     /// From HybridRouter.route (engine thread), after Family Shield let the
     /// flow through. true = refuse it. An unknown owner is never refused.
+    /// Also keeps the flow table honest: the 5-tuple's entry is replaced by
+    /// this flow's owner, or removed when this flow's owner is unknown.
     fun refuseFlow(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int, uid: Int?): Boolean {
-        if (!tracking || uid == null || uid < 0) return false
-        if (armed && (uid % 100_000) in blockedAppIds) {
+        if (!armed) return false
+        val key = flows.key(proto, src, sport, dst, dport)
+        if (uid == null || uid < 0) {
+            flows.remove(key)
+            return false
+        }
+        if (blockSet.blocks(uid, currentNet, now())) {
             refusedFlows.incrementAndGet()
             return true
         }
-        if (flowUids.size >= FLOW_MAX) flowUids.clear()
-        flowUids[flowKey(proto, src, sport, dst, dport)] = uid
+        flows.put(key, uid)
         return false
     }
 
+    /// From dev.zeptun.Zeptun.meter (engine thread): a TCP flow closed.
+    fun onFlowClosed(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int) {
+        if (!armed) return
+        flows.remove(flows.key(proto, src, sport, dst, dport))
+    }
+
     /// From Zeptun.revalidate (engine thread): 1 = abort this open flow.
+    /// A flow the table does not know is resolved through the platform's
+    /// owner lookup (bounded per pass); still unknown → kept and counted.
     fun revalidate(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int): Int {
         if (!armed) return 0
-        val uid = flowUids[flowKey(proto, src, sport, dst, dport)] ?: return 0
-        if ((uid % 100_000) in blockedAppIds) {
+        val bs = blockSet
+        if (bs.isEmpty) return 0
+        val key = flows.key(proto, src, sport, dst, dport)
+        var uid = flows.get(key)
+        if (uid == null) {
+            if (revalBudget.getAndDecrement() > 0) {
+                val u = lookupOwner(proto, src, sport, dst, dport)
+                if (u >= 0) {
+                    resolvedByLookup.incrementAndGet()
+                    flows.put(key, u)
+                    uid = u
+                } else {
+                    flows.put(key, UID_UNRESOLVED)
+                    unresolvedOpenFlows.incrementAndGet()
+                    return 0
+                }
+            } else {
+                revalBudget.incrementAndGet()
+                unresolvedOpenFlows.incrementAndGet()
+                return 0
+            }
+        }
+        if (uid < 0) return 0
+        if (bs.blocks(uid, currentNet, now())) {
             abortedFlows.incrementAndGet()
+            flows.remove(key)
             return 1
         }
         return 0
     }
 
-    /// Unit-test seam (QuotaGuardTest): the state an evaluation would leave.
-    internal fun setForTest(blocked: Set<Int>, armed: Boolean, tracking: Boolean) {
-        blockedAppIds = blocked; this.armed = armed; this.tracking = tracking; flowUids.clear()
+    private fun lookupOwner(proto: Int, src: ByteArray, sport: Int, dst: ByteArray, dport: Int): Int {
+        ownerLookupForTest?.let { return it(proto, src, sport, dst, dport) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+        if (proto != 6 && proto != 17) return -1
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return -1
+        return try {
+            cm.getConnectionOwnerUid(
+                proto,
+                InetSocketAddress(InetAddress.getByAddress(src), sport),
+                InetSocketAddress(InetAddress.getByAddress(dst), dport),
+            )
+        } catch (_: Exception) {
+            -1
+        }
     }
+
+    /// Asks zeptun to re-check every open flow, with a fresh lookup budget.
+    private fun requestRevalidation(): Boolean {
+        revalBudget.set(REVAL_LOOKUP_BUDGET)
+        val ok = AethoneVpnService.revalidateFlowsGated()
+        if (!ok) Log.w(TAG, "revalidate not run (engine not open); new flows are refused anyway")
+        return ok
+    }
+
+    /// Unit-test seam (QuotaGuardTest): the state an evaluation would leave.
+    /// [blocked] uids block on every network until [validUntil].
+    internal fun setForTest(blocked: Set<Int>, armed: Boolean, tracking: Boolean = armed, validUntil: Long = Long.MAX_VALUE) {
+        setBlockSetForTest(BlockSet(blocked.associateWith { setOf(NetScope.ANY) }, validUntil), armed && tracking)
+        flows.clear()
+        unresolvedOpenFlows.set(0); resolvedByLookup.set(0)
+    }
+
+    internal fun setBlockSetForTest(bs: BlockSet, armed: Boolean) {
+        blockSet = bs; this.armed = armed
+        revalBudget.set(REVAL_LOOKUP_BUDGET)
+    }
+
+    internal fun setNetForTest(net: NetScope?) { currentNet = net }
+    internal val flowTableForTest: FlowTable get() = flows
+    internal fun blockSetForTest(): BlockSet = blockSet
 
     // -------------------------------------------------------- lifecycle --
 
@@ -155,53 +277,92 @@ object QuotaGuard {
     @Synchronized
     fun onTunnelUp(context: Context) {
         init(context)
+        session.incrementAndGet()
         tunnelUp = true
-        val routed = AethoneVpnService.tunnelScope()?.routed == true
-        armed = wantsRoutedStart(context) && routed
-        tracking = routed && runCatching { ConfigStore.get(context).read().rules.isNotEmpty() }.getOrDefault(false)
-        registerNet(context)
-        reschedule(0)
+        blockSet = BlockSet.EMPTY
+        flows.clear()
+        unresolvedOpenFlows.set(0)
+        lastFullTunnelBytes = null
+        lastFullAt = 0
+        val cfg = runCatching { ConfigStore.get(context).read() }.getOrNull()
+        val routed = liveScope()?.routed == true
+        armed = routed && cfg?.rules?.any { it.enabled && it.action == OverAction.BLOCK } == true
+        anyEnabled = cfg != null && (cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled })
+        if (armed) registerNet(context)
+        if (anyEnabled) reschedule(0)
     }
 
     @Synchronized
     fun onTunnelDown() {
+        session.incrementAndGet()
         tunnelUp = false
         armed = false
-        tracking = false
-        blockedAppIds = emptySet()
-        flowUids.clear()
+        blockSet = BlockSet.EMPTY
+        flows.clear()
+        unresolvedOpenFlows.set(0)
+        lastFullTunnelBytes = null
         loop?.cancel(false)
         loop = null
         unregisterNet()
         appContext?.let { QuotaAlarm.sync(it) }
     }
 
-    private fun executor(): ScheduledExecutorService = exec ?: ScheduledThreadPoolExecutor(1) { r ->
+    /// Whether the in-tunnel loop is running (the alarm then skips).
+    val loopActive: Boolean get() = tunnelUp && loop != null
+
+    internal val loopScheduledForTest: Boolean get() = loop?.let { !it.isDone } == true
+    internal val netCallbackForTest: ConnectivityManager.NetworkCallback? get() = netCallback
+
+    private fun executor(): ScheduledThreadPoolExecutor = exec ?: ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "aethone-dm").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
-    }.apply { removeOnCancelPolicy = true }.also { exec = it }
+    }.apply {
+        removeOnCancelPolicy = true
+        // battery: the guard thread exits when nothing is scheduled (VPN
+        // off / no rule) instead of parking for the life of the process
+        setKeepAliveTime(30, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }.also { exec = it }
+
+    /// Number of live guard threads (battery regression tests).
+    internal val guardThreadsForTest: Int get() = exec?.poolSize ?: 0
+    internal val queuedTasksForTest: Int get() = exec?.queue?.size ?: 0
 
     @Synchronized
     private fun reschedule(delayMs: Long) {
-        if (!tunnelUp) return
         loop?.cancel(false)
-        loop = executor().schedule({
-            val ctx = appContext ?: return@schedule
-            try { evaluate(ctx, "tunnel") } catch (t: Throwable) { Log.w(TAG, "evaluate failed", t) }
-            reschedule(cadence(ctx))
-        }, delayMs, TimeUnit.MILLISECONDS)
+        loop = null
+        if (!tunnelUp || !anyEnabled) return
+        val s = session.get()
+        loop = executor().schedule({ tick(s) }, delayMs, TimeUnit.MILLISECONDS)
     }
 
-    private fun cadence(ctx: Context): Long {
-        if (!armed) return SLOW_MS
-        if (nearLimit) return FAST_MS
+    /// One loop tick: gate, maybe a full pass, schedule the next one.
+    private fun tick(s: Long) {
+        if (s != session.get()) return
+        ticks.incrementAndGet()
+        val ctx = appContext ?: return
+        val now = now()
+        val bytes = AethoneVpnService.tunnelBytes()
+        val delta = if (bytes != null && lastFullTunnelBytes != null) bytes - lastFullTunnelBytes!! else null
+        val atEdge = nextBoundary?.let { now >= it } == true
+        if (atEdge || lastFullAt == 0L || GuardSchedule.needsFullEvaluation(delta, headroom, now - lastFullAt, armed)) {
+            try { evaluate(ctx, "tunnel") } catch (t: Throwable) { Log.w(TAG, "evaluate failed", t) }
+        } else {
+            gatedSkips.incrementAndGet()
+        }
+        if (s != session.get()) return
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        return if (pm?.isInteractive != false) NORMAL_MS else SLOW_MS
+        val base = GuardSchedule.cadence(tunnelUp, anyEnabled, armed, nearLimit, pm?.isInteractive != false)
+        GuardSchedule.nextDelay(base, nextBoundary, now())?.let { synchronized(this) { if (s == session.get()) reschedule(it) } }
     }
 
     /// Asynchronous re-evaluation (config changed, network changed).
+    /// Coalesced: requests that arrive while one is queued share it.
     fun requestEvaluate(context: Context, reason: String) {
         init(context)
+        if (!evalQueued.compareAndSet(false, true)) return
         executor().execute {
+            evalQueued.set(false)
             try { evaluate(context.applicationContext, reason) } catch (t: Throwable) { Log.w(TAG, "evaluate failed", t) }
         }
     }
@@ -210,35 +371,59 @@ object QuotaGuard {
 
     /// Aethone's own uid is always outside its VPN (loop prevention), so
     /// ITS default network is the real underlying network, never the TUN.
+    /// Registered only while a tunnel runs with an enabled Block rule (the
+    /// only consumer of the live network); one callback at most.
+    @Synchronized
     private fun registerNet(context: Context) {
         if (netCallback != null) return
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val n = scopeOf(caps)
-                if (n != currentNet) {
-                    currentNet = n
-                    requestEvaluate(context, "network")
-                }
+                onNetwork(context, network, scopeOf(caps))
             }
 
             override fun onLost(network: Network) {
-                currentNet = null
+                // only the network we are on: on a switch the new default's
+                // onAvailable / onCapabilitiesChanged can come BEFORE the old
+                // one's onLost
+                if (network == currentNetwork) onNetwork(context, null, null)
             }
         }
         try {
             cm.registerDefaultNetworkCallback(cb)
             netCallback = cb
+            netCallbacksRegistered.incrementAndGet()
         } catch (t: Throwable) {
             Log.w(TAG, "network callback failed; network-scoped blocks stay off", t)
         }
-        currentNet = readNet(context)
+        if (currentNetwork == null) currentNet = readNet(context)
     }
 
+    /// A network event (ConnectivityThread). The new network applies to the
+    /// very next flow (BlockSet matches per flow); open flows of apps that
+    /// become blocked on it are revalidated; the UI state is re-evaluated.
+    internal fun onNetwork(context: Context, network: Network?, scope: NetScope?) {
+        val before = currentNet
+        currentNetwork = network
+        if (scope == before) return
+        currentNet = scope
+        netGeneration.incrementAndGet()
+        val s = session.get()
+        if (armed && blockSet.newlyBlockedOn(scope, before, now()).isNotEmpty()) {
+            executor().execute { if (s == session.get() && armed) requestRevalidation() }
+        }
+        requestEvaluate(context, "network")
+    }
+
+    @Synchronized
     private fun unregisterNet() {
         val cb = netCallback ?: return
         netCallback = null
-        try { appContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Throwable) {}
+        currentNetwork = null
+        try {
+            appContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+            netCallbacksUnregistered.incrementAndGet()
+        } catch (_: Throwable) {}
     }
 
     fun scopeOf(caps: NetworkCapabilities?): NetScope? = when {
@@ -278,17 +463,22 @@ object QuotaGuard {
         val pm = context.packageManager
         val info = try { pm.getApplicationInfo(pkg, 0) } catch (_: Exception) { return Capability(false, "not-installed") }
         if (pkg == context.packageName) return Capability(false, "own-app")
-        if (info.uid % 100_000 < Process.FIRST_APPLICATION_UID) return Capability(false, "system-uid")
-        if (pkg in CRITICAL || pkg in extraCritical || pkg.startsWith("com.android.providers.")) return Capability(false, "critical-app")
         val sharers = try { pm.getPackagesForUid(info.uid)?.toList() ?: listOf(pkg) } catch (_: Exception) { listOf(pkg) }
-        if (sharers.any { it in CRITICAL || it in extraCritical || it == context.packageName }) return Capability(false, "shared-uid-critical")
+        val others = sharers.filter { it != pkg }.sorted()
+        if (info.uid % 100_000 < Process.FIRST_APPLICATION_UID) return Capability(false, "system-uid", others)
+        if (pkg in CRITICAL || pkg in extraCritical || pkg.startsWith("com.android.providers.")) return Capability(false, "critical-app", others)
+        if (sharers.any { it in CRITICAL || it in extraCritical || it == context.packageName }) return Capability(false, "shared-uid-critical", others)
         if ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && pm.getLaunchIntentForPackage(pkg) == null) {
-            return Capability(false, "system-app")
+            return Capability(false, "system-app", others)
         }
+        // Phase 2: Android counts AND routes a shared uid as one identity;
+        // blocking "this app" would silently block the others too, and its
+        // quota is their combined usage. Never an independent block.
+        if (others.isNotEmpty()) return Capability(false, "shared-uid", others)
         if (pkg in exempt) return Capability(false, "exempt")
         if (degraded) return Capability(false, "store-degraded")
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Capability(false, "android-too-old")
-        val scope = AethoneVpnService.tunnelScope() ?: return Capability(false, "vpn-off")
+        val scope = liveScope() ?: return Capability(false, "vpn-off")
         if (!scope.routed) return Capability(false, "unrouted-start")
         val inside = when (scope.appMode) {
             "allow" -> pkg in scope.apps
@@ -301,42 +491,87 @@ object QuotaGuard {
 
     // -------------------------------------------------------- evaluation --
 
+    /// Per-rule usage from the ONE primary source (docs/data-manager.md §2).
+    /// NetworkStats with Usage Access; otherwise, for «any network» rules
+    /// only, the tunnel meter as a LOWER BOUND — and only while Traffic
+    /// Analytics really records (a switched-off meter is "analytics-off",
+    /// never a measurement of zero). Every failure is UNMEASURED with its
+    /// reason; nothing unmeasured can block.
+    internal fun measure(
+        rules: List<QuotaRule>,
+        uids: Map<String, Int?>,
+        access: Boolean,
+        now: Long,
+        tz: TimeZone,
+        netstats: (Window) -> Map<Int, UsageSource.NetBytes>?,
+        analyticsOn: () -> Boolean,
+        tunnelTotals: (Window) -> Map<String, LongArray>?,
+        tunnelKey: (Int) -> String,
+    ): Map<String, Usage> {
+        val perWindow = HashMap<Window, Map<Int, UsageSource.NetBytes>?>()
+        val tunnelWin = HashMap<Window, Map<String, LongArray>?>()
+        val out = HashMap<String, Usage>()
+        for (r in rules) {
+            val uid = uids[r.app]
+            if (uid == null) { out[r.id] = Usage.unmeasured("not-installed"); continue }
+            val w = Periods.window(r, now, tz)
+            out[r.id] = when {
+                access -> {
+                    val m = perWindow.getOrPut(w) { netstats(w) }
+                    if (m == null) Usage.unmeasured("netstats-error")
+                    else m[uid].let { nb -> Usage(nb?.up(r.net) ?: 0L, nb?.down(r.net) ?: 0L, "netstats") }
+                }
+                r.net != NetScope.ANY -> Usage.unmeasured("no-usage-access")
+                !analyticsOn() -> Usage.unmeasured("analytics-off")
+                else -> {
+                    val m = tunnelWin.getOrPut(w) { tunnelTotals(w) }
+                    if (m == null) Usage.unmeasured("tunnel-error")
+                    else m[tunnelKey(uid)].let { v -> Usage(v?.get(0) ?: 0L, v?.get(1) ?: 0L, "tunnel", lowerBound = true) }
+                }
+            }
+        }
+        return out
+    }
+
     /// One full pass. Synchronous; called on the guard thread, the alarm
     /// thread or the channel's I/O thread (serialized by [evalLock]).
-    /// Returns the UI state document.
+    /// Returns the UI state document. Fail-safe: a pass that throws leaves
+    /// NO block behind (the block set is cleared) and the UI says why.
     fun evaluate(context: Context, reason: String): JSONObject = synchronized(evalLock) {
+        try {
+            evaluateLocked(context, reason).also { lastError = null }
+        } catch (t: Throwable) {
+            blockSet = BlockSet.EMPTY
+            lastError = t.javaClass.simpleName
+            Log.e(TAG, "evaluation failed; enforcement cleared (fail-open)", t)
+            throw t
+        }
+    }
+
+    private fun evaluateLocked(context: Context, reason: String): JSONObject {
         val t0 = System.nanoTime()
         val ctx = context.applicationContext
         init(ctx)
+        val s = session.get()
+        val gen = netGeneration.get()
+        val bytesAtStart = AethoneVpnService.tunnelBytes()
         val store = ConfigStore.get(ctx)
         val cfg = store.read()
-        val now = System.currentTimeMillis()
+        val now = now()
         val tz = TimeZone.getDefault()
         val access = UsageSource.hasUsageAccess(ctx)
         val pm = ctx.packageManager
         val events = ArrayList<HistoryStore.Event>()
 
         // --- usage, one NetworkStats query per distinct window -------------
-        val perWindow = HashMap<Window, Map<Int, UsageSource.NetBytes>?>()
-        fun uidUsage(w: Window) = perWindow.getOrPut(w) { UsageSource.perUid(ctx, w) }
-        val tunnelTotals = HashMap<Window, Map<String, LongArray>>()
         val uids = cfg.rules.map { it.app }.distinct().associateWith { uidFor(pm, it) }
-        val usage = HashMap<String, Usage>()
-        for (r in cfg.rules) {
-            val w = Periods.window(r, now, tz)
-            val uid = uids[r.app] ?: continue
-            val nsm = if (access) uidUsage(w) else null
-            if (nsm != null) {
-                val nb = nsm[uid]
-                usage[r.id] = Usage(nb?.up(r.net) ?: 0L, nb?.down(r.net) ?: 0L, "netstats")
-            } else if (r.net == NetScope.ANY) {
-                val m = tunnelTotals.getOrPut(w) {
-                    try { TrafficStore.get(ctx).appTotals(w.start, w.end) } catch (t: Throwable) { emptyMap() }
-                }
-                val v = m[r.app]
-                usage[r.id] = Usage(v?.get(0) ?: 0L, v?.get(1) ?: 0L, "tunnel")
-            }
-        }
+        val usage = measure(
+            cfg.rules, uids, access, now, tz,
+            netstats = { w -> UsageSource.perUid(ctx, w) },
+            analyticsOn = { TrafficMeter.recordingEnabled(ctx) },
+            tunnelTotals = { w -> try { TrafficStore.get(ctx).appTotals(w.start, w.end) } catch (t: Throwable) { null } },
+            tunnelKey = { uid -> try { pm.getPackagesForUid(uid)?.minOrNull() } catch (_: Exception) { null } ?: "uid:${uid % 100_000}" },
+        )
 
         // --- global budgets (device totals; the same single source) ---------
         val budgetRules = cfg.budgets.filter { it.enabled && it.limitBytes > 0 && it.net in setOf(NetScope.MOBILE, NetScope.WIFI) }.map {
@@ -346,8 +581,9 @@ object QuotaGuard {
         val deviceByWindow = HashMap<Window, UsageSource.NetBytes?>()
         for (b in budgetRules) {
             val w = Periods.window(b, now, tz)
-            val nb = deviceByWindow.getOrPut(w) { UsageSource.device(ctx, w) } ?: continue
-            budgetUsage[b.id] = Usage(nb.up(b.net), nb.down(b.net), "netstats")
+            if (!access) { budgetUsage[b.id] = Usage.unmeasured("no-usage-access"); continue }
+            val nb = deviceByWindow.getOrPut(w) { UsageSource.device(ctx, w) }
+            budgetUsage[b.id] = if (nb == null) Usage.unmeasured("netstats-error") else Usage(nb.up(b.net), nb.down(b.net), "netstats")
         }
         val bres = QuotaEvaluator.evaluate(budgetRules, budgetUsage, emptyList(), cfg.alertLog, { Capability(false, "budget") }, QuotaEvaluator.Profile(), null, now, tz)
         val autoPct = bres.statuses.firstOrNull { it.rule.net == cfg.saver.autoEconomyNet && it.state != QuotaEvaluator.State.UNMEASURED }?.percent
@@ -362,10 +598,11 @@ object QuotaGuard {
         val critical = defaultCritical(ctx)
         val degraded = store.degraded != null
         val caps = HashMap<String, Capability>()
+        val netNow = currentNet ?: if (netCallback == null) readNet(ctx) else null
         val res = QuotaEvaluator.evaluate(
             cfg.rules, usage, cfg.grants, cfg.alertLog,
             { app -> caps.getOrPut(app) { capability(ctx, app, cfg.exempt, degraded, critical) } },
-            resolved.profile, currentNet ?: if (tunnelUp) null else readNet(ctx), now, tz,
+            resolved.profile, netNow, now, tz,
         )
 
         // --- block set + transitions ----------------------------------------
@@ -378,18 +615,27 @@ object QuotaGuard {
             val r = cfg.rules.firstOrNull { it.id == id }
             events += HistoryStore.Event("unblocked", id, r?.app, null)
         }
-        val newIds = res.blockedApps.mapNotNull { uids[it] }.map { it % 100_000 }.toSet()
-        val before = blockedAppIds
-        val routedNow = tunnelUp && AethoneVpnService.tunnelScope()?.routed == true
-        armed = routedNow && cfg.rules.any { it.enabled && it.action == OverAction.BLOCK }
-        tracking = routedNow && cfg.rules.isNotEmpty()
-        blockedAppIds = if (armed) newIds else emptySet()
-        if (armed && (blockedAppIds - before).isNotEmpty()) {
-            // abort the open flows of newly blocked apps
-            val ok = AethoneVpnService.revalidateFlowsGated()
-            if (!ok) Log.w(TAG, "revalidate not run (engine not open); new flows are refused anyway")
+        val boundary = GuardSchedule.nextBoundary(cfg.rules, cfg.budgets, cfg.grants, cfg.saver, now, tz)
+        val scopeByUid = HashMap<Int, MutableSet<NetScope>>()
+        for ((app, sc) in res.blockScopes) {
+            val uid = uids[app] ?: continue
+            scopeByUid.getOrPut(uid) { HashSet() } += sc
         }
+        val routedNow = tunnelUp && liveScope()?.routed == true
+        val wantArmed = routedNow && cfg.rules.any { it.enabled && it.action == OverAction.BLOCK }
+        val nextSet = if (wantArmed) BlockSet(scopeByUid, boundary ?: Long.MAX_VALUE) else BlockSet.EMPTY
+        // headroom of the enforceable Block rules not over yet (counter gate)
+        headroom = res.statuses.filter {
+            it.rule.action == OverAction.BLOCK && it.rule.enabled && !it.blocking && !it.blockCandidate &&
+                it.state in setOf(QuotaEvaluator.State.OK, QuotaEvaluator.State.WARN, QuotaEvaluator.State.NEAR) &&
+                caps[it.rule.app]?.blockable == true
+        }.minOfOrNull { (it.effLimit - it.used).coerceAtLeast(0) }
         nearLimit = res.statuses.any { it.rule.action == OverAction.BLOCK && !it.blocking && it.percent >= 90.0 && it.state == QuotaEvaluator.State.NEAR }
+        nextBoundary = boundary
+        // publish into THIS tunnel session only (a reconnect / stop that
+        // happened during the pass owns the runtime state now)
+        publish(ctx, s, wantArmed, nextSet, cfg, fromLoop = reason == "tunnel")
+        if (gen != netGeneration.get()) requestEvaluate(ctx, "network-raced")
 
         // --- alerts -----------------------------------------------------------
         val strings = cfg.strings
@@ -427,21 +673,24 @@ object QuotaGuard {
                 Log.w(TAG, "config persist failed", t)
             }
         }
-        if (events.isNotEmpty()) HistoryStore.get(ctx).add(events, now)
+        if (events.isNotEmpty()) runCatching { HistoryStore.get(ctx).add(events, now) }.onFailure { Log.w(TAG, "history write failed", it) }
 
         // --- UI state ---------------------------------------------------------
         val out = JSONObject()
         out.put("now", now).put("reason", reason)
         out.put("usageAccess", access)
+        out.put("analytics", TrafficMeter.recordingEnabled(ctx))
         out.put("sdk", Build.VERSION.SDK_INT)
         out.put("degraded", store.degraded ?: JSONObject.NULL)
         out.put("profile", JSONObject().put("id", resolved.profile.id).put("reason", resolved.reason)
             .put("scalePct", resolved.profile.scalePct).put("enforce", resolved.profile.enforce))
-        val scope = AethoneVpnService.tunnelScope()
-        out.put("tunnel", JSONObject().put("up", tunnelUp && scope != null).put("routed", scope?.routed == true)
-            .put("appMode", scope?.appMode ?: "off").put("armed", armed)
-            .put("net", (currentNet ?: readNet(ctx))?.name ?: JSONObject.NULL)
-            .put("refusedFlows", refusedFlows.get()).put("abortedFlows", abortedFlows.get()))
+        val ts: AethoneVpnService.Companion.TunnelScope? = liveScope()
+        out.put("tunnel", JSONObject().put("up", tunnelUp && ts != null).put("routed", ts?.routed == true)
+            .put("appMode", ts?.appMode ?: "off").put("armed", armed)
+            .put("net", (currentNet ?: netNow)?.name ?: JSONObject.NULL)
+            .put("refusedFlows", refusedFlows.get()).put("abortedFlows", abortedFlows.get())
+            .put("unresolvedOpenFlows", if (armed && !blockSet.isEmpty) unresolvedOpenFlows.get() else 0L)
+            .put("error", lastError ?: JSONObject.NULL))
         out.put("rules", JSONArray().apply { res.statuses.forEach { put(statusJson(store, it, caps[it.rule.app], uids[it.rule.app])) } })
         out.put("budgets", JSONArray().apply { bres.statuses.forEach { put(statusJson(store, it, null, null)) } })
         out.put("budgetConfig", JSONArray().apply { cfg.budgets.forEach { put(store.budgetJson(it)) } })
@@ -452,10 +701,45 @@ object QuotaGuard {
         })
         lastEvalMs = (System.nanoTime() - t0) / 1_000_000
         lastEvalAt = now
+        lastFullAt = now
+        lastFullTunnelBytes = bytesAtStart
         evalCount.incrementAndGet()
-        out.put("perf", JSONObject().put("evalMs", lastEvalMs).put("evals", evalCount.get()))
+        out.put("perf", JSONObject().put("evalMs", lastEvalMs).put("evals", evalCount.get())
+            .put("netstatsQueries", UsageSource.queryCount.get()).put("ticks", ticks.get()).put("gatedSkips", gatedSkips.get()))
         lastState = out
-        out
+        return out
+    }
+
+    /// Installs the result of a pass as the runtime state, if the tunnel
+    /// session did not change meanwhile; revalidates the open flows of every
+    /// app that became blocked on the current network; starts / stops the
+    /// loop and the network callback to match the configuration.
+    @Synchronized
+    private fun publish(ctx: Context, s: Long, wantArmed: Boolean, next: BlockSet, cfg: ConfigStore.Config, fromLoop: Boolean) {
+        if (s != session.get()) return
+        val before = blockSet
+        armed = wantArmed
+        blockSet = next
+        if (next.isEmpty) unresolvedOpenFlows.set(0)
+        if (!wantArmed) flows.clear()
+        anyEnabled = cfg.rules.any { it.enabled } || cfg.budgets.any { it.enabled }
+        if (tunnelUp) {
+            if (wantArmed) registerNet(ctx) else unregisterNet()
+            // the loop's own tick schedules its successor; any other pass
+            // (UI, edit, network) re-plans it from the state it just made —
+            // one future at most, never a second loop
+            if (!fromLoop) {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val base = GuardSchedule.cadence(tunnelUp, anyEnabled, wantArmed, nearLimit, pm?.isInteractive != false)
+                val d = GuardSchedule.nextDelay(base, nextBoundary, now())
+                if (d != null) reschedule(d) else { loop?.cancel(false); loop = null }
+            }
+        }
+        if (wantArmed && next.addedSince(before, currentNet, now()).isNotEmpty()) {
+            // abort the open flows of newly blocked apps (off this thread's
+            // lock: the call only bumps zeptun's epoch, workers do the rest)
+            executor().execute { if (s == session.get() && armed) requestRevalidation() }
+        }
     }
 
     private fun statusJson(store: ConfigStore, s: QuotaEvaluator.Status, cap: Capability?, uid: Int?): JSONObject =
@@ -469,6 +753,10 @@ object QuotaGuard {
             .put("blocking", s.blocking)
             .put("blockable", cap?.blockable ?: false).put("capReason", cap?.reason ?: JSONObject.NULL)
             .put("uid", uid ?: JSONObject.NULL)
+            .put("unmeasured", s.unmeasuredReason ?: JSONObject.NULL)
+            .put("lowerBound", s.lowerBound)
+            .put("candidate", s.blockCandidate)
+            .put("sharedWith", JSONArray(cap?.sharedWith ?: emptyList<String>()))
 
     // ----------------------------------------------------- notifications --
 

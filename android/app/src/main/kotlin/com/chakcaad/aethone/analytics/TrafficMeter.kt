@@ -150,6 +150,16 @@ object TrafficMeter {
         retentionDays = p.getInt("retentionDays", 90)
     }
 
+    /// Smart Data Manager (phase 2): whether Traffic Analytics records at
+    /// all, read from its persisted switch without touching the meter's
+    /// running state. The Data Manager's tunnel fallback must not read a
+    /// source the user switched off as if it were a measurement of zero.
+    fun recordingEnabled(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getBoolean("enabled", true)
+    } catch (_: Throwable) {
+        false
+    }
+
     fun configure(context: Context, enabled: Boolean?, domains: Boolean?, retention: Int?) {
         init(context)
         val e = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit()

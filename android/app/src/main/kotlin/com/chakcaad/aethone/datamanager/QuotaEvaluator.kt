@@ -47,6 +47,16 @@ object QuotaEvaluator {
         val depletionAt: Long?,
         /// This rule currently wants its app refused (state BLOCKED).
         val blocking: Boolean,
+        /// UNMEASURED: why (no-usage-access, analytics-off, netstats-error,
+        /// not-installed, …); null otherwise.
+        val unmeasuredReason: String? = null,
+        /// The usage is a LOWER BOUND (tunnel meter: TCP in the tunnel only,
+        /// only while Traffic Analytics records) — the UI says «at least».
+        val lowerBound: Boolean = false,
+        /// Over the limit and blockable on its OWN network, but that network
+        /// is not the current one (or the current one is unknown): the VPN
+        /// path blocks it the moment its network becomes current.
+        val blockCandidate: Boolean = false,
     )
 
     data class Alert(val ruleId: String, val app: String, val threshold: Int, val used: Long, val limit: Long, val blocked: Boolean)
@@ -57,9 +67,15 @@ object QuotaEvaluator {
         /// alert-log marks to persist: "ruleId|threshold" -> firedAt
         val marks: Map<String, Long>,
         val blockedApps: Set<String>,
+        /// Phase 2: app -> the network scopes of its over-limit, otherwise
+        /// blockable rules (current network NOT required). The VPN path
+        /// matches them against the network of each flow (BlockSet).
+        val blockScopes: Map<String, Set<NetScope>> = emptyMap(),
     )
 
     private const val MIN_ELAPSED_MS = 3_600_000L
+    /// Tolerated clock skew between a grant's creation and "now".
+    const val CLOCK_SLACK_MS = 5 * 60_000L
 
     fun evaluate(
         rules: List<QuotaRule>,
@@ -76,6 +92,7 @@ object QuotaEvaluator {
         val alerts = ArrayList<Alert>()
         val marks = HashMap<String, Long>()
         val blocked = HashSet<String>()
+        val scopes = HashMap<String, MutableSet<NetScope>>()
         for (r in rules) {
             val w = Periods.window(r, now, tz)
             val u = usage[r.id] ?: Usage.NONE
@@ -83,7 +100,11 @@ object QuotaEvaluator {
                 .sumOf { it.extraBytes.coerceAtLeast(0) }
             val scaled = scale(r.limitBytes, profile.scalePct)
             val eff = sat(scaled, extra)
-            val release = grants.filter { it.ruleId == r.id && it.kind.startsWith("release") && it.until > now }.maxOfOrNull { it.until }
+            // a release made "in the future" (the clock was set back after
+            // it) is not honoured: it would otherwise last the whole jump
+            val release = grants.filter {
+                it.ruleId == r.id && it.kind.startsWith("release") && it.until > now && now >= it.createdAt - CLOCK_SLACK_MS
+            }.maxOfOrNull { it.until }
             val pct = if (eff > 0) u.total.toDouble() * 100.0 / eff.toDouble() else 0.0
             val elapsed = (now - w.start).coerceAtLeast(MIN_ELAPSED_MS)
             val rate = u.total.toDouble() / elapsed.toDouble() // bytes per ms
@@ -97,6 +118,7 @@ object QuotaEvaluator {
             val cap = capability(r.app)
             var note: String? = null
             var blocking = false
+            var candidate = false
             val state = when {
                 !r.enabled -> State.DISABLED
                 r.period == PeriodKind.CUSTOM && now >= r.customTo -> State.EXPIRED
@@ -108,6 +130,7 @@ object QuotaEvaluator {
                     if (r.action == OverAction.BLOCK) {
                         note = blockNote(r, u, cap, profile, currentNet)
                         blocking = note == null
+                        candidate = note == null || note == "other-network" || note == "network-unknown"
                     }
                     if (blocking) State.BLOCKED else State.OVER
                 }
@@ -121,11 +144,15 @@ object QuotaEvaluator {
                 note = blockNote(r, u, cap, profile, currentNet)
             }
             if (blocking) blocked += r.app
+            if (candidate) scopes.getOrPut(r.app) { HashSet() } += r.net
 
             // alerts: only for an active, measured rule; one per threshold per window
             if (state in setOf(State.OK, State.WARN, State.NEAR, State.OVER, State.BLOCKED)) {
                 val crossed = r.thresholds.filter { pct >= it.toDouble() }.sorted()
-                val pending = crossed.filter { t -> (alertLog["${r.id}|$t"] ?: Long.MIN_VALUE) < w.start }
+                // fired in THIS window = a mark inside [start, end); a mark
+                // after the window's end means the clock moved back — the
+                // threshold may alert again rather than stay silent
+                val pending = crossed.filter { t -> (alertLog["${r.id}|$t"] ?: Long.MIN_VALUE).let { m -> m < w.start || m >= w.end } }
                 if (pending.isNotEmpty()) {
                     val top = pending.last()
                     for (t in pending) marks["${r.id}|$t"] = now
@@ -137,9 +164,12 @@ object QuotaEvaluator {
             statuses += Status(
                 r, w, u.total, u.up, u.down, u.source, eff, extra, pct, state, note,
                 release, forecast, depletion, blocking,
+                unmeasuredReason = if (state == State.UNMEASURED) (u.reason ?: "unmeasured") else null,
+                lowerBound = u.lowerBound,
+                blockCandidate = candidate && !blocking,
             )
         }
-        return Result(statuses, alerts, marks, blocked)
+        return Result(statuses, alerts, marks, blocked, scopes)
     }
 
     /// null = the block can really happen; else the reason it degrades to notify.

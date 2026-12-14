@@ -219,6 +219,7 @@ object DataManagerChannel {
     }
 
     @Volatile private var overviewCache: Pair<Long, String>? = null
+    private val pastDays = java.util.concurrent.ConcurrentHashMap<Long, UsageSource.NetBytes>()
 
     /// Overview: device totals per day (Mobile / Wi-Fi) for the last [days]
     /// local days, and the apps of the current month per network. Cached
@@ -233,7 +234,17 @@ object DataManagerChannel {
         var day = Periods.day(now, tz)
         val list = ArrayList<JSONObject>()
         for (i in 0 until n) {
-            val nb = UsageSource.device(ctx, day) ?: break
+            // a finished day (closed > 3 h ago, so its last NetworkStats
+            // bucket is persisted) never changes: answered from memory
+            // instead of 2 binder queries on every overview
+            val done = day.end < now - 3 * 3_600_000L
+            val nb = (if (done) pastDays[day.start] else null)
+                ?: (UsageSource.device(ctx, day) ?: break).also {
+                    if (done) {
+                        if (pastDays.size > 70) pastDays.clear()
+                        pastDays[day.start] = it
+                    }
+                }
             list += JSONObject().put("t", day.start).put("mobileUp", nb.mobileTx).put("mobileDown", nb.mobileRx)
                 .put("wifiUp", nb.wifiTx).put("wifiDown", nb.wifiRx)
             day = Periods.day(day.start - 1, tz)

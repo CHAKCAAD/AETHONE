@@ -67,6 +67,12 @@ object Zeptun {
             com.chakcaad.aethone.analytics.TrafficMeter.onMeter(proto, src, sport, dst, dport, route, up, down, closed)
         } catch (_: Throwable) {
         }
+        // Smart Data Manager: a closed TCP flow leaves the owner table
+        // (cheap no-op unless a Block rule is armed).
+        if (closed) try {
+            com.chakcaad.aethone.datamanager.QuotaGuard.onFlowClosed(proto, src, sport, dst, dport)
+        } catch (_: Throwable) {
+        }
     }
     /// Family Shield: validates the snapshot; keeps it for the next start and
     /// swaps it into a running engine atomically. null clears it. Returns 0 or

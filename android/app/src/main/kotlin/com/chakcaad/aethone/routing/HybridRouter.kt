@@ -173,14 +173,15 @@ object HybridRouter {
             val p = policy.get()
             val metering = com.chakcaad.aethone.analytics.TrafficMeter.active
             val shieldOn = com.chakcaad.aethone.shield.FamilyShield.active
-            // Smart Data Manager: a quota rule needs the owner uid too
-            // (one shared lookup, never a second one).
+            // Smart Data Manager: an armed quota sees every flow (to keep its
+            // owner table honest) but asks for the owner lookup only while
+            // some app is really blocked — one shared lookup, never a second.
             val quota = com.chakcaad.aethone.datamanager.QuotaGuard.tracking
             val needUid = com.chakcaad.aethone.shield.RouteGate.needsUid(
                 shieldOn && com.chakcaad.aethone.shield.FamilyShield.needsUid,
                 p?.hasAppRules == true,
                 metering,
-            ) || quota
+            ) || (quota && com.chakcaad.aethone.datamanager.QuotaGuard.needsUid)
             // no context yet (should not happen on a routed start): leave the
             // lookup to the meter's own fallback instead of booking INVALID
             val uid = if (needUid && appContext != null) ownerUid(proto, src, sport, dst, dport) else null

@@ -62,6 +62,11 @@ class ConfigStore(private val prefs: SharedPreferences) {
             if (v < VERSION) {
                 prefs.edit().putString("config_prev", raw).commit()
                 migrate(o, v)
+            } else if (v > VERSION && !prefs.contains("config_newer")) {
+                // a downgrade: this build decodes what it knows, and the
+                // next write would drop keys a newer build added — keep the
+                // newer document intact first (recoverable on re-upgrade)
+                prefs.edit().putString("config_newer", raw).commit()
             }
             decode(o)
         } catch (t: Throwable) {

@@ -36,6 +36,30 @@ import android.util.Log
 object UsageSource {
     private const val TAG = "AethoneDM"
 
+    /// Phase 2 instrumentation: NetworkStatsManager binder queries issued
+    /// by the Data Manager since process start (battery tests, perf report).
+    val queryCount = java.util.concurrent.atomic.AtomicLong()
+
+    /// Coalescing: a pass from the UI, an edit and the loop can land within
+    /// moments of each other and ask for the SAME windows; NetworkStats
+    /// cannot be fresher than its own poll, so an answer younger than
+    /// [CACHE_MS] is reused instead of queried again.
+    private const val CACHE_MS = 5_000L
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Any>>()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> cached(key: String, load: () -> T?): T? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        cache[key]?.let { (t, v) -> if (now - t in 0 until CACHE_MS) return v as T }
+        val v = load() ?: return null
+        if (cache.size > 32) cache.clear()
+        cache[key] = now to v
+        return v
+    }
+
+    /// Drops coalesced answers (Usage Access changed, tests).
+    fun invalidate() = cache.clear()
+
     class NetBytes {
         var mobileRx = 0L; var mobileTx = 0L
         var roamRx = 0L; var roamTx = 0L
@@ -86,10 +110,15 @@ object UsageSource {
     /// (user id included); UID_REMOVED / UID_TETHERING keep their own keys.
     fun perUid(context: Context, w: Window): Map<Int, NetBytes>? {
         if (!hasUsageAccess(context)) return null
+        return cached("uid|${w.start}|${w.end}") { perUidQuery(context, w) }
+    }
+
+    private fun perUidQuery(context: Context, w: Window): Map<Int, NetBytes>? {
         val m = nsm(context) ?: return null
         val out = HashMap<Int, NetBytes>()
         return try {
             for (type in intArrayOf(ConnectivityManager.TYPE_MOBILE, ConnectivityManager.TYPE_WIFI)) {
+                queryCount.incrementAndGet()
                 @Suppress("DEPRECATION")
                 val stats = m.querySummary(type, null, w.start, w.end)
                 stats.use { s ->
@@ -117,9 +146,14 @@ object UsageSource {
     /// single source of the global budgets. null without access.
     fun device(context: Context, w: Window): NetBytes? {
         if (!hasUsageAccess(context)) return null
+        return cached("dev|${w.start}|${w.end}") { deviceQuery(context, w) }
+    }
+
+    private fun deviceQuery(context: Context, w: Window): NetBytes? {
         val m = nsm(context) ?: return null
         return try {
             val nb = NetBytes()
+            queryCount.addAndGet(2)
             @Suppress("DEPRECATION")
             m.querySummaryForDevice(ConnectivityManager.TYPE_MOBILE, null, w.start, w.end).let { nb.mobileRx = it.rxBytes; nb.mobileTx = it.txBytes }
             @Suppress("DEPRECATION")
@@ -139,6 +173,7 @@ object UsageSource {
         val out = HashMap<Long, NetBytes>()
         return try {
             for (type in intArrayOf(ConnectivityManager.TYPE_MOBILE, ConnectivityManager.TYPE_WIFI)) {
+                queryCount.incrementAndGet()
                 @Suppress("DEPRECATION")
                 val stats = m.queryDetailsForUid(type, null, w.start, w.end, uid)
                 stats.use { s ->

@@ -171,10 +171,21 @@ object Periods {
 /// NetworkStatsManager, every network, interface bytes) or "tunnel"
 /// (Aethone's own meter: in-tunnel TCP payload only). [reliable] = false
 /// means the number must not drive enforcement (e.g. source unavailable).
-data class Usage(val up: Long, val down: Long, val source: String, val reliable: Boolean = true) {
+/// [lowerBound] = the real usage is at least this (tunnel meter: TCP only,
+/// only while Traffic Analytics records) — safe for a block (never
+/// over-counts), shown as «at least». [reason]: why a source is "none".
+data class Usage(
+    val up: Long,
+    val down: Long,
+    val source: String,
+    val reliable: Boolean = true,
+    val lowerBound: Boolean = false,
+    val reason: String? = null,
+) {
     val total: Long get() = up + down
     companion object {
         val NONE = Usage(0, 0, "none", reliable = false)
+        fun unmeasured(reason: String) = Usage(0, 0, "none", reliable = false, reason = reason)
     }
 }
 
@@ -183,8 +194,13 @@ data class Capability(
     val blockable: Boolean,
     /// Machine reason when not blockable: vpn-off, proxy-mode, app-outside-
     /// tunnel, unrouted-start, own-app, system-app, critical-app, exempt,
-    /// shared-uid-critical, android-too-old, store-degraded, not-installed.
+    /// shared-uid-critical, shared-uid, android-too-old, store-degraded,
+    /// not-installed.
     val reason: String? = null,
+    /// Other packages Android counts under the same uid (shared user id):
+    /// their bytes are inseparable from this app's, in NetworkStats and in
+    /// the VPN path alike.
+    val sharedWith: List<String> = emptyList(),
 )
 
 /// A temporary release or an extra allowance granted by the user.

@@ -95,4 +95,36 @@ class ConfigStoreTest {
         val c = ConfigStore(prefs).read()
         assertEquals(listOf("b"), c.rules.map { it.id })
     }
+
+    // ----------------------------------------------------------- phase 2 --
+
+    @Test fun newerVersionIsKeptIntactBeforeAnyWrite() {
+        val newer = """{"v":7,"futureKey":{"x":1},"rules":[{"id":"a","app":"x","limit":5,"period":"DAILY"}]}"""
+        prefs.edit().putString("config", newer).commit()
+        val s = ConfigStore(prefs)
+        assertEquals("a", s.read().rules.single().id)
+        assertNull(s.degraded)
+        s.update { it.copy(exempt = setOf("y")) }
+        // the newer document survives this build's rewrite
+        assertEquals(newer, prefs.getString("config_newer", null))
+    }
+
+    @Test fun corruptGrantDegradesWithoutRestrictions() {
+        prefs.edit().putString("config", """{"v":1,"rules":[{"id":"a","app":"x","limit":5,"period":"DAILY","action":"BLOCK"}],"grants":[{"id":"x"}]}""").commit()
+        val s = ConfigStore(prefs)
+        assertTrue(s.read().rules.isEmpty()) // no rule -> nothing can block
+        assertEquals("config-unreadable", s.degraded)
+    }
+
+    @Test fun migrationThenRoundTripKeepsUserSettings() {
+        prefs.edit().putString("config", """{"rules":[{"id":"a","app":"x","limit":5,"period":"BILLING","startDay":31,"net":"MOBILE","action":"BLOCK"}],"exempt":["k"]}""").commit()
+        val s = ConfigStore(prefs)
+        s.update { it }
+        val back = ConfigStore(prefs).read()
+        assertEquals(31, back.rules.single().startDay)
+        assertEquals(NetScope.MOBILE, back.rules.single().net)
+        assertEquals(OverAction.BLOCK, back.rules.single().action)
+        assertEquals(setOf("k"), back.exempt)
+        assertTrue(prefs.getString("config", "")!!.contains("\"v\":1"))
+    }
 }
