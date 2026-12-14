@@ -63,6 +63,8 @@ class SniScanRecord {
     this.method,
     this.detail,
     this.at,
+    this.scanId,
+    this.attempts = 1,
   });
 
   final String host;
@@ -73,6 +75,20 @@ class SniScanRecord {
 
   /// When the result was produced (null while queued/testing/never).
   final DateTime? at;
+
+  /// SNI Scanner 2.2 — the run that produced it ([SniScanController]'s
+  /// run id; never persisted, so a restored result is never «this run's»).
+  final int? scanId;
+
+  /// How many probe attempts the result took (a network error is retried
+  /// up to [SniScanController.maxRetries] times). A first-attempt pass
+  /// ranks above a retried one in «Select Top 6».
+  final int attempts;
+
+  /// True only for the core's own gateway verification (Aether/MASQUE) —
+  /// never a TLS-only handshake.
+  bool get isCoreVerified =>
+      status == SniScanStatus.valid && method == SniProbeMethod.core;
 
   bool get isFinal =>
       status != SniScanStatus.notTested &&
@@ -166,6 +182,131 @@ class SniScanProgress {
   int get remaining => total - done;
 }
 
+/// SNI Scanner 2.2 — the state of the last «Scan All Domains» run.
+enum SniFullScanPhase {
+  idle,
+  scanning,
+
+  /// Every candidate reached a verdict (pass, block, handshake failure).
+  completed,
+
+  /// Finished, but the check itself failed for some names (timeout,
+  /// network error, core error) — listed in [SniFullScanReport.errors].
+  completedWithFailures,
+
+  /// The user cancelled, or left the page.
+  cancelled,
+
+  /// Stopped by the system: a connection took the core mid-run, or no
+  /// candidate was eligible.
+  failed,
+}
+
+/// One per-domain error of a full run (kept in the final report).
+@immutable
+class SniScanError {
+  const SniScanError(this.host, this.status, this.detail);
+  final String host;
+  final SniScanStatus status;
+  final String? detail;
+}
+
+/// SNI Scanner 2.2 — the frozen outcome of one «Scan All Domains» run:
+/// its own id, its candidate list (canonical, de-duplicated, in the
+/// order they were scanned) and the result each one got IN THIS RUN.
+/// «Select Top 6» reads only this — never older results.
+@immutable
+class SniFullScanReport {
+  const SniFullScanReport({
+    required this.runId,
+    required this.phase,
+    required this.candidates,
+    required this.results,
+    this.startedAt,
+    this.finishedAt,
+  });
+
+  final int runId;
+  final SniFullScanPhase phase;
+  final List<String> candidates;
+  final Map<String, SniScanRecord> results;
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
+
+  /// A full cycle: every candidate got its result and nothing stopped it.
+  bool get complete =>
+      phase == SniFullScanPhase.completed ||
+      phase == SniFullScanPhase.completedWithFailures;
+
+  int get scanned => results.length;
+  int get coreVerified => results.values.where((r) => r.isCoreVerified).length;
+  int get tlsOnly =>
+      results.values.where((r) => r.status == SniScanStatus.reachable).length;
+  int get timedOut =>
+      results.values.where((r) => r.status == SniScanStatus.timeout).length;
+
+  /// Everything that did not pass (blocked, handshake/network/core error,
+  /// timeout).
+  int get failed => scanned - coreVerified - tlsOnly - timedOut;
+
+  /// Per-domain errors where the CHECK failed (no verdict).
+  List<SniScanError> get errors => [
+        for (final h in candidates)
+          if (results[h] case final r?)
+            if (_isCheckFailure(r.status)) SniScanError(h, r.status, r.detail),
+      ];
+
+  /// Expired: older than [kSniResultStaleAfter] (networks change).
+  bool isStale(DateTime now) =>
+      finishedAt == null || now.difference(finishedAt!) > kSniResultStaleAfter;
+}
+
+bool _isCheckFailure(SniScanStatus s) =>
+    s == SniScanStatus.timeout ||
+    s == SniScanStatus.networkError ||
+    s == SniScanStatus.coreError;
+
+/// Why «Select Top 6» could not pick.
+enum SniTopRefusal { noFullScan, stale, noneVerified }
+
+/// SNI Scanner 2.2 — ranks the CORE-VERIFIED names of one complete full
+/// run, best first, at most [limit]:
+///  1. only `valid` + method core (TLS-only, timeout, network/handshake
+///     error, blocked, core error never qualify);
+///  2. only names still [available] (a custom name deleted since is out);
+///  3. stability: a first-attempt pass before one that needed a retry;
+///  4. lower latency first (an unknown latency last);
+///  5. deterministic tie-break: the candidate's scan position, then the
+///     host name.
+List<String> rankTopSnis(
+  SniFullScanReport report, {
+  Set<String>? available,
+  int limit = kMaxMasqueSnis,
+}) {
+  final pos = {
+    for (var i = 0; i < report.candidates.length; i++) report.candidates[i]: i,
+  };
+  final ok = [
+    for (final r in report.results.values)
+      if (r.isCoreVerified &&
+          r.scanId == report.runId &&
+          (available == null || available.contains(r.host)))
+        r,
+  ];
+  ok.sort((a, b) {
+    final st = a.attempts.compareTo(b.attempts);
+    if (st != 0) return st;
+    final la = a.latencyMs ?? 1 << 30;
+    final lb = b.latencyMs ?? 1 << 30;
+    final l = la.compareTo(lb);
+    if (l != 0) return l;
+    final p = (pos[a.host] ?? 1 << 30).compareTo(pos[b.host] ?? 1 << 30);
+    if (p != 0) return p;
+    return a.host.compareTo(b.host);
+  });
+  return [for (final r in ok.take(limit)) r.host];
+}
+
 /// Where results live between launches (a separate key from the settings
 /// blob: results are not settings).
 abstract class SniResultStore {
@@ -257,6 +398,25 @@ class SniScanController extends ChangeNotifier {
   Future<void>? _loop;
   SniScanProgress _progress = const SniScanProgress();
 
+  // ---- SNI Scanner 2.2: «Scan All Domains» ----
+  int _runSeq = 0;
+  int _activeRun = 0;
+  int? _fullRunId;
+  List<String> _fullCandidates = const [];
+  final Map<String, SniScanRecord> _fullResults = {};
+  DateTime? _fullStarted;
+  SniFullScanPhase _fullPhase = SniFullScanPhase.idle;
+  SniFullScanReport? _lastFull;
+
+  /// The state of the last full run (idle before the first one).
+  SniFullScanPhase get fullPhase => _fullPhase;
+
+  /// True while a «Scan All Domains» run is the run in flight.
+  bool get fullRunning => _running && _fullRunId == _activeRun;
+
+  /// The frozen report of the last full run that ENDED (any outcome).
+  SniFullScanReport? get lastFullReport => _lastFull;
+
   bool get loading => _loading;
   bool get running => _running;
   SniScanProgress get progress => _progress;
@@ -313,6 +473,7 @@ class SniScanController extends ChangeNotifier {
     }
     final previous = _loop;
     final gen = ++_gen;
+    _activeRun = ++_runSeq;
     _running = true;
     _progress = SniScanProgress(total: fresh.length);
     _notify();
@@ -322,6 +483,88 @@ class SniScanController extends ChangeNotifier {
   }
 
   Future<void> testOne(String host, CoreSettings core) => scan([host], core);
+
+  /// SNI Scanner 2.2 — «Scan All Domains»: tests every eligible
+  /// [candidates] name (the page passes the whole AVAILABLE list: presets
+  /// and custom names) ONE AT A TIME through the same serialized runner
+  /// and the same probe as every other scan — no second job, no parallel
+  /// probe. Names are canonicalised, invalid ones skipped and duplicates
+  /// dropped; the candidate list is frozen for the run (a list change
+  /// mid-run never re-orders or re-identifies what is being scanned).
+  ///
+  /// Refused (returns false) while any scan runs, while a connection owns
+  /// the core, or when no candidate is eligible (phase [failed]). A
+  /// previous full run is never resumed or overlapped: the generation
+  /// token drops every late answer of an older run.
+  bool scanAll(List<String> candidates, CoreSettings core) {
+    if (_disposed || !_allowed() || _running) return false;
+    final fresh = <String>[];
+    for (final h in candidates) {
+      final n = normalizeSni(h);
+      if (!isValidSni(n) || fresh.contains(n)) continue;
+      fresh.add(n);
+    }
+    _fullResults.clear();
+    _fullStarted = _clock();
+    if (fresh.isEmpty) {
+      _fullRunId = null;
+      _fullCandidates = const [];
+      _fullPhase = SniFullScanPhase.failed;
+      _lastFull = SniFullScanReport(
+        runId: ++_runSeq,
+        phase: SniFullScanPhase.failed,
+        candidates: const [],
+        results: const {},
+        startedAt: _fullStarted,
+        finishedAt: _fullStarted,
+      );
+      _notify();
+      return false;
+    }
+    _fullCandidates = List.unmodifiable(fresh);
+    _fullPhase = SniFullScanPhase.scanning;
+    unawaited(scan(fresh, core));
+    _fullRunId = _activeRun;
+    _notify();
+    return true;
+  }
+
+  /// SNI Scanner 2.2 — «Select Top 6»: the ranked core-verified names of
+  /// the LAST COMPLETE full run, or why there are none. A cancelled,
+  /// failed or running full run, or one older than
+  /// [kSniResultStaleAfter], yields nothing.
+  ({List<String> ranked, SniTopRefusal? refusal}) topSnis({
+    Set<String>? available,
+    int limit = kMaxMasqueSnis,
+  }) {
+    final r = _lastFull;
+    if (fullRunning || r == null || !r.complete) {
+      return (ranked: const <String>[], refusal: SniTopRefusal.noFullScan);
+    }
+    if (r.isStale(_clock())) {
+      return (ranked: const <String>[], refusal: SniTopRefusal.stale);
+    }
+    final ranked = rankTopSnis(r, available: available, limit: limit);
+    return (
+      ranked: ranked,
+      refusal: ranked.isEmpty ? SniTopRefusal.noneVerified : null,
+    );
+  }
+
+  void _endFull(SniFullScanPhase phase) {
+    final id = _fullRunId;
+    if (id == null) return;
+    _fullRunId = null;
+    _fullPhase = phase;
+    _lastFull = SniFullScanReport(
+      runId: id,
+      phase: phase,
+      candidates: _fullCandidates,
+      results: Map.unmodifiable(_fullResults),
+      startedAt: _fullStarted,
+      finishedAt: _clock(),
+    );
+  }
 
   Future<void> _run(int gen, CoreSettings core, Future<void>? previous) async {
     // A cancelled run may still be unwinding its probe: never overlap.
@@ -333,7 +576,7 @@ class SniScanController extends ChangeNotifier {
     try {
       while (_queue.isNotEmpty && gen == _gen && !_disposed) {
         if (!_allowed()) {
-          cancel(); // a connection began: the rest of the run is cancelled
+          cancel(bySystem: true); // a connection began: the run stops
           return;
         }
         final host = _queue.removeAt(0);
@@ -344,20 +587,20 @@ class SniScanController extends ChangeNotifier {
         var attempt = 0;
         while (true) {
           try {
+            attempt++;
             r = await probe.probe(host, core);
           } catch (e) {
             r = SniProbeResult(sni: host, health: SniHealth.error, detail: '$e');
           }
           if (gen != _gen || _disposed) break;
-          if (r.health == SniHealth.networkError && attempt < maxRetries) {
-            attempt++;
+          if (r.health == SniHealth.networkError && attempt <= maxRetries) {
             continue;
           }
           break;
         }
         if (gen != _gen || _disposed) return; // stale: a cancel won
         if (r.health == SniHealth.cancelled && !_allowed()) {
-          cancel(); // the probe was refused: a connection owns the core
+          cancel(bySystem: true); // refused: a connection owns the core
           return;
         }
         final status = statusOfProbe(r);
@@ -368,7 +611,10 @@ class SniScanController extends ChangeNotifier {
           method: r.method,
           detail: r.detail,
           at: _clock(),
+          scanId: _activeRun,
+          attempts: attempt,
         );
+        if (_fullRunId == _activeRun) _fullResults[host] = _records[host]!;
         final pass =
             status == SniScanStatus.valid || status == SniScanStatus.reachable;
         _progress = SniScanProgress(
@@ -388,6 +634,14 @@ class SniScanController extends ChangeNotifier {
         probe.close();
       } catch (_) {}
       if (gen == _gen) {
+        if (_fullRunId == _activeRun) {
+          final done = _fullCandidates.every(_fullResults.containsKey);
+          _endFull(!done
+              ? SniFullScanPhase.failed
+              : _fullResults.values.any((r) => _isCheckFailure(r.status))
+                  ? SniFullScanPhase.completedWithFailures
+                  : SniFullScanPhase.completed);
+        }
         _running = false;
         _progress = _with(current: null, clearCurrent: true);
         _notify();
@@ -409,8 +663,15 @@ class SniScanController extends ChangeNotifier {
   /// Stops the run: the core job in flight is cancelled, finished results
   /// stay, the name in flight and the queued ones read «cancelled», and
   /// the generation moves on so a late answer is dropped.
-  void cancel() {
+  ///
+  /// [bySystem]: a connection took the core (the full-run phase reads
+  /// «failed», not «cancelled»). Either way a cancelled full run can never
+  /// feed «Select Top 6».
+  void cancel({bool bySystem = false}) {
     if (!_running) return;
+    if (_fullRunId == _activeRun) {
+      _endFull(bySystem ? SniFullScanPhase.failed : SniFullScanPhase.cancelled);
+    }
     _gen++;
     probe.cancelActive();
     final at = _clock();
@@ -443,7 +704,24 @@ class SniScanController extends ChangeNotifier {
   /// result is no longer about anything the user has).
   void forget(String host) {
     final h = normalizeSni(host);
-    _queue.remove(h);
+    final wasQueued = _queue.remove(h);
+    if (_fullRunId != null && _fullCandidates.contains(h)) {
+      // The candidate no longer exists: it leaves the frozen run list.
+      _fullCandidates = List.unmodifiable(
+        [for (final c in _fullCandidates) if (c != h) c],
+      );
+      _fullResults.remove(h);
+    }
+    if (wasQueued && _running) {
+      _progress = SniScanProgress(
+        total: _progress.total - 1,
+        done: _progress.done,
+        current: _progress.current,
+        passed: _progress.passed,
+        failed: _progress.failed,
+        timedOut: _progress.timedOut,
+      );
+    }
     if (_records.remove(h) != null) {
       _notify();
       unawaited(_store.save(_records));
