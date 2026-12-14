@@ -35,4 +35,6 @@
     <string name="vpn_hold_title">AETHONE — traffic blocked</string>
     <string name="vpn_hold_text">Protection hold: tunneled apps are blocked until the tunnel is back. Tap to open, or Disconnect.</string>
     <string name="vpn_hold_text_captive">This Wi-Fi needs sign-in. Traffic stays blocked; sign in, then reconnect.</string>
+    <string name="vpn_hold_unverified_title">AETHONE — protection state unknown</string>
+    <string name="vpn_hold_unverified_text">The blocking interface could not be re-created; AETHONE cannot confirm that traffic is blocked. Reconnect, or Disconnect.</string>
 </resources>

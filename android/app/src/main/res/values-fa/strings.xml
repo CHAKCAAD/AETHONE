@@ -30,4 +30,6 @@
     <string name="vpn_hold_title">AETHONE — ترافیک مسدود است</string>
     <string name="vpn_hold_text">نگه‌داشت حفاظت: تا برگشتن تونل، ترافیک برنامه‌های داخل تونل مسدود است. برای باز کردن لمس کنید یا قطع اتصال را بزنید.</string>
     <string name="vpn_hold_text_captive">این وای‌فای نیاز به ورود دارد. ترافیک مسدود می‌ماند؛ وارد شوید و دوباره وصل شوید.</string>
+    <string name="vpn_hold_unverified_title">AETHONE — وضعیت حفاظت نامعلوم</string>
+    <string name="vpn_hold_unverified_text">رابط مسدودکننده دوباره ساخته نشد؛ AETHONE نمی‌تواند مسدود بودن ترافیک را تأیید کند. دوباره وصل شوید یا قطع اتصال را بزنید.</string>
 </resources>

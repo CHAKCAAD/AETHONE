@@ -26,6 +26,7 @@ import com.chakcaad.aethone.net.NetworkWatch
 import com.chakcaad.aethone.net.PackageFacts
 import com.chakcaad.aethone.net.ProtectionLevel
 import com.chakcaad.aethone.net.ProtectionPolicy
+import com.chakcaad.aethone.net.ProtectionState
 import com.chakcaad.aethone.net.ProtectionStore
 import com.chakcaad.aethone.net.SystemExclusions
 import com.chakcaad.aethone.net.TunGuard
@@ -167,7 +168,17 @@ class AethoneVpnService : VpnService() {
         /// MainActivity.startVpn calls this BEFORE startForegroundService.
         fun noteStart(session: Int) {
             liveSession = session
+            noteRevocations = revocations
         }
+
+        /// Security Phase 1.2 — revokes seen by this process ([onRevoke]) and
+        /// the count when the app last asked for a start ([noteStart]). A
+        /// start whose request predates a revoke never re-prepares.
+        @Volatile
+        private var revocations = 0
+
+        @Volatile
+        private var noteRevocations = 0
 
         /// v4.26 — the hardened stop path (MainActivity.stopVpn):
         ///  1. bump the stop generation — any start still in flight for a
@@ -203,11 +214,21 @@ class AethoneVpnService : VpnService() {
             // Security Phase 1 (B): a protection hold is NOT a running
             // tunnel (no engine serves it) — never adopted as Connected.
             val hold = svc.holdState.current
+            val snap = svc.tun.snapshot()
+            // Security Phase 1.2: revoked / taken over — nothing of ours is
+            // active, whatever descriptors are still open.
+            if (snap.consentLost && !svc.zeptunUp) {
+                return mapOf("running" to false, "port" to null, "revoked" to true)
+            }
             if (hold != null && !svc.zeptunUp) {
+                // "blocking" ONLY for a verified hold (a successful
+                // establish(), no revoke since); an adopted session after
+                // establish() threw is UNKNOWN — never claimed as blocking.
                 return mapOf(
                     "running" to false,
                     "port" to null,
-                    "blocking" to true,
+                    "blocking" to snap.holdVerified,
+                    "holdUnverified" to (snap.hold && !snap.holdVerified),
                     "holdReason" to hold.reason,
                 )
             }
@@ -241,31 +262,30 @@ class AethoneVpnService : VpnService() {
             val lockdown = svc?.lockdownOrNull()
             val hold = svc?.holdState?.current
             val engineState = svc?.engine?.state()
+            val snap = svc?.tun?.snapshot()
             // Security Phase 1.1 — the RUNTIME state, from the interfaces that
             // really exist (TunGuard), never from settings alone:
-            //  protected = engine RUNNING on an open session TUN;
-            //  blocking  = a hold is wanted AND a blocking TUN is open;
-            //  error     = a hold is wanted but NO interface is open, or the
-            //              engine failed to stop (STOP_FAILED);
-            //  starting  = engine coming up;
-            //  off       = no interface (traffic follows Android's own rules).
-            val state = when {
-                svc == null -> "off"
-                engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.STOP_FAILED -> "error"
-                svc.zeptunUp && svc.tun.session != null &&
-                    engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING -> "protected"
-                hold != null && svc.tun.hold != null -> "blocking"
-                hold != null -> "error"
-                svc.zeptunUp || svc.tun.session != null -> "starting"
-                else -> "off"
-            }
+            // (Phase 1.2: net/ProtectionState.kt — revoked / unknown are
+            // distinct from blocking; an open fd alone proves nothing.)
+            val state = ProtectionState.derive(
+                serviceAlive = svc != null,
+                engineRunning = engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING,
+                engineStopFailed = engineState == com.chakcaad.aethone.analytics.EngineLifecycle.State.STOP_FAILED,
+                zeptunUp = svc?.zeptunUp == true,
+                holdWanted = hold != null,
+                tun = snap,
+            ).wire
             return mapOf(
                 "state" to state,
                 "killSwitch" to killSwitch,
                 "killSwitchSource" to ks.source.wire,
-                "tunSession" to (svc?.tun?.session != null),
-                "tunHold" to (svc?.tun?.hold != null),
-                "holdAdoptions" to (svc?.tun?.adoptions ?: 0),
+                "tunSession" to (snap?.session == true && snap.consentLost != true),
+                // Phase 1.2: tunHold = a VERIFIED blocking TUN; an open but
+                // unproven descriptor is reported separately.
+                "tunHold" to (snap?.holdVerified == true),
+                "tunHoldUnverified" to (snap != null && snap.hold && !snap.holdVerified && !snap.consentLost),
+                "consentLost" to (snap?.consentLost == true),
+                "holdAdoptions" to (snap?.adoptions ?: 0),
                 "systemExclusions" to ProtectionStore.systemExclusions(context),
                 "alwaysOn" to alwaysOn,
                 "lockdown" to lockdown,
@@ -632,39 +652,55 @@ class AethoneVpnService : VpnService() {
     /// every tunneled packet is dropped. Establishing it while another TUN
     /// is up is the documented seamless handover: the old interface is
     /// deactivated, traffic never falls back to the physical network.
-    private fun newHoldFd(): ParcelFileDescriptor? {
+    ///
+    /// Security Phase 1.2 — the result is TYPED: establish() returning null
+    /// (AOSP Vpn.establish: not the prepared owner / consent appop gone —
+    /// never a transient failure) is NOT the same as establish() throwing
+    /// (we were the owner at its first gate; the old interface may or may
+    /// not have survived the partial handover). Phase 1.1 merged both into
+    /// null and adopted on either.
+    private fun newHoldFd(): TunGuard.Establish<ParcelFileDescriptor> {
         val scope = holdScope ?: planScope("all", emptyList(), ProtectionStore.systemExclusions(this))
         return try {
             val (sink, _) = TunPlan(Ipv6Policy.BLOCK, scope).apply { BuilderSink(Builder()) }
-            (sink as BuilderSink).builder.establish().also {
-                if (it == null) Log.e(TAG, "hold TUN: Builder.establish() returned null")
+            val fd = (sink as BuilderSink).builder.establish()
+            if (fd == null) {
+                Log.e(TAG, "hold TUN: Builder.establish() returned null — VPN not prepared for us / consent revoked (CONSENT_LOST)")
+                TunGuard.Establish.NotPrepared
+            } else {
+                TunGuard.Establish.Ok(fd)
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "hold TUN establish threw", t)
-            null
+            Log.e(TAG, "hold TUN: establish threw (${t.javaClass.simpleName}) — ownership of the old interface unknown", t)
+            TunGuard.Establish.Threw(t)
         }
     }
 
-    /// VPN consent still ours (VpnService.prepare returns no intent).
-    private fun consentOk(): Boolean = runCatching { VpnService.prepare(this) == null }.getOrDefault(false)
-
-    /// Security Phase 1.1 (CRITICAL #1) — secure a blocking interface: a
-    /// fresh hold TUN, the existing hold, or — when no TUN can be built
-    /// (establish() null / threw) — the still-open session TUN itself (its
-    /// engine stops, nobody reads it: it blocks). Phase 1 fell back to the
-    /// full teardown here = direct egress. False only when nothing can
-    /// block (consent gone — Android already removed our interface — or no
-    /// interface exists at all).
+    /// Security Phase 1.1 (CRITICAL #1) / 1.2 — secure a blocking interface:
+    /// a fresh hold TUN, the existing verified hold, or — only when
+    /// establish() THREW — the still-open session TUN kept as an
+    /// UNVERIFIED hold (closing it could only open a path; it is reported
+    /// as unknown, never as blocking). False when nothing can block:
+    /// establish() returned null / a revoke was seen (Android gave the VPN
+    /// away and already reset our interface) or no interface exists.
+    ///
+    /// Phase 1.2: no VpnService.prepare() here any more. prepare() is not a
+    /// consent query — for a pre-consented package that is not the current
+    /// owner it calls Vpn.prepareInternal(ourPkg) and silently takes the VPN
+    /// back from the app the user just switched to (that app gets
+    /// onRevoke). A stop/cleanup path must never do that.
     private fun coverWithHold(): Boolean {
-        val c = tun.coverBeforeStop(consentOk(), ::newHoldFd)
+        val c = tun.coverBeforeStop(::newHoldFd)
         when (c) {
-            TunGuard.Cover.ADOPTED_SESSION ->
-                Log.w(TAG, "hold TUN unavailable — the session TUN stays open as the block")
-            TunGuard.Cover.NONE ->
-                Log.w(TAG, "hold impossible: VPN consent missing / revoked, or no interface")
+            TunGuard.Cover.ADOPTED_UNVERIFIED ->
+                Log.e(TAG, "hold TUN unavailable (establish threw) — session TUN kept open; protection state UNKNOWN")
+            TunGuard.Cover.CONSENT_LOST ->
+                Log.w(TAG, "hold impossible: VPN consent lost / another VPN owns the network (no takeover attempted)")
+            TunGuard.Cover.NO_INTERFACE ->
+                Log.w(TAG, "hold impossible: establish threw and no interface exists")
             else -> Unit
         }
-        return c != TunGuard.Cover.NONE
+        return c.holds
     }
 
     /// RECONNECT / FAILURE stops that the policy turns into a hold.
@@ -683,6 +719,13 @@ class AethoneVpnService : VpnService() {
     private fun enterHold(reason: String, deadlineMs: Long?): Boolean {
         if (!coverWithHold()) return false
         val h = synchronized(holdLock) { holdState.enter(reason, nowMs(), deadlineMs) }
+        // Phase 1.2: a revoke (binder thread) that landed between the cover
+        // and the hold bookkeeping wins — no logical hold on a dead interface.
+        if (tun.consentLost) {
+            Log.w(TAG, "revoke raced the hold ($reason) — not holding")
+            releaseHold()
+            return false
+        }
         Log.i(TAG, "protection hold ($reason) deadline=${deadlineMs?.let { it - nowMs() } ?: "none"}")
         stopTunnel(reason)
         h.deadlineMs?.let { deadline ->
@@ -710,7 +753,7 @@ class AethoneVpnService : VpnService() {
         if (holdState.current == null) {
             stopSelf()
         } else {
-            if (holdFd == null && !coverWithHold()) {
+            if ((holdFd == null || tun.consentLost) && !coverWithHold()) {
                 // consent gone: nothing can hold — honest teardown
                 stopFromUser()
                 return
@@ -984,6 +1027,16 @@ class AethoneVpnService : VpnService() {
         // walk's own prepareVpn leg surfaces the dialog there. On the
         // normal connected path this call is a pure no-op (already the
         // current prepared package → prepare returns true → null intent).
+        //
+        // Security Phase 1.2: prepare() is a TAKEOVER for a pre-consented
+        // package (Vpn.prepare -> prepareInternal(ourPkg)). It is only
+        // legitimate for a start the app explicitly asked for AFTER the
+        // last revoke; a start requested before a revoke that arrived
+        // meanwhile must not take the VPN back from the user's new choice.
+        if (revocations != noteRevocations) {
+            Log.w(TAG, "start requested before a VPN revoke — not re-preparing (no takeover)")
+            return abort("revoked")
+        }
         if (VpnService.prepare(this) != null) {
             Log.e(TAG, "consent missing (prepare returned an intent) — refusing to establish")
             return abort("establish-failed")
@@ -1012,14 +1065,18 @@ class AethoneVpnService : VpnService() {
             Log.w(TAG, "app scope: ${applied.refusedPackages.size} package(s) refused by the Builder")
         }
         val ipv6Captured = applied.ipv6 == Ipv6Outcome.CAPTURED
+        val establishTicket = tun.ticket()
         val fd: ParcelFileDescriptor = (sink as BuilderSink).builder.establish() ?: run {
             Log.e(TAG, "Builder.establish() returned null (revoked or no permission)")
+            // Phase 1.2: prepare() succeeded just above, so null means the
+            // VPN was given away in between — evidence, latched like a revoke.
+            tun.onEstablishRefused(establishTicket)
             return abort("establish-failed")
         }
         // Seamless handover (Builder.establish contract): a protection hold
         // TUN, if any, was deactivated by this establish — release its fd
         // now; the logical hold ends only when the engine is RUNNING.
-        tun.installSession(fd)
+        tun.installSession(fd, establishTicket)
 
         // Must match ZeptunConfigToml.build on the Dart side (single source
         // of truth: the zeptun config keys at the frozen pin). v4.31 — the
@@ -1225,7 +1282,9 @@ class AethoneVpnService : VpnService() {
         // hold's; while the hold is logically on, a blocking interface takes
         // the network back BEFORE the failed fd closes — or, if no hold TUN
         // can be built, the failed start's own TUN stays open as the block.
-        tun.onStartAbandoned(holdState.current != null, consentOk(), ::newHoldFd)
+        // Phase 1.2: no prepare() here (it would take the VPN back from
+        // another app after a revoke); establish() itself is the authority.
+        tun.onStartAbandoned(holdState.current != null, ::newHoldFd)
     }
 
     /// nativeStop that also surfaces a failure (STOP_FAILED) to Dart as a
@@ -1298,7 +1357,9 @@ class AethoneVpnService : VpnService() {
         if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
         liveShield = false
         com.chakcaad.aethone.routing.HybridRouter.markLive(false)
-        tun.closeSessionIf(fdAtStop) // never closes a session adopted as the hold
+        // the engine is gone: its descriptor (and anything that waited for
+        // it) closes now; a session adopted as the hold is never closed here
+        tun.onEngineStopped(fdAtStop)
         Log.i(TAG, "tunnel down ($reason)")
         // v1.0.1 — every teardown road (user stop, revoke, destroy, refused
         // straggler start) runs through here: the surfaces say IDLE. A
@@ -1311,7 +1372,18 @@ class AethoneVpnService : VpnService() {
     /// BINDER thread (VpnService.Callback.onTransact), so it can race a start
     /// running on the main thread; the lifecycle records the stop during
     /// STARTING and the starting thread carries it out after nativeStart.
+    ///
+    /// Security Phase 1.2: Android has ALREADY reset our interface when this
+    /// runs (AOSP Vpn.prepareInternal: agentDisconnect + jniReset, then a
+    /// ONE-WAY revoke transact). The revoke is latched in TunGuard FIRST, so
+    /// a hold attempt racing on another thread can neither keep a fresh fd
+    /// nor adopt the dead session, and the status stops claiming anything.
+    /// A descriptor the engine may still read (an adopted session while
+    /// the stop is PENDING) is closed by the engine teardown, not here.
     override fun onRevoke() {
+        Log.w(TAG, "onRevoke: VPN revoked / taken over — our interface is already down")
+        revocations++
+        tun.onRevoked()
         stopTunnel("revoked")
         // another VPN owns the network now: a hold is impossible
         releaseHold()
@@ -1385,9 +1457,17 @@ class AethoneVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val holding = holdState.current != null && !zeptunUp
+        // Phase 1.2: a hold whose interface is unproven never claims
+        // «traffic blocked».
+        val unverified = holding && !tun.snapshot().holdVerified
         val captive = netWatch?.current?.captive == true
-        val title = if (holding) getString(R.string.vpn_hold_title) else getString(R.string.vpn_notification_title)
+        val title = when {
+            unverified -> getString(R.string.vpn_hold_unverified_title)
+            holding -> getString(R.string.vpn_hold_title)
+            else -> getString(R.string.vpn_notification_title)
+        }
         val text = when {
+            unverified -> getString(R.string.vpn_hold_unverified_text)
             holding && captive -> getString(R.string.vpn_hold_text_captive)
             holding -> getString(R.string.vpn_hold_text)
             else -> getString(R.string.vpn_notification_text)
