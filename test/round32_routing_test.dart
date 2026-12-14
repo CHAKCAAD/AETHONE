@@ -28,6 +28,23 @@ void main() {
     });
   });
 
+  group('Iran profile (round 33, geoip:ir + geosite:ir)', () {
+    test('carries IPv4, IPv6, the TLDs and the Iran Hosted Domains', () {
+      final lines = irProfile.split('\n').map((l) => l.trim()).toSet();
+      expect(lines, containsAll(<String>[
+        '[direct]', 'private', 'ir', 'xn--mgba3a4f16a', 'aparat.com',
+        'snapp.taxi', '2.144.0.0/14',
+      ]));
+      expect(lines.where((l) => RegExp(r'^\d+\.\d+\.\d+\.\d+/\d+$').hasMatch(l)).length,
+          greaterThan(1500));
+      expect(lines.where((l) => l.contains(':') && l.contains('/') && !l.startsWith('#')).length,
+          greaterThan(100));
+      for (final foreign in ['google.com', 'telegram.org', 'instagram.com', 'com']) {
+        expect(lines, isNot(contains(foreign)), reason: foreign);
+      }
+    });
+  });
+
   group('routesTextWithoutDirect', () {
     test('the shipped Iran profile is all [direct]: nothing left for the core',
         () {

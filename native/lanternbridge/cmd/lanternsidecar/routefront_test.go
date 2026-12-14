@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -93,9 +94,9 @@ ignored.example
 
 // The shipped country profiles parse and route their own country directly.
 func TestShippedCountryProfiles(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "..", "design", "routing")
+	dir := filepath.Join("..", "..", "..", "..", "assets", "routing")
 	cases := map[string][]string{
-		"ir": {"www.digikala.com", "shaparak.ir", "aparat.com"},
+		"ir": {"www.digikala.com", "shaparak.ir", "aparat.com", "api.snapp.taxi", "5.52.0.1"},
 		"ru": {"yandex.ru"},
 		"cn": {"baidu.cn"},
 		"tm": {"site.tm"},
@@ -429,4 +430,50 @@ func TestRouteFrontWaitsForLantern(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("front never came up after Lantern did")
+}
+
+// Round 33 — the indexed lists decide exactly like the plain scan.
+func TestRouteIndexMatchesPlainScan(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("[block]\nads.site7.com\n[direct]\nprivate\nir\naparat.com\nfull:only.example\n" +
+		"keyword:bank\n2.144.0.0/14\n2.176.0.0/12\n5.52.0.0/16\n5.53.0.0/16\n2a01:5ec0::/29\n192.0.2.7\n")
+	for i := 0; i < 60000; i++ {
+		fmt.Fprintf(&b, "site%d.com\n", i)
+	}
+	indexed := parseRoutesText(b.String())
+	plain := &routeSet{block: indexed.block, direct: indexed.direct}
+	hosts := []string{
+		"ipmyp.ir", "IR", "www.aparat.com", "notaparat.com", "aparat.com.evil",
+		"only.example", "x.only.example", "mybank.example", "cdn.site59999.com",
+		"site60000.com", "ads.site7.com", "www.site7.com", "2.144.0.0",
+		"2.147.255.255", "2.143.255.255", "5.53.255.255", "5.54.0.0", "192.0.2.7",
+		"192.0.2.8", "2a01:5ec0::1", "2a01:5ec7:ffff::1", "2a01:5ec8::1",
+		"[2a01:5ec0::2]", "10.1.2.3", "8.8.8.8", "localhost", "google.com",
+	}
+	for _, h := range hosts {
+		if got, want := indexed.decide(h, 443), plain.decide(h, 443); got != want {
+			t.Errorf("%s: indexed %v, plain %v", h, got, want)
+		}
+	}
+	if got := indexed.decide("cdn.site59999.com", 443); got != routeDirect {
+		t.Errorf("cdn.site59999.com = %v, want direct", got)
+	}
+	if got := indexed.decide("ads.site7.com", 443); got != routeBlock {
+		t.Errorf("ads.site7.com = %v, want block", got)
+	}
+	merged := mergeRanges([]ipRange{
+		mustRange(t, "10.0.0.0/24"), mustRange(t, "10.0.1.0/24"), mustRange(t, "10.0.0.128/25"),
+	})
+	if len(merged) != 1 {
+		t.Errorf("adjacent ranges not merged: %d", len(merged))
+	}
+}
+
+func mustRange(t *testing.T, cidr string) ipRange {
+	t.Helper()
+	r, ok := netRange(parseNet(cidr))
+	if !ok {
+		t.Fatalf("bad range %s", cidr)
+	}
+	return r
 }

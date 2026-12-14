@@ -1,0 +1,56 @@
+# Round 33 — keep the Iran routing profile (assets/routing/direct-ir.txt)
+# current. Once a week (and on demand) the generator rebuilds it from the
+# FDeghy/Iran-v2ray-rules release branch; when the rules changed it opens a
+# pull request for review. Nothing is pushed to an existing branch, and the
+# generator refuses to write when the upstream data looks broken.
+name: routing-ir-update
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: routing-ir-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Regenerate the Iran profile
+        run: python3 scripts/update_routing_ir.py
+
+      - name: Open a pull request when the rules changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- assets/routing/direct-ir.txt; then
+            echo "Iran profile unchanged"
+            exit 0
+          fi
+          branch="bot/routing-ir-$(date -u +%Y%m%d)"
+          git config user.name "CHAKCAAD"
+          git config user.email "284552341+CHAKCAAD@users.noreply.github.com"
+          git switch -c "$branch"
+          git add assets/routing/direct-ir.txt
+          git commit -m "chore(routing): refresh the Iran profile from Iran-v2ray-rules"
+          git push --force origin "$branch"
+          if gh pr list --head "$branch" --state open --json number --jq 'length' | grep -qx 0; then
+            gh pr create --base "$BASE" --head "$branch" \
+              --title "chore(routing): refresh the Iran profile" \
+              --body "Weekly refresh of assets/routing/direct-ir.txt by scripts/update_routing_ir.py (geoip:ir + geosite:ir from FDeghy/Iran-v2ray-rules). Review the diff before merging."
+          fi

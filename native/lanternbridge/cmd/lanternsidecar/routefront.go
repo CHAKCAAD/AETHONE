@@ -46,6 +46,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,157 @@ type routeMatcher struct {
 type routeSet struct {
 	block  []routeMatcher
 	direct []routeMatcher
+	// Round 33: the same lists indexed (scripts/aether-routing-index.patch
+	// is the core's twin), so a country profile of ~60k domain rules costs
+	// a few map lookups per connection. Built by parseRoutesText; a zero
+	// index falls back to the plain scan.
+	blockIx, directIx routeIndex
+}
+
+// routeIndex holds a list's suffix / exact rules in sets, its CIDR rules
+// as sorted merged ranges per family, and every other rule (keyword, regex,
+// port, private) for the plain scan, so the decision is unchanged.
+type routeIndex struct {
+	built    bool
+	suffixes map[string]struct{}
+	fulls    map[string]struct{}
+	v4       []ipRange
+	v6       []ipRange
+	rest     []routeMatcher
+}
+
+// ipRange is an inclusive [lo, hi] range of 16-byte addresses.
+type ipRange struct{ lo, hi [16]byte }
+
+func ip16(ip net.IP) (out [16]byte) {
+	copy(out[:], ip.To16())
+	return out
+}
+
+func netRange(n *net.IPNet) (ipRange, bool) {
+	ip := n.IP.Mask(n.Mask)
+	if ip == nil {
+		return ipRange{}, false
+	}
+	hi := make(net.IP, len(ip))
+	for i := range ip {
+		hi[i] = ip[i] | ^n.Mask[i]
+	}
+	return ipRange{lo: ip16(ip), hi: ip16(hi)}, true
+}
+
+func cmp16(a, b [16]byte) int { return bytes.Compare(a[:], b[:]) }
+
+func next16(a [16]byte) ([16]byte, bool) {
+	for i := 15; i >= 0; i-- {
+		a[i]++
+		if a[i] != 0 {
+			return a, true
+		}
+	}
+	return a, false
+}
+
+func mergeRanges(in []ipRange) []ipRange {
+	sort.Slice(in, func(i, j int) bool {
+		if c := cmp16(in[i].lo, in[j].lo); c != 0 {
+			return c < 0
+		}
+		return cmp16(in[i].hi, in[j].hi) < 0
+	})
+	var out []ipRange
+	for _, r := range in {
+		if n := len(out); n > 0 {
+			last := &out[n-1]
+			nx, ok := next16(last.hi)
+			if cmp16(r.lo, last.hi) <= 0 || (ok && nx == r.lo) {
+				if cmp16(r.hi, last.hi) > 0 {
+					last.hi = r.hi
+				}
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func inRanges(rs []ipRange, v [16]byte) bool {
+	i := sort.Search(len(rs), func(i int) bool { return cmp16(rs[i].lo, v) > 0 })
+	return i > 0 && cmp16(v, rs[i-1].hi) <= 0
+}
+
+func buildRouteIndex(list []routeMatcher) routeIndex {
+	ix := routeIndex{built: true, suffixes: map[string]struct{}{}, fulls: map[string]struct{}{}}
+	var v4, v6 []ipRange
+	for _, m := range list {
+		switch m.kind {
+		case matchSuffix:
+			ix.suffixes[m.text] = struct{}{}
+			continue
+		case matchFull:
+			ix.fulls[m.text] = struct{}{}
+			continue
+		case matchNet:
+			if r, ok := netRange(m.net); ok {
+				if m.net.IP.To4() != nil && len(m.net.Mask) == net.IPv4len {
+					v4 = append(v4, r)
+				} else {
+					v6 = append(v6, r)
+				}
+				continue
+			}
+		}
+		ix.rest = append(ix.rest, m)
+	}
+	ix.v4 = mergeRanges(v4)
+	ix.v6 = mergeRanges(v6)
+	return ix
+}
+
+func (ix *routeIndex) matches(host string, ip net.IP, port uint16) bool {
+	if ip != nil {
+		if ip.To4() != nil {
+			if inRanges(ix.v4, ip16(ip)) {
+				return true
+			}
+		} else if inRanges(ix.v6, ip16(ip)) {
+			return true
+		}
+	} else if len(ix.suffixes) > 0 || len(ix.fulls) > 0 {
+		name := strings.ToLower(host)
+		if _, ok := ix.fulls[name]; ok {
+			return true
+		}
+		for rest := name; ; {
+			if _, ok := ix.suffixes[rest]; ok {
+				return true
+			}
+			dot := strings.IndexByte(rest, '.')
+			if dot < 0 {
+				break
+			}
+			rest = rest[dot+1:]
+		}
+	}
+	for i := range ix.rest {
+		if ix.rest[i].matches(host, ip, port) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchList(list []routeMatcher, ix *routeIndex, host string, ip net.IP, port uint16) bool {
+	if ix.built {
+		return ix.matches(host, ip, port)
+	}
+	for i := range list {
+		if list[i].matches(host, ip, port) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *routeSet) empty() bool { return s == nil || (len(s.block) == 0 && len(s.direct) == 0) }
@@ -105,15 +257,11 @@ func (s *routeSet) decide(host string, port uint16) routeAction {
 	}
 	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
 	ip := net.ParseIP(host)
-	for i := range s.block {
-		if s.block[i].matches(host, ip, port) {
-			return routeBlock
-		}
+	if matchList(s.block, &s.blockIx, host, ip, port) {
+		return routeBlock
 	}
-	for i := range s.direct {
-		if s.direct[i].matches(host, ip, port) {
-			return routeDirect
-		}
+	if matchList(s.direct, &s.directIx, host, ip, port) {
+		return routeDirect
 	}
 	return routeProxy
 }
@@ -330,7 +478,10 @@ func parseRoutesText(text string) *routeSet {
 			current.WriteByte('\n')
 		}
 	}
-	return &routeSet{block: parseRouteList(block.String()), direct: parseRouteList(direct.String())}
+	set := &routeSet{block: parseRouteList(block.String()), direct: parseRouteList(direct.String())}
+	set.blockIx = buildRouteIndex(set.block)
+	set.directIx = buildRouteIndex(set.direct)
+	return set
 }
 
 func loadRoutesFile(path string) (*routeSet, error) {
