@@ -95,6 +95,7 @@ tunnel setting is untouched.
 | `unrouted-start` | the tunnel was started before the first Block limit existed and runs without flow callbacks (analytics off, no shield, no hybrid) → applies from the next connection |
 | `app-outside-tunnel` | the app is excluded by the per-app tunnel setting |
 | `own-app`, `system-uid`, `critical-app`, `shared-uid-critical`, `system-app` | Aethone itself, UIDs < 10000, phone/SMS/dialer/Play services/system UI/network stack, apps sharing a UID with those, system components without a launcher |
+| `shared-uid` (phase 2) | the app shares its Android UID with other (non-critical) apps: Android counts and routes them as one identity, so a block of «this app» would silently block the others and its quota is their combined usage — the UI lists the other apps |
 | `exempt` | the user's «Never block» list |
 | `android-too-old` | Android 9 and lower (no `getConnectionOwnerUid`) |
 | `usage-unreliable`, `store-degraded` | numbers or settings could not be read safely |
@@ -107,11 +108,16 @@ it never turns into «reject everything».
 
 **Underlying network:** Aethone's own UID is always outside its own VPN (loop
 prevention), so its default-network callback reports the real underlying
-network (cellular/roaming/Wi-Fi), never the TUN. Registered only while a
-tunnel runs.
+network (cellular/roaming/Wi-Fi), never the TUN. Phase 2: registered only while
+a tunnel runs **with an enabled Block limit** (its only consumer), at most one
+callback, unregistered on tunnel down / last Block rule removed. See §13 for
+how a network switch is handled.
 
-**Precision:** NetworkStats is read every 60 s while a tunnel runs and a Block
-limit exists (15 s once such an app is ≥ 90 %, 5 min with the screen off). The
+**Precision:** the loop ticks every 60 s while a tunnel runs and a Block
+limit exists (15 s once such an app is ≥ 90 %, 5 min with the screen off), and
+exactly at each reset / grant end / schedule edge; a tick queries NetworkStats
+only when the tunnel moved ≥ ¼ of the smallest remaining headroom or 15 min
+passed (§13). The
 overshoot past a limit is roughly *app throughput × (evaluation interval +
 platform stats freshness)*; platform freshness varies by OEM (poll-on-open is
 requested but may be rate-limited). UID buckets are ~2 h; window edges inside
@@ -179,16 +185,24 @@ blockable, capReason, uid`.
 
 ## 8. Cost (estimates — NOT measured on a device)
 
-* Route callback: one hash-set lookup per new flow; a flow→UID map (≤ 4 096
-  entries, cleared when full) only while a tunnel runs and a limit exists.
+* Route callback: one hash lookup per new flow and an LRU flow→UID cache
+  (≤ 4 096 entries, one-at-a-time eviction, closed TCP flows removed) only
+  while a tunnel runs with an enabled Block limit; the owner-UID binder lookup
+  per new flow only while some app is actually blocked (phase 2).
 * Evaluation: 2 `querySummary` calls per distinct period window + 2 device
   summaries per budget, on one minimum-priority thread. Expected tens to a few
   hundred ms per pass depending on OEM and number of apps; the last pass time
   is shown on the Data Saver tab («Last check took N ms»).
-* Cadence: 60 s / 15 s / 5 min only while a tunnel runs **and** a Block limit
-  exists; otherwise only when the UI is open or the inexact, non-wakeup 30-min
-  alarm fires. No service, no wakelock, no WorkManager.
-* Overview: up to 31 × 2 device-summary calls per open, cached 60 s.
+* Cadence (phase 2, §13): loop only while a tunnel runs **and** an enabled
+  rule exists — Block: 60 s / 15 s near / 5 min screen-off, gated by the TUN
+  byte counter; Notify-only: 15 min. Otherwise only when the UI is open or the
+  inexact, non-wakeup 30-min alarm fires (skipped while the loop is active).
+  No service, no wakelock, no WorkManager. The guard thread exits after 30 s
+  idle.
+* Overview: up to 31 × 2 device-summary calls on the first open; finished days
+  are kept in memory afterwards, so a later open queries only today (+ the
+  apps of this / last month); cached 60 s. Identical window queries within 5 s
+  are coalesced. `perf.netstatsQueries` in the state document counts them.
 
 ## 9. Per mode
 
@@ -239,10 +253,80 @@ blockable, capReason, uid`.
 ## 12. Tests
 
 * JVM (`android/app/src/test/kotlin/.../datamanager`): `PeriodsTest`,
-  `QuotaEvaluatorTest`, `DataSaverAndGuardTest` (pure JUnit) and
-  `ConfigStoreTest` (Robolectric).
+  `QuotaEvaluatorTest`, `DataSaverAndGuardTest`, phase 2 `GuardCoreTest`,
+  `QuotaGuardPhase2Test` (pure JUnit) and `ConfigStoreTest`,
+  `QuotaGuardLifecycleTest` (Robolectric). CI: native-ci `android-apk` and the
+  DA debug workflow run `com.chakcaad.aethone.datamanager.*`.
+* Flutter phase 2: `test/data_manager_phase2_test.dart`.
 * Flutter: `test/data_manager_test.dart` (models, insights, all 5 languages ×
   Dark/Light screens, editors, channel calls), `test/zz_data_manager_shots_test.dart`
   (PNG review shots, `SHOT_LOCALE=fa|en|ru|zh|tk`).
 * Device/emulator scenarios (real traffic stops, NetworkStats on OEMs,
   reboot, revoked access, battery): **not run** — see the branch report.
+
+## 13. Phase 2 — hardening and battery (2026-12)
+
+**A. Source honesty.** The primary source stays NetworkStatsManager (Usage
+Access). Without it, an «any network» rule falls back to the tunnel meter
+(`TrafficStore.appTotals`) **only while Traffic Analytics records**
+(`TrafficMeter.recordingEnabled`); with Analytics off the rule is `UNMEASURED`
+with reason `analytics-off` — never a measured zero. The tunnel number is a
+**lower bound** (TCP in the tunnel only, only while recording) and is shown as
+«at least»; a block on it can be late, never wrong. Network-scoped rules
+without Usage Access: `no-usage-access`. A failed platform query:
+`netstats-error`; a failed tunnel read: `tunnel-error`. Nothing unmeasured can
+block. No separate meter was added: Usage Access is free (the platform counts
+anyway) and an always-on meter for SDM would cost battery the user already
+declined by switching Analytics off.
+
+**B. Connections opened before a block.** The flow table is a cache, not the
+truth. At revalidation (`zeptun_revalidate_flows`, triggered when the block
+set grows or a scoped block becomes active on a new network) a flow the table
+does not know is resolved with the same platform lookup
+(`getConnectionOwnerUid`), at most 512 lookups per pass (engine worker
+threads). A flow still unresolved is **kept** (never attributed) and counted;
+the overview then says «N connections … stay open until they reconnect». New
+flows are refused by owner as before.
+
+**C. Wi-Fi ⇄ mobile.** Blocks are published as a `BlockSet`: uid → network
+scopes of the over-limit rules + `validUntil` (next reset/grant/schedule
+edge). Each new flow and each revalidated flow is matched against the network
+that is current at that instant (default-network callback of Aethone's own
+uid). So a Wi-Fi-exhausted rule stops applying on mobile at once and a
+mobile-exhausted one starts at once, without waiting for an evaluation; while
+the network is unknown (between networks) only «any network» blocks apply
+(fail-open). The callback tracks the `Network` handle so a late `onLost` of
+the old network cannot blank the new one. Evaluations are serialized (one
+lock), carry a tunnel-session generation (a pass never publishes into a later
+session) and a network generation (a change during a pass re-queues one).
+
+**D. Shared UID.** `capability()` reports `shared-uid` (+ the other packages)
+for any app whose UID is shared with another non-critical package: no
+independent Block; Notify still works on the combined usage; the UI lists the
+other apps. Shared with a critical package stays `shared-uid-critical`.
+
+**E. Flow map.** `FlowTable`: LRU (access order) bounded at 4 096, evicts one
+entry at a time, TCP flows are removed on close (zeptun meter close report),
+a new flow always overwrites or removes its 5-tuple's entry (no stale owner on
+port reuse). An evicted flow costs one lookup at revalidation, never a wrong
+or missing block. Blocks are keyed by the **full uid** (not appId).
+
+**Fail-safe.** An evaluation that throws clears the block set (fail-open) and
+the overview says so; a `BlockSet` past `validUntil` blocks nothing; a release
+created «in the future» (clock set back afterwards) is not honoured; an alert
+mark after the window end re-arms the threshold; a config document of a newer
+schema is backed up to `config_newer` before this build rewrites it.
+
+**Scheduling (`GuardSchedule`).** Event-driven: UI open, every edit, grants,
+network change. Exact clock edges (`nextBoundary`). Polling only while a tunnel
+runs and an enabled rule exists; Block: 60 s / 15 s near / 5 min screen-off,
+Notify-only 15 min; each tick first reads the TUN byte counter (in-process)
+and skips the NetworkStats query while the tunnel moved < ¼ of the smallest
+remaining headroom (×4 margin for header/tunnel overhead), at most 15 min
+without a full pass. Instrumentation in the state document `perf`:
+`evals`, `evalMs`, `netstatsQueries`, `ticks`, `gatedSkips`.
+
+**Not measured:** no device, emulator or battery measurement was possible in
+the build sandbox. All cost statements are reasoning + unit-test counters; see
+`docs/battery-measurement.md` for how to measure on a device.
+
