@@ -4365,6 +4365,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             _permissionRevocations = (args?['revocations'] as num?)?.toInt();
             if (_permissionAnswer != null && !_permissionAnswer!.isCompleted) {
               _permissionAnswer!.complete(args?['granted'] == true);
+            } else if (args?['granted'] == true &&
+                (_intent?.revoked ?? false)) {
+              // Decision 3 — a consent grant that lands AFTER the revoke
+              // made the intent terminal (a tap that raced the dismissal).
+              // It revives nothing: no answer slot is armed, the intent
+              // stays revoked, its token is never re-minted, and nothing
+              // here calls prepare()/startVpn()/establish(). Android may
+              // still have moved VPN ownership to AETHONE when the user
+              // tapped OK (the other VPN then lost its tunnel while AETHONE
+              // creates none): that is recorded for Diagnostics only —
+              // never an automatic retake, never giving ownership back.
+              _iape.diagnostics.lateGrantAfterRevoke();
+              _debugLog('late VPN consent grant after the revoke — ignored '
+                  '(Android may have moved VPN ownership; no tunnel, no '
+                  'retake)');
             }
         }
       default:

@@ -79,6 +79,14 @@ class IapeSessionRecord {
   /// read by IAPE learning, ranking, breaker or scorecard).
   IapeRevokedSession? revokedSession;
 
+  /// Decision 3 (2026-12-15) — a VPN consent GRANT reached AETHONE after
+  /// this session's revoke had already made its intent terminal (the user
+  /// tapped OK on a dialog that raced its dismissal). Android may have
+  /// moved VPN ownership to AETHONE at that tap (the other VPN loses its
+  /// tunnel) while AETHONE creates no tunnel and never retakes anything.
+  /// Diagnostics only; real OS behaviour is unverified on a device.
+  bool lateGrantAfterRevoke = false;
+
   int? at(IapeMilestone m) {
     final v = milestones[m];
     return v == null ? null : v - startMs;
@@ -99,6 +107,7 @@ class IapeSessionRecord {
         if (revokeReason != null) 'revokeReason': revokeReason,
         if (revokedAtMs != null) 'revokedAtMs': revokedAtMs! - startMs,
         if (revokedSession != null) 'revokedSession': revokedSession!.toJson(),
+        if (lateGrantAfterRevoke) 'lateGrantAfterRevoke': true,
       };
 }
 
@@ -270,6 +279,18 @@ class IapeDiagnostics {
   /// [summary]; the session's own measurements are diagnostics only.
   int get revokedAfterConnect =>
       _ring.where((s) => s.endedBy == 'revoked' && s.success == true).length;
+
+  /// Decision 3 — records (once) that a consent grant arrived after the
+  /// current session was revoked: "VPN ownership may have moved to
+  /// AETHONE; no tunnel was created and nothing was retaken". No-op when
+  /// the current session did not end by a revocation.
+  void lateGrantAfterRevoke() {
+    final s = current;
+    if (s == null || s.endedBy != 'revoked' || s.lateGrantAfterRevoke) return;
+    s.lateGrantAfterRevoke = true;
+    _event(s, 'late consent grant after revoke: ownership may have moved; '
+        'no tunnel, no retake');
+  }
 
   void event(String note) {
     final s = current;

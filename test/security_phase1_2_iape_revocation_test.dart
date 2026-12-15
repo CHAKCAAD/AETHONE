@@ -1162,6 +1162,118 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
 
+    // Decision 2 (2026-12-15): a success recorded BEFORE a later revoke
+    // stays learned (never rolled back); the revoked session itself adds
+    // no learning effect — its measurements live only in Diagnostics.
+    test('D2. [adapter] candidate 1 succeeds and its success is learned; a '
+        'later revoke keeps that success and adds no learning effect', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        await r.settle(5200); // past the 5 s session floor
+        final learned = _learned(r.hub, r.card);
+        expect(double.parse(learned['successes']! as String), greaterThan(0),
+            reason: 'candidate 1\'s success is recorded before the revoke');
+        final winner = _learnedKeys(r.hub);
+        expect(winner, contains('masque-h3'));
+        final store = r.hub.engine.store.encode();
+        final card = r.card.encode();
+        r.vpn.otherVpnTakesOver();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1500);
+        expect(r.failures.single.errorCode, 'tunnelRevoked');
+        expect(_learned(r.hub, r.card), learned,
+            reason: 'the earlier success is kept, nothing added or removed');
+        expect(r.hub.engine.store.encode(), store,
+            reason: 'no rollback and no new sample from the revoked session');
+        expect(r.card.encode(), card);
+        expect(_learnedKeys(r.hub), winner);
+        final rec = r.hub.diagnostics.current!;
+        expect(rec.success, isTrue, reason: 'the connect stays a success');
+        expect(rec.endedBy, 'revoked');
+        expect(rec.revokedSession, isNotNull,
+            reason: 'the revoked session\'s numbers stay in Diagnostics');
+        expect(r.hub.diagnostics.summary().successRate, 1.0);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    // Decision 3 (2026-12-15): once the revoke is final the intent is
+    // terminal; a late OK/grant revives nothing (no prepare / startVpn /
+    // establish / retry), the old token is never re-minted, an OS-side
+    // ownership move is only recorded in Diagnostics (no retake), and the
+    // next manual Connect is an independent intent. Real HyperOS/Redmi
+    // behaviour: NOT TESTED on a device.
+    test('D3. [adapter] a late grant after the revoke: terminal intent, no '
+        'prepare/start/retry, token unchanged, ownership move only in '
+        'Diagnostics; the next manual Connect is independent', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogDelay = const Duration(seconds: 30);
+        final done = r.adapter.connect();
+        await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
+        r.vpn
+          ..owner = AndroidVpnModel.me
+          ..holdUp = true;
+        r.vpn.otherVpnTakesOver();
+        await done;
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        final intent = r.adapter.debugIntent!;
+        expect(intent.revoked, isTrue);
+        final prepares = r.vpn.prepareCalls;
+        final before = _learned(r.hub, r.card);
+        // the user's OK lands after the revoke (raced the dismissal); on
+        // this model Android moves the VPN to AETHONE at that tap
+        r.vpn.answerDialogNow(true);
+        await r.settle(2500); // no retry / backoff may fire either
+        expect(r.vpn.owner, AndroidVpnModel.me,
+            reason: 'the modelled OS moved ownership at the tap');
+        expect(r.vpn.oursActive, isFalse, reason: 'AETHONE created no tunnel');
+        expect(r.vpn.prepareCalls, prepares, reason: 'no prepare()');
+        expect(r.vpn.startRequests, 0, reason: 'no startVpn / establish()');
+        expect(r.vpn.takeoversByUs, 0, reason: 'no automatic retake');
+        expect(r.core.starts, 0);
+        expect(r.failures.length, 1);
+        expect(r.last, VpnState.failed);
+        final after = r.adapter.debugIntent!;
+        expect(after.revoked, isTrue, reason: 'the intent stays terminal');
+        expect(after.token, intent.token, reason: 'the token is never re-minted');
+        final rec = r.hub.diagnostics.current!;
+        expect(rec.endedBy, 'revoked');
+        expect(rec.lateGrantAfterRevoke, isTrue);
+        expect(rec.toJson()['lateGrantAfterRevoke'], isTrue);
+        expect(rec.events.where((e) => e.startsWith('late consent grant')).length, 1);
+        expect(_learned(r.hub, r.card), before, reason: 'nothing learned');
+        // the next MANUAL Connect: a new, independent intent
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        final next = r.adapter.debugIntent!;
+        expect(next.revoked, isFalse);
+        expect(next.token, isNot(intent.token), reason: 'a fresh token');
+        expect(r.vpn.oursActive, isTrue);
+        expect(r.failures.length, 1);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('D3b. lateGrantAfterRevoke is a no-op for a session that was not '
+        'revoked, and recorded once', () {
+      final d = IapeHub.memory().diagnostics;
+      d.begin(auto: true, networkClass: 'wifi/v4');
+      d.lateGrantAfterRevoke();
+      expect(d.current!.lateGrantAfterRevoke, isFalse);
+      d.revoked('revoked');
+      d.lateGrantAfterRevoke();
+      d.lateGrantAfterRevoke();
+      expect(d.current!.lateGrantAfterRevoke, isTrue);
+      expect(d.current!.events.where((e) => e.startsWith('late consent')).length, 1);
+    });
+
     test('L11. [adapter] a normal (user-ended) session is still learned', () async {
       final r = _Rig(outcomes: ['ok']);
       try {
