@@ -137,7 +137,7 @@ class AethoneVpnService : VpnService() {
         /// process was killed) — no orphaned tunnel.
         const val ACTION_DISCONNECT = "com.chakcaad.aethone.DISCONNECT"
         private const val TAG = "AethoneVpn"
-        private const val CHANNEL_ID = "aethone_vpn"
+        internal const val CHANNEL_ID = "aethone_vpn"
         private const val NOTIFICATION_ID = 1
 
         // ZeptunStats field order (include/zeptun.h): 0 rx_packets,

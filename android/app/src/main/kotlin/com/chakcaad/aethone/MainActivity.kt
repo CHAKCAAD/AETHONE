@@ -320,6 +320,15 @@ class MainActivity : FlutterActivity() {
                     cancelVpnConsent()
                     result.success(null)
                 }
+                // Phase 1.2 × IAPE decision 4 — the background revoke notice
+                // (Dart decided it is due; it only opens the app on tap).
+                "showRevokeNotice" -> result.success(
+                    RevokeNotice.post(
+                        this,
+                        call.argument<String>("title") ?: getString(R.string.vpn_notification_title),
+                        call.argument<String>("body") ?: "",
+                    ),
+                )
                 "startVpn" -> {
                     val port = call.argument<Int>("port") ?: 1819
                     // v4.21 — the session stamp: every event this service

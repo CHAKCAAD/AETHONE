@@ -77,6 +77,7 @@ import 'lantern_platform.dart';
 import 'iape/iape_diagnostics.dart';
 import 'network_recovery.dart';
 import 'protection_channel.dart';
+import 'revoke_notice.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -738,9 +739,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     SmartScorecard? scorecard,
     this.portOffset = 0,
     IapeHub? iape,
+    RevokeNotice? revokeNotice,
   })  : _statsInterval = statsInterval ?? const Duration(seconds: 5),
         _scorecard = scorecard ?? SmartScorecard(),
-        _iape = iape ?? IapeHub.instance;
+        _iape = iape ?? IapeHub.instance,
+        _revokeNotice = revokeNotice ?? RevokeNotice.instance;
+
+  /// Decision 4 (2026-12-15) — the one user notice after a valid revoke
+  /// (in-app in the foreground, an Android notification in the
+  /// background). Fire-and-forget: never awaited on the teardown path.
+  final RevokeNotice _revokeNotice;
 
   /// IAPE — the Intelligent Adaptive Protocol Engine hub (docs/iape.md):
   /// learns from EVERY session (manual and Auto) and plans the Auto walk.
@@ -4262,6 +4270,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       }
     }();
     _terminalTeardown = teardown;
+    // Decision 4 — one notice per session, only for a revoke that really
+    // ended a live session of the CURRENT intent (stale / duplicate events
+    // and a user disconnect returned above). Started after the teardown so
+    // the cleanup never waits on it; it requests no permission and can
+    // never reconnect (tapping the notification only opens the app).
+    unawaited(_revokeNotice.notify(intent));
   }
 
   /// Phase 1.2 × IAPE finalization (§5, core after tunnel down) — the VPN

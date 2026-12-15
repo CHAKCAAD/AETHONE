@@ -26,6 +26,7 @@ part 'app_strings_updater.dart';
 part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
 part 'app_strings_protection.dart';
+part 'app_strings_revoke_notice.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -658,6 +659,7 @@ class AppStrings {
       ..._sni2Fa,
       ..._sni3Fa,
       ..._protFa,
+      ..._revokeNoticeFa,
       ..._iapeFa,
       ..._polishFa,
       ..._updFa,
@@ -1089,6 +1091,7 @@ class AppStrings {
       ..._sni2En,
       ..._sni3En,
       ..._protEn,
+      ..._revokeNoticeEn,
       ..._iapeEn,
       ..._polishEn,
       ..._updEn,
@@ -1507,6 +1510,7 @@ class AppStrings {
       ..._sni2Ru,
       ..._sni3Ru,
       ..._protRu,
+      ..._revokeNoticeRu,
       ..._iapeRu,
       ..._polishRu,
       ..._updRu,
@@ -1921,6 +1925,7 @@ class AppStrings {
       ..._sni2Zh,
       ..._sni3Zh,
       ..._protZh,
+      ..._revokeNoticeZh,
       ..._iapeZh,
       ..._polishZh,
       ..._updZh,
@@ -2341,6 +2346,7 @@ class AppStrings {
       ..._sni2Tk,
       ..._sni3Tk,
       ..._protTk,
+      ..._revokeNoticeTk,
       ..._iapeTk,
       ..._polishTk,
       ..._updTk,
