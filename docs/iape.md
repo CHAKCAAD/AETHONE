@@ -239,3 +239,17 @@ the Auto settings page** (open item; needs 5-language strings).
   which can mint a new id for the same Wi-Fi. Device test §12.2 checks it.
 * `NetworkContextProbe.kt` compiles with kotlinc against android.jar
   (sandbox stand-in); no Kotlin unit test runner exists for it here.
+
+## 14. VPN revocation is not a protocol failure (Security Phase 1.2 × IAPE)
+
+When Android revokes AETHONE's VPN (the user chose another VPN app, or
+disconnected AETHONE in Settings) the active walk ends at once
+(`tunnelRevoked`): no next candidate, no network retry, no failover — each of
+them would call `prepare()`, which silently takes the VPN back. Nothing is
+learned from it: no attempt, breaker, ranking, success probability or Auto
+outcome, and a revoked session's length is not a stability sample
+(`recordSession(endedByRevoke: true)`). Diagnostics record it apart: the open
+attempt as `revoked`, the session as `endedBy: revoked` (kept out of the
+P50/P95 and success-rate benchmark; `report()` counts them separately). A new
+explicit Connect starts a new intent and works normally. Details:
+`docs/security-network-reliability.md` §P1.2-IAPE.

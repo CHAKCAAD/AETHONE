@@ -435,9 +435,8 @@ workflows, with a minimum test count per suite.
   the only exception to S1/S2.
 * An explicit connect still calls `prepare()` (it must, v4.29) and therefore
   takes the VPN from another non-always-on app — that is the user's connect.
-  Dart's Auto walk treats a `revoked` event as a failed candidate; whether an
-  automatic walk may continue (and so re-prepare) after `tunnelRevoked` is an
-  owner decision (see report).
+  (Phase 1.2 × IAPE, below: an automatic step never re-prepares after a
+  revoke any more.)
 * A ROM that returned `null` while AETHONE still owned an active interface
   (contrary to AOSP) would now get a full teardown instead of adoption —
   fail-safe for reporting, a possible gap for traffic. Device test 19.
@@ -447,3 +446,63 @@ workflows, with a minimum test count per suite.
 
 No device / emulator was available. New Redmi rows: 18–24 in
 `docs/device-test-plan-redmi-note13.md`.
+
+## P1.2-IAPE Revocation-aware Auto recovery (branch `feature/security-phase1.2-iape-revocation`)
+
+**Root cause (verified in code, 2026-12-15).** With IAPE phase 2 on top of
+Phase 1.2, a revoke during an Auto walk was handled as a candidate failure:
+
+1. `onTunnelEvent('revoked')` during a walk only completed `_tunnelUp(false)` /
+   cleared `_tunnelAlive`; the walk then failed the candidate with
+   `tunnelStartFailed` / `tunnelDiedDuringWalk` through `onCandidateFail`, and
+   `_smartConnect` moved on to the next candidate.
+2. Every tunnel candidate starts with `_ensureVpnPermission` → `prepareVpn` →
+   `VpnService.prepare()`. For a pre-consented app that is a **takeover**
+   (AOSP `Vpn.prepare` → `prepareInternal(ourPkg)`): the app the user had just
+   chosen was revoked and AETHONE took the VPN back, silently.
+3. Between candidates the previous candidate's cleanup keeps a protection hold
+   (`stopVpn('reconnect')`) and stamps `_tornDownTunnelSession`; a revoke of
+   that hold (same session stamp) was dropped as "a teardown we initiated" —
+   the revoke vanished and the next candidate re-prepared.
+4. The Phase 1.2 native gate (`revocations != noteRevocations`) only refused a
+   start *requested before* a revoke; the next candidate's request is newer,
+   so it passed and the service's own `prepare()` took over too.
+5. The failure was LEARNED (attempt, breaker, scorecard) and a later
+   `recordAutoOutcome(null)` counted an Auto failure; a connected session's
+   revoke truncated `sessionMin`. An IAPE recovery in flight when a connected
+   session was revoked could still reach `_iapeFailover` → a new walk →
+   `prepare()`.
+6. Adjacent: a start of a walk that had already prepared still called
+   `prepare()` in `startReserved`; another VPN activated before our first
+   `establish()` sends us no revoke (we are not bound yet), so that
+   `prepare()` took it back too.
+
+**Model.** One *intent* per explicit user action (Connect, tile/widget,
+dialog grant). Native `VpnIntentGate` counts revokes; an explicit
+`prepareVpn` mints the intent's token (the count it supersedes) before
+`prepare()`; every later automatic step presents the token, and native refuses
+(`revoked: true`, no `prepare()`, start aborted `revoked`) once a revoke
+happened since — this also covers the window where `onRevoke` ran but its
+event has not reached Dart. A start carrying a token never calls `prepare()`
+(the walk did); `establish() == null` reports the loss. Dart ends the intent on
+a revoke that postdates its token (or, without counts, on the current session
+stamp — including the held one): the walk's generation is bumped (every await
+returns silently, no further candidate / retry / failover), the core and the
+service are torn down (`stopVpn('user')`, no hold), and the session ends
+`failed(tunnelRevoked)` (or `vpnConsentLost` for `establish-failed`). Nothing
+is learned; diagnostics mark the attempt `revoked` and the session
+`endedBy: revoked` (excluded from the benchmark). A new explicit Connect waits
+for that teardown and then may prepare (the user's choice). While the user
+answers OUR consent dialog a revoke does not end the intent: a grant is the
+newer explicit decision (token re-minted), a denial ends it.
+
+**Unchanged:** 120 s cancellable network/captive wait (outside the 240 s
+budget), the 240 s Auto budget, no learning from network-change failures,
+≤ 2 same-candidate retries per walk, flapping detection, TunGuard + revoke
+latch, FD ownership / EngineLifecycle stop, `revoked`/`unknown` states, manual
+picks never restarted.
+
+**Limit (Android):** `onRevoke` is a one-way binder call delivered after the
+takeover; a step that runs between another app's `prepare()` and the delivery
+of our `onRevoke` cannot know. The walk's own steps take hundreds of ms to
+seconds, so in practice the revoke is seen first; device rows 25–30.

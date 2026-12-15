@@ -46,4 +46,10 @@ actual, evidence file, limits.
 | 22 | Revoke while the engine is stopping | during a protocol switch on a slow core, activate the other VPN | no crash (no fd closed under zeptun); logcat free of `EBADF`/fd sanitizer aborts |
 | 23 | Always-on AETHONE + other VPN | Always-on set to AETHONE, try to connect the other VPN | Android refuses the other VPN (always-on); AETHONE state unchanged |
 | 24 | Status after takeover | after 18–20, open the security page; `adb shell dumpsys activity services AethoneVpnService` | state `revoked`, interface line "None", no hold notification text "traffic blocked" |
+| 25 | Auto walk + another VPN (Phase 1.2 × IAPE) | tunnel mode, Auto (SMART), make the first candidates fail (e.g. block UDP so the MASQUE/WG legs fail), and while the walk is on candidate 2+ activate the other VPN | walk ends at once with `tunnelRevoked`; NO further `IAPE plan`/candidate lines in the log; the other VPN stays connected for ≥ 5 min (no AETHONE key icon re-appears); `dumpsys connectivity` shows only the other VPN |
+| 26 | Auto walk + Settings disconnect | as 25, but Settings › VPN › AETHONE › Disconnect | same as 25; AETHONE stays disconnected until the user taps Connect |
+| 27 | Revoke behind a captive portal | join a captive Wi-Fi mid-walk (walk shows "waiting for network"), activate the other VPN, then sign in to the portal | walk ends on the revoke (not after 120 s); signing in does NOT restart AETHONE |
+| 28 | Revoke during IAPE recovery | Auto session connected, toggle airplane mode briefly so recovery starts, activate the other VPN during the recovery | no failover walk when the network returns; other VPN keeps the network |
+| 29 | Explicit reconnect after a revoke | after 25/26 tap Connect | AETHONE asks/takes the VPN (the user's choice) and connects normally; Auto learning continues (IAPE diagnostics show the earlier session as `endedBy: revoked`, not a failure) |
+| 30 | Consent dialog + other VPN | fresh install (no consent), tap Connect, switch to the other VPN app before answering the dialog, come back and answer | Allow → AETHONE connects (the user's own consent); Deny → `vpnPermissionDenied`, no start |
 
