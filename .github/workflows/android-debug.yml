@@ -221,6 +221,9 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JDK_VERSION }}
+          # Phase 1.2 × IAPE finalization — Gradle dependency cache across
+          # runs (Maven Central answered HTTP 429 on 3 runs in a row).
+          cache: gradle
 
       - name: Install Flutter (exact pin)
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
@@ -255,6 +258,14 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # Phase 1.2 × IAPE finalization — pre-resolve the Gradle dependencies
+      # (build script, debug runtime, debug unit-test runtime incl.
+      # Robolectric) with a bounded back-off on NETWORK / HTTP 429 errors
+      # only. Runs no test and never fails the job; the build and test
+      # steps below run in full and decide (scripts/ci_gradle_resilience.sh).
+      - name: Pre-resolve Gradle dependencies (bounded retry on HTTP 429 only)
+        run: bash scripts/ci_gradle_resilience.sh prefetch
 
       - name: Download native artifacts (per ABI — NO merge-multiple)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -325,9 +336,9 @@ jobs:
           if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
             # lean v8a round — the owner's standing rule: the debug build is
             # arm64-v8a ONLY, never universal
-            flutter build apk --debug --target-platform android-arm64
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64
           else
-            flutter build apk --debug
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug
           fi
           ls -la build/app/outputs/flutter-apk/
 
@@ -335,7 +346,9 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.net.*'
+          # network/429 resolution errors only are retried (no test ran); a
+          # failing test is returned at once (scripts/ci_gradle_resilience.sh)
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.net.*'
           # per-suite evidence (Flutter relocates the gradle build dir)
           for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml; do [ -f "$x" ] && grep -o '<testsuite [^>]*>' "$x" || true; done
           # Battery 2.4: per-test evidence (name + time; a failure prints its <failure>)
