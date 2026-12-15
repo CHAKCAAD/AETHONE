@@ -538,6 +538,7 @@ class IntelligentProtocolEngine {
     double? peakUpKbps,
     double? cpuMsPerMin,
     int? recoveryMs,
+    bool endedByRevoke = false,
   }) {
     if (connected < const Duration(seconds: 5) && drops == 0) return;
     final now = _nowMs;
@@ -545,8 +546,13 @@ class IntelligentProtocolEngine {
       final s = _ps(c, cand.key);
       s.connectedHours += connected.inMilliseconds / 3600000;
       s.drops += drops;
-      s.sessionMin = ProtocolStats.ewma(
-          s.sessionMin, connected.inMilliseconds / 60000, 0.3);
+      // Security Phase 1.2 × IAPE — a session Android revoked (the user
+      // chose another VPN / disconnected in Settings) was cut by the user,
+      // not by the protocol: its length is not a stability sample.
+      if (!endedByRevoke) {
+        s.sessionMin = ProtocolStats.ewma(
+            s.sessionMin, connected.inMilliseconds / 60000, 0.3);
+      }
       if (avgPingMs != null && avgPingMs > 0) {
         s.pingMs = ProtocolStats.ewma(s.pingMs, avgPingMs, 0.3);
       }

@@ -63,6 +63,12 @@ class IapeSessionRecord {
   final List<String> events = []; // health / failover / breaker notes
   bool? success;
 
+  /// Security Phase 1.2 × IAPE — why the session ended when it was neither
+  /// a success nor a protocol failure: 'revoked' (Android took the VPN
+  /// away — another VPN, Settings). Such a session keeps [success] null, so
+  /// the benchmark never counts it as a failure.
+  String? endedBy;
+
   int? at(IapeMilestone m) {
     final v = milestones[m];
     return v == null ? null : v - startMs;
@@ -79,6 +85,7 @@ class IapeSessionRecord {
         'attempts': [for (final a in attempts) a.toJson(startMs)],
         if (events.isNotEmpty) 'events': events,
         'success': success,
+        if (endedBy != null) 'endedBy': endedBy,
       };
 }
 
@@ -155,7 +162,32 @@ class IapeDiagnostics {
     }
   }
 
-  void finish({required bool success}) => current?.success ??= success;
+  void finish({required bool success}) {
+    final s = current;
+    if (s == null || s.endedBy != null) return; // a revoked session stays apart
+    s.success ??= success;
+  }
+
+  /// Security Phase 1.2 × IAPE — Android revoked the VPN (another VPN was
+  /// chosen / the user disconnected in Settings): the open attempt ends as
+  /// 'revoked' — not a protocol failure — and the session is set apart
+  /// ([IapeSessionRecord.endedBy]); a session that already succeeded keeps
+  /// its success (the revoke came later, while connected).
+  void revoked(String reason) {
+    final s = current;
+    if (s == null) return;
+    if (s.attempts.isNotEmpty && s.attempts.last.endMs == null) {
+      s.attempts.last
+        ..endMs = _now()
+        ..ok = false
+        ..failCode = 'revoked';
+    }
+    if (s.success == null) s.endedBy = 'revoked';
+    event('vpn revoked ($reason) — terminal, not learned');
+  }
+
+  /// Sessions that ended by a revocation (kept out of [summary]).
+  int get revocations => _ring.where((s) => s.endedBy == 'revoked').length;
 
   void event(String note) {
     final s = current;
@@ -215,7 +247,8 @@ class IapeDiagnostics {
       ..writeln('decision P50/P95: ${ms(b.decisionP50)} / ${ms(b.decisionP95)}')
       ..writeln('connect  P50/P95: ${ms(b.connectP50)} / ${ms(b.connectP95)}')
       ..writeln('first-attempt success: ${pct(b.firstAttemptRate)}')
-      ..writeln('overall success: ${pct(b.successRate)}');
+      ..writeln('overall success: ${pct(b.successRate)}')
+      ..writeln('ended by VPN revocation (not counted): $revocations');
     for (final s in _ring.skip(math.max(0, _ring.length - 20))) {
       out.writeln(s.toJson());
     }
