@@ -1645,8 +1645,9 @@ jobs:
               'security_phase1_2_iape_revocation_test': 41,
               'iape_revoked_learning_test': 9,
               'vpn_consent_lost_l10n_test': 35,
-              # decision 4 (2026-12-15): the revoke-notice suite
-              'security_phase1_2_revoke_notice_test': 12,
+              # decision 4 (2026-12-15): the revoke-notice suite; v2
+              # (decision 3 channel + decision 4 matrix) raised 12 -> 24
+              'security_phase1_2_revoke_notice_test': 24,
           }
           failed = False
           for name, least in need.items():
@@ -2025,13 +2026,13 @@ jobs:
               total += n; bad += e
               print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
           print(f"Security Phase 1 net suites: {len(files)} files, {total} tests")
-          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest']
+          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest']
           missing = [n for n in need if not any(n in f for f in files)]
           if missing:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
           # Security Phase 1.2 — the consent-race / revocation suites must
           # really run (a suite that compiles to zero tests fails closed).
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 4}
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8}
           for name, least in floor.items():
               got = 0
               for f in files:

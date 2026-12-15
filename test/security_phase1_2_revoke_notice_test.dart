@@ -363,6 +363,205 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 1)));
   });
 
+  // Decision 4 (v2, 2026-12-15) — WHEN a notice is due: only when Android
+  // took the VPN from a live session / walk of the current intent. Never
+  // for a first-dialog Deny/Cancel, a user disconnect, or another failure
+  // that merely looks alike (same state `failed`, a similar kind).
+  group('decision 4 (v2) — the notice matrix', () {
+    test('M1. Deny on the FIRST consent dialog (background, Auto): '
+        'vpnPermissionDenied, no notice', () async {
+      final r = _Rig(outcomes: ['ok'], foreground: false);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogAnswer = false;
+        await r.adapter.connect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(800);
+        expect(r.failures.single.errorCode, 'vpnPermissionDenied');
+        expect(r.notices, 0);
+        expect(r.notice.outcomes, isEmpty);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M2. Cancel on the FIRST consent dialog (foreground, Manual): no '
+        'in-app message, no notification', () async {
+      final r = _Rig(outcomes: ['ok'], auto: false);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogAnswer = null; // the user has not answered yet
+        final done = r.adapter.connect();
+        await r.until(() => r.vpn.dialogOpen);
+        r.vpn.answerDialogNow(false); // Cancel = RESULT_CANCELED
+        await done;
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(800);
+        expect(r.failures.single.errorCode, 'vpnPermissionDenied');
+        expect(r.inApp, isEmpty);
+        expect(r.platform.calls, isEmpty);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M3. the user presses Disconnect while the FIRST consent dialog is '
+        'up: no notice', () async {
+      final r = _Rig(outcomes: ['ok'], foreground: false);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogAnswer = null;
+        final done = r.adapter.connect();
+        await r.until(() => r.vpn.dialogOpen);
+        await r.adapter.disconnect();
+        await done;
+        await r.settle(800);
+        expect(r.notices, 0);
+        expect(r.notice.outcomes, isEmpty);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M4. VPN disconnected from Android Settings during an active '
+        'connection (background): ONE notification, tunnelRevoked', () async {
+      final r = _Rig(outcomes: ['ok'], foreground: false);
+      try {
+        await r.connected();
+        final prepares = r.vpn.prepareCalls;
+        final starts = r.vpn.startRequests;
+        r.vpn.settingsDisconnect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1200);
+        expect(r.platform.shown.length, 1);
+        expect(r.notice.outcomes, [RevokeNoticeOutcome.posted]);
+        r.expectCleanupDone(prepares: prepares, startsBefore: starts);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M5. consent withdrawn in Settings during an active connection '
+        '(foreground): ONE in-app message', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        await r.connected();
+        r.vpn.consentWithdrawn();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1200);
+        expect(r.inApp, [(_faTitle, _faBody)]);
+        expect(r.platform.calls, isEmpty);
+        expect(r.failures.single.errorCode, isNot('vpnPermissionDenied'));
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M6. another VPN takes over while the Auto walk waits for its '
+        'tunnel (active connect, never connected): ONE notice, '
+        'vpnConsentLost (not vpnPermissionDenied)', () async {
+      final r = _Rig(outcomes: ['ok', 'ok'], foreground: false);
+      try {
+        r.vpn.upDelay = const Duration(milliseconds: 1500);
+        final done = r.adapter.connect();
+        await r.until(() => r.vpn.startRequests == 1);
+        r.vpn.otherVpnTakesOver();
+        await done;
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1500);
+        expect(r.failures.single.errorCode, 'vpnConsentLost');
+        expect(r.states.where((s) => s.state == VpnState.connected), isEmpty);
+        expect(r.notices, 1);
+        expect(r.notice.outcomes, [RevokeNoticeOutcome.posted]);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M7. revoke between two candidates of the Auto walk (consent '
+        'withdrawn): ONE notice', () async {
+      final r = _Rig(outcomes: ['dead', 'ok'], foreground: false);
+      try {
+        var hit = false;
+        r.vpn.onStop = (reason) {
+          if (reason == 'reconnect' && !hit && r.vpn.holdUp) {
+            hit = true;
+            r.vpn.consentWithdrawn();
+          }
+        };
+        await r.adapter.connect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1200);
+        expect(hit, isTrue, reason: 'the revoke landed mid-walk');
+        expect(r.failures.single.errorCode, 'tunnelRevoked');
+        expect(r.notices, 1);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M8. a native start failure (not ownership) in a Manual connect: '
+        'failed, but no revoke notice', () async {
+      final r = _Rig(outcomes: ['ok'], auto: false, foreground: false);
+      try {
+        r.vpn.failNextStart = 'start-threw:boom';
+        await r.adapter.connect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(800);
+        expect(r.failures.last.errorCode, isNot('tunnelRevoked'));
+        expect(r.failures.last.errorCode, isNot('vpnConsentLost'));
+        expect(r.notices, 0);
+        expect(r.notice.outcomes, isEmpty);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M9. the tunnel service dies (down destroy) while connected: '
+        'tunnelDown, but no revoke notice', () async {
+      final r = _Rig(outcomes: ['ok', 'ok'], foreground: false);
+      try {
+        await r.connected();
+        r.vpn.sessionUp = false;
+        await emitToDart({'event': 'down', 'reason': 'destroy',
+            'session': r.vpn.nativeSession});
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(800);
+        expect(r.failures.first.errorCode, 'tunnelDown');
+        expect(r.notices, 0);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('M10. Deny on the first dialog, then a later connected session is '
+        'revoked: exactly ONE notice (for the revoke only)', () async {
+      final r = _Rig(outcomes: ['ok', 'ok'], foreground: false);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogAnswer = false;
+        await r.adapter.connect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(500);
+        expect(r.notices, 0);
+        r.vpn.dialogAnswer = true;
+        await r.connected();
+        r.vpn.otherVpnTakesOver();
+        await r.until(() => r.failures.length == 2);
+        await r.settle(1200);
+        expect(r.failures.map((f) => f.errorCode).toList(),
+            ['vpnPermissionDenied', 'tunnelRevoked']);
+        expect(r.notices, 1);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+  });
+
   group('decision 4 — RevokeNotice unit', () {
     test('U1. one notice per session key (identity); a new key notifies again',
         () async {
