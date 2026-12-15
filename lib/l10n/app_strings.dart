@@ -13,6 +13,7 @@ library;
 import 'package:flutter/widgets.dart';
 
 import '../connection/core_settings.dart';
+import '../connection/engine_failure.dart';
 import '../core/app_assets.dart';
 
 part 'app_strings_shield.dart';

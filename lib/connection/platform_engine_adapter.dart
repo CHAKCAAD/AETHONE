@@ -4249,9 +4249,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (!_stale(gen)) {
           _emitFail(
             code,
+            // decision 2: never names another app — AETHONE cannot know who
+            // took the VPN (another VPN app, Settings, consent withdrawn)
             code == 'tunnelRevoked'
-                ? 'the VPN was revoked (system UI or another VPN took over)'
-                : 'Android no longer lets AETHONE hold the VPN ($reason)',
+                ? 'Android revoked AETHONE\'s VPN (permission or ownership '
+                    'changed); the automatic operation stopped'
+                : 'Android no longer lets AETHONE hold the VPN ($reason); '
+                    'the automatic operation stopped',
           );
         }
       }
