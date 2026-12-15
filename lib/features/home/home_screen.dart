@@ -65,6 +65,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../connection/connection_state.dart';
+import '../../connection/engine_failure.dart';
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
@@ -677,7 +678,10 @@ class _HomeScreenState extends State<HomeScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetContext) => Padding(
+      // decision 2: the localized vpnConsentLost explanation can make the
+      // sheet taller than the default 9/16 cap on a small phone — it
+      // scrolls instead of overflowing.
+      builder: (sheetContext) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -701,6 +705,21 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             const SizedBox(height: 12),
+            if (strings.failureDetail(engineFailureKind(code))
+                case final detail?) ...[
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                  height: 1.6,
+                  color: AethColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Text(
               code,
               style: const TextStyle(
@@ -792,9 +811,10 @@ class _FailureCaption extends StatelessWidget {
           ],
         ).createShader(bounds),
         child: Text(
-          code == 'vpnPermissionDenied'
-              ? strings.vpnPermissionDeniedHint
-              : '${strings.failureCodeLabel}: $code',
+          // decision 2: a lost VPN ownership / a denied consent has its own
+          // localized words, never the generic «error code: …» caption
+          strings.failureHint(engineFailureKind(code)) ??
+              '${strings.failureCodeLabel}: $code',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(

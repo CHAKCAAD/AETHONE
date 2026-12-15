@@ -38,6 +38,30 @@ extension Aether250Strings on AppStrings {
 
   // ---- VPN consent denied (failure caption) ----
   String get vpnPermissionDeniedHint => _v['vpnPermissionDeniedHint']!;
+
+  // ---- Phase 1.2 × IAPE finalization (decision 2): VPN ownership lost ----
+  // Android took the VPN away from AETHONE (another VPN app, Settings ›
+  // Disconnect, consent withdrawn) and the automatic operation stopped.
+  // Deliberately NOT the generic failure text, and never naming another
+  // app as the cause (AETHONE cannot know who took it). SHORT = the
+  // one-line failure caption; LONG = the failure details sheet.
+  String get vpnConsentLostHint => _v['vpnConsentLostHint']!;
+  String get vpnConsentLostDetail => _v['vpnConsentLostDetail']!;
+
+  /// The localized one-line caption for a failure [kind] that has its own
+  /// words; null = the generic «error code: …» caption.
+  String? failureHint(EngineFailureKind kind) => switch (kind) {
+        EngineFailureKind.vpnConsentLost => vpnConsentLostHint,
+        EngineFailureKind.vpnPermissionDenied => vpnPermissionDeniedHint,
+        EngineFailureKind.other => null,
+      };
+
+  /// The localized explanation on the failure details sheet; null = only
+  /// the engine's own code and message.
+  String? failureDetail(EngineFailureKind kind) => switch (kind) {
+        EngineFailureKind.vpnConsentLost => vpnConsentLostDetail,
+        _ => null,
+      };
 }
 
 const Map<String, String> _a250Fa = {
@@ -64,6 +88,8 @@ const Map<String, String> _a250Fa = {
   'sniLimit': 'حداکثر {n} نام قابل انتخاب است',
   'fragH3Note': 'فرگمنت فقط روی انتقال HTTP/2 و درخواست‌های API وارپ اعمال می‌شود؛ دست‌دهی HTTP/3 (QUIC) و وایرگارد فرگمنت نمی‌شوند.',
   'vpnPermissionDeniedHint': 'مجوز VPN داده نشد؛ برای تلاش دوباره اتصال را بزنید',
+  'vpnConsentLostHint': 'مجوز یا مالکیت VPN تغییر کرد؛ دوباره اتصال را بزنید',
+  'vpnConsentLostDetail': 'مجوز یا مالکیت اتصال VPN تغییر کرده است. عملیات خودکار متوقف شد. برای اتصال مجدد، دوباره دکمهٔ اتصال را بزنید.',
 };
 
 const Map<String, String> _a250En = {
@@ -90,6 +116,8 @@ const Map<String, String> _a250En = {
   'sniLimit': 'Up to {n} names can be selected',
   'fragH3Note': 'Fragmentation applies to the HTTP/2 transport and the WARP API calls only; HTTP/3 (QUIC) and WireGuard handshakes are not fragmented.',
   'vpnPermissionDeniedHint': 'VPN permission not granted — tap connect to retry',
+  'vpnConsentLostHint': 'VPN permission or ownership changed — tap connect again',
+  'vpnConsentLostDetail': 'VPN permission or ownership of the connection has changed. Automatic operation was stopped. To reconnect, tap the connect button again.',
 };
 
 const Map<String, String> _a250Ru = {
@@ -116,6 +144,8 @@ const Map<String, String> _a250Ru = {
   'sniLimit': 'Можно выбрать не более {n} имён',
   'fragH3Note': 'Фрагментация применяется только к транспорту HTTP/2 и запросам к API WARP; рукопожатия HTTP/3 (QUIC) и WireGuard не фрагментируются.',
   'vpnPermissionDeniedHint': 'Разрешение VPN не дано — нажмите «подключить» снова',
+  'vpnConsentLostHint': 'Права на VPN изменились — нажмите «подключить» снова',
+  'vpnConsentLostDetail': 'Разрешение или права владения VPN-подключением изменились. Автоматическая работа остановлена. Чтобы подключиться снова, ещё раз нажмите кнопку подключения.',
 };
 
 const Map<String, String> _a250Zh = {
@@ -142,6 +172,8 @@ const Map<String, String> _a250Zh = {
   'sniLimit': '最多可选择 {n} 个名称',
   'fragH3Note': '分片仅作用于 HTTP/2 传输和 WARP API 请求；HTTP/3（QUIC）与 WireGuard 握手不会分片。',
   'vpnPermissionDeniedHint': '未授予 VPN 权限 — 点击连接重试',
+  'vpnConsentLostHint': 'VPN 权限或所有权已更改 — 请再次点击连接',
+  'vpnConsentLostDetail': 'VPN 连接的权限或所有权已更改。自动操作已停止。如需重新连接，请再次点击连接按钮。',
 };
 
 const Map<String, String> _a250Tk = {
@@ -168,4 +200,6 @@ const Map<String, String> _a250Tk = {
   'sniLimit': 'Iň köp {n} at saýlap bolýar',
   'fragH3Note': 'Bölekleme diňe HTTP/2 transportyna we WARP API soraglaryna degişli; HTTP/3 (QUIC) we WireGuard elleşmeleri böleklenmeýär.',
   'vpnPermissionDeniedHint': 'VPN rugsady berilmedi — gaýtadan birikmek üçin basyň',
+  'vpnConsentLostHint': 'VPN rugsady ýa-da eýeçiligi üýtgedi — ýene birikmäge basyň',
+  'vpnConsentLostDetail': 'VPN birikmesiniň rugsady ýa-da eýeçiligi üýtgedi. Awtomatik işleýiş saklandy. Gaýtadan birikmek üçin birikmek düwmesine ýene basyň.',
 };

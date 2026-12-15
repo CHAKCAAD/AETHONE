@@ -315,7 +315,22 @@ class MainActivity : FlutterActivity() {
                         "nativeLibraryDir" to applicationInfo.nativeLibraryDir,
                     ),
                 )
-                "prepareVpn" -> prepareVpn(result)
+                "prepareVpn" -> prepareVpn(result, call.argument<Int>("intent"))
+                "cancelVpnConsent" -> {
+                    cancelVpnConsent()
+                    result.success(null)
+                }
+                // Phase 1.2 × IAPE decision 4 — the background revoke notice
+                // (Dart decided it is due; it only opens the app on tap).
+                "showRevokeNotice" -> result.success(
+                    RevokeNotice.post(
+                        this,
+                        call.argument<String>("title") ?: getString(R.string.vpn_notification_title),
+                        call.argument<String>("body") ?: "",
+                        call.argument<String>("channelName"),
+                        call.argument<String>("channelDescription"),
+                    ),
+                )
                 "startVpn" -> {
                     val port = call.argument<Int>("port") ?: 1819
                     // v4.21 — the session stamp: every event this service
@@ -352,7 +367,7 @@ class MainActivity : FlutterActivity() {
                     // bumps the stop generation past it, and the straggler
                     // start then refuses to establish the TUN (the orphan
                     // tunnel of the lost-cancel bug).
-                    AethoneVpnService.noteStart(session)
+                    AethoneVpnService.noteStart(session, call.argument<Int>("intent"))
                     val intent = Intent(this, AethoneVpnService::class.java)
                         .putExtra(AethoneVpnService.EXTRA_PORT, port)
                         .putExtra(AethoneVpnService.EXTRA_SESSION, session)
@@ -382,8 +397,45 @@ class MainActivity : FlutterActivity() {
                     // AethoneVpnService.requestStop). The old bare
                     // `stopService()` left the straggler-start and
                     // slow-onDestroy windows open.
-                    AethoneVpnService.requestStop(this)
+                    // Security Phase 1 (B): Dart names WHO stops the tunnel
+                    // ("user" | "reconnect" | "failure"); a reconnect keeps a
+                    // blocking TUN up (no gap) — see ProtectionPolicy.
+                    AethoneVpnService.requestStop(
+                        this,
+                        com.chakcaad.aethone.net.ProtectionPolicy.StopKind.parse(
+                            call.argument<String>("reason"),
+                        ),
+                    )
                     result.success(null)
+                }
+                // Security Phase 1 — the protection status / settings.
+                "protectionStatus" -> result.success(AethoneVpnService.protection(this))
+                "setProtectionConfig" -> {
+                    // Security Phase 1.1: a synchronous commit; the returned
+                    // status carries the AUTHORITATIVE value (Dart adopts it,
+                    // so the UI can never show a value native does not hold).
+                    val saved = com.chakcaad.aethone.net.ProtectionStore.save(
+                        this,
+                        call.argument<Boolean>("killSwitch"),
+                        call.argument<String>("systemExclusions"),
+                    )
+                    AethoneVpnService.onProtectionConfigChanged(this)
+                    result.success(AethoneVpnService.protection(this) + ("saved" to saved))
+                }
+                "vpnTerminalFailure" -> {
+                    AethoneVpnService.terminalFailure(this)
+                    result.success(null)
+                }
+                // The system VPN page (Always-on + "Block connections
+                // without VPN" live there; only the user can turn them on).
+                "openVpnSettings" -> {
+                    val ok = runCatching {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.isSuccess
+                    result.success(ok)
                 }
                 // v4.26 — the process-durable aether job id (see the
                 // companion doc): recorded at every coreStart, adopted by a
@@ -734,27 +786,59 @@ class MainActivity : FlutterActivity() {
     /// «waiting for permission». [awaitingVpnConsent] also lets [onResume]
     /// re-check the consent in case the activity result never reaches this
     /// instance (activity recreated while the system dialog was up).
-    private fun prepareVpn(result: MethodChannel.Result) {
+    ///
+    /// Security Phase 1.2 × IAPE — [intentToken]: absent = an explicit user
+    /// request (its token is minted here, BEFORE prepare(), and answered as
+    /// `revocations`); present = a later automatic step of that intent,
+    /// which never calls prepare() once Android revoked the VPN after the
+    /// intent (prepare() would silently take it back from the app the user
+    /// chose) — it is answered `revoked: true` instead.
+    private fun prepareVpn(result: MethodChannel.Result, intentToken: Int? = null) {
+        val gate = AethoneVpnService.intentGate
+        val token = intentToken ?: gate.mint()
+        if (!gate.permits(token)) {
+            Log.w(TAG, "prepareVpn: the VPN was revoked after this intent — no prepare (no takeover)")
+            result.success(mapOf("needsPermission" to false, "revoked" to true, "revocations" to token))
+            return
+        }
         val intent = try {
             VpnService.prepare(this)
         } catch (e: Exception) {
             Log.w(TAG, "VpnService.prepare threw", e)
-            result.success(mapOf("needsPermission" to true, "granted" to false))
+            result.success(mapOf("needsPermission" to true, "granted" to false, "revocations" to token))
             return
         }
         if (intent == null) {
             awaitingVpnConsent = false
-            result.success(mapOf("needsPermission" to false))
+            result.success(mapOf("needsPermission" to false, "revocations" to token))
             return
         }
         awaitingVpnConsent = true
-        result.success(mapOf("needsPermission" to true))
+        result.success(mapOf("needsPermission" to true, "revocations" to token))
         try {
             startActivityForResult(intent, REQ_VPN_PERMISSION)
         } catch (e: Exception) {
             Log.w(TAG, "VPN consent dialog failed to open", e)
             awaitingVpnConsent = false
             EngineBridge.emit(mapOf("event" to "permission", "granted" to false))
+        }
+    }
+
+    /// Phase 1.2 × IAPE finalization (decision 1) — Android revoked the VPN
+    /// while OUR consent dialog was up: the intent that opened it is over
+    /// (Dart ended its walk), so the dialog is dismissed — a later tap on it
+    /// must not hand the VPN to AETHONE (the system dialog's grant runs
+    /// prepareInternal and would revoke the app the user just chose). The
+    /// cancelled result still arrives in onActivityResult; Dart ignores it
+    /// (dead intent). A tap that wins the race is equally ignored by Dart:
+    /// no tunnel starts for it.
+    private fun cancelVpnConsent() {
+        if (!awaitingVpnConsent) return
+        Log.w(TAG, "VPN revoked while the consent dialog is up — dismissing it (no takeover)")
+        try {
+            finishActivity(REQ_VPN_PERMISSION)
+        } catch (e: Exception) {
+            Log.w(TAG, "consent dialog dismiss failed", e)
         }
     }
 
@@ -765,7 +849,13 @@ class MainActivity : FlutterActivity() {
             if (prepared) {
                 awaitingVpnConsent = false
                 Log.i(TAG, "VPN permission granted (resume re-check)")
-                EngineBridge.emit(mapOf("event" to "permission", "granted" to true))
+                // Phase 1.2 × IAPE: the current revocation count — Dart
+                // compares it with the intent's token (a larger count =
+                // revoked during the dialog: terminal, never a re-mint).
+                EngineBridge.emit(mapOf(
+                    "event" to "permission", "granted" to true,
+                    "revocations" to AethoneVpnService.intentGate.current(),
+                ))
             }
         }
     }
@@ -784,7 +874,12 @@ class MainActivity : FlutterActivity() {
             val granted = resultCode == RESULT_OK
             Log.i(TAG, "VPN permission granted=$granted")
             awaitingVpnConsent = false
-            EngineBridge.emit(mapOf("event" to "permission", "granted" to granted))
+            // Phase 1.2 × IAPE: the current revocation count (Dart: a count
+            // past the intent's token = revoked during the dialog → terminal).
+            EngineBridge.emit(mapOf(
+                "event" to "permission", "granted" to granted,
+                "revocations" to AethoneVpnService.intentGate.current(),
+            ))
             return
         }
         super.onActivityResult(requestCode, resultCode, data)

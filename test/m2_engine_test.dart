@@ -24,6 +24,7 @@ import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/lantern_platform.dart';
+import 'package:aethone/connection/network_recovery.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
@@ -2852,7 +2853,249 @@ void main() {
       }
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Security Phase 1 — stop reasons, protection hold, network events
+  // -------------------------------------------------------------------------
+  group('Security Phase 1', () {
+    test('a resumed tunnel disconnected by the USER stops with reason user '
+        '(the one stop that tears the protection hold down)', () async {
+      final reasons = <Object?>[];
+      mockChannel(
+        vpnStatus: () => <String, Object?>{'running': true, 'port': 1819},
+        getCoreJob: () => 42,
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        await adapter.debugResync();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(reasons, ['user']);
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('resync: a protection hold is reported as failed(killSwitchBlocking), '
+        'never adopted as Connected and never stopped behind the user', () async {
+      var stops = 0;
+      mockChannel(
+        vpnStatus: () => <String, Object?>{
+          'running': false,
+          'port': null,
+          'blocking': true,
+          'holdReason': 'always-on-start',
+        },
+        onStopVpn: () => stops++,
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      final failed = events.whereType<EngineStateChanged>().last;
+      expect(failed.state, VpnState.failed);
+      expect(failed.errorCode, 'killSwitchBlocking');
+      expect(stops, 0);
+      expect(statesOf(events), isNot(contains(VpnState.connected)));
+    });
+
+    test('resync: a zombie tunnel (core gone) is stopped as a FAILURE — the '
+        'kill switch decides natively whether traffic stays blocked', () async {
+      final reasons = <Object?>[];
+      var statusCalls = 0;
+      mockChannel(
+        // port 9 (discard) has no listener in the test host
+        vpnStatus: () {
+          statusCalls++;
+          return statusCalls == 1
+              ? <String, Object?>{'running': true, 'port': 9}
+              : <String, Object?>{'running': false, 'port': null, 'blocking': true};
+        },
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      expect(reasons, ['failure']);
+      expect(events.whereType<EngineStateChanged>().last.errorCode,
+          'killSwitchBlocking');
+    });
+
+    test('a tunnel walk replacing a tunnel session stops with reason '
+        'reconnect (protection hold, no gap); a PROXY walk after it stops '
+        'with reason user (no hold left blocking proxy mode)', () async {
+      final reasons = <Object?>[];
+      mockChannel(onStopVpnArgs: (a) => reasons.add(a?['reason']));
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(reasons, isEmpty);
+
+        // the same tunnel again (e.g. a protocol switch): reconnect
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'reconnect');
+        expect(statesOf(events).last, VpnState.connected);
+
+        // now the user picks PROXY mode and connects
+        reasons.clear();
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'user');
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('onNetworkEvent reaches the recovery policy (no MissingPlugin)', () async {
+      mockChannel();
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      adapter.bind(_FixedConfig());
+      expect(adapter.networkPolicy.usable, isTrue);
+      final data = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('onNetworkEvent', <String, Object?>{
+          'change': 'captive',
+          'present': true,
+          'captive': true,
+          'validated': false,
+          'transport': 'wifi',
+        }),
+      );
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(_channelName, data, (ByteData? _) {});
+      expect(adapter.networkPolicy.captive, isTrue);
+      expect(adapter.networkPolicy.usable, isFalse);
+      expect(adapter.networkPolicy.unusableReason, 'captivePortal');
+    });
+  });
+  group('Security Phase 1.1 x IAPE phase 2 (integration)', () {
+    test('a captive portal before the Auto walk: no candidate is attempted '
+        '(or learned as failed) until the network is usable', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        final core = _FlakySmartCore(failFirstN: 99);
+        final hub = IapeHub.memory();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        adapter.networkPolicy.onEvent(NetChange.captive, present: true, captive: true);
+        final done = adapter.connect();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(events.whereType<EngineSmartAttempt>(), isEmpty,
+            reason: 'no protocol is tried behind a portal');
+        expect(core.startedArgs, isEmpty);
+        expect(hub.diagnostics.current?.events.join('|'), contains('captivePortal'));
+        adapter.networkPolicy.onEvent(NetChange.validated,
+            present: true, captive: false, validated: true);
+        await done;
+        await pumpEventQueue();
+        expect(events.whereType<EngineSmartAttempt>().where((e) => !e.measuring).length, 6);
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a network loss DURING an attempt: that failure is not learned and '
+        'the same candidate is retried', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        late PlatformEngineAdapter adapter;
+        final core = _HookedSmartCore(failFirstN: 99, onStart: (n) {
+          if (n == 1) {
+            adapter.networkPolicy.onEvent(NetChange.lost, present: false, captive: false);
+            Timer(const Duration(milliseconds: 50), () {
+              adapter.networkPolicy.onEvent(NetChange.available,
+                  present: true, captive: false, validated: true);
+            });
+          }
+        });
+        final hub = IapeHub.memory();
+        adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        await adapter.connect();
+        await pumpEventQueue();
+        final attempts = hub.diagnostics.current!.attempts;
+        expect(attempts.first.failCode, 'networkChanged');
+        expect(attempts[1].candidate, attempts.first.candidate,
+            reason: 'the interrupted candidate is retried, not skipped');
+        expect(core.startedArgs.length, 7, reason: '6 candidates + 1 retry');
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('NetworkRecoveryPolicy.disruptions counts lost / switched / captive only', () {
+      final p = NetworkRecoveryPolicy();
+      p.onEvent(NetChange.available, present: true, captive: false);
+      p.onEvent(NetChange.validated, present: true, captive: false, validated: true);
+      expect(p.disruptions, 0);
+      p.onEvent(NetChange.lost, present: false, captive: false);
+      p.onEvent(NetChange.switched, present: true, captive: false);
+      p.onEvent(NetChange.captive, present: true, captive: true);
+      expect(p.disruptions, 3);
+    });
+  });
 }
+
+class _HookedSmartCore extends _FlakySmartCore {
+  _HookedSmartCore({required super.failFirstN, required this.onStart});
+  final void Function(int n) onStart;
+  @override
+  int coreStart(List<String> args) {
+    final r = super.coreStart(args);
+    onStart(startedArgs.length);
+    return r;
+  }
+}
+
 
 /// The mocked `aethone/engine` channel (v4.26: hoisted to top level — the
 /// round-4 groups share it; it captures nothing group-local).
@@ -2863,6 +3106,8 @@ void mockChannel({
   // rides here): the port-only callback stays for the older tests.
   void Function(Map<Object?, Object?> args)? onStartVpnArgs,
   void Function()? onStopVpn,
+  // Security Phase 1 — the stopVpn ARGUMENTS (the stop reason rides here).
+  void Function(Map<Object?, Object?>? args)? onStopVpnArgs,
   Map<Object?, Object?> Function()? counters,
   Map<Object?, Object?> Function()? vpnStatus,
   Map<Object?, Object?> Function()? coreHoldStatus,
@@ -2911,6 +3156,7 @@ void mockChannel({
             return null;
           case 'stopVpn':
             onStopVpn?.call();
+            onStopVpnArgs?.call((call.arguments as Map?)?.cast<Object?, Object?>());
             return null;
           // v4.26 — the process-durable job-id seam.
           case 'setCoreJob':

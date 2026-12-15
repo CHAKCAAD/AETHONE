@@ -13,8 +13,10 @@
 ///    produces the real ping and exit-country values.
 ///
 /// Honest gaps (documented, not hidden): SMART auto mode is not implemented
-/// in the pinned core (SMART_AUTO_SPEC.md); the OS kill-switch/always-on
-/// integration lands with a later step. Proxy mode serves the local SOCKS
+/// in the pinned core (SMART_AUTO_SPEC.md). Security Phase 1: the Android
+/// kill switch / Always-on integration lives in the VPN service's protection
+/// hold (docs/security-network-reliability.md) — this adapter names the stop
+/// reason ('user' | 'reconnect' | 'failure'). Proxy mode serves the local SOCKS
 /// listener only. The core's own log lines are captured process-wide by the
 /// Kotlin layer (stderr → filesDir/logs/core-log.txt) and shown by the
 /// settings diagnostics page.
@@ -72,6 +74,10 @@ import 'engine.dart';
 import 'hybrid_routing.dart';
 import 'iape/iape_hub.dart';
 import 'lantern_platform.dart';
+import 'iape/iape_diagnostics.dart';
+import 'network_recovery.dart';
+import 'protection_channel.dart';
+import 'revoke_notice.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -733,9 +739,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     SmartScorecard? scorecard,
     this.portOffset = 0,
     IapeHub? iape,
+    RevokeNotice? revokeNotice,
   })  : _statsInterval = statsInterval ?? const Duration(seconds: 5),
         _scorecard = scorecard ?? SmartScorecard(),
-        _iape = iape ?? IapeHub.instance;
+        _iape = iape ?? IapeHub.instance,
+        _revokeNotice = revokeNotice ?? RevokeNotice.instance;
+
+  /// Decision 4 (2026-12-15) — the one user notice after a valid revoke
+  /// (in-app in the foreground, an Android notification in the
+  /// background). Fire-and-forget: never awaited on the teardown path.
+  final RevokeNotice _revokeNotice;
 
   /// IAPE — the Intelligent Adaptive Protocol Engine hub (docs/iape.md):
   /// learns from EVERY session (manual and Auto) and plans the Auto walk.
@@ -846,6 +859,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// How long a degraded session gets to recover on its own before the
   /// failover policy acts.
   static const Duration _recoveryGrace = Duration(seconds: 20);
+
+  /// Security Phase 1 (E) — how long a recovery waits for a usable
+  /// physical network (lost / captive portal) before it falls back to the
+  /// normal probe-and-failover path. Bounded: never an endless wait.
+  static const Duration _networkWaitBudget = Duration(seconds: 120);
+
+  /// Security Phase 1 (C + E) — the underlying network as the VPN service
+  /// reports it (`onNetworkEvent`); see network_recovery.dart.
+  final NetworkRecoveryPolicy _net = NetworkRecoveryPolicy();
+
+  @visibleForTesting
+  NetworkRecoveryPolicy get networkPolicy => _net;
 
   /// v4.34 — a trace failure over a LIVE listener is DEGRADED, not dead
   /// (tor circuits legitimately exceed the 20 s trace budget while real
@@ -1051,6 +1076,41 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// by a probe that only ever tests the LOCAL SOCKS listener.
   bool _tunnelAlive = false;
   Completer<bool>? _permissionAnswer;
+
+  /// Security Phase 1.2 × IAPE — the user's CURRENT intent to hold the VPN
+  /// (one per explicit connect; an IAPE failover walk keeps the intent of
+  /// the session it recovers). Android revoking the VPN — the user picked
+  /// another VPN app, or disconnected AETHONE in Settings — ends the intent
+  /// for good: no automatic step of it (next Auto candidate, network retry,
+  /// failover) may call prepare() again, because for a pre-consented app
+  /// prepare() silently TAKES THE VPN BACK (AOSP Vpn.prepare →
+  /// prepareInternal). Only a new explicit user action mints a new intent.
+  /// Null = no intent (idle, or the user disconnected).
+  _VpnIntent? _intent;
+
+  /// The teardown a revoke — or a tunnel lost while connected — started
+  /// (core cancel + free, sidecar stop, durable job cleared, service stop).
+  /// A new explicit connect waits for it so the old cleanup can never stop
+  /// the new session's service or race its core for the port.
+  Future<void>? _terminalTeardown;
+
+  /// The IAPE diagnostics record of the live Auto walk / session (null for
+  /// a manual one): a revocation is noted there, never on an older record.
+  IapeSessionRecord? _liveDiag;
+
+  /// The intent whose consent dialog is open (see [_ensureVpnPermission]).
+  _VpnIntent? _consentIntent;
+
+  /// The native revocation count the consent answer carried (compared with
+  /// the intent's token: a larger count = revoked during the dialog).
+  int? _permissionRevocations;
+
+  /// Test seam: the intent the adapter currently acts for.
+  @visibleForTesting
+  ({bool revoked, int? token})? get debugIntent {
+    final i = _intent;
+    return i == null ? null : (revoked: i.revoked, token: i.token);
+  }
   int _activePort = 1819;
   ConnectionMode _activeMode = ConnectionMode.proxy;
 
@@ -1128,6 +1188,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _connecting = true;
     _probeStrikes = 0;
     _coreFailureDuringStart = null;
+    // Security Phase 1.2 × IAPE — an explicit connect is a NEW intent: it
+    // may ask for (and, with consent already given, take) the VPN even
+    // after an earlier revoke. Its native token is minted by its first
+    // permission round-trip.
+    _intent = _VpnIntent();
+    _liveDiag = null;
     // v1.0.1 — the home widget rides along: the walk started, so the card
     // shows the amber «در حال اتصال…» phase until a holder service flips
     // it CONNECTED or the walk fails and [_emitFail] flips it back.
@@ -1140,6 +1206,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // never rewritten), a family mode (§6.7: excluded from the
       // auto-set), AUTO without the SMART opt-in — takes the plain walk.
       unawaited(_iapeEndSession(unexpected: false));
+      // A revoke's teardown still in flight finishes first (it stops the
+      // old service; it must never race this session's start).
+      final teardown = _terminalTeardown;
+      if (teardown != null) await teardown;
+      if (_stale(gen)) return;
       final config = _config;
       if (config != null &&
           config.protocolModeSmart &&
@@ -1191,9 +1262,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     final hub = _iape;
     final h2 = config.coreSettings.h2Transport;
     hub.engine.candidates = IapeCandidates.ladder(h2First: h2);
+    final diag = hub.diagnostics..begin(auto: true, networkClass: 'unknown');
+    _liveDiag = diag.current;
     final ctx = await hub.readContext();
-    if (_stale(gen)) return;
+    diag.setNetworkClass('${ctx.transport}/${ctx.ipFamily}');
+    if (_stale(gen)) {
+      diag.event('cancelled');
+      return;
+    }
     final plan = hub.engine.plan(ctx, demote: demote);
+    final budgetWatch = Stopwatch()..start();
     final entries = pinned == null
         ? plan.entries
         : [
@@ -1205,12 +1283,57 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       'decided in ${plan.decisionTime.inMicroseconds} µs): '
       '${entries.map((e) => '${e.candidate.key}@${e.timeout.inSeconds}s').join(' → ')}',
     );
+    diag.plan(plan.reason.name, [
+      for (final e in entries)
+        '${e.candidate.key} u=${e.score.utility.toStringAsFixed(3)} '
+            'p=${e.score.successP.toStringAsFixed(2)} '
+            'c=${e.score.confidence.toStringAsFixed(2)} '
+            't=${e.timeout.inSeconds}s${e.score.breakerOpen ? ' breaker' : ''}',
+    ]);
     var lastCode = 'smartExhausted';
     var lastMsg = 'no candidate was ever attempted';
+    // Security Phase 1.1 × IAPE phase 2 — attempts that a network loss /
+    // switch / captive portal interrupted are retried (not learned), at
+    // most this many times per walk.
+    var netRetries = 0;
 
     for (var i = 0; i < entries.length; i++) {
       if (_stale(gen)) return; // cancelled / superseded — silent
       final entry = entries[i];
+      // Security Phase 1.1 × IAPE phase 2 — a lost network / a captive
+      // portal is not a protocol failure: the walk WAITS (bounded,
+      // cancellable) instead of failing every candidate in turn, and the
+      // wait does not burn the overall Auto budget (the budget measures
+      // connection attempts, not time without a network).
+      if (!_net.usable || _net.flapping) {
+        budgetWatch.stop();
+        diag.event('waiting for a usable network '
+            '(${_net.unusableReason ?? 'flapping'})');
+        final w = await _net.waitUsable(
+          budget: _networkWaitBudget,
+          cancelled: () => _stale(gen),
+        );
+        budgetWatch.start();
+        if (w == NetWaitOutcome.cancelled || _stale(gen)) return;
+        if (w == NetWaitOutcome.timedOut) {
+          lastCode = _net.unusableReason ?? 'networkUnavailable';
+          lastMsg = 'no usable network for '
+              '${_networkWaitBudget.inSeconds} s';
+          break;
+        }
+      }
+      final netEpoch = _net.disruptions;
+      // Phase 2 — overall connection budget: clamp this window to what is
+      // left; stop when less than a useful window (10 s) remains.
+      final left = plan.budget - budgetWatch.elapsed;
+      if (left < const Duration(seconds: 10)) {
+        diag.event('budget exhausted before ${entry.candidate.key}');
+        lastCode = 'smartBudgetExhausted';
+        lastMsg = 'the overall Auto budget '
+            '(${plan.budget.inSeconds} s) ran out';
+        break;
+      }
+      final window = entry.timeout < left ? entry.timeout : left;
       final tile = IapeCandidates.tileOf(entry.candidate);
       hub
         ..livePick = entry.candidate
@@ -1228,11 +1351,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       var probeMs = 0;
       _lastFailCode = null;
       final watch = Stopwatch()..start();
+      diag.attemptStart(entry.candidate.key);
       final ok = await _connectInner(
         gen,
         legOverride: tile.tile,
         coreOverride: settings,
-        attemptWindow: entry.timeout,
+        attemptWindow: window,
         autoSession: true,
         onCandidateFail: (code, msg) {
           lastCode = code;
@@ -1242,7 +1366,28 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         onProbePing: (ping) => probeMs = ping,
       );
       watch.stop();
-      if (_stale(gen)) return; // cancelled mid-attempt — teaches nothing
+      if (_stale(gen)) {
+        diag.attemptEnd(ok: false, failCode: 'cancelled');
+        return; // cancelled mid-attempt — teaches nothing
+      }
+      if (ok && entry.candidate.key == 'lantern') {
+        diag.lantern(LanternPhase.trafficVerified);
+      }
+      // Security Phase 1.1 × IAPE phase 2 — the network was lost / switched
+      // / turned captive DURING this attempt: its failure says nothing
+      // about the candidate (no learning, no breaker), so the same
+      // candidate is retried once the network is usable again (bounded).
+      if (!ok && failed && _net.disruptions != netEpoch && netRetries < 2) {
+        netRetries++;
+        diag.attemptEnd(ok: false, failCode: 'networkChanged');
+        diag.event('network changed during ${entry.candidate.key} — '
+            'not learned, retrying');
+        await _waitForPortFree(gen, _activePort);
+        if (_stale(gen)) return;
+        i--;
+        continue;
+      }
+      diag.attemptEnd(ok: ok, failCode: ok ? null : lastCode);
 
       if (ok || failed) {
         hub.engine.recordAttempt(
@@ -1263,6 +1408,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           firstTry: i == 0,
         );
         unawaited(hub.flushNow());
+        diag.finish(success: true);
         _controller.add(EngineSmartResolved(tile.tile));
         return;
       }
@@ -1281,6 +1427,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
     hub.engine.recordAutoOutcome(null, plan.reason, firstTry: false);
     unawaited(hub.flushNow());
+    diag.finish(success: false);
     hub
       ..livePick = null
       ..liveReason = null;
@@ -1340,6 +1487,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _iape.lastContext,
       auto: auto,
       tunnel: _activeMode == ConnectionMode.tunnel,
+      intent: _intent,
+      diag: _liveDiag,
     );
     if (probePingMs != null && probePingMs > 0) s.onPing(probePingMs);
     _iapeSession = s;
@@ -1356,11 +1505,39 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// The session ended (user disconnect, a new connect, or a drop that the
   /// failover replaced): record what was really observed. One write.
-  Future<void> _iapeEndSession({required bool unexpected}) async {
+  Future<void> _iapeEndSession({
+    required bool unexpected,
+    bool revoked = false,
+  }) async {
     final s = _iapeSession;
     if (s == null) return;
     _iapeSession = null;
     final up = s.uptime;
+    // Phase 1.2 × IAPE finalization (decision 3) — a session that ended by
+    // a VPN revocation (whatever road ends it: the revoke teardown, or a
+    // failover / connect racing it after the intent was marked) teaches
+    // NOTHING: no length, drops, ping, throughput, CPU or recovery sample
+    // reaches the learning store. What it measured is kept in the
+    // diagnostics only.
+    if (revoked || (s.intent?.revoked ?? false)) {
+      _iape.diagnostics.revokedSession(
+        IapeRevokedSession(
+          candidate: s.cand.key,
+          connectedMs: up.inMilliseconds,
+          drops: s.drops,
+          avgPingMs: s.avgPing,
+          peakDownKbps: s.tunnel ? s.peakDownKbps : null,
+          peakUpKbps: s.tunnel ? s.peakUpKbps : null,
+          recoveryMs: s.recoveryMs,
+          tunnel: s.tunnel,
+        ),
+        record: s.diag,
+        auto: s.auto,
+        networkClass: '${s.ctx.transport}/${s.ctx.ipFamily}',
+        reason: _tunnelDownReason ?? 'revoked',
+      );
+      return;
+    }
     double? cpuPerMin;
     final start = s.cpuStartMs;
     if (start != null && up >= const Duration(minutes: 2)) {
@@ -1402,9 +1579,23 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// the session clock keeps its start, the UI never claims a fake
   /// success — the probe really passed). Otherwise the failover policy.
   Future<void> _iapeRecover(_IapeSession s) async {
+    bool gone() => _disconnecting || _connecting || !identical(_iapeSession, s);
+    // Security Phase 1 (E): no physical network / a captive portal is not
+    // a protocol failure — wait (bounded, cancellable) for a usable network
+    // before probing, instead of failing over to candidates that are fine.
+    if (!_net.usable || _net.flapping) {
+      _debugLog('IAPE: network not usable (present=${_net.present} '
+          'captive=${_net.captive} flapping=${_net.flapping}) — waiting');
+      final w = await _net.waitUsable(
+        budget: _networkWaitBudget,
+        cancelled: gone,
+      );
+      if (w == NetWaitOutcome.cancelled || gone()) return;
+    }
     final deadline = DateTime.now().add(_recoveryGrace);
     for (final wait in const [Duration(seconds: 4), Duration(seconds: 10)]) {
-      await Future<void>.delayed(wait);
+      // A usable network change (switch, portal signed in) probes at once.
+      await _net.waitForChange(wait);
       if (_disconnecting || _connecting || !identical(_iapeSession, s)) return;
       if (!DateTime.now().isBefore(deadline)) break;
       try {
@@ -1449,6 +1640,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // A MANUAL pick is never changed or silently restarted: the user's
     // session keeps its honest end state (reconnecting / failed) and the
     // drop is only LEARNED. Auto gets the engine's policy.
+    // Security Phase 1.2 × IAPE — a failover is an AUTOMATIC step of the
+    // session's intent: once Android revoked the VPN (or the user started
+    // something else) it must not run — its walk would call prepare() and
+    // take the VPN back from the app the user chose.
+    if (!_intentLive(s.intent)) return false;
     final action = s.auto
         ? _iape.engine.onDegraded(s.ctx, s.cand, uptime: s.uptime)
         : FailoverAction.giveUp;
@@ -1459,6 +1655,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return false;
     }
     await _iapeEndSession(unexpected: true);
+    if (!_intentLive(s.intent)) return false; // revoked while recording
     final gen = ++_walkGeneration;
     _connecting = true;
     _probeStrikes = 0;
@@ -1523,6 +1720,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     /// (it owns the terminal exhaustion event); everything else emits.
     void fail(String code, String msg) {
       _lastFailCode = code;
+      // v4.26 rule, made total (Security Phase 1.2 × IAPE): a superseded
+      // walk — cancelled, or ended by a revoke whose teardown owns the
+      // terminal state — reports nothing, even from a path that awaited a
+      // cleanup between its last staleness check and here.
+      if (_stale(gen)) return;
       if (onCandidateFail != null && code != 'vpnPermissionDenied') {
         onCandidateFail(code, msg);
       } else {
@@ -1536,7 +1738,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // hold 127.0.0.1:1819 for a few scheduler turns and the fresh core
     // died instantly on "address already in use".
     final hadPreviousSession = _jobId != null;
-    await _hardCleanup();
+    // Security Phase 1 (B): a tunnel walk replaces the session under a
+    // protection hold (no gap); a PROXY walk ends the tunnel for good — a
+    // hold would block the device while the user is in proxy mode.
+    await _hardCleanup(
+      stopReason: config.connectionMode == ConnectionMode.tunnel
+          ? 'reconnect'
+          : 'user',
+    );
     // v4.26 — THE LOST-CANCEL FIX: a cancel that lands while this walk is
     // parked in the cleanup above (or in the permission round-trip below)
     // has already bumped the generation; the walk dies HERE, before any
@@ -1690,6 +1899,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           'directRoutes': ?directRoutes,
           'port': _activePort,
           'session': _tunnelSession,
+          // Security Phase 1.2 × IAPE — the intent this start belongs to:
+          // native refuses (no prepare, no establish) when Android revoked
+          // the VPN after it, even if that revoke has not reached Dart yet.
+          'intent': ?_intent?.token,
           // v4.31 — the mode's UDP capability: every tor/psiphon family
           // mode is TCP-only (the core's socks listener ACCEPTS the UDP
           // ASSOCIATE and then silently drops every non-DNS datagram), so
@@ -1814,6 +2027,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         fail('lanternStartFailed', started);
         return false;
       }
+      _iape.diagnostics.lantern(LanternPhase.sidecarStarted);
       if (!tunnel) {
         try {
           await _channel.invokeMethod<void>(
@@ -2070,6 +2284,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return false;
     }
     _coreFailureDuringStart = null;
+    // Phase 2 diagnostics: the core's listener is up (and the TUN, started
+    // in step 1b, already carries it). Neither counts as success — only
+    // the end-to-end probe below (Traffic Verified) does.
+    _iape.diagnostics.mark(IapeMilestone.coreStarted);
+    if (tunnel) _iape.diagnostics.mark(IapeMilestone.tunnelEstablished);
+    if (lantern) {
+      _iape.diagnostics
+        ..lantern(LanternPhase.coreReady)
+        ..lantern(tunnel ? LanternPhase.tunnelEstablished : LanternPhase.coreReady);
+    }
 
     // --- 4. End-to-end probe with RETRIES — the ONLY path to Connected
     // (§6.6). v4.20: a single 20 s attempt failed every mode whose inner
@@ -2523,6 +2747,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // next poll was due — so a cancelled walk RESUMED and kept running.
     ++_walkGeneration;
     _connecting = false; // no live walk remains after a cancel
+    _intent = null; // the user ended the intent: later revokes are moot
     unawaited(_iapeEndSession(unexpected: false));
     // Release anyone still waiting on connect-phase events.
     if (_tunnelUp != null && !_tunnelUp!.isCompleted) {
@@ -2531,7 +2756,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_permissionAnswer != null && !_permissionAnswer!.isCompleted) {
       _permissionAnswer!.complete(false);
     }
-    await _hardCleanup();
+    // Security Phase 1 (B): the user's own disconnect is the one stop that
+    // always tears the tunnel (and any protection hold) down completely.
+    await _hardCleanup(stopReason: 'user');
     if (!_controller.isClosed) {
       _emitState(VpnState.disconnected);
     }
@@ -2574,7 +2801,26 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // network's egress-region notice (it fires before establishment); a
     // failed connect must not lose the freshest real list we have.
     unawaited(_harvestPsiphonEgressRegions());
+    // Security Phase 1 (B): the single terminal-failure seam tells the VPN
+    // service; a reconnect hold becomes the kill-switch block (kill switch
+    // / lockdown on) or is released (off) — never a silent 60 s block.
+    unawaited(_notifyTerminalFailure());
     _emit(EngineStateChanged(VpnState.failed, errorCode: code, message: message));
+  }
+
+  /// `stopVpn` arguments (the desktop runners ignore them).
+  static Map<String, Object?> _stopArgs(String reason) =>
+      <String, Object?>{'reason': reason};
+
+  Future<void> _notifyTerminalFailure() async {
+    if (!ProtectionChannel.supported) return;
+    try {
+      await _channel.invokeMethod<void>('vpnTerminalFailure');
+    } on PlatformException {
+      // service already gone
+    } on MissingPluginException {
+      // older native half / no platform
+    }
   }
 
   /// v4.28 — reads the captured core log and extracts the LAST
@@ -2634,12 +2880,22 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // on a fresh one that nothing would ever complete (the UI stuck on
     // «waiting for permission» until the 180 s budget ran out). An early
     // answer now completes this slot and is consumed below.
+    // Security Phase 1.2 × IAPE — prepare() is a takeover for a
+    // pre-consented app: an intent Android already revoked never calls it.
+    final intent = _intent;
+    if (intent != null && intent.revoked) return false;
     final permissionAnswer = Completer<bool>();
     _permissionAnswer = permissionAnswer;
+    _permissionRevocations = null;
     final Map<Object?, Object?> answer;
     try {
       answer =
-          await _channel.invokeMethod<Map<Object?, Object?>>('prepareVpn') ??
+          await _channel.invokeMethod<Map<Object?, Object?>>(
+            'prepareVpn',
+            // The intent's native token (absent on its FIRST round-trip =
+            // the explicit request: native mints the token and answers it).
+            intent?.token == null ? null : {'intent': intent!.token},
+          ) ??
           const {};
     } on MissingPluginException {
       if (identical(_permissionAnswer, permissionAnswer)) {
@@ -2652,6 +2908,20 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         );
       }
       return false;
+    }
+    if (identical(intent, _intent) && intent != null) {
+      final minted = (answer['revocations'] as num?)?.toInt();
+      if (minted != null && intent.token == null) intent.token = minted;
+      // Native refused: Android revoked the VPN after this intent (the
+      // revoke event may still be on its way to Dart) — nothing was
+      // prepared; the revoke is terminal for this intent.
+      if (answer['revoked'] == true) {
+        if (identical(_permissionAnswer, permissionAnswer)) {
+          _permissionAnswer = null;
+        }
+        _onOwnershipLost(intent, code: 'tunnelRevoked', reason: 'revoked');
+        return false;
+      }
     }
     if (_stale(gen) || answer['needsPermission'] != true) {
       if (identical(_permissionAnswer, permissionAnswer)) {
@@ -2669,12 +2939,39 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (!permissionAnswer.isCompleted) {
       _emitState(VpnState.waitingForPermissions);
     }
-    final granted = await permissionAnswer.future.timeout(
-      _permissionBudget,
-      onTimeout: () => false,
-    );
+    // Phase 1.2 × IAPE finalization (decision 1) — a revoke while OUR
+    // consent dialog is up is TERMINAL for the intent at once, like
+    // anywhere else (see _onOwnershipLost: the walk ends, the dialog is
+    // dismissed natively). The dialog's answer can never revive it: a late
+    // grant or denial lands on a superseded generation / dead intent.
+    _consentIntent = intent;
+    bool granted;
+    try {
+      granted = await permissionAnswer.future.timeout(
+        _permissionBudget,
+        onTimeout: () => false,
+      );
+    } finally {
+      if (identical(_consentIntent, intent)) _consentIntent = null;
+    }
     if (identical(_permissionAnswer, permissionAnswer)) {
       _permissionAnswer = null;
+    }
+    if (intent != null) {
+      if (!identical(intent, _intent) || intent.revoked) {
+        granted = false; // the intent ended while the dialog was up
+      } else if (granted) {
+        // The grant carries the native revocation count. A count past the
+        // intent's token = Android revoked us DURING the dialog and that
+        // revoke event has not reached Dart yet: the same terminal end
+        // (never a re-mint — the grant is not a new intent).
+        final seen = _permissionRevocations;
+        final token = intent.token;
+        if (seen != null && token != null && seen > token) {
+          _onOwnershipLost(intent, code: 'tunnelRevoked', reason: 'revoked');
+          return false;
+        }
+      }
     }
     return granted && !_stale(gen);
   }
@@ -2996,6 +3293,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _ticker = null;
       _tickerGeneration = null;
       _emit(const EngineHealthProbeFailed());
+      // Security Phase 1 (E): a core that died with the network gone /
+      // behind a portal would only fail every candidate in turn.
+      if (!_net.usable) {
+        final w = await _net.waitUsable(
+          budget: _networkWaitBudget,
+          cancelled: () => _disconnecting || !identical(_iapeSession, session),
+        );
+        if (w == NetWaitOutcome.cancelled) return;
+      }
       if (await _iapeFailover(session, coreDied: true)) return;
     } else if (session != null) {
       session.drops += 1; // learned; the honest failure below stands
@@ -3008,7 +3314,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_activeMode == ConnectionMode.tunnel) {
       _tornDownTunnelSession = _tunnelSession;
       try {
-        await _channel.invokeMethod<void>('stopVpn');
+        // Security Phase 1 (B): a terminal failure — the kill switch /
+        // lockdown keeps tunneled traffic blocked; otherwise a teardown.
+        await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
       } on PlatformException {
         // already down — nothing else to do
       }
@@ -3030,7 +3338,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// registry entry is only freed after the job actually reached `done`
   /// (or the grace ran out), so a slow abort can no longer leak a live job
   /// with bound listeners into the "disconnected" state.
-  Future<void> _hardCleanup() async {
+  ///
+  /// Security Phase 1 (B): [stopReason] tells the VPN service WHO ends the
+  /// tunnel — 'user' (full teardown), 'reconnect' (default: the walk is
+  /// replacing the session, so the service keeps a blocking TUN up and
+  /// there is no direct-traffic gap; bounded without the kill switch) or
+  /// 'failure'. See android …/net/ProtectionPolicy.kt.
+  Future<void> _hardCleanup({String stopReason = 'reconnect'}) async {
     // Windows «Tor over WARP» — tor.exe goes down first (it rides the WARP
     // leg the job cancel below tears down).
     final tor = _torExe;
@@ -3068,7 +3382,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // failure after a clean disconnect.
       _tornDownTunnelSession = _tunnelSession;
       try {
-        await _channel.invokeMethod<void>('stopVpn');
+        await _channel.invokeMethod<void>('stopVpn', _stopArgs(stopReason));
       } on PlatformException {
         // already stopped
       } on MissingPluginException {
@@ -3809,6 +4123,201 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     }
   }
 
+
+  // ---- Security Phase 1.2 × IAPE: revocation-aware intent ------------------
+
+  /// True while [i] is still the adapter's live, un-revoked intent.
+  bool _intentLive(_VpnIntent? i) =>
+      i != null && identical(i, _intent) && !i.revoked;
+
+  /// A native `down` that means Android no longer lets AETHONE hold the VPN
+  /// (not a protocol, network or engine failure): the start gate refused a
+  /// start that predates a revoke ("revoked"), or establish() returned null
+  /// ("establish-failed": not the prepared owner / consent gone — AOSP
+  /// Vpn.establish; never transient, Phase 1.2 §B).
+  static bool _isOwnershipLossDown(String? event, Map<Object?, Object?>? args) {
+    if (event != 'down') return false;
+    final r = args?['reason'];
+    return r == 'revoked' || r == 'establish-failed';
+  }
+
+  /// Routes a revoke / ownership-loss event to the intent it concerns.
+  /// Returns true when the event was consumed as the end of the intent.
+  bool _onRevokeEvent(String event, Map<Object?, Object?>? args, int? session) {
+    final intent = _intent;
+    if (intent == null) return false;
+    if (intent.revoked) return true; // already terminal: nothing more to do
+    final count = (args?['revocations'] as num?)?.toInt();
+    final bool concernsIntent;
+    if (event == 'revoked' && count != null && intent.token != null) {
+      // Exact: the revoke happened after the intent was minted. A late
+      // revoke of an older intent (count <= token) is stale by definition:
+      // the newer intent was requested after it.
+      concernsIntent = count > intent.token!;
+    } else {
+      // Older native half (no count) / the first round-trip not done yet /
+      // a `down`: the session stamp decides. The current stamp — live,
+      // starting or held between two candidates — concerns this intent.
+      // A session adopted after an isolate restart has its own stamp.
+      concernsIntent =
+          session == null || session == _tunnelSession || intent.adopted;
+    }
+    if (!concernsIntent) return false;
+    if (event == 'revoked') {
+      _onOwnershipLost(intent, code: 'tunnelRevoked', reason: 'revoked');
+    } else {
+      final r = args?['reason'] as String? ?? 'revoked';
+      _onOwnershipLost(
+        intent,
+        code: r == 'revoked' ? 'tunnelRevoked' : 'vpnConsentLost',
+        reason: r,
+      );
+    }
+    return true;
+  }
+
+  /// Decision 1 — dismisses the system VPN consent dialog this app opened
+  /// (MainActivity.cancelVpnConsent → finishActivity). An older native half
+  /// without the method leaves the dialog up; its answer is ignored anyway.
+  Future<void> _cancelVpnConsent() async {
+    try {
+      await _channel.invokeMethod<void>('cancelVpnConsent');
+    } on PlatformException {
+      // nothing to dismiss
+    } on MissingPluginException {
+      // older native half / no platform (tests)
+    }
+  }
+
+  /// Android took the VPN away from [intent] (revoke / takeover / Settings
+  /// disconnect / consent gone). TERMINAL for everything automatic that
+  /// belongs to the intent:
+  ///  * the active walk (any candidate, any wait: tunnel-up, permission,
+  ///    network/captive, probe, port-free) is superseded at once — the
+  ///    generation bump makes every await of it return silently;
+  ///  * no next candidate, no network retry, no failover → no prepare();
+  ///  * nothing is LEARNED (no attempt, breaker, ranking or success-p
+  ///    update; the session record skips its truncated length) — the
+  ///    diagnostics record it apart as a revocation;
+  ///  * the core and the service are torn down (no hold: another VPN owns
+  ///    the network) and the session ends `failed(tunnelRevoked)` — never
+  ///    connected, never blocking.
+  /// A user disconnect in flight owns the terminal state instead.
+  void _onOwnershipLost(
+    _VpnIntent intent, {
+    required String code,
+    required String reason,
+  }) {
+    if (intent.revoked) return;
+    intent.revoked = true;
+    if (identical(_consentIntent, intent)) {
+      // Decision 1: our consent dialog is up — the revoke ends the intent
+      // now; the dialog is dismissed so a later tap on it cannot take the
+      // VPN from the app the user chose (best effort: a tap that wins the
+      // race reaches only a dead intent).
+      _consentIntent = null;
+      unawaited(_cancelVpnConsent());
+    }
+    _tunnelAlive = false;
+    _tunnelDownReason = reason;
+    final walking = _connecting;
+    final live = walking ||
+        _iapeSession != null ||
+        _jobId != null ||
+        _tornDownTunnelSession != _tunnelSession;
+    if (_tunnelUp != null && !_tunnelUp!.isCompleted) {
+      _tunnelUp!.complete(false);
+    }
+    if (_permissionAnswer != null && !_permissionAnswer!.isCompleted) {
+      _permissionAnswer!.complete(false);
+    }
+    final diag = _liveDiag;
+    if (diag != null && identical(_iape.diagnostics.current, diag)) {
+      _iape.diagnostics.revoked(reason);
+    }
+    _iape
+      ..livePick = null
+      ..liveReason = null;
+    if (_disconnecting || !live) return;
+    final gen = ++_walkGeneration;
+    _connecting = false;
+    _ticker?.cancel();
+    _ticker = null;
+    _tickerGeneration = null;
+    _debugLog('VPN ownership lost ($reason) — the ${walking ? 'walk' : 'session'} '
+        'ends here; nothing automatic may re-prepare');
+    late final Future<void> teardown;
+    teardown = () async {
+      try {
+        await _iapeEndSession(unexpected: true, revoked: true);
+        // A full stop: a hold is impossible (and pointless) once another
+        // VPN owns the network; native stop paths never call prepare().
+        await _hardCleanup(stopReason: 'user');
+      } finally {
+        if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
+        if (!_stale(gen)) {
+          _emitFail(
+            code,
+            // decision 2: never names another app — AETHONE cannot know who
+            // took the VPN (another VPN app, Settings, consent withdrawn)
+            code == 'tunnelRevoked'
+                ? 'Android revoked AETHONE\'s VPN (permission or ownership '
+                    'changed); the automatic operation stopped'
+                : 'Android no longer lets AETHONE hold the VPN ($reason); '
+                    'the automatic operation stopped',
+          );
+        }
+      }
+    }();
+    _terminalTeardown = teardown;
+    // Decision 4 — one notice per session, only for a revoke that really
+    // ended a live session of the CURRENT intent (stale / duplicate events
+    // and a user disconnect returned above). Started after the teardown so
+    // the cleanup never waits on it; it requests no permission and can
+    // never reconnect (tapping the notification only opens the app).
+    unawaited(_revokeNotice.notify(intent));
+  }
+
+  /// Phase 1.2 × IAPE finalization (§5, core after tunnel down) — the VPN
+  /// service of the LIVE session went down while connected without Dart
+  /// asking for it (e.g. the notification / tile / widget Disconnect whose
+  /// Dart answer missed the 600 ms native fallback, the system destroying
+  /// the service, a failed engine stop). Before, this branch only dropped
+  /// `_jobId`: the in-process core job kept running with its SOCKS listener
+  /// bound, a Lantern sidecar kept running, the durable job id survived for
+  /// a later isolate to adopt, the IAPE session stayed open (an in-flight
+  /// recovery could still fail over → a new walk → prepare()), and the
+  /// next connect's cleanup had no job id left to cancel (two cores racing
+  /// for the port). Now the session ends for real: generation bump (every
+  /// await of the old session returns silently), IAPE session closed (no
+  /// failover), and the same full cleanup a terminal failure runs —
+  /// `_hardCleanup('failure')`: core cancel + free, sidecar stop, durable
+  /// job cleared, service stop (kill switch / lockdown may keep a blocking
+  /// hold). The failure is surfaced at once, as before; a new explicit
+  /// connect waits for the cleanup. Not a revocation: learning is unchanged
+  /// (the drop is a real session end) and no ownership state is touched.
+  void _onTunnelLostWhileConnected(String reason) {
+    _ticker?.cancel();
+    _ticker = null;
+    _tickerGeneration = null;
+    ++_walkGeneration;
+    final session = _iapeSession;
+    if (session != null) session.recovering = true; // no transient grace
+    _emitFail('tunnelDown', reason);
+    _debugLog('tunnel lost while connected ($reason) — the core and its '
+        'sidecars are stopped; nothing automatic restarts it');
+    late final Future<void> teardown;
+    teardown = () async {
+      try {
+        await _iapeEndSession(unexpected: true);
+        await _hardCleanup(stopReason: 'failure');
+      } finally {
+        if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
+      }
+    }();
+    _terminalTeardown = teardown;
+  }
+
   // ---- platform → Dart -----------------------------------------------------
 
   Future<void> _onPlatformCall(MethodCall call) async {
@@ -3822,8 +4331,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         // «در حالت تونل … tunnelStartFailed / destroy»). Events without a
         // session stamp (older platform builds) stay accepted.
         final session = args?['session'];
-        if (session is int && session != _tunnelSession) return;
         final event = args?['event'] as String?;
+        // Security Phase 1.2 × IAPE — a revoke is judged against the INTENT
+        // (native revocation count vs the intent's token), not only the
+        // session stamp: the revoke of a hold between two Auto candidates
+        // or of a start still in flight carries an older/newer stamp, and
+        // the v4.26 'torn down by us' rule must never swallow it.
+        if (event == 'revoked' || _isOwnershipLossDown(event, args)) {
+          final consumed =
+              _onRevokeEvent(event!, args, session is int ? session : null);
+          if (event == 'revoked' || consumed) return;
+        }
+        if (session is int && session != _tunnelSession) return;
         switch (event) {
           case 'up':
             _tunnelAlive = true;
@@ -3831,7 +4350,6 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
               _tunnelUp!.complete(true);
             }
           case 'down':
-          case 'revoked':
             // v4.20 — keep the platform's own reason (establish-failed,
             // start-threw:<Ex>, destroy…) for the failed screen, and track
             // the leg's liveness for the walk's post-probe honesty check.
@@ -3853,20 +4371,29 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             // A tunnel that goes down while connected is surfaced
             // immediately instead of waiting for the next health probe.
             if (!_connecting && !_disconnecting) {
-              _ticker?.cancel();
-              _ticker = null;
-              _tickerGeneration = null;
-              _jobId = null;
-              _emitFail(
-                event == 'revoked' ? 'tunnelRevoked' : 'tunnelDown',
-                event == 'revoked'
-                    ? 'the VPN was revoked (system UI or another VPN took over)'
-                    : (_tunnelDownReason ?? 'the VPN service went down'),
+              _onTunnelLostWhileConnected(
+                _tunnelDownReason ?? 'the VPN service went down',
               );
             }
           case 'permission':
+            _permissionRevocations = (args?['revocations'] as num?)?.toInt();
             if (_permissionAnswer != null && !_permissionAnswer!.isCompleted) {
               _permissionAnswer!.complete(args?['granted'] == true);
+            } else if (args?['granted'] == true &&
+                (_intent?.revoked ?? false)) {
+              // Decision 3 — a consent grant that lands AFTER the revoke
+              // made the intent terminal (a tap that raced the dismissal).
+              // It revives nothing: no answer slot is armed, the intent
+              // stays revoked, its token is never re-minted, and nothing
+              // here calls prepare()/startVpn()/establish(). Android may
+              // still have moved VPN ownership to AETHONE when the user
+              // tapped OK (the other VPN then lost its tunnel while AETHONE
+              // creates none): that is recorded for Diagnostics only —
+              // never an automatic retake, never giving ownership back.
+              _iape.diagnostics.lateGrantAfterRevoke();
+              _debugLog('late VPN consent grant after the revoke — ignored '
+                  '(Android may have moved VPN ownership; no tunnel, no '
+                  'retake)');
             }
         }
       default:
@@ -3882,6 +4409,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         }
         if (call.method == 'onNotificationDisconnect') {
           onNotificationDisconnect?.call();
+          return;
+        }
+        // Security Phase 1 (C + E) — the VPN service's settled change of
+        // the physical network (no addresses; flags + transport only).
+        if (call.method == 'onNetworkEvent') {
+          final args = (call.arguments as Map?)?.cast<Object?, Object?>();
+          if (args != null) _net.onPlatformEvent(args);
           return;
         }
         if (call.method == 'quickConnect') {
@@ -3935,6 +4469,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           await _channel.invokeMethod<Map<Object?, Object?>>('vpnStatus') ??
           const {};
       if (_stale(gen)) return; // a user action superseded the resync
+      // Security Phase 1 (B): a protection hold (kill switch / Always-on
+      // start) is NOT a session — no engine serves it. Say so: tunneled
+      // traffic is blocked; Connect replaces the hold, Disconnect ends it.
+      if (status['blocking'] == true) {
+        _activeMode = ConnectionMode.tunnel;
+        _emitFail(
+          'killSwitchBlocking',
+          'traffic is blocked by the kill switch '
+              '(${status['holdReason'] ?? 'hold'}) — connect or disconnect',
+        );
+        return;
+      }
       if (status['running'] == true) {
         final port = (status['port'] as num?)?.toInt() ?? 1819;
         // v4.26 — the holder identity is known BEFORE the probe: a
@@ -3944,9 +4490,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (!await TunnelProbe.isListenerReady(port)) {
           if (_stale(gen)) return;
           // Service alive but the core is gone — stop the zombie service; the
-          // user reconnects through the normal flow.
-          await _channel.invokeMethod<void>('stopVpn');
+          // user reconnects through the normal flow. Security Phase 1: a
+          // FAILURE stop (the kill switch keeps traffic blocked and the
+          // failed state says so).
+          await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
           await _clearCoreJob();
+          final after = await _channel
+                  .invokeMethod<Map<Object?, Object?>>('vpnStatus') ??
+              const {};
+          if (!_stale(gen) && after['blocking'] == true) {
+            _emitFail('killSwitchBlocking',
+                'the tunnel core was gone; traffic is blocked by the kill switch');
+          }
           return;
         }
         if (_stale(gen)) return;
@@ -3990,6 +4545,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<void> _resumeSession(int gen, int port, ConnectionMode mode) async {
     _activePort = port;
     _activeMode = mode;
+    // Security Phase 1.2 × IAPE — the adopted tunnel is the user's earlier
+    // intent: a revoke of it must end it (it carries no Dart-side stamp).
+    if (mode == ConnectionMode.tunnel) _intent = _VpnIntent()..adopted = true;
     // Lantern: a recreated isolate adopts the still-running sidecar so the
     // ticker follows it and disconnect stops it.
     if (port == TransportModes.lantern.socksEndpoint.port &&
@@ -4042,6 +4600,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   @visibleForTesting
   Future<void> debugTick() => _tick();
+
+  /// Security Phase 1.2 × IAPE — test seam: the ticker declared the live
+  /// session unhealthy (starts the IAPE recovery / failover path).
+  @visibleForTesting
+  void debugHealthFailed() => _onHealthFailed();
 }
 
 class _PlatformPaths {
@@ -4071,7 +4634,22 @@ class _PlatformPaths {
 /// IAPE — one live session the engine learns from. Holds only quality
 /// measurements (no traffic content, no destinations).
 class _IapeSession {
-  _IapeSession(this.cand, this.ctx, {required this.auto, required this.tunnel});
+  _IapeSession(
+    this.cand,
+    this.ctx, {
+    required this.auto,
+    required this.tunnel,
+    this.intent,
+    this.diag,
+  });
+
+  /// The diagnostics record of the walk that connected this session (null
+  /// for a manual pick): a revocation's measurements are noted there.
+  final IapeSessionRecord? diag;
+
+  /// Security Phase 1.2 × IAPE — the user intent this session serves; its
+  /// failover is an automatic step of that intent only.
+  final _VpnIntent? intent;
 
   final IapeCandidate cand;
   final NetworkContext ctx;
@@ -4118,4 +4696,18 @@ class _IapeSession {
     _lastUp = up;
     _lastAt = now;
   }
+}
+
+/// Security Phase 1.2 × IAPE — one explicit user intent to hold the VPN.
+class _VpnIntent {
+  /// Native revocation count when the intent was minted (its first
+  /// permission round-trip); null until then / on an older native half.
+  int? token;
+
+  /// Android revoked the VPN after this intent: terminal for it.
+  bool revoked = false;
+
+  /// A tunnel session adopted by the restart resync (its service carries
+  /// the stamp of the dead isolate's walk).
+  bool adopted = false;
 }
