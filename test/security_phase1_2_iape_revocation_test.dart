@@ -1007,7 +1007,9 @@ void main() {
         await r.until(() => r.failures.isNotEmpty);
         r.adapter.networkPolicy.onEvent(NetChange.available,
             present: true, captive: false, validated: true);
-        await r.settle(3000);
+        // longer than the recovery's own probe schedule (4 s + 10 s waits):
+        // a still-open IAPE session would probe, fail and fail over here
+        await r.settle(16000);
         expect(r.core.starts, starts, reason: 'no failover walk on the dead session');
         expect(r.vpn.startRequests, 1);
         expect(r.core.cancelled.length, 1);
@@ -1028,11 +1030,20 @@ void main() {
           if (n == 2) cancelledAtSecondStart = r.core.cancelled.length;
         };
         r.vpn.stopDelay['failure'] = const Duration(milliseconds: 600);
+        final startsAtFailureStop = <int>[];
+        r.vpn.onStop = (reason) {
+          if (reason == 'failure') startsAtFailureStop.add(r.vpn.startRequests);
+        };
         await emitToDart({'event': 'down', 'reason': 'destroy',
             'session': r.vpn.nativeSession});
         await r.until(() => r.failures.isNotEmpty);
         await r.adapter.connect(); // pressed while the cleanup still runs
         await r.until(() => r.last == VpnState.connected);
+        await r.settle(800);
+        expect(startsAtFailureStop, [1],
+            reason: 'the old cleanup\'s service stop finished before the new '
+                'session\'s start — it can never stop the new service');
+        expect(r.last, VpnState.connected);
         expect(cancelledAtSecondStart, 1,
             reason: 'the first core was cancelled before the second started');
         expect(r.core.starts, 2);
