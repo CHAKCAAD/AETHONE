@@ -4,9 +4,11 @@
 ///  * app in the FOREGROUND → an in-app message (SnackBar on the root
 ///    ScaffoldMessenger), never a system notification;
 ///  * app in the BACKGROUND → one Android notification through the engine
-///    channel (`showRevokeNotice`, AethoneVpnService's existing notification
-///    channel — no parallel notification system). Tapping it only opens
-///    the app: no connect, no retake, no prepare();
+///    channel (`showRevokeNotice`) on its OWN Android channel
+///    `aethone_vpn_revoke` (decision 3 v2: IMPORTANCE_DEFAULT, never HIGH,
+///    no heads-up; the VPN service's `aethone_vpn` channel and its
+///    foreground notification are untouched). Tapping it only opens the
+///    app: no connect, no retake, no prepare();
 ///  * ONE notice per session: the adapter hands its intent object as the
 ///    session key; a duplicate callback, a stale session or a manual
 ///    disconnect never reaches here (the adapter filters them before) and a
@@ -124,7 +126,14 @@ class RevokeNotice {
       } else {
         final r = await _channel.invokeMethod<String>(
           'showRevokeNotice',
-          {'title': title, 'body': body},
+          {
+            'title': title,
+            'body': body,
+            // decision 3 (v2): the notice's own channel, named in the
+            // app's language (Android keeps the user's channel settings)
+            'channelName': t.revokeChannelName,
+            'channelDescription': t.revokeChannelDescription,
+          },
         );
         outcome = r == 'posted'
             ? RevokeNoticeOutcome.posted

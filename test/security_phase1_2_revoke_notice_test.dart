@@ -38,6 +38,10 @@ const String _faTitle = 'اتصال VPN متوقف شد';
 const String _faBody =
     'مالکیت اتصال VPN تغییر کرده است. برای اتصال مجدد، ایتن را باز کنید و دوباره دکمهٔ اتصال را بزنید.';
 
+const String _faChannelName = 'هشدارهای اتصال VPN';
+const String _faChannelDescription =
+    'یک بار نمایش داده می‌شود وقتی اندروید VPN ایتن را متوقف کند (برنامهٔ VPN دیگر یا تنظیمات). جدا از اعلان تونل در حال اجرا.';
+
 class _Config implements EngineConfigSource {
   _Config({required this.selectedProtocol, required this.protocolModeSmart});
   @override
@@ -215,8 +219,13 @@ void main() {
         await r.until(() => r.failures.isNotEmpty);
         await r.settle(1500);
         expect(r.platform.shown.length, 1);
-        expect(r.platform.shown.single.arguments,
-            {'title': _faTitle, 'body': _faBody});
+        expect(r.platform.shown.single.arguments, {
+          'title': _faTitle,
+          'body': _faBody,
+          // decision 3 (v2): the revoke channel's localized name/description
+          'channelName': _faChannelName,
+          'channelDescription': _faChannelDescription,
+        });
         expect(r.inApp, isEmpty);
         expect(r.notice.outcomes, [RevokeNoticeOutcome.posted]);
         r.expectCleanupDone(prepares: prepares, startsBefore: starts);
@@ -390,6 +399,37 @@ void main() {
       expect(seen.length, 5, reason: 'no locale falls back to another');
       expect(AppStrings.forLocale('fa').revokeNoticeTitle, _faTitle);
       expect(AppStrings.forLocale('fa').revokeNoticeBody, _faBody);
+    });
+
+    test('U5. decision 3 (v2): the revoke channel name/description exist in '
+        'all five locales, each its own (fa exact)', () {
+      final names = <String>{};
+      for (final l in ['fa', 'en', 'ru', 'zh', 'tk']) {
+        final t = AppStrings.forLocale(l);
+        expect(t.revokeChannelName, isNotEmpty, reason: l);
+        expect(t.revokeChannelDescription, isNotEmpty, reason: l);
+        expect(t.revokeChannelName, isNot(t.revokeNoticeTitle), reason: l);
+        names.add(t.revokeChannelName);
+      }
+      expect(names.length, 5, reason: 'no locale falls back to another');
+      expect(AppStrings.forLocale('fa').revokeChannelName, _faChannelName);
+    });
+
+    test('U6. decision 3 (v2): the background notice hands the channel its '
+        'localized name; the call carries no permission request', () async {
+      final p = _NoticePlatform();
+      final n = RevokeNotice(
+        channel: _noticeChannel,
+        foreground: () => false,
+        strings: () => AppStrings.forLocale('en'),
+      );
+      expect(await n.notify(Object()), RevokeNoticeOutcome.posted);
+      expect(p.calls.map((c) => c.method).toList(), ['showRevokeNotice']);
+      final args = p.calls.single.arguments as Map;
+      expect(args['channelName'], 'VPN connection alerts');
+      expect(args['channelDescription'], isNotEmpty);
+      expect(args.keys.toSet(),
+          {'title', 'body', 'channelName', 'channelDescription'});
     });
 
     testWidgets('U4. foreground default surface: a SnackBar on the root '

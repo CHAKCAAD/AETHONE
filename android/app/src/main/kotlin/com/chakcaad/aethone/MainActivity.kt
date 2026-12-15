@@ -327,6 +327,8 @@ class MainActivity : FlutterActivity() {
                         this,
                         call.argument<String>("title") ?: getString(R.string.vpn_notification_title),
                         call.argument<String>("body") ?: "",
+                        call.argument<String>("channelName"),
+                        call.argument<String>("channelDescription"),
                     ),
                 )
                 "startVpn" -> {

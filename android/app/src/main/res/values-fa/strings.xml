@@ -32,4 +32,9 @@
     <string name="vpn_hold_text_captive">این وای‌فای نیاز به ورود دارد. ترافیک مسدود می‌ماند؛ وارد شوید و دوباره وصل شوید.</string>
     <string name="vpn_hold_unverified_title">AETHONE — وضعیت حفاظت نامعلوم</string>
     <string name="vpn_hold_unverified_text">رابط مسدودکننده دوباره ساخته نشد؛ AETHONE نمی‌تواند مسدود بودن ترافیک را تأیید کند. دوباره وصل شوید یا قطع اتصال را بزنید.</string>
+    <!-- Phase 1.2 x IAPE decision 3 (v2, 2026-12-15): the revoke notice's own
+         channel (aethone_vpn_revoke). Fallback only: the app passes the name
+         in its own UI language (fa/en/ru/zh/tk) when it posts the notice. -->
+    <string name="revoke_channel_name">هشدارهای اتصال VPN</string>
+    <string name="revoke_channel_description">یک بار نمایش داده می‌شود وقتی اندروید VPN ایتن را متوقف کند (برنامهٔ VPN دیگر یا تنظیمات). جدا از اعلان تونل در حال اجرا.</string>
 </resources>

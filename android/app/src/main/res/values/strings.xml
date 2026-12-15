@@ -37,4 +37,9 @@
     <string name="vpn_hold_text_captive">This Wi-Fi needs sign-in. Traffic stays blocked; sign in, then reconnect.</string>
     <string name="vpn_hold_unverified_title">AETHONE — protection state unknown</string>
     <string name="vpn_hold_unverified_text">The blocking interface could not be re-created; AETHONE cannot confirm that traffic is blocked. Reconnect, or Disconnect.</string>
+    <!-- Phase 1.2 x IAPE decision 3 (v2, 2026-12-15): the revoke notice's own
+         channel (aethone_vpn_revoke). Fallback only: the app passes the name
+         in its own UI language (fa/en/ru/zh/tk) when it posts the notice. -->
+    <string name="revoke_channel_name">VPN connection alerts</string>
+    <string name="revoke_channel_description">Shown once when Android stops AETHONE\'s VPN (another VPN app or Settings took it). Separate from the running-tunnel notification.</string>
 </resources>
