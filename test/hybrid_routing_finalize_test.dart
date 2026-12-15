@@ -491,4 +491,55 @@ void main() {
       await tester.runAsync(() => store.disconnect());
     });
   });
+  // -------------------------------------------------------------------------
+  group('protocol switcher keeps the edited chip in view', () {
+    Rect viewport(WidgetTester t) => t.getRect(find.byKey(const ValueKey('hx-switcher-scroll')));
+    Rect chip(WidgetTester t, ProtocolId p) => t.getRect(find.byKey(ValueKey('hybrid-switch-${p.name}')));
+    void expectInView(WidgetTester t, ProtocolId p, String why) {
+      final v = viewport(t);
+      final c = chip(t, p);
+      expect(c.left >= v.left - 0.5 && c.right <= v.right + 0.5, isTrue,
+          reason: '$why: chip ${p.name} $c is not fully inside the row $v');
+    }
+
+    for (final locale in ['fa', 'en']) {
+      for (final width in [280.0, 320.0, 360.0, 402.0]) {
+        testWidgets('$locale @ ${width.toInt()} dp: on open and on every switch', (tester) async {
+          await _surface(tester, width: width, height: 900);
+          final store = ConnectionStore(engine: EngineNotWiredAdapter());
+          store.selectedProtocol = ProtocolId.psiphonChain;
+          store.hybridRules = _seed();
+          // open on the LAST chip (the one furthest from the row's start)
+          await tester.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.torReverse), locale: locale));
+          await tester.pumpAndSettle();
+          final scroll = tester.state<ScrollableState>(find.descendant(
+              of: find.byKey(const ValueKey('hx-switcher-scroll')), matching: find.byType(Scrollable)));
+          if (width <= 360) {
+            expect(scroll.position.maxScrollExtent, greaterThan(0), reason: 'the row really overflows here');
+          }
+          expect(scroll.position.axisDirection,
+              locale == 'fa' ? AxisDirection.left : AxisDirection.right, reason: 'row follows the reading direction');
+          expectInView(tester, ProtocolId.torReverse, 'on open');
+          final top = tester.getTopLeft(find.byKey(const ValueKey('hx-switcher-scroll'))).dy;
+
+          // a real tap on a neighbour chip
+          await tester.tap(find.byKey(const ValueKey('hybrid-switch-torChain')), warnIfMissed: false);
+          await tester.pumpAndSettle();
+          expect(tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).editing, ProtocolId.torChain);
+          expectInView(tester, ProtocolId.torChain, 'after tapping torChain');
+
+          // then every protocol in turn, through the switcher's own callback
+          for (final p in [ProtocolId.psiphonChain, ProtocolId.torReverse, ProtocolId.psiphonReverse]) {
+            tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).onSelect(p);
+            await tester.pumpAndSettle();
+            expect(tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).editing, p);
+            expectInView(tester, p, 'after switching to ${p.name}');
+          }
+          // only the chip row moved — the page itself did not scroll
+          expect(tester.getTopLeft(find.byKey(const ValueKey('hx-switcher-scroll'))).dy, top);
+          expect(store.selectedProtocol, ProtocolId.psiphonChain, reason: 'switching chips never activates');
+        });
+      }
+    }
+  });
 }

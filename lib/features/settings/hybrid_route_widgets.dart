@@ -445,8 +445,10 @@ class HxRouteMap extends StatelessWidget {
 
 /// The four hybrid protocols as chips — «whose settings am I editing».
 /// The active protocol carries a dot. Choosing a chip only changes the
-/// page being edited; it never activates a protocol.
-class HxProfileSwitcher extends StatelessWidget {
+/// page being edited; it never activates a protocol. The chip being
+/// edited is always scrolled into view — when the page opens on it and
+/// whenever the edited protocol changes — in both reading directions.
+class HxProfileSwitcher extends StatefulWidget {
   const HxProfileSwitcher({
     super.key,
     required this.editing,
@@ -461,17 +463,65 @@ class HxProfileSwitcher extends StatelessWidget {
   final ValueChanged<ProtocolId> onSelect;
 
   @override
+  State<HxProfileSwitcher> createState() => _HxProfileSwitcherState();
+}
+
+class _HxProfileSwitcherState extends State<HxProfileSwitcher> {
+  final Map<ProtocolId, GlobalKey> _chipKeys = {
+    for (final p in HybridAppSelection.profiles) p: GlobalKey(debugLabel: 'hx-chip-${p.name}'),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal(animate: false);
+  }
+
+  @override
+  void didUpdateWidget(HxProfileSwitcher old) {
+    super.didUpdateWidget(old);
+    if (old.editing != widget.editing) _reveal(animate: true);
+  }
+
+  /// Scrolls the edited chip fully into view after this frame's layout
+  /// (centred when the row is wider than the screen). Only the chip row's
+  /// own horizontal scrollable moves — never the page.
+  void _reveal({required bool animate}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final chip = _chipKeys[widget.editing]?.currentContext;
+      if (chip == null) return;
+      final box = chip.findRenderObject();
+      final row = Scrollable.maybeOf(chip);
+      if (box == null || row == null) return;
+      final ms = MotionScope.of(context).recipe.controlMs;
+      row.position.ensureVisible(
+        box,
+        alignment: 0.5,
+        duration: animate ? Duration(milliseconds: ms) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final editing = widget.editing;
+    final active = widget.active;
+    final counts = widget.counts;
+    final onSelect = widget.onSelect;
     final s = hxScale(context);
     final strings = AppStrings.of(context);
     final hx = HybridUxStrings.of(context);
     final recipe = MotionScope.of(context).recipe;
     return SingleChildScrollView(
+      key: const ValueKey('hx-switcher-scroll'),
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (final p in HybridAppSelection.profiles) ...[
             Semantics(
+              key: _chipKeys[p],
               button: true,
               selected: p == editing,
               onTap: () => onSelect(p),
