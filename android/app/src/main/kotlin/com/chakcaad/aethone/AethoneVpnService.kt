@@ -166,16 +166,33 @@ class AethoneVpnService : VpnService() {
         private var stopGeneration = 0
 
         /// MainActivity.startVpn calls this BEFORE startForegroundService.
-        fun noteStart(session: Int) {
+        /// Security Phase 1.2 × IAPE: [intent] is the token of the user
+        /// intent the start belongs to (VpnIntentGate.mint at its first
+        /// prepareVpn); a start of an intent Android revoked since is
+        /// refused even when the request itself is newer than the revoke
+        /// (the next Auto candidate). Null (older Dart) keeps Phase 1.2:
+        /// the count at the request.
+        fun noteStart(session: Int, intent: Int? = null) {
             liveSession = session
-            noteRevocations = revocations
+            noteRevocations = intent ?: intentGate.current()
+            noteWalkPrepared = intent != null
         }
 
-        /// Security Phase 1.2 — revokes seen by this process ([onRevoke]) and
-        /// the count when the app last asked for a start ([noteStart]). A
-        /// start whose request predates a revoke never re-prepares.
+        /// Phase 1.2 × IAPE: the start belongs to a Dart walk whose own
+        /// prepareVpn leg already made AETHONE the prepared owner (it carried
+        /// the intent token minted there). Such a start never calls
+        /// prepare() again: if another VPN took over in between (no onRevoke
+        /// reaches us before our first establish — we were not bound yet),
+        /// prepare() here would silently take it back; establish() == null
+        /// reports the loss instead.
         @Volatile
-        private var revocations = 0
+        private var noteWalkPrepared = false
+
+        /// Security Phase 1.2 (× IAPE) — revokes seen by this process
+        /// ([onRevoke]) and the token of the last requested start
+        /// ([noteStart]). A start whose intent predates a revoke never
+        /// re-prepares.
+        val intentGate = com.chakcaad.aethone.net.VpnIntentGate()
 
         @Volatile
         private var noteRevocations = 0
@@ -1043,11 +1060,11 @@ class AethoneVpnService : VpnService() {
         // legitimate for a start the app explicitly asked for AFTER the
         // last revoke; a start requested before a revoke that arrived
         // meanwhile must not take the VPN back from the user's new choice.
-        if (revocations != noteRevocations) {
+        if (!intentGate.permits(noteRevocations)) {
             Log.w(TAG, "start requested before a VPN revoke — not re-preparing (no takeover)")
             return abort("revoked")
         }
-        if (VpnService.prepare(this) != null) {
+        if (!noteWalkPrepared && VpnService.prepare(this) != null) {
             Log.e(TAG, "consent missing (prepare returned an intent) — refusing to establish")
             return abort("establish-failed")
         }
@@ -1078,7 +1095,8 @@ class AethoneVpnService : VpnService() {
         val establishTicket = tun.ticket()
         val fd: ParcelFileDescriptor = (sink as BuilderSink).builder.establish() ?: run {
             Log.e(TAG, "Builder.establish() returned null (revoked or no permission)")
-            // Phase 1.2: prepare() succeeded just above, so null means the
+            // Phase 1.2: prepare() succeeded just above (× IAPE: or the Dart
+            // walk's own prepareVpn leg made us the owner), so null means the
             // VPN was given away in between — evidence, latched like a revoke.
             tun.onEstablishRefused(establishTicket)
             return abort("establish-failed")
@@ -1392,13 +1410,15 @@ class AethoneVpnService : VpnService() {
     /// the stop is PENDING) is closed by the engine teardown, not here.
     override fun onRevoke() {
         Log.w(TAG, "onRevoke: VPN revoked / taken over — our interface is already down")
-        revocations++
+        val revocations = intentGate.onRevoked()
         tun.onRevoked()
         stopTunnel("revoked")
         // another VPN owns the network now: a hold is impossible
         releaseHold()
+        // Phase 1.2 × IAPE: the count lets Dart tell which intent the revoke
+        // ends (a late revoke of an older intent is stale).
         EngineBridge.emit(
-            mapOf("event" to "revoked", "session" to sessionId),
+            mapOf("event" to "revoked", "session" to sessionId, "revocations" to revocations),
         )
         stopSelf()
         super.onRevoke()

@@ -82,7 +82,9 @@ class ProtectionStateTest {
         assertTrue("prepare() must live in startReserved", fnStart >= 0 && before.indexOf("\n    private fun ", fnStart + 10) < 0)
         assertTrue(
             "the revoke gate must precede prepare()",
-            before.substring(fnStart).contains("revocations != noteRevocations"),
+            // Phase 1.2 × IAPE: the same gate, now keyed on the start's
+            // INTENT token (VpnIntentGate) instead of the request time.
+            before.substring(fnStart).contains("if (!intentGate.permits(noteRevocations))"),
         )
         assertTrue("no consentOk() helper", !src.contains("fun consentOk("))
     }
