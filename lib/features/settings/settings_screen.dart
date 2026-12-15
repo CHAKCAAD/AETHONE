@@ -32,6 +32,7 @@ import '../../datamanager/dm_strings.dart';
 import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/core_log.dart';
+import '../../connection/hybrid_app_selection.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
@@ -43,6 +44,7 @@ import '../../core/motion.dart';
 import '../../core/motion_widgets.dart';
 import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
+import '../../l10n/hybrid_ux_strings.dart';
 import '../../shield/shield_client.dart';
 import '../analytics/traffic_analytics_page.dart';
 import '../shield/family_shield_page.dart';
@@ -710,10 +712,12 @@ class _CategoryList extends StatelessWidget {
     final mode = store.connectionMode == ConnectionMode.tunnel
         ? t.modeTunnel
         : t.modeProxy;
-    final rules = store.hybridRules.values
-        .expand((l) => l)
-        .where((r) => r.enabled)
-        .length;
+    // Hybrid routing: the ACTIVE protocol's chosen apps, earlier-version
+    // rules and website / IP rules, each counted apart (not a total of
+    // every enabled rule of every protocol).
+    final hybrid = HybridUxStrings.of(context).settingsSummary(
+      HybridAppSelection.summaryOf(store.selectedProtocol, store.hybridRulesFor),
+    );
     final theme = switch (store.themePick) {
       AethThemePick.night => t.themePickNight,
       AethThemePick.light => t.themePickLight,
@@ -741,7 +745,7 @@ class _CategoryList extends StatelessWidget {
                         locale: Localizations.localeOf(context).languageCode,
                       ) ??
                       t.routingRegionName(store.routingRegion),
-            if (rules > 0) '${t.hybridRouting}: ${t.settingsRulesCount(rules)}',
+            ?hybrid,
           ].join(' • '),
           onTap: () => onOpen(RoutingSettingsPage(store: store)),
         ),

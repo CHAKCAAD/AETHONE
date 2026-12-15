@@ -11,6 +11,8 @@ library;
 
 import 'package:flutter/widgets.dart';
 
+import '../connection/hybrid_app_selection.dart';
+
 class HybridUxStrings {
   const HybridUxStrings._(this._v);
 
@@ -105,6 +107,23 @@ class HybridUxStrings {
   String get discard => _v['discard']!;
   String get keepEditing => _v['keepEditing']!;
 
+  /// The hybrid part of the Settings main-page «Routing» summary, or null
+  /// when there is nothing to say. Chosen apps, rules from an earlier
+  /// version and website / IP rules are counted apart (never one merged
+  /// total) and only for the ACTIVE protocol; with no hybrid protocol
+  /// active it says how many protocols hold saved (unapplied) rules.
+  String? settingsSummary(HybridSummary sum) {
+    if (sum.isEmpty) return null;
+    final title = _v['sumTitle']!;
+    if (sum.active == null) return '$title: ${_f('sumSaved', n: sum.savedProfiles)}';
+    final parts = [
+      if (sum.chosen > 0) _f('sumApps', n: sum.chosen),
+      if (sum.destinations > 0) _f('sumSites', n: sum.destinations),
+      if (sum.legacy > 0) _f('sumLegacy', n: sum.legacy),
+    ];
+    return '$title: ${parts.join(_v['_sep']!)}';
+  }
+
   static const Map<String, Map<String, String>> _table = {
     'en': _en,
     'fa': _fa,
@@ -187,6 +206,12 @@ class HybridUxStrings {
     'unsavedBody': 'Your new app choices haven\'t been saved.',
     'discard': 'Discard',
     'keepEditing': 'Keep editing',
+    '_sep': ', ',
+    'sumTitle': 'Hybrid',
+    'sumApps': '{n} apps on route 2',
+    'sumSites': '{n} site/IP rules',
+    'sumLegacy': '{n} older rules',
+    'sumSaved': '{n} protocols set up, not active',
   };
 
   static const Map<String, String> _fa = {
@@ -264,6 +289,12 @@ class HybridUxStrings {
     'unsavedBody': 'انتخاب‌های جدید برنامه‌ها ذخیره نشده‌اند.',
     'discard': 'کنار گذاشتن',
     'keepEditing': 'ادامهٔ ویرایش',
+    '_sep': '، ',
+    'sumTitle': 'ترکیبی',
+    'sumApps': '{n} برنامه در مسیر دوم',
+    'sumSites': '{n} قانون سایت/IP',
+    'sumLegacy': '{n} قانون قدیمی',
+    'sumSaved': '{n} پروتکل آماده، غیرفعال',
   };
 
   static const Map<String, String> _ru = {
@@ -340,6 +371,12 @@ class HybridUxStrings {
     'unsavedBody': 'Новый выбор приложений не сохранён.',
     'discard': 'Отменить',
     'keepEditing': 'Продолжить',
+    '_sep': ', ',
+    'sumTitle': 'Гибрид',
+    'sumApps': 'приложений на 2-м маршруте: {n}',
+    'sumSites': 'правил сайтов/IP: {n}',
+    'sumLegacy': 'старых правил: {n}',
+    'sumSaved': 'настроено протоколов: {n}, не активно',
   };
 
   static const Map<String, String> _zh = {
@@ -411,6 +448,12 @@ class HybridUxStrings {
     'unsavedBody': '新的应用选择尚未保存。',
     'discard': '放弃',
     'keepEditing': '继续编辑',
+    '_sep': '，',
+    'sumTitle': '混合',
+    'sumApps': '{n} 个应用走第二路由',
+    'sumSites': '{n} 条网站/IP 规则',
+    'sumLegacy': '{n} 条旧规则',
+    'sumSaved': '已设置 {n} 个协议，未启用',
   };
 
   static const Map<String, String> _tk = {
@@ -487,5 +530,11 @@ class HybridUxStrings {
     'unsavedBody': 'Täze programma saýlawlary saklanmady.',
     'discard': 'Taşla',
     'keepEditing': 'Dowam et',
+    '_sep': ', ',
+    'sumTitle': 'Gibrid',
+    'sumApps': '2-nji ýolda {n} programma',
+    'sumSites': '{n} sahypa/IP düzgüni',
+    'sumLegacy': '{n} köne düzgün',
+    'sumSaved': '{n} protokol taýýar, işjeň däl',
   };
 }

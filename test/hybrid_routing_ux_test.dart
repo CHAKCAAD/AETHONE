@@ -26,6 +26,7 @@ import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/features/settings/hybrid_route_widgets.dart';
 import 'package:aethone/features/settings/hybrid_routing_page.dart';
 import 'package:aethone/features/settings/routing_page.dart';
+import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:aethone/l10n/hybrid_ux_strings.dart';
 import 'package:flutter/cupertino.dart' show CupertinoLocalizations;
 import 'package:flutter/material.dart';
@@ -316,6 +317,96 @@ void main() {
       // the storage key is the unchanged v1.1.0 key
       expect(SettingsKeys.hybridRules, 'aethone.settings.hybridRules.v110');
     });
+  });
+
+  group('settings summary: counts kept apart, for the active protocol', () {
+    // psiphonChain: 2 chosen apps, 1 legacy pin, 1 legacy switched-off app
+    // rule, 2 website / IP rules (one switched off). torReverse: 3 chosen.
+    Map<String, List<HybridRule>> mixed() => {
+          'psiphonChain': [
+            _r('app:$_tg', HybridRuleKind.app, _tg, 'warp'),
+            _r('app:$_ig', HybridRuleKind.app, _ig, 'warp'),
+            _r('pin', HybridRuleKind.app, _wa, 'psiphon'),
+            _r('off', HybridRuleKind.app, 'a.b', 'warp', enabled: false),
+            _r('d1', HybridRuleKind.domain, 'google.com', 'warp'),
+            _r('d2', HybridRuleKind.cidr, '1.1.1.0/24', 'warp', enabled: false),
+          ],
+          'torReverse': [
+            _r('app:$_tg', HybridRuleKind.app, _tg, 'tor'),
+            _r('app:$_ig', HybridRuleKind.app, _ig, 'tor'),
+            _r('app:$_wa', HybridRuleKind.app, _wa, 'tor'),
+          ],
+        };
+    List<HybridRule> Function(ProtocolId) reader(Map<String, List<HybridRule>> m) =>
+        (p) => m[p.name] ?? const [];
+
+    test('active protocol: chosen apps, legacy rules and website/IP rules are separate counts', () {
+      final sum = HybridAppSelection.summaryOf(ProtocolId.psiphonChain, reader(mixed()));
+      expect(sum.active, ProtocolId.psiphonChain);
+      expect(sum.chosen, 2, reason: 'only enabled app rules on the second route');
+      expect(sum.legacy, 2, reason: 'the main-route pin and the switched-off app rule');
+      expect(sum.destinations, 1, reason: 'switched-on website / IP rules only');
+      // the old summary merged every enabled rule of EVERY protocol: 2+1+1+3 = 7
+      final oldTotal = mixed().values.expand((l) => l).where((r) => r.enabled).length;
+      expect(oldTotal, 7);
+      expect(HybridUxStrings.forLocale('en').settingsSummary(sum),
+          'Hybrid: 2 apps on route 2, 1 site/IP rules, 2 older rules');
+    });
+
+    test('another protocol\'s rules never leak into the active protocol\'s counts', () {
+      final sum = HybridAppSelection.summaryOf(ProtocolId.torReverse, reader(mixed()));
+      expect((sum.active, sum.chosen, sum.legacy, sum.destinations), (ProtocolId.torReverse, 3, 0, 0));
+      expect(HybridUxStrings.forLocale('en').settingsSummary(sum),
+          'Hybrid: 3 apps on route 2');
+      // an active protocol with nothing of its own: no hybrid line at all
+      final empty = HybridAppSelection.summaryOf(ProtocolId.torChain, reader(mixed()));
+      expect(empty.isEmpty, isTrue);
+      expect(HybridUxStrings.forLocale('en').settingsSummary(empty), isNull);
+    });
+
+    test('no hybrid protocol active: only "N protocols set up, not active"', () {
+      final sum = HybridAppSelection.summaryOf(ProtocolId.masque, reader(mixed()));
+      expect(sum.active, isNull);
+      expect(sum.savedProfiles, 2);
+      expect(HybridUxStrings.forLocale('en').settingsSummary(sum),
+          'Hybrid: 2 protocols set up, not active');
+      expect(HybridAppSelection.summaryOf(ProtocolId.masque, reader(const {})).isEmpty, isTrue);
+    });
+
+    test('every locale renders every part with its number', () {
+      const sum = HybridSummary(active: ProtocolId.psiphonChain, chosen: 4, legacy: 6, destinations: 5);
+      const saved = HybridSummary(active: null, savedProfiles: 3);
+      for (final code in ['fa', 'en', 'ru', 'zh', 'tk']) {
+        final hx = HybridUxStrings.forLocale(code);
+        final line = hx.settingsSummary(sum)!;
+        expect(line, allOf(contains('4'), contains('5'), contains('6')), reason: code);
+        expect(line, isNot(contains('{n}')), reason: code);
+        expect(hx.settingsSummary(saved), allOf(contains('3'), isNot(contains('{n}'))), reason: code);
+      }
+    });
+
+    for (final (selected, expected) in [
+      (ProtocolId.psiphonChain, 'Hybrid: 2 apps on route 2, 1 site/IP rules, 2 older rules'),
+      (ProtocolId.masque, 'Hybrid: 2 protocols set up, not active'),
+    ]) {
+      testWidgets('Settings main page shows it on the Routing row (${selected.name})', (tester) async {
+        await _surface(tester);
+        SharedPreferences.setMockInitialValues({});
+        final store = ConnectionStore(engine: EngineNotWiredAdapter());
+        store.selectedProtocol = selected;
+        store.hybridRules = mixed();
+        await tester.pumpWidget(_booth(SettingsScreen(store: store), locale: 'en'));
+        await tester.pumpAndSettle();
+        final row = find.byKey(const ValueKey('settings-cat-routing'));
+        await tester.ensureVisible(row);
+        final texts = tester
+            .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+            .map((t) => t.data ?? '')
+            .toList();
+        expect(texts.where((t) => t.endsWith(expected)), hasLength(1), reason: '$texts');
+        expect(texts.any((t) => t.contains('7 rules')), isFalse, reason: 'no merged total');
+      });
+    }
   });
 
   group('boundary: selection → routing document', () {

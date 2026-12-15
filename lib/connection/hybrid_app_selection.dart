@@ -200,6 +200,33 @@ abstract final class HybridAppSelection {
     );
   }
 
+  /// What the Settings main page summarises for hybrid routing, with the
+  /// three kinds of rule kept apart (never one merged «rules» total):
+  /// chosen apps (on the second route), app rules from an earlier version
+  /// ([legacyAppRules]) and switched-on website / IP rules. Counted for the
+  /// ACTIVE hybrid protocol only — the one whose rules the engine gets.
+  /// With no hybrid protocol active nothing is applied, so only the number
+  /// of protocols that hold saved rules is reported.
+  static HybridSummary summaryOf(
+    ProtocolId selected,
+    List<HybridRule> Function(ProtocolId profile) rulesFor,
+  ) {
+    final active = activeOf(selected);
+    if (active == null) {
+      return HybridSummary(
+        active: null,
+        savedProfiles: profiles.where((p) => rulesFor(p).isNotEmpty).length,
+      );
+    }
+    final rules = rulesFor(active);
+    return HybridSummary(
+      active: active,
+      chosen: chosenPackages(active, rules).length,
+      legacy: legacyAppRules(active, rules).length,
+      destinations: destinationRules(rules).where((r) => r.enabled).length,
+    );
+  }
+
   /// The route id an app's traffic takes under [rules] when no website /
   /// IP rule is involved — the same first-match answer HybridPolicy.decide
   /// gives for an app-owned flow (enabled app rule → its tunnel; else the
@@ -210,4 +237,37 @@ abstract final class HybridAppSelection {
     }
     return mainRoute(profile).id;
   }
+}
+
+/// The Settings main-page summary of hybrid routing ([HybridAppSelection
+/// .summaryOf]). [active] = the active hybrid protocol (its counts below)
+/// or null (then only [savedProfiles] is meaningful).
+class HybridSummary {
+  const HybridSummary({
+    required this.active,
+    this.chosen = 0,
+    this.legacy = 0,
+    this.destinations = 0,
+    this.savedProfiles = 0,
+  });
+
+  final ProtocolId? active;
+
+  /// Apps on the active protocol's second route.
+  final int chosen;
+
+  /// The active protocol's app rules from an earlier version.
+  final int legacy;
+
+  /// The active protocol's switched-on website / IP rules.
+  final int destinations;
+
+  /// With no hybrid protocol active: how many hybrid protocols hold
+  /// saved rules (prepared, not applied).
+  final int savedProfiles;
+
+  /// Nothing worth a line on the Settings page.
+  bool get isEmpty => active == null
+      ? savedProfiles == 0
+      : chosen == 0 && legacy == 0 && destinations == 0;
 }
