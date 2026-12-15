@@ -51,7 +51,7 @@ checking · up to date (or «no stable release published» on a 404) · update a
 - Precedence follows SemVer 2.0: **build metadata (`+N`) is ignored**. An equal versionName is never offered, whatever the build number (`v1.0.5+7` over an installed 1.0.5 = «up to date»), so the displayed version always changes on an update.
 - The installed build number is derived from the real versionCode (`--split-per-abi`: versionCode = 1000 × abi + build; armeabi-v7a 1, arm64-v8a 2, x86_64 4 — v1.0.5 ships 1006 / 2006 / 4006).
 - After download the APK's `versionName` must equal the release version and its versionCode must exceed the installed one (Dart and native).
-- The release workflow refuses ambiguous versions: pubspec must be `X.Y.Z+N` (1 ≤ N ≤ 999), and a versionName that already has a published release (incl. `+…` / `-…` variants) is refused — **bump X.Y.Z for every release**. This branch is `1.0.5+7` (versionCode 2007 on arm64): installable over 1.0.5 for testing, but it can never be published as-is.
+- The release workflow refuses ambiguous versions: pubspec must be `X.Y.Z+N` (1 ≤ N ≤ 999), and a versionName that already has a published release (incl. `+…` / `-…` variants) is refused — **bump X.Y.Z for every release**. 1.0.6 ships as `1.0.6+8` (versionCode 1008 / 2008 / 4008) — the first published release that contains this updater; the next release must be `1.0.7+9` or later (or any higher X.Y.Z with a higher build number).
 
 ## Signing pin
 
