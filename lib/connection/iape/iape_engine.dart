@@ -528,6 +528,16 @@ class IntelligentProtocolEngine {
 
   /// A finished session's real measurements (all optional — only what
   /// was actually observed is passed).
+  ///
+  /// Phase 1.2 × IAPE finalization (decision 3) — [endedByRevoke]: a
+  /// session that ended because Android took the VPN away (another VPN,
+  /// Settings › Disconnect, consent gone) is NOT a learning sample at all:
+  /// none of its length, drops, ping, throughput, CPU or recovery time
+  /// reaches the store (ranking, success-p, breaker, scorecard and every
+  /// adaptive weight read only the store). Its measurements belong to the
+  /// diagnostics ([IapeDiagnostics.revokedSession]). The adapter never
+  /// passes such a session here; this guard keeps the boundary in the
+  /// engine itself too.
   void recordSession(
     NetworkContext ctx,
     IapeCandidate cand, {
@@ -540,19 +550,15 @@ class IntelligentProtocolEngine {
     int? recoveryMs,
     bool endedByRevoke = false,
   }) {
+    if (endedByRevoke) return; // decision 3: diagnostics only, no learning
     if (connected < const Duration(seconds: 5) && drops == 0) return;
     final now = _nowMs;
     _each(ctx, (c, _) {
       final s = _ps(c, cand.key);
       s.connectedHours += connected.inMilliseconds / 3600000;
       s.drops += drops;
-      // Security Phase 1.2 × IAPE — a session Android revoked (the user
-      // chose another VPN / disconnected in Settings) was cut by the user,
-      // not by the protocol: its length is not a stability sample.
-      if (!endedByRevoke) {
-        s.sessionMin = ProtocolStats.ewma(
-            s.sessionMin, connected.inMilliseconds / 60000, 0.3);
-      }
+      s.sessionMin = ProtocolStats.ewma(
+          s.sessionMin, connected.inMilliseconds / 60000, 0.3);
       if (avgPingMs != null && avgPingMs > 0) {
         s.pingMs = ProtocolStats.ewma(s.pingMs, avgPingMs, 0.3);
       }

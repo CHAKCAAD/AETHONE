@@ -69,6 +69,16 @@ class IapeSessionRecord {
   /// the benchmark never counts it as a failure.
   String? endedBy;
 
+  /// Phase 1.2 × IAPE finalization (decision 3) — the revocation itself:
+  /// why ('revoked' = onRevoke / native gate, 'establish-failed' = no longer
+  /// the prepared owner), when, and the VPN ownership state it left.
+  String? revokeReason;
+  int? revokedAtMs;
+
+  /// What the revoked session really measured (diagnostics only — never
+  /// read by IAPE learning, ranking, breaker or scorecard).
+  IapeRevokedSession? revokedSession;
+
   int? at(IapeMilestone m) {
     final v = milestones[m];
     return v == null ? null : v - startMs;
@@ -86,6 +96,49 @@ class IapeSessionRecord {
         if (events.isNotEmpty) 'events': events,
         'success': success,
         if (endedBy != null) 'endedBy': endedBy,
+        if (revokeReason != null) 'revokeReason': revokeReason,
+        if (revokedAtMs != null) 'revokedAtMs': revokedAtMs! - startMs,
+        if (revokedSession != null) 'revokedSession': revokedSession!.toJson(),
+      };
+}
+
+/// Phase 1.2 × IAPE finalization (decision 3) — the measurements of a
+/// connected session that ended by a VPN revocation. Kept for
+/// troubleshooting only: the learning store never sees them.
+class IapeRevokedSession {
+  const IapeRevokedSession({
+    required this.candidate,
+    required this.connectedMs,
+    required this.drops,
+    this.avgPingMs,
+    this.peakDownKbps,
+    this.peakUpKbps,
+    this.recoveryMs,
+    this.tunnel = true,
+    this.ownership = 'lost',
+  });
+  final String candidate;
+  final int connectedMs;
+  final int drops;
+  final double? avgPingMs;
+  final double? peakDownKbps, peakUpKbps;
+  final int? recoveryMs;
+  final bool tunnel;
+
+  /// The VPN ownership the revocation left: 'lost' (another app / the
+  /// system holds the VPN; AETHONE holds nothing — no session, no hold).
+  final String ownership;
+
+  Map<String, Object?> toJson() => {
+        'candidate': candidate,
+        'connectedMs': connectedMs,
+        'drops': drops,
+        if (avgPingMs != null) 'avgPingMs': avgPingMs!.round(),
+        if (peakDownKbps != null) 'peakDownKbps': peakDownKbps!.round(),
+        if (peakUpKbps != null) 'peakUpKbps': peakUpKbps!.round(),
+        if (recoveryMs != null) 'recoveryMs': recoveryMs,
+        'tunnel': tunnel,
+        'ownership': ownership,
       };
 }
 
@@ -171,27 +224,60 @@ class IapeDiagnostics {
   /// Security Phase 1.2 × IAPE — Android revoked the VPN (another VPN was
   /// chosen / the user disconnected in Settings): the open attempt ends as
   /// 'revoked' — not a protocol failure — and the session is set apart
-  /// ([IapeSessionRecord.endedBy]); a session that already succeeded keeps
-  /// its success (the revoke came later, while connected).
-  void revoked(String reason) {
-    final s = current;
+  /// ([IapeSessionRecord.endedBy] = 'revoked', with the reason and time).
+  /// A connect that had already succeeded keeps its success for the
+  /// benchmark's connect-time numbers (the revoke came later, while
+  /// connected); the session itself still ends 'revoked'.
+  void revoked(String reason, {IapeSessionRecord? record}) {
+    final s = record ?? current;
     if (s == null) return;
+    if (s.endedBy == 'revoked') return; // once per session
     if (s.attempts.isNotEmpty && s.attempts.last.endMs == null) {
       s.attempts.last
         ..endMs = _now()
         ..ok = false
         ..failCode = 'revoked';
     }
-    if (s.success == null) s.endedBy = 'revoked';
-    event('vpn revoked ($reason) — terminal, not learned');
+    s
+      ..endedBy = 'revoked'
+      ..revokeReason = reason
+      ..revokedAtMs = _now();
+    _event(s, 'vpn revoked ($reason) — terminal, not learned');
   }
 
-  /// Sessions that ended by a revocation (kept out of [summary]).
-  int get revocations => _ring.where((s) => s.endedBy == 'revoked').length;
+  /// Decision 3 — the measurements of a connected session that ended by a
+  /// revocation, kept on its record (or a new one when the session had
+  /// none, e.g. a manual pick) for troubleshooting. Never learned.
+  IapeSessionRecord revokedSession(
+    IapeRevokedSession m, {
+    IapeSessionRecord? record,
+    required bool auto,
+    required String networkClass,
+    String reason = 'revoked',
+  }) {
+    final s = record ?? begin(auto: auto, networkClass: networkClass);
+    revoked(reason, record: s);
+    s.revokedSession = m;
+    return s;
+  }
+
+  /// Sessions that ended by a revocation before their connect completed
+  /// (kept out of [summary]).
+  int get revocations =>
+      _ring.where((s) => s.endedBy == 'revoked' && s.success == null).length;
+
+  /// Sessions revoked AFTER their connect succeeded: the connect stays in
+  /// [summary]; the session's own measurements are diagnostics only.
+  int get revokedAfterConnect =>
+      _ring.where((s) => s.endedBy == 'revoked' && s.success == true).length;
 
   void event(String note) {
     final s = current;
     if (s == null) return;
+    _event(s, note);
+  }
+
+  void _event(IapeSessionRecord s, String note) {
     s.events.add(note.length > 80 ? note.substring(0, 80) : note);
     if (s.events.length > 20) s.events.removeAt(0);
   }
@@ -248,7 +334,9 @@ class IapeDiagnostics {
       ..writeln('connect  P50/P95: ${ms(b.connectP50)} / ${ms(b.connectP95)}')
       ..writeln('first-attempt success: ${pct(b.firstAttemptRate)}')
       ..writeln('overall success: ${pct(b.successRate)}')
-      ..writeln('ended by VPN revocation (not counted): $revocations');
+      ..writeln('ended by VPN revocation (not counted): $revocations')
+      ..writeln('revoked after connecting (session not learned): '
+          '$revokedAfterConnect');
     for (final s in _ring.skip(math.max(0, _ring.length - 20))) {
       out.writeln(s.toJson());
     }

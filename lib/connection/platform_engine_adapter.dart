@@ -1479,6 +1479,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       auto: auto,
       tunnel: _activeMode == ConnectionMode.tunnel,
       intent: _intent,
+      diag: _liveDiag,
     );
     if (probePingMs != null && probePingMs > 0) s.onPing(probePingMs);
     _iapeSession = s;
@@ -1503,6 +1504,31 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (s == null) return;
     _iapeSession = null;
     final up = s.uptime;
+    // Phase 1.2 × IAPE finalization (decision 3) — a session that ended by
+    // a VPN revocation (whatever road ends it: the revoke teardown, or a
+    // failover / connect racing it after the intent was marked) teaches
+    // NOTHING: no length, drops, ping, throughput, CPU or recovery sample
+    // reaches the learning store. What it measured is kept in the
+    // diagnostics only.
+    if (revoked || (s.intent?.revoked ?? false)) {
+      _iape.diagnostics.revokedSession(
+        IapeRevokedSession(
+          candidate: s.cand.key,
+          connectedMs: up.inMilliseconds,
+          drops: s.drops,
+          avgPingMs: s.avgPing,
+          peakDownKbps: s.tunnel ? s.peakDownKbps : null,
+          peakUpKbps: s.tunnel ? s.peakUpKbps : null,
+          recoveryMs: s.recoveryMs,
+          tunnel: s.tunnel,
+        ),
+        record: s.diag,
+        auto: s.auto,
+        networkClass: '${s.ctx.transport}/${s.ctx.ipFamily}',
+        reason: _tunnelDownReason ?? 'revoked',
+      );
+      return;
+    }
     double? cpuPerMin;
     final start = s.cpuStartMs;
     if (start != null && up >= const Duration(minutes: 2)) {
@@ -1521,9 +1547,6 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       peakUpKbps: s.tunnel ? s.peakUpKbps : null,
       cpuMsPerMin: cpuPerMin,
       recoveryMs: s.recoveryMs,
-      // Security Phase 1.2 × IAPE — Android (the user) cut the session:
-      // its length says nothing about the protocol's stability.
-      endedByRevoke: revoked,
     );
     await _iape.flushNow();
   }
@@ -4548,7 +4571,12 @@ class _IapeSession {
     required this.auto,
     required this.tunnel,
     this.intent,
+    this.diag,
   });
+
+  /// The diagnostics record of the walk that connected this session (null
+  /// for a manual pick): a revocation's measurements are noted there.
+  final IapeSessionRecord? diag;
 
   /// Security Phase 1.2 × IAPE — the user intent this session serves; its
   /// failover is an automatic step of that intent only.

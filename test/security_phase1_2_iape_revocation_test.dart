@@ -896,7 +896,10 @@ void main() {
       expect(d.report(), contains('ended by VPN revocation (not counted): 1'));
     });
 
-    test('a success that is revoked later keeps its success', () {
+    // Finalization decision 3: the session still ENDS 'revoked' (with its
+    // reason and time) — before, endedBy stayed null after a success; the
+    // connect's own success keeps counting for the connect benchmark.
+    test('a success that is revoked later keeps its success and ends revoked', () {
       final d = IapeHub.memory().diagnostics;
       d.begin(auto: true, networkClass: 'wifi/v4');
       d.attemptStart('wireguard');
@@ -904,8 +907,82 @@ void main() {
       d.finish(success: true);
       d.revoked('revoked');
       expect(d.current!.success, isTrue);
-      expect(d.current!.endedBy, isNull);
+      expect(d.current!.endedBy, 'revoked');
+      expect(d.current!.revokeReason, 'revoked');
+      expect(d.current!.revokedAtMs, isNotNull);
       expect(d.summary().successRate, 1.0);
+      expect(d.revocations, 0, reason: 'its connect counted');
+      expect(d.revokedAfterConnect, 1);
+      d.revoked('revoked'); // a duplicate revoke changes nothing
+      expect(d.current!.events.where((e) => e.startsWith('vpn revoked')).length, 1);
     });
+
+    test('L9. [adapter] a connected Auto session revoked by Android teaches '
+        'IAPE nothing; what it measured is kept in the diagnostics', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        await r.settle(5200); // longer than the 5 s session floor
+        final store = r.hub.engine.store.encode();
+        final card = r.card.encode();
+        r.adapter.debugHealthFailed(); // a drop the session measured
+        await r.settle(100);
+        r.vpn.otherVpnTakesOver();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1500);
+        expect(r.hub.engine.store.encode(), store,
+            reason: 'no session sample of any kind reached the store');
+        expect(r.card.encode(), card);
+        final rec = r.hub.diagnostics.current!;
+        expect(rec.endedBy, 'revoked');
+        expect(rec.success, isTrue);
+        final m = rec.revokedSession!;
+        expect(m.candidate, 'masque-h3');
+        expect(m.connectedMs, greaterThanOrEqualTo(5000));
+        expect(m.drops, 1, reason: 'the drop is kept as diagnostics, not learned');
+        expect(m.ownership, 'lost');
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('L10. [adapter] a connected MANUAL session revoked by Android: nothing '
+        'learned, a diagnostics record of its own', () async {
+      final r = _Rig(outcomes: ['ok'], auto: false);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        await r.settle(5200);
+        final store = r.hub.engine.store.encode();
+        r.vpn.settingsDisconnect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(1500);
+        expect(r.hub.engine.store.encode(), store);
+        final rec = r.hub.diagnostics.current!;
+        expect(rec.auto, isFalse);
+        expect(rec.endedBy, 'revoked');
+        expect(rec.revokedSession!.candidate, 'masque-h3');
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('L11. [adapter] a normal (user-ended) session is still learned', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        await r.settle(5200);
+        final store = r.hub.engine.store.encode();
+        await r.adapter.disconnect();
+        await r.settle(500);
+        expect(r.hub.engine.store.encode(), isNot(store),
+            reason: 'the user-ended session is a learning sample');
+        expect(r.hub.diagnostics.current!.endedBy, isNull);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
   });
 }
