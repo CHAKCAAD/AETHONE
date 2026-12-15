@@ -315,16 +315,19 @@ jobs:
           # skipped (a file that silently loses tests fails closed).
           for f in test/security_phase1_2_iape_revocation_test.dart \
                    test/iape_revoked_learning_test.dart \
-                   test/vpn_consent_lost_l10n_test.dart; do
+                   test/vpn_consent_lost_l10n_test.dart \
+                   test/security_phase1_2_revoke_notice_test.dart; do
             [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
             flutter test --reporter json "$f" > "/tmp/$(basename "$f" .dart).json" || true
           done
           python3 - <<'PY'
           import json, sys
           need = {
-              'security_phase1_2_iape_revocation_test': 38,
+              'security_phase1_2_iape_revocation_test': 41,
               'iape_revoked_learning_test': 9,
               'vpn_consent_lost_l10n_test': 35,
+              # decision 4 (2026-12-15): the revoke-notice suite
+              'security_phase1_2_revoke_notice_test': 12,
           }
           failed = False
           for name, least in need.items():
@@ -395,7 +398,7 @@ jobs:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
           # Security Phase 1.2 — the consent-race / revocation suites must
           # really run (a suite that compiles to zero tests fails closed).
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15}
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 4}
           for name, least in floor.items():
               got = 0
               for f in files:
