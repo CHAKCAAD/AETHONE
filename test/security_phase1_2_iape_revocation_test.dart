@@ -486,6 +486,68 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
 
+    test('5g. [F12] duplicate / contradicting consent callbacks after a revoke '
+        'during the dialog change nothing', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogDelay = const Duration(seconds: 30);
+        final done = r.adapter.connect();
+        await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
+        r.vpn
+          ..owner = AndroidVpnModel.me
+          ..holdUp = true;
+        r.vpn.otherVpnTakesOver();
+        await done;
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        for (final g in [true, true, false, true]) {
+          await emitToDart({'event': 'permission', 'granted': g,
+              'revocations': r.vpn.revocations});
+        }
+        await emitToDart({'event': 'revoked', 'session': r.vpn.nativeSession,
+            'revocations': r.vpn.revocations});
+        await r.settle(1200);
+        expect(r.failures.length, 1);
+        expect(r.last, VpnState.failed);
+        expect(r.vpn.startRequests, 0);
+        expect(r.core.starts, 0);
+        expect(r.vpn.takeoversByUs, 0);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('5h. [F9/F13] revoke while the walk waits for a LOST network (the '
+        'network-changed retry): no retry, no prepare() when it returns', () async {
+      final r = _Rig(outcomes: ['dead', 'ok']);
+      try {
+        var prepares = -1;
+        r.vpn.onStop = (reason) {
+          if (reason == 'reconnect' && prepares < 0) {
+            r.adapter.networkPolicy.onEvent(NetChange.lost,
+                present: false, captive: false);
+            prepares = r.vpn.prepareCalls;
+          }
+        };
+        final done = r.adapter.connect();
+        await r.until(() => prepares >= 0);
+        await r.settle(600);
+        expect(r.failures, isEmpty, reason: 'parked in the network wait');
+        r.vpn.otherVpnTakesOver();
+        await done;
+        await r.until(() => r.failures.isNotEmpty, maxMs: 8000);
+        r.adapter.networkPolicy.onEvent(NetChange.available,
+            present: true, captive: false, validated: true);
+        await r.settle(2000);
+        expect(r.failures.single.errorCode, 'tunnelRevoked');
+        expect(r.core.starts, 1);
+        _expectOtherAppKeepsTheVpn(r, preparesBefore: prepares);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
     test('6. revoke after the engine came up, during the end-to-end probe', () async {
       final r = _Rig(outcomes: ['hang', 'ok']);
       try {
