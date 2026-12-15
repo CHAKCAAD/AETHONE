@@ -21,6 +21,8 @@ import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/settings_persistence.dart';
 import 'package:aethone/core/app_assets.dart';
+import 'package:aethone/connection/hybrid_app_selection.dart';
+import 'package:aethone/features/settings/hybrid_route_widgets.dart';
 import 'package:aethone/features/settings/hybrid_routing_page.dart';
 import 'package:aethone/features/settings/routing_page.dart';
 
@@ -211,21 +213,37 @@ void main() {
     setUp(() => debugShowHybridRouting = true);
     tearDown(() => debugShowHybridRouting = false);
 
-    testWidgets('routing page: entry only for hybrid protocols', (tester) async {
+    // Hybrid routing UX: the section is ALWAYS listed (it used to vanish
+    // for single-tunnel protocols, so an inactive hybrid protocol could not
+    // be configured ahead of time). The four protocols are always there;
+    // only the «Active» mark follows the selected protocol.
+    testWidgets('routing page: all four hybrid protocols always listed, active one marked', (tester) async {
       await _surface(tester);
       final store = ConnectionStore(engine: EngineNotWiredAdapter());
       store.selectedProtocol = ProtocolId.masque;
       await tester.pumpWidget(_booth(RoutingSettingsPage(store: store)));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('nav-hybrid-routing')), findsNothing);
+      Finder tile(ProtocolId p) => find.byKey(ValueKey('hybrid-profile-${p.name}'));
+      Finder activeBadge(ProtocolId p) =>
+          find.descendant(of: tile(p), matching: find.byType(HxStatusBadge));
+      for (final p in HybridAppSelection.profiles) {
+        expect(tile(p), findsOneWidget);
+        expect(activeBadge(p), findsNothing);
+      }
 
       store.selectProtocol(ProtocolId.psiphonChain);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('nav-hybrid-routing')), findsOneWidget);
+      for (final p in HybridAppSelection.profiles) {
+        expect(tile(p), findsOneWidget);
+        expect(activeBadge(p), p == ProtocolId.psiphonChain ? findsOneWidget : findsNothing);
+      }
 
       store.selectProtocol(ProtocolId.psiphonOnly);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('nav-hybrid-routing')), findsNothing);
+      for (final p in HybridAppSelection.profiles) {
+        expect(tile(p), findsOneWidget);
+        expect(activeBadge(p), findsNothing);
+      }
     });
 
     testWidgets('hybrid page: add a domain, switch its route, disable, delete', (tester) async {

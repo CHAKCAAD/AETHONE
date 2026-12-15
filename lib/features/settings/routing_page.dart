@@ -11,7 +11,9 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/app_catalog.dart';
 import '../../../connection/app_tunnel.dart';
-import '../../../connection/hybrid_routing.dart';
+import '../../../connection/hybrid_app_selection.dart';
+import '../../../l10n/hybrid_ux_strings.dart';
+import 'hybrid_route_widgets.dart';
 import 'hybrid_routing_page.dart';
 import '../../../connection/connection_store.dart';
 import '../../../core/app_assets.dart';
@@ -92,12 +94,11 @@ class RoutingSettingsPage extends StatelessWidget {
           ),
         ),
 
-        // ---- v1.1.0 Section: hybrid per-tunnel routing — ONLY while a
-        // hybrid protocol (two real tunnels) is selected; every
-        // single-tunnel protocol hides it entirely (its saved rules stay
-        // with their own profile and come back with it). ----
-        if (HybridRouting.isHybrid(store.selectedProtocol) &&
-            (Platform.isAndroid || debugShowHybridRouting)) ...[
+        // ---- Hybrid routing (hybrid routing UX) — ALWAYS listed on
+        // Android: the four hybrid protocols, each with its own app picks
+        // and an Active / Not active state, so an inactive protocol can be
+        // prepared ahead of time (configuring never activates it). ----
+        if (Platform.isAndroid || debugShowHybridRouting) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconShuffle1,
@@ -105,21 +106,26 @@ class RoutingSettingsPage extends StatelessWidget {
           ),
           const SubSectionGap.headingToCard(),
           SubSectionCard(
-            child: SettingNavRow(
-              keyId: 'hybrid-routing',
-              icon: AppAssets.iconShuffle1,
-              title: strings.hybridRoutingOpen,
-              description: strings.hybridRoutingDesc,
-              trailingValue: '${store.hybridRulesFor(store.selectedProtocol).length}',
-              onTap: () => Navigator.of(context).push(
-                aethPageRoute<void>(
-                  style: store.effectiveMotionStyle(context),
-                  builder: (_) => HybridRoutingPage(
-                    store: store,
-                    profile: store.selectedProtocol,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingInfoText(HybridUxStrings.of(context).sectionIntro),
+                const SubSectionDivider(),
+                for (final p in HybridAppSelection.profiles) ...[
+                  HxProfileTile(
+                    profile: p,
+                    active: HybridAppSelection.activeOf(store.selectedProtocol) == p,
+                    chosen: HybridAppSelection.chosenRules(p, store.hybridRulesFor(p)),
+                    onTap: () => Navigator.of(context).push(
+                      aethPageRoute<void>(
+                        style: store.effectiveMotionStyle(context),
+                        builder: (_) => HybridRoutingPage(store: store, profile: p),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                  if (p != HybridAppSelection.profiles.last) const SubSectionDivider(),
+                ],
+              ],
             ),
           ),
         ],
