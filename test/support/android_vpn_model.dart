@@ -64,6 +64,30 @@ class AndroidVpnModel {
   bool? dialogAnswer = true;
   Duration dialogDelay = const Duration(milliseconds: 200);
 
+  /// The consent dialog is showing (opened by prepareVpn, closed by the
+  /// user's answer or dismissed by `cancelVpnConsent`).
+  bool dialogOpen = false;
+  int _dialogSerial = 0;
+
+  /// Dialogs dismissed natively (MainActivity.cancelVpnConsent).
+  int consentDismissals = 0;
+
+  /// The user taps the dialog NOW (a tap that races the dismissal):
+  /// grant = the system dialog's own prepareInternal(us).
+  void answerDialogNow(bool grant) {
+    _dialogSerial++;
+    dialogOpen = false;
+    if (grant) {
+      consented.add(me);
+      _prepareInternal(me);
+    }
+    _emitLater({
+      'event': 'permission',
+      'granted': grant,
+      'revocations': revocations,
+    });
+  }
+
   /// How long the service takes from startVpn to `up`.
   Duration upDelay = const Duration(milliseconds: 120);
 
@@ -200,8 +224,12 @@ class AndroidVpnModel {
             };
           }
           final answer = dialogAnswer;
+          final dialog = ++_dialogSerial;
+          dialogOpen = true;
           if (answer != null) {
             Timer(dialogDelay, () {
+              if (dialog != _dialogSerial || !dialogOpen) return; // dismissed
+              dialogOpen = false;
               if (answer) {
                 consented.add(me);
                 // the dialog's own prepareInternal(us): the user's consent
@@ -218,6 +246,19 @@ class AndroidVpnModel {
             'needsPermission': true,
             'revocations': token,
           };
+        case 'cancelVpnConsent':
+          // MainActivity.cancelVpnConsent: finishActivity → RESULT_CANCELED
+          // (no prepareInternal: the user never confirmed).
+          if (dialogOpen) {
+            dialogOpen = false;
+            consentDismissals++;
+            _emitLater({
+              'event': 'permission',
+              'granted': false,
+              'revocations': revocations,
+            });
+          }
+          return null;
         case 'startVpn':
           startRequests++;
           final session = args?['session'] as int? ?? 0;

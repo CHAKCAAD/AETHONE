@@ -316,6 +316,10 @@ class MainActivity : FlutterActivity() {
                     ),
                 )
                 "prepareVpn" -> prepareVpn(result, call.argument<Int>("intent"))
+                "cancelVpnConsent" -> {
+                    cancelVpnConsent()
+                    result.success(null)
+                }
                 "startVpn" -> {
                     val port = call.argument<Int>("port") ?: 1819
                     // v4.21 — the session stamp: every event this service
@@ -809,6 +813,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// Phase 1.2 × IAPE finalization (decision 1) — Android revoked the VPN
+    /// while OUR consent dialog was up: the intent that opened it is over
+    /// (Dart ended its walk), so the dialog is dismissed — a later tap on it
+    /// must not hand the VPN to AETHONE (the system dialog's grant runs
+    /// prepareInternal and would revoke the app the user just chose). The
+    /// cancelled result still arrives in onActivityResult; Dart ignores it
+    /// (dead intent). A tap that wins the race is equally ignored by Dart:
+    /// no tunnel starts for it.
+    private fun cancelVpnConsent() {
+        if (!awaitingVpnConsent) return
+        Log.w(TAG, "VPN revoked while the consent dialog is up — dismissing it (no takeover)")
+        try {
+            finishActivity(REQ_VPN_PERMISSION)
+        } catch (e: Exception) {
+            Log.w(TAG, "consent dialog dismiss failed", e)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (awaitingVpnConsent) {
@@ -816,11 +838,12 @@ class MainActivity : FlutterActivity() {
             if (prepared) {
                 awaitingVpnConsent = false
                 Log.i(TAG, "VPN permission granted (resume re-check)")
-                // Phase 1.2 × IAPE: the user's consent is a fresh explicit
-                // intent — its token supersedes any revoke seen meanwhile.
+                // Phase 1.2 × IAPE: the current revocation count — Dart
+                // compares it with the intent's token (a larger count =
+                // revoked during the dialog: terminal, never a re-mint).
                 EngineBridge.emit(mapOf(
                     "event" to "permission", "granted" to true,
-                    "revocations" to AethoneVpnService.intentGate.mint(),
+                    "revocations" to AethoneVpnService.intentGate.current(),
                 ))
             }
         }
@@ -840,10 +863,11 @@ class MainActivity : FlutterActivity() {
             val granted = resultCode == RESULT_OK
             Log.i(TAG, "VPN permission granted=$granted")
             awaitingVpnConsent = false
-            // Phase 1.2 × IAPE: a grant is a fresh explicit intent (token).
+            // Phase 1.2 × IAPE: the current revocation count (Dart: a count
+            // past the intent's token = revoked during the dialog → terminal).
             EngineBridge.emit(mapOf(
                 "event" to "permission", "granted" to granted,
-                "revocations" to AethoneVpnService.intentGate.mint(),
+                "revocations" to AethoneVpnService.intentGate.current(),
             ))
             return
         }

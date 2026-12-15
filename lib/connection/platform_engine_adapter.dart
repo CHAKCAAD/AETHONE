@@ -1092,7 +1092,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// The intent whose consent dialog is open (see [_ensureVpnPermission]).
   _VpnIntent? _consentIntent;
 
-  /// The native revocation count the consent grant carried (its token).
+  /// The native revocation count the consent answer carried (compared with
+  /// the intent's token: a larger count = revoked during the dialog).
   int? _permissionRevocations;
 
   /// Test seam: the intent the adapter currently acts for.
@@ -2906,13 +2907,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (!permissionAnswer.isCompleted) {
       _emitState(VpnState.waitingForPermissions);
     }
-    // Security Phase 1.2 × IAPE — while the user answers OUR consent
-    // dialog, a revoke does not end the intent by itself: the dialog's
-    // answer is the newer explicit decision (a grant there makes AETHONE
-    // the owner by the user's own hand — and can itself reset an old hold
-    // of ours). A grant re-mints the intent's token; a denial ends it.
+    // Phase 1.2 × IAPE finalization (decision 1) — a revoke while OUR
+    // consent dialog is up is TERMINAL for the intent at once, like
+    // anywhere else (see _onOwnershipLost: the walk ends, the dialog is
+    // dismissed natively). The dialog's answer can never revive it: a late
+    // grant or denial lands on a superseded generation / dead intent.
     _consentIntent = intent;
-    final bool granted;
+    bool granted;
     try {
       granted = await permissionAnswer.future.timeout(
         _permissionBudget,
@@ -2924,14 +2925,20 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (identical(_permissionAnswer, permissionAnswer)) {
       _permissionAnswer = null;
     }
-    if (intent != null && identical(intent, _intent)) {
-      if (granted) {
-        // the user's consent is newer than any revoke seen meanwhile
-        intent
-          ..token = _permissionRevocations
-          ..revokedInConsent = false;
-      } else if (intent.revokedInConsent) {
-        intent.revoked = true;
+    if (intent != null) {
+      if (!identical(intent, _intent) || intent.revoked) {
+        granted = false; // the intent ended while the dialog was up
+      } else if (granted) {
+        // The grant carries the native revocation count. A count past the
+        // intent's token = Android revoked us DURING the dialog and that
+        // revoke event has not reached Dart yet: the same terminal end
+        // (never a re-mint — the grant is not a new intent).
+        final seen = _permissionRevocations;
+        final token = intent.token;
+        if (seen != null && token != null && seen > token) {
+          _onOwnershipLost(intent, code: 'tunnelRevoked', reason: 'revoked');
+          return false;
+        }
       }
     }
     return granted && !_stale(gen);
@@ -4137,6 +4144,19 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     return true;
   }
 
+  /// Decision 1 — dismisses the system VPN consent dialog this app opened
+  /// (MainActivity.cancelVpnConsent → finishActivity). An older native half
+  /// without the method leaves the dialog up; its answer is ignored anyway.
+  Future<void> _cancelVpnConsent() async {
+    try {
+      await _channel.invokeMethod<void>('cancelVpnConsent');
+    } on PlatformException {
+      // nothing to dismiss
+    } on MissingPluginException {
+      // older native half / no platform (tests)
+    }
+  }
+
   /// Android took the VPN away from [intent] (revoke / takeover / Settings
   /// disconnect / consent gone). TERMINAL for everything automatic that
   /// belongs to the intent:
@@ -4157,13 +4177,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     required String reason,
   }) {
     if (intent.revoked) return;
-    if (identical(_consentIntent, intent)) {
-      // the user is answering our consent dialog right now: that answer
-      // decides (see _ensureVpnPermission)
-      intent.revokedInConsent = true;
-      return;
-    }
     intent.revoked = true;
+    if (identical(_consentIntent, intent)) {
+      // Decision 1: our consent dialog is up — the revoke ends the intent
+      // now; the dialog is dismissed so a later tap on it cannot take the
+      // VPN from the app the user chose (best effort: a tap that wins the
+      // race reaches only a dead intent).
+      _consentIntent = null;
+      unawaited(_cancelVpnConsent());
+    }
     _tunnelAlive = false;
     _tunnelDownReason = reason;
     final walking = _connecting;
@@ -4587,10 +4609,6 @@ class _VpnIntent {
 
   /// Android revoked the VPN after this intent: terminal for it.
   bool revoked = false;
-
-  /// A revoke landed while the user answered this intent's consent
-  /// dialog; a denial then ends the intent, a grant supersedes it.
-  bool revokedInConsent = false;
 
   /// A tunnel session adopted by the restart resync (its service carries
   /// the stamp of the dead isolate's walk).

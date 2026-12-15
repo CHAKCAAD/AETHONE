@@ -340,41 +340,52 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
 
-    test('5b. revoke while OUR consent dialog is up, then the user grants: '
-        'the grant is the newer explicit decision — the walk connects', () async {
+    // Finalization decision 1 (PHASE1_2_IAPE_FINALIZATION_BRIEF.md §2): a
+    // revoke while OUR consent dialog is up ends the intent AT ONCE; the
+    // dialog is dismissed natively and its later answer — grant or denial —
+    // can never revive the cancelled walk.
+    test('5b. [F2] revoke while OUR consent dialog is up, then a grant (a tap '
+        'that raced the dismissal): the walk stays ended — no start, no core', () async {
       final r = _Rig(outcomes: ['ok']);
       try {
         r.vpn
           ..consented.remove(AndroidVpnModel.me)
-          ..dialogDelay = const Duration(seconds: 1);
-        // an old hold of ours is still up while the dialog shows
-        r.vpn.onStart = null;
+          ..dialogDelay = const Duration(seconds: 30); // the user is slow
+        final before = _learned(r.hub, r.card);
         final done = r.adapter.connect();
         await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
+        // an old hold of ours is still up while the dialog shows
         r.vpn
           ..owner = AndroidVpnModel.me
           ..holdUp = true;
         r.vpn.otherVpnTakesOver(); // revokes that hold → event to Dart
         await done;
-        await r.until(() => r.last == VpnState.connected);
-        expect(r.failures, isEmpty);
-        expect(r.vpn.owner, AndroidVpnModel.me, reason: 'by the user\'s own consent');
-        expect(r.vpn.takeoversByUs, 0, reason: 'no silent prepare() takeover');
-        expect(r.adapter.debugIntent!.token, r.vpn.revocations,
-            reason: 'the grant re-minted the intent token');
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        expect(r.failures.single.errorCode, 'tunnelRevoked',
+            reason: 'terminal at the revoke, not after the dialog');
+        expect(r.vpn.consentDismissals, 1, reason: 'the dialog was dismissed');
+        r.vpn.answerDialogNow(true); // a late grant arrives anyway
+        await r.settle(1500);
+        expect(r.failures.length, 1);
+        expect(r.last, VpnState.failed);
+        expect(r.vpn.startRequests, 0, reason: 'the grant revived nothing');
+        expect(r.core.starts, 0);
+        expect(r.vpn.takeoversByUs, 0, reason: 'no prepare() takeover by AETHONE');
+        expect(r.vpn.oursActive, isFalse);
+        expect(r.adapter.debugIntent!.revoked, isTrue);
+        expect(_learned(r.hub, r.card), before, reason: 'nothing learned');
       } finally {
         await r.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
 
-    test('5c. revoke while our consent dialog is up, then the user declines: '
-        'the walk ends, nothing starts', () async {
+    test('5c. [F3] revoke while our consent dialog is up, then the user '
+        'declines: the revoke already ended it — still the revoke\'s state', () async {
       final r = _Rig(outcomes: ['ok']);
       try {
         r.vpn
           ..consented.remove(AndroidVpnModel.me)
-          ..dialogAnswer = false
-          ..dialogDelay = const Duration(seconds: 1);
+          ..dialogDelay = const Duration(seconds: 30);
         final done = r.adapter.connect();
         await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
         r.vpn
@@ -382,13 +393,93 @@ void main() {
           ..holdUp = true;
         r.vpn.otherVpnTakesOver();
         await done;
-        await r.until(() => r.failures.isNotEmpty);
-        await r.settle(800);
-        expect(r.failures.single.errorCode, 'vpnPermissionDenied');
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        r.vpn.answerDialogNow(false);
+        await r.settle(1000);
+        expect(r.failures.single.errorCode, 'tunnelRevoked');
         expect(r.vpn.startRequests, 0);
         expect(r.core.starts, 0);
         expect(r.vpn.owner, AndroidVpnModel.other);
         expect(r.adapter.debugIntent!.revoked, isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('5d. [F1/F4] the grant reaches Dart BEFORE the revoke event (the '
+        'event is in transit): the count it carries ends the walk', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogDelay = const Duration(seconds: 30);
+        final done = r.adapter.connect();
+        await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
+        r.vpn
+          ..owner = AndroidVpnModel.me
+          ..holdUp = true
+          ..holdRevokeEvents = true; // the revoke event is stuck
+        r.vpn.otherVpnTakesOver();
+        r.vpn.answerDialogNow(true); // grant with revocations = 1 > token 0
+        await done;
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        r.vpn.releaseHeldEvents();
+        await r.settle(1500);
+        expect(r.failures.single.errorCode, 'tunnelRevoked');
+        expect(r.vpn.startRequests, 0);
+        expect(r.core.starts, 0);
+        expect(r.vpn.takeoversByUs, 0);
+        expect(r.adapter.debugIntent!.revoked, isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('5e. a plain consent DENIAL (no revoke) is vpnPermissionDenied — never '
+        'confused with a revoke', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogAnswer = false;
+        await r.adapter.connect();
+        await r.until(() => r.failures.isNotEmpty);
+        await r.settle(500);
+        expect(r.failures.single.errorCode, 'vpnPermissionDenied');
+        expect(r.vpn.revocations, 0);
+        expect(r.vpn.consentDismissals, 0);
+        expect(r.adapter.debugIntent!.revoked, isFalse,
+            reason: 'a denial is not a loss of ownership');
+        expect(r.hub.diagnostics.current?.endedBy, isNot('revoked'));
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('5f. [F5] after a revoke during the consent dialog, a NEW Connect is '
+        'a new intent: it asks again and connects', () async {
+      final r = _Rig(outcomes: ['ok', 'ok']);
+      try {
+        r.vpn
+          ..consented.remove(AndroidVpnModel.me)
+          ..dialogDelay = const Duration(seconds: 30);
+        final done = r.adapter.connect();
+        await r.until(() => r.states.any((s) => s.state == VpnState.waitingForPermissions));
+        r.vpn
+          ..owner = AndroidVpnModel.me
+          ..holdUp = true;
+        r.vpn.otherVpnTakesOver();
+        await done;
+        await r.until(() => r.failures.isNotEmpty, maxMs: 5000);
+        await r.settle(500);
+        r.vpn.dialogDelay = const Duration(milliseconds: 200); // grants
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        expect(r.vpn.owner, AndroidVpnModel.me, reason: 'by the user\'s own consent');
+        expect(r.vpn.takeoversByUs, 0, reason: 'the dialog consented, not a silent prepare()');
+        expect(r.vpn.oursActive, isTrue);
+        expect(r.adapter.debugIntent!.revoked, isFalse);
+        expect(r.adapter.debugIntent!.token, r.vpn.revocations);
       } finally {
         await r.dispose();
       }

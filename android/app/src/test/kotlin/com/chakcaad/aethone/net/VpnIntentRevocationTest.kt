@@ -265,6 +265,25 @@ class VpnIntentRevocationTest {
         assertTrue(svc.contains("noteWalkPrepared = intent != null"))
     }
 
+    /** Finalization decision 1: a revoke while OUR consent dialog is up ends
+     *  the intent — the dialog is dismissed (never a prepare() on that road)
+     *  and its answer only reports the CURRENT count (no re-mint: Dart treats
+     *  a count past the intent's token as terminal). */
+    @Test fun guard_revokeDuringConsent_dismissesTheDialog_andTheAnswerIsNoNewIntent() {
+        val s = src("MainActivity.kt")
+        assertTrue(s.contains("\"cancelVpnConsent\" -> {"))
+        val fn = s.indexOf("private fun cancelVpnConsent()")
+        assertTrue(fn >= 0)
+        val body = s.substring(fn, s.indexOf("\n    override fun ", fn))
+        assertTrue(body.indexOf("if (!awaitingVpnConsent) return") in 0 until body.indexOf("finishActivity(REQ_VPN_PERMISSION)"))
+        assertFalse("no prepare() when dismissing", body.contains("VpnService.prepare("))
+        assertFalse("no mint when dismissing", body.contains("mint()"))
+        // both consent answers (activity result + resume re-check) carry the
+        // current count, never a freshly minted token
+        assertEquals(2, Regex("""\"revocations\" to AethoneVpnService\.intentGate\.current\(\)""").findAll(s).count())
+        assertEquals(1, Regex("""intentGate\.mint\(\)|gate\.mint\(\)""").findAll(s).count())
+    }
+
     // --- the gate itself --------------------------------------------------
 
     @Test fun gate_mintPermitsUntilARevoke_thenOnlyANewMint() {
