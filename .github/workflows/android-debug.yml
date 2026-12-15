@@ -306,28 +306,44 @@ jobs:
       # adapter walks against an Android VPN-ownership model) is mandatory:
       # present, every test passing, and at least its current test count
       # (a file that silently loses tests fails closed).
-      - name: Phase 1.2 x IAPE revocation suite (mandatory, by name and count)
+      - name: Phase 1.2 x IAPE revocation suites (mandatory, by name and count)
         run: |
           set -euo pipefail
-          f=test/security_phase1_2_iape_revocation_test.dart
-          [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
-          flutter test --reporter json "$f" > /tmp/iape_revocation.json || true
+          # Finalization: the revocation suite (minimum raised 26 -> 38), the
+          # decision-3 learning suite and the decision-2 localization suite
+          # are mandatory by name and by minimum passing count, 0 failing or
+          # skipped (a file that silently loses tests fails closed).
+          for f in test/security_phase1_2_iape_revocation_test.dart \
+                   test/iape_revoked_learning_test.dart \
+                   test/vpn_consent_lost_l10n_test.dart; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
+            flutter test --reporter json "$f" > "/tmp/$(basename "$f" .dart).json" || true
+          done
           python3 - <<'PY'
           import json, sys
-          ok = bad = 0
-          for line in open('/tmp/iape_revocation.json'):
-              line = line.strip()
-              if not line.startswith('{'):
-                  continue
-              e = json.loads(line)
-              if e.get('type') == 'testDone' and not e.get('hidden'):
-                  if e.get('result') == 'success' and not e.get('skipped'):
-                      ok += 1
-                  else:
-                      bad += 1
-          print(f"Phase 1.2 x IAPE revocation suite: passed={ok} not passed={bad}")
-          if bad or ok < 26:
-              print(f"::error::revocation suite: {ok} passed, {bad} not passed (need >= 26, 0 failing)"); sys.exit(1)
+          need = {
+              'security_phase1_2_iape_revocation_test': 38,
+              'iape_revoked_learning_test': 9,
+              'vpn_consent_lost_l10n_test': 35,
+          }
+          failed = False
+          for name, least in need.items():
+              ok = bad = 0
+              for line in open(f'/tmp/{name}.json'):
+                  line = line.strip()
+                  if not line.startswith('{'):
+                      continue
+                  e = json.loads(line)
+                  if e.get('type') == 'testDone' and not e.get('hidden'):
+                      if e.get('result') == 'success' and not e.get('skipped'):
+                          ok += 1
+                      else:
+                          bad += 1
+              print(f"{name}: passed={ok} not passed={bad} (need >= {least}, 0 failing)")
+              if bad or ok < least:
+                  print(f"::error::{name}: {ok} passed, {bad} not passed (need >= {least}, 0 failing)")
+                  failed = True
+          sys.exit(1 if failed else 0)
           PY
 
       - name: Build the DA debug APK
@@ -379,7 +395,7 @@ jobs:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
           # Security Phase 1.2 — the consent-race / revocation suites must
           # really run (a suite that compiles to zero tests fails closed).
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 14}
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15}
           for name, least in floor.items():
               got = 0
               for f in files:
