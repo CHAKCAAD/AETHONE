@@ -25,47 +25,51 @@
 
 ایتن چند فناوری و هستهٔ ارتباطی را در یک رابط یکپارچه گرد هم می‌آورد. پروتکل را انتخاب کنید، موقعیت خروج را مشخص کنید و متصل شوید؛ مدیریت اتصال را به ایتن بسپارید.
 
-### تازه‌های نسخهٔ ۱.۰.۵
+### تازه‌های نسخهٔ ۱.۰.۶
 
-- **هستهٔ Aether نسخهٔ ۲.۵.۰:** ایتن اکنون با Aether v2.5.0 کار می‌کند؛ مسیریابی Psiphon حالا در خود هسته (upstream) انجام می‌شود.
-- **دست‌دهی MASQUE روی HTTP/3:** تنظیم تازهٔ «دست‌دهی از طریق» با سه گزینهٔ خاموش، کشور (از طریق سایفون) و پروکسی دلخواه (socks5:// یا http://). دست‌دهی از همین مسیر انجام می‌شود، سپس اتصال با مهاجرت QUIC به مسیر مستقیم منتقل می‌شود و ترافیک با سرعت کامل مستقیم می‌رود. در حالت کشور، لوکیشن خروجی را مستقیم از چرخ لوکیشن صفحهٔ اصلی انتخاب کنید؛ روی HTTP/2 یا وقتی دست‌دهی خاموش یا پروکسی دلخواه است، چرخ قفل می‌شود. (فقط IPv4؛ همراه با پروکسی بالادستی اعمال نمی‌شود.)
-- **کشور خروجی GOOL:** انتخاب خروجی NAT64 — خودکار، هلند، بریتانیا، فنلاند یا آمریکا — از چرخ صفحهٔ اصلی یا در تنظیمات هسته با انتخاب‌گر پرچم‌دار.
-- **چند SNI برای MASQUE:** انتخاب تا ۶ نام؛ گزینهٔ «انتخاب همهٔ نام‌های سالم» نام‌های سالم را به ترتیب کمترین تأخیر انتخاب می‌کند.
-- **MASQUE اکنون به‌طور پیش‌فرض روی HTTP/3 است** (در صورت نیاز در تنظیمات هسته به HTTP/2 تغییر دهید).
+- **مسیریابی ترکیبی با طراحی تازه:** برای هر پروتکل ترکیبی (سایفون روی WARP، WARP روی سایفون، Tor روی WARP، WARP روی Tor) جداگانه: همهٔ برنامه‌ها از **مسیر اصلی** پروتکل می‌روند و شما فقط برنامه‌هایی را انتخاب می‌کنید که باید از **مسیر دوم** بروند. نقشهٔ مسیر، جابه‌جایی سریع بین پروتکل‌ها، انتخاب‌گر تازهٔ برنامه‌ها و امکان تنظیم پروتکلِ غیرفعال از قبل. مسیر: **تنظیمات › مسیریابی‌ها › مسیریابی ترکیبی** (فقط در حالت تونل).
+- **به‌روزرسانی درون‌برنامه‌ای (اندروید):** **تنظیمات › به‌روزرسانی** — دانلود با امکان توقف و ادامه، بررسی SHA-256 و امضای برنامه پیش از نصب و نصب با تأیید خود شما. از ۱.۰.۶ به بعد نسخه‌های جدید از داخل برنامه دریافت می‌شوند.
+- **مدیریت هوشمند داده:** سقف مصرف اینترنت برای هر برنامه (روزانه، هفتگی، ماهانه، دورهٔ صورت‌حساب یا بازهٔ دلخواه) برای موبایل، Wi-Fi یا رومینگ، با هشدار به‌موقع و «فقط هشدار» یا «مسدود در تونل».
+- **Auto هوشمند تازه:** از سابقهٔ هر شبکه یاد می‌گیرد، بهترین گزینه را اول وصل می‌کند و پس از قطعی کوتاه خودش اتصال را برمی‌گرداند.
+- **اسکنر SNI:** SNI دلخواه، اسکن واقعی، «آزمایش همه دامنه‌ها» و «انتخاب ۶ دامنه برتر».
+- **پروفایل مسیریابی ایران به‌روزتر:** IPهای ایران (IPv4 و IPv6) و حدود ۵۷ هزار دامنهٔ ایرانی برای عبور مستقیم، با تطبیق سریع‌تر.
+- مصرف باتری کمتر، چرخ لوکیشن روان‌تر و آمار ترافیک دقیق‌تر.
 
-تغییرات دیگر این نسخه:
-
-- توضیح تازه در بخش فرگمنت TLS: فرگمنت فقط روی انتقال HTTP/2 (TCP) و درخواست‌های API وارپ اعمال می‌شود، نه روی HTTP/3 (QUIC) و وایرگارد.
-- رفع مشکل: اولین اتصال پس از دادن مجوز VPN اندروید دیگر روی «در انتظار مجوز» نمی‌ماند؛ اگر مجوز داده نشود، پیام روشنی برای تلاش دوباره نمایش داده می‌شود.
-- باتری: کارهای پس‌زمینهٔ سپر خانواده فقط وقتی سپر فعال است اجرا می‌شوند، فهرست‌های مسدودسازی فقط با سپر روشن به‌روز می‌شوند و بررسی سلامت تونل در پس‌زمینهٔ اندروید به‌جای هر ۵ ثانیه، هر ۳۰ ثانیه انجام می‌شود.
-- تنظیمات به‌طور خودکار به قالب نسخهٔ ۳ منتقل می‌شوند و SNI تکی قبلی حفظ می‌شود.
-
-این نسخه برای نخستین بار **نسخهٔ ویندوز** (x64 و ARM64) را هم در بر دارد. نسخهٔ ویندوز **آزمایشی (بتا) است و هنوز کاملاً پایدار نیست**؛ ممکن است مشکلات شناخته‌شده‌ای داشته باشد. امکانات آن: پنجرهٔ بدون قاب، آیکون در سینی سیستم، نصب‌کنندهٔ چندزبانه، Lantern، Tor روی WARP با tor.exe رسمی، ذخیرهٔ مطمئن تنظیمات، نمایش و کپی آدرس پروکسی محلی در حالت پروکسی و مصرف کمتر CPU و RAM در حالت بیکار. بازخورد شما برای ما ارزشمند است.
+نسخهٔ ویندوز (x64 و ARM64) در این نسخه هم **آزمایشی** است.
 
 ### دریافت و نصب
 
-تمام فایل‌های نسخهٔ جدید در [صفحهٔ انتشارها](https://github.com/CHAKCAAD/AETHONE/releases/latest) قرار می‌گیرند.
+تمام فایل‌ها در [صفحهٔ انتشارها](https://github.com/CHAKCAAD/AETHONE/releases/latest) قرار دارند. **فقط یک فایل** متناسب با دستگاه خود دانلود کنید؛ اگر مطمئن نیستید، برای گوشی **arm64-v8a** و برای رایانه **x64** را بردارید.
 
-- **اندروید ۷ به بالا:** فایل‌ها با نام `aethone-1.0.5-<abi>.apk` برای معماری‌های مختلف ارائه می‌شوند.
-- `aethone-1.0.5-arm64-v8a.apk`: مناسب بیشتر گوشی‌های امروزی با پردازندهٔ ۶۴ بیتی.
-- `aethone-1.0.5-armeabi-v7a.apk`: مناسب دستگاه‌های قدیمی‌تر با پردازندهٔ ۳۲ بیتی.
-- `aethone-1.0.5-x86_64.apk`: مناسب شبیه‌سازهای اندروید و دستگاه‌های مبتنی بر این معماری.
+#### 📱 اندروید ۷ به بالا — پایدار
 
-> **به‌روزرسانی:** نسخهٔ ۱.۰.۵ با همان کلید امضای جدیدِ نسخهٔ ۱.۰.۴ امضا شده است، بنابراین **مستقیماً به‌صورت به‌روزرسانی** روی ۱.۰.۴ نصب می‌شود و تنظیمات شما حفظ می‌شود. اگر نسخهٔ ۱.۰.۳ یا قبل‌تر (با کلید قدیمی) را دارید، باید یک بار برنامه را حذف و دوباره نصب کنید:
+| فایل | مناسب برای |
+| --- | --- |
+| [`aethone-1.0.6-arm64-v8a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-arm64-v8a.apk) ⭐ | **پیشنهاد ما** — بیشتر گوشی‌های امروزی (۶۴ بیتی) |
+| [`aethone-1.0.6-armeabi-v7a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-armeabi-v7a.apk) | گوشی‌های قدیمی‌تر ۳۲ بیتی (اگر arm64 نصب نشد) |
+| [`aethone-1.0.6-x86_64.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-x86_64.apk) | شبیه‌سازهای اندروید، برخی تبلت‌های Intel و کروم‌بوک‌ها |
+
+چک‌سام: `SHA256SUMS-android.txt`
+
+> **به‌روزرسانی:** نسخهٔ ۱.۰.۶ با همان کلید امضای نسخه‌های ۱.۰.۴ و ۱.۰.۵ امضا شده است، بنابراین **مستقیماً روی ۱.۰.۵ و ۱.۰.۴ نصب می‌شود** و تنظیمات حفظ می‌شود. نسخهٔ ۱.۰.۵ به‌روزرسانی درون‌برنامه‌ای ندارد، پس ۱.۰.۶ را یک بار دستی نصب کنید؛ از آن به بعد نسخه‌های جدید از **تنظیمات › به‌روزرسانی** دریافت می‌شوند. اگر نسخهٔ ۱.۰.۳ یا قبل‌تر (با کلید قدیمی) را دارید، باید یک بار برنامه را حذف و دوباره نصب کنید:
 >
 > 1. تنظیمات را از داخل برنامه خروجی بگیرید. نسخه‌های ۱.۰.۳ و قبل‌تر این امکان را ندارند؛ در این صورت تنظیمات مهم خود را یادداشت کنید.
 > 2. نسخهٔ قدیمی را حذف کنید.
-> 3. نسخهٔ ۱.۰.۵ را نصب کنید.
+> 3. نسخهٔ ۱.۰.۶ را نصب کنید.
 > 4. فایل تنظیمات را وارد کنید (سپر خانواده ← تنظیمات ← ورود تنظیمات) و برنامه را دوباره باز کنید.
 >
 > راهنمای کامل: [docs/settings-migration.md](docs/settings-migration.md). SHA-256 گواهی امضا در یادداشت‌های انتشار منتشر می‌شود؛ پیش از نصب آن را بررسی کنید.
 
-- **ویندوز ۱۰ (نسخهٔ 1809) به بالا و ویندوز ۱۱، ۶۴ بیتی — آزمایشی:**
-- `aethone-1.0.5-windows-x64-setup.exe`: مناسب بیشتر رایانه‌ها با پردازندهٔ Intel یا AMD.
-- `aethone-1.0.5-windows-arm64-setup.exe`: مناسب رایانه‌های ویندوزی با پردازندهٔ ARM (مانند Snapdragon).
-- چک‌سام‌ها: `SHA256SUMS.txt` (x64) و `SHA256SUMS-arm64.txt` (ARM64).
+#### 💻 ویندوز ۱۰ (1809 به بالا) و ۱۱ — ⚠️ آزمایشی
 
-> **نسخهٔ ویندوز آزمایشی است:** هنوز کاملاً پایدار نیست و ممکن است مشکلات شناخته‌شده‌ای داشته باشد. نصب‌کننده امضای دیجیتال ندارد، بنابراین ممکن است SmartScreen ویندوز هشدار بدهد (More info ← Run anyway). نصب به دسترسی مدیر (Administrator) نیاز دارد. لطفاً مشکلات را همراه با لاگ هسته در کانال تلگرام یا بخش Issues گزارش کنید.
+| فایل | مناسب برای |
+| --- | --- |
+| [`aethone-1.0.6-windows-x64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-x64-setup.exe) | بیشتر رایانه‌ها با پردازندهٔ Intel یا AMD |
+| [`aethone-1.0.6-windows-arm64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-arm64-setup.exe) | رایانه‌های ویندوزی با پردازندهٔ ARM (مانند Snapdragon) |
+
+چک‌سام‌ها: `SHA256SUMS.txt` (x64) و `SHA256SUMS-arm64.txt` (ARM64).
+
+> ⚠️ **نسخهٔ ویندوز آزمایشی است:** هنوز پایدار نیست و ممکن است مشکلات شناخته‌شده‌ای داشته باشد. نصب‌کننده امضای دیجیتال ندارد، بنابراین ممکن است SmartScreen ویندوز هشدار بدهد (More info ← Run anyway). نصب به دسترسی مدیر (Administrator) نیاز دارد و ویندوز به‌روزرسانی درون‌برنامه‌ای ندارد. لطفاً مشکلات را همراه با لاگ هسته در کانال تلگرام یا بخش Issues گزارش کنید.
 
 ### هسته‌ها و وابستگی‌ها
 
@@ -93,7 +97,7 @@ flutter analyze && flutter test
 
 ### وضعیت پروژه
 
-توسعهٔ ایتن ادامه دارد و اندروید پلتفرم اصلی است؛ نسخهٔ ویندوز (x64 و ARM64) از ۱.۰.۵ به‌صورت آزمایشی ارائه می‌شود. پشتیبانی Lantern در نسخه‌های اندروید و ویندوز ارائه می‌شود. کیل‌سوئیچ در سطح سیستم‌عامل و پشتیبانی IPv6 در تونل اندروید هنوز کامل نشده‌اند. وضعیت جزئی قابلیت‌ها در [ماتریس امکانات](docs/FEATURE_MATRIX.md) ثبت شده است.
+توسعهٔ ایتن ادامه دارد و اندروید پلتفرم اصلی است؛ نسخهٔ ویندوز (x64 و ARM64) از ۱.۰.۵ ارائه می‌شود و هنوز **آزمایشی** است. پشتیبانی Lantern در نسخه‌های اندروید و ویندوز ارائه می‌شود. کیل‌سوئیچ در سطح سیستم‌عامل و پشتیبانی IPv6 در تونل اندروید هنوز کامل نشده‌اند. وضعیت جزئی قابلیت‌ها در [ماتریس امکانات](docs/FEATURE_MATRIX.md) ثبت شده است.
 
 برای گزارش مشکل، متن خطا و لاگ هسته (تنظیمات ← لاگ هسته) را در [کانال تلگرام](https://t.me/AETHONE) ارسال کنید یا در [بخش Issues](https://github.com/CHAKCAAD/AETHONE/issues) یک گزارش ثبت کنید.
 
@@ -114,22 +118,17 @@ flutter analyze && flutter test
 
 AETHONE brings multiple connectivity technologies and engines together behind one consistent interface. Choose a protocol, select an exit location, and connect — let AETHONE handle the connection.
 
-### What's new in 1.0.5
+### What's new in 1.0.6
 
-- **Aether core v2.5.0:** AETHONE now runs Aether v2.5.0; Psiphon routing is now handled upstream in the core itself.
-- **MASQUE HTTP/3 — "Handshake via":** a new setting with Off, Country (via Psiphon), or Custom proxy (socks5:// or http://). The handshake is made through that route, then QUIC connection migration moves the connection to your direct path at full speed. With Country, pick the exit location right from the home location wheel; the wheel is locked on HTTP/2 or when the handshake is Off or Custom proxy. (IPv4 only; not applied together with an upstream proxy.)
-- **GOOL exit country:** choose the NAT64 exit — Auto, Netherlands, United Kingdom, Finland, or United States — from the home wheel or in Core settings with a flag-style picker.
-- **Multiple MASQUE SNIs:** select up to 6 names; "Pick all healthy names" selects the healthy ones ordered by latency.
-- **MASQUE now defaults to HTTP/3** (switch to HTTP/2 in Core settings if needed).
+- **Hybrid Routing, redesigned:** per hybrid protocol (Psiphon over WARP, WARP over Psiphon, Tor over WARP, WARP over Tor), every app uses the protocol's **main route** and you pick only the apps that take the **second route**. Route map, quick protocol switcher, a new app picker, and inactive protocols can be prepared ahead of time. **Settings › Routing › Hybrid routing** (tunnel mode only).
+- **In-app updates (Android):** **Settings › Updates** — resumable download, SHA-256 and signing-certificate checks before install, and the system installer asks you to confirm. From 1.0.6 on, new versions arrive inside the app.
+- **Smart Data Manager:** per-app data limits (daily, weekly, monthly, billing cycle or custom dates) for mobile, Wi-Fi or roaming, with on-time alerts and «notify only» or «block in tunnel».
+- **New Smart Auto:** learns per network, connects the best candidate first, and recovers by itself after a short drop.
+- **SNI Scanner:** custom SNIs, real scans, «Scan All Domains» and «Select Top 6».
+- **Fresher Iran routing profile:** Iranian IP ranges (IPv4 + IPv6) and ~57k Iranian domains sent direct, with faster matching.
+- Lower battery use, a smoother home location wheel and more accurate traffic stats.
 
-Also in this release:
-
-- New note under TLS Fragment: fragmentation applies to the HTTP/2 (TCP) transport and WARP API calls only, not to HTTP/3 (QUIC) or WireGuard.
-- Fix: the first connect no longer gets stuck on "waiting for permission" after granting the Android VPN permission; if the permission is denied, a clear retry message is shown.
-- Battery: Family Shield background work runs only while the shield is active, block lists update only with the shield on, and the background tunnel health check on Android runs every 30 s instead of every 5 s.
-- Settings migrate automatically to format v3; an existing single SNI is carried over.
-
-This release also includes the first **Windows version** (x64 and ARM64). The Windows version is a **beta and not fully stable yet**; known issues may exist. It brings a frameless window, system tray, multilingual installer, Lantern, Tor over WARP via the official tor.exe, crash-safe settings, the local proxy address with one-tap copy in proxy mode, and lower idle CPU/RAM use. Your feedback is welcome.
+The Windows version (x64 and ARM64) remains **experimental** in this release.
 
 ### Protocols and features
 
@@ -137,7 +136,7 @@ This release also includes the first **Windows version** (x64 and ARM64). The Wi
 | --- | --- |
 | **Core protocols** | MASQUE, WireGuard (WARP), GOOL, GOOL Classic, MIM, and Lantern |
 | **Tor and Psiphon** | Standalone, chained over WARP, and reverse modes |
-| **Hybrid routing** | Routing by app, exact domain, wildcard domain, and IP/CIDR |
+| **Hybrid routing** | Per protocol: every app on the main route, chosen apps on the second route; plus exact domain, wildcard domain, and IP/CIDR rules |
 | **Tunnel or proxy** | Full-device VPN or local SOCKS5 proxy; tunnel selected apps or exclude them |
 | **Country routing** | Direct routing for domestic traffic in Iran, Turkmenistan, Russia, and China |
 | **Core settings** | TLS fragmentation, HTTP/2, QUIC v2, TLS fingerprints, ECH, and scan settings |
@@ -146,28 +145,37 @@ This release also includes the first **Windows version** (x64 and ARM64). The Wi
 
 ### Download and installation
 
-All current release files are available on the [GitHub Releases page](https://github.com/CHAKCAAD/AETHONE/releases/latest).
+All release files are on the [GitHub Releases page](https://github.com/CHAKCAAD/AETHONE/releases/latest). Download **one file** for your device; if unsure, take **arm64-v8a** for a phone and **x64** for a PC.
 
-- **Android 7 and later:** APKs are named `aethone-1.0.5-<abi>.apk`, one per processor architecture.
-- `aethone-1.0.5-arm64-v8a.apk`: recommended for most modern 64-bit Android phones.
-- `aethone-1.0.5-armeabi-v7a.apk`: for older 32-bit devices.
-- `aethone-1.0.5-x86_64.apk`: for Android emulators and devices using this architecture.
+#### 📱 Android 7+ — stable
 
-> **Updating:** 1.0.5 is signed with the same new key introduced in 1.0.4, so it **installs directly as an update over 1.0.4** and keeps your settings. If you are on 1.0.3 or earlier (old key), you still need to uninstall and reinstall once:
+| File | For |
+| --- | --- |
+| [`aethone-1.0.6-arm64-v8a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-arm64-v8a.apk) ⭐ | **Recommended** — most modern 64-bit phones |
+| [`aethone-1.0.6-armeabi-v7a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-armeabi-v7a.apk) | Older 32-bit phones (if arm64 will not install) |
+| [`aethone-1.0.6-x86_64.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-x86_64.apk) | Android emulators, some Intel tablets, Chromebooks |
+
+Checksums: `SHA256SUMS-android.txt`
+
+> **Updating:** 1.0.6 is signed with the same key as 1.0.4 and 1.0.5, so it **installs directly over 1.0.5 and 1.0.4** and keeps your settings. 1.0.5 has no in-app updater, so install 1.0.6 by hand once; after that, new versions arrive via **Settings › Updates**. If you are on 1.0.3 or earlier (old key), you still need to uninstall and reinstall once:
 >
 > 1. Export your settings in the app. Versions 1.0.3 and earlier do not have export; in that case, write down the settings you need.
 > 2. Uninstall the old version.
-> 3. Install 1.0.5.
+> 3. Install 1.0.6.
 > 4. Import the settings file (Family Shield → Settings → Import settings) and restart the app.
 >
 > Full guide: [docs/settings-migration.md](docs/settings-migration.md). The signing certificate SHA-256 is published in the release notes; verify it before installing.
 
-- **Windows 10 (version 1809) or later and Windows 11, 64-bit — beta:**
-- `aethone-1.0.5-windows-x64-setup.exe`: for most PCs with an Intel or AMD processor.
-- `aethone-1.0.5-windows-arm64-setup.exe`: for Windows on ARM PCs (for example, Snapdragon).
-- Checksums: `SHA256SUMS.txt` (x64) and `SHA256SUMS-arm64.txt` (ARM64).
+#### 💻 Windows 10 (1809+) / 11 — ⚠️ experimental
 
-> **Windows is a beta:** it is not fully stable yet and known issues may exist. The installer is not code-signed, so Windows SmartScreen may show a warning (More info → Run anyway). Installation requires administrator rights. Please report problems, with the core log, in the Telegram channel or Issues.
+| File | For |
+| --- | --- |
+| [`aethone-1.0.6-windows-x64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-x64-setup.exe) | Most PCs with an Intel or AMD processor |
+| [`aethone-1.0.6-windows-arm64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-arm64-setup.exe) | Windows on ARM PCs (for example, Snapdragon) |
+
+Checksums: `SHA256SUMS.txt` (x64) and `SHA256SUMS-arm64.txt` (ARM64).
+
+> ⚠️ **Windows is experimental:** it is not stable yet and known issues may exist. The installer is not code-signed, so Windows SmartScreen may show a warning (More info → Run anyway). Installation requires administrator rights, and there is no in-app update on Windows. Please report problems, with the core log, in the Telegram channel or Issues.
 
 ### Cores and dependencies
 
@@ -195,7 +203,7 @@ Current toolchain: Flutter 3.47.9, Android NDK r26d, JDK 17, Rust 1.99.1 with ca
 
 ### Project status
 
-AETHONE is under active development, with Android as the primary platform; the Windows version (x64 and ARM64) is available as a beta starting with 1.0.5. Lantern is available on Android and Windows. The OS-level kill switch and IPv6 support in the Android tunnel are not complete yet. See the [Feature Matrix](docs/FEATURE_MATRIX.md) for per-feature status.
+AETHONE is under active development, with Android as the primary platform; the Windows version (x64 and ARM64) has been available since 1.0.5 and is still **experimental**. Lantern is available on Android and Windows. The OS-level kill switch and IPv6 support in the Android tunnel are not complete yet. See the [Feature Matrix](docs/FEATURE_MATRIX.md) for per-feature status.
 
 To report an issue, share the error text and core log (Settings → Core log) in the [Telegram channel](https://t.me/AETHONE) or open an [issue](https://github.com/CHAKCAAD/AETHONE/issues).
 
@@ -214,22 +222,17 @@ AETHONE is released under the **GNU AGPL-3.0** license. Third-party components r
 
 AETHONE объединяет несколько технологий и сетевых движков в едином интерфейсе. Выберите протокол и выходную локацию, подключитесь — остальным займётся AETHONE.
 
-### Что нового в версии 1.0.5
+### Что нового в версии 1.0.6
 
-- **Ядро Aether v2.5.0:** AETHONE теперь работает на Aether v2.5.0; маршрутизация Psiphon теперь выполняется в самом ядре (upstream).
-- **MASQUE HTTP/3 — «Рукопожатие через»:** новая настройка с вариантами «Выкл.», «Страна» (через Psiphon) и «Свой прокси» (socks5:// или http://). Рукопожатие проходит по выбранному пути, затем миграция соединения QUIC переводит его на ваш прямой путь на полной скорости. В режиме «Страна» выходную локацию можно выбрать прямо на колесе локаций главного экрана; на HTTP/2 или когда рукопожатие выключено или задан свой прокси, колесо заблокировано. (Только IPv4; не применяется вместе с upstream-прокси.)
-- **Страна выхода GOOL:** выбор выхода NAT64 — Авто, Нидерланды, Великобритания, Финляндия или США — на колесе главного экрана или в настройках ядра с выбором по флагам.
-- **Несколько SNI для MASQUE:** можно выбрать до 6 имён; «Выбрать все рабочие имена» отмечает рабочие имена в порядке задержки.
-- **MASQUE теперь по умолчанию использует HTTP/3** (при необходимости переключитесь на HTTP/2 в настройках ядра).
+- **Новая гибридная маршрутизация:** для каждого гибридного протокола (Psiphon поверх WARP, WARP поверх Psiphon, Tor поверх WARP, WARP поверх Tor) все приложения идут по **основному маршруту**, а вы выбираете только приложения для **второго маршрута**. Карта маршрутов, быстрое переключение протоколов, новый выбор приложений; неактивный протокол можно настроить заранее. **Настройки › Маршрутизация › Гибридная маршрутизация** (только в режиме туннеля).
+- **Обновление внутри приложения (Android):** **Настройки › Обновления** — загрузка с докачкой, проверка SHA-256 и подписи перед установкой, установка с вашим подтверждением. Начиная с 1.0.6 новые версии приходят прямо в приложение.
+- **Умный менеджер трафика:** лимиты трафика для каждого приложения (день, неделя, месяц, расчётный период или свои даты) для мобильной сети, Wi-Fi или роуминга, с своевременными уведомлениями и режимами «только уведомить» или «блокировать в туннеле».
+- **Новый умный Auto:** учится на каждой сети, сначала подключает лучший вариант и сам восстанавливает соединение после короткого обрыва.
+- **Сканер SNI:** свои SNI, реальное сканирование, «Проверить все домены» и «Выбрать топ-6».
+- **Обновлённый профиль маршрутизации для Ирана:** IP-диапазоны Ирана (IPv4 + IPv6) и около 57 тыс. иранских доменов идут напрямую, с более быстрым сопоставлением.
+- Меньший расход батареи, более плавное колесо локаций и более точная статистика трафика.
 
-Также в этом выпуске:
-
-- Новое пояснение в разделе TLS Fragment: фрагментация применяется только к транспорту HTTP/2 (TCP) и запросам к API WARP, но не к HTTP/3 (QUIC) и WireGuard.
-- Исправлено: первое подключение больше не зависает на «ожидании разрешения» после выдачи разрешения VPN в Android; при отказе показывается понятное сообщение с предложением повторить.
-- Батарея: фоновая работа Семейного щита выполняется только при активном щите, списки блокировки обновляются только при включённом щите, а фоновая проверка работоспособности туннеля на Android выполняется раз в 30 с вместо 5 с.
-- Настройки автоматически переносятся в формат v3; ранее выбранный SNI сохраняется.
-
-В этот выпуск впервые входит **версия для Windows** (x64 и ARM64). Версия для Windows — **бета и пока не полностью стабильна**; возможны известные проблемы. В ней есть окно без рамки, значок в системном трее, многоязычный установщик, Lantern, Tor через WARP с официальным tor.exe, надёжное сохранение настроек, адрес локального прокси с копированием в одно касание в режиме прокси и меньшее потребление CPU и RAM в простое. Будем рады вашим отзывам.
+Версия для Windows (x64 и ARM64) в этом выпуске остаётся **экспериментальной**.
 
 ### Протоколы и возможности
 
@@ -237,7 +240,7 @@ AETHONE объединяет несколько технологий и сете
 | --- | --- |
 | **Основные протоколы** | MASQUE, WireGuard (WARP), GOOL, GOOL Classic, MIM и Lantern |
 | **Tor и Psiphon** | Автономный режим, цепочка через WARP и обратный режим |
-| **Гибкая маршрутизация** | Маршрутизация по приложению, точному домену, маске домена и IP/CIDR |
+| **Гибридная маршрутизация** | По протоколу: все приложения по основному маршруту, выбранные — по второму; плюс правила по точному домену, маске домена и IP/CIDR |
 | **Туннель или прокси** | VPN для всего устройства или локальный SOCKS5-прокси; туннелирование выбранных приложений или исключение приложений |
 | **Маршрутизация по странам** | Прямой маршрут для внутреннего трафика Ирана, Туркменистана, России и Китая |
 | **Настройки ядра** | Фрагментация TLS, HTTP/2, QUIC v2, TLS-отпечатки, ECH и настройки сканирования |
@@ -246,28 +249,37 @@ AETHONE объединяет несколько технологий и сете
 
 ### Загрузка и установка
 
-Все актуальные файлы доступны на [странице релизов GitHub](https://github.com/CHAKCAAD/AETHONE/releases/latest).
+Все файлы доступны на [странице релизов GitHub](https://github.com/CHAKCAAD/AETHONE/releases/latest). Скачайте **один файл** для своего устройства; если не уверены, берите **arm64-v8a** для телефона и **x64** для ПК.
 
-- **Android 7 и новее:** APK называются `aethone-1.0.5-<abi>.apk`, по одному на каждую архитектуру процессора.
-- `aethone-1.0.5-arm64-v8a.apk`: рекомендуется для большинства современных 64-битных телефонов.
-- `aethone-1.0.5-armeabi-v7a.apk`: для старых 32-битных устройств.
-- `aethone-1.0.5-x86_64.apk`: для эмуляторов Android и устройств с этой архитектурой.
+#### 📱 Android 7+ — стабильная версия
 
-> **Обновление:** 1.0.5 подписан тем же новым ключом, что и 1.0.4, поэтому **устанавливается как обновление поверх 1.0.4** с сохранением настроек. Если у вас 1.0.3 или более ранняя версия (старый ключ), один раз понадобится удалить и переустановить приложение:
+| Файл | Для чего |
+| --- | --- |
+| [`aethone-1.0.6-arm64-v8a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-arm64-v8a.apk) ⭐ | **Рекомендуется** — большинство современных 64-битных телефонов |
+| [`aethone-1.0.6-armeabi-v7a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-armeabi-v7a.apk) | Старые 32-битные телефоны (если arm64 не устанавливается) |
+| [`aethone-1.0.6-x86_64.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-x86_64.apk) | Эмуляторы Android, некоторые планшеты Intel, Chromebook |
+
+Контрольные суммы: `SHA256SUMS-android.txt`
+
+> **Обновление:** 1.0.6 подписан тем же ключом, что и 1.0.4 и 1.0.5, поэтому **устанавливается поверх 1.0.5 и 1.0.4** с сохранением настроек. В 1.0.5 нет обновления внутри приложения, поэтому один раз установите 1.0.6 вручную; дальше новые версии приходят через **Настройки › Обновления**. Если у вас 1.0.3 или более ранняя версия (старый ключ), один раз понадобится удалить и переустановить приложение:
 >
 > 1. Экспортируйте настройки в приложении. В версиях 1.0.3 и ниже экспорта нет — в этом случае запишите нужные настройки.
 > 2. Удалите старую версию.
-> 3. Установите 1.0.5.
+> 3. Установите 1.0.6.
 > 4. Импортируйте файл настроек (Семейный щит → Настройки → Импорт настроек) и перезапустите приложение.
 >
 > Подробное руководство: [docs/settings-migration.md](docs/settings-migration.md). SHA-256 сертификата подписи публикуется в примечаниях к выпуску; проверьте его перед установкой.
 
-- **Windows 10 (версия 1809) и новее, Windows 11, 64-бит — бета:**
-- `aethone-1.0.5-windows-x64-setup.exe`: для большинства ПК с процессором Intel или AMD.
-- `aethone-1.0.5-windows-arm64-setup.exe`: для ПК на Windows с процессором ARM (например, Snapdragon).
-- Контрольные суммы: `SHA256SUMS.txt` (x64) и `SHA256SUMS-arm64.txt` (ARM64).
+#### 💻 Windows 10 (1809+) / 11 — ⚠️ экспериментальная
 
-> **Версия для Windows — бета:** она пока не полностью стабильна, возможны известные проблемы. Установщик не подписан цифровой подписью, поэтому Windows SmartScreen может показать предупреждение (More info → Run anyway). Для установки нужны права администратора. Пожалуйста, сообщайте о проблемах вместе с журналом ядра в Telegram-канале или в Issues.
+| Файл | Для чего |
+| --- | --- |
+| [`aethone-1.0.6-windows-x64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-x64-setup.exe) | Большинство ПК с процессором Intel или AMD |
+| [`aethone-1.0.6-windows-arm64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-arm64-setup.exe) | ПК на Windows с процессором ARM (например, Snapdragon) |
+
+Контрольные суммы: `SHA256SUMS.txt` (x64) и `SHA256SUMS-arm64.txt` (ARM64).
+
+> ⚠️ **Версия для Windows экспериментальная:** она пока не стабильна, возможны известные проблемы. Установщик не подписан цифровой подписью, поэтому Windows SmartScreen может показать предупреждение (More info → Run anyway). Нужны права администратора; обновления внутри приложения на Windows нет. Пожалуйста, сообщайте о проблемах вместе с журналом ядра в Telegram-канале или в Issues.
 
 ### Ядра и зависимости
 
@@ -295,7 +307,7 @@ flutter analyze && flutter test
 
 ### Статус проекта
 
-AETHONE продолжает активно развиваться; основная платформа — Android, а версия для Windows (x64 и ARM64) доступна в виде беты начиная с 1.0.5. Lantern доступен в версиях для Android и Windows. Системный Kill Switch и поддержка IPv6 в Android-туннеле пока не завершены. Подробный статус функций см. в [матрице возможностей](docs/FEATURE_MATRIX.md).
+AETHONE продолжает активно развиваться; основная платформа — Android, а версия для Windows (x64 и ARM64) доступна начиная с 1.0.5 и пока остаётся **экспериментальной**. Lantern доступен в версиях для Android и Windows. Системный Kill Switch и поддержка IPv6 в Android-туннеле пока не завершены. Подробный статус функций см. в [матрице возможностей](docs/FEATURE_MATRIX.md).
 
 Чтобы сообщить об ошибке, отправьте текст ошибки и журнал ядра (Настройки → Core log) в [Telegram-канал](https://t.me/AETHONE) или создайте [issue](https://github.com/CHAKCAAD/AETHONE/issues).
 
@@ -314,22 +326,17 @@ AETHONE распространяется по лицензии **GNU AGPL-3.0**.
 
 AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中。选择协议和出口位置，然后连接；其余工作交给 AETHONE。
 
-### 1.0.5 版本更新
+### 1.0.6 版本更新
 
-- **Aether 核心 v2.5.0：** AETHONE 现已使用 Aether v2.5.0；Psiphon 路由现在由核心本身（上游）处理。
-- **MASQUE HTTP/3 ——“握手经由”：** 新增设置，可选“关闭”、“国家”（经由 Psiphon）或“自定义代理”（socks5:// 或 http://）。握手经由所选路径完成，随后 QUIC 连接迁移将连接切换到你的直连路径，以全速传输。选择“国家”时，可直接在主页的位置转盘上选择出口位置；在 HTTP/2 下，或握手为“关闭”或“自定义代理”时，转盘会锁定。（仅支持 IPv4；与上游代理同时设置时不生效。）
-- **GOOL 出口国家：** 可在主页转盘或核心设置中通过国旗选择器选择 NAT64 出口——自动、荷兰、英国、芬兰或美国。
-- **多个 MASQUE SNI：** 最多可选择 6 个名称；“选择所有可用名称”会按延迟顺序选中所有可用名称。
-- **MASQUE 现默认使用 HTTP/3**（如有需要，可在核心设置中切换为 HTTP/2）。
+- **全新混合路由：** 针对每种混合协议（WARP 上的 Psiphon、Psiphon 上的 WARP、WARP 上的 Tor、Tor 上的 WARP），所有应用都走该协议的**主路由**，你只需选择走**第二路由**的应用。路由图、快速切换协议、新的应用选择器，未启用的协议也可以提前配置。**设置 › 路由 › 混合路由**（仅隧道模式）。
+- **应用内更新（Android）：** **设置 › 更新** —— 支持断点续传，安装前校验 SHA-256 和签名证书，由系统安装程序请你确认。从 1.0.6 起，新版本可直接在应用内获取。
+- **智能流量管理：** 为每个应用设置流量上限（每日、每周、每月、账单周期或自定义日期），可分别针对移动网络、Wi-Fi 或漫游，及时提醒，可选“仅提醒”或“在隧道中拦截”。
+- **全新智能 Auto：** 按网络学习，优先连接最佳选项，短暂断线后自动恢复。
+- **SNI 扫描器：** 自定义 SNI、真实扫描、“扫描全部域名”和“选择前 6 名”。
+- **更新的伊朗路由配置：** 伊朗 IP 段（IPv4 + IPv6）和约 5.7 万个伊朗域名直连，匹配更快。
+- 更省电、首页位置滚轮更流畅、流量统计更准确。
 
-本版本的其他改进：
-
-- TLS 分片新增说明：分片仅作用于 HTTP/2（TCP）传输和 WARP API 请求，不作用于 HTTP/3（QUIC）和 WireGuard。
-- 修复：授予 Android VPN 权限后，首次连接不再卡在“等待权限”；若拒绝授权，会显示清晰的重试提示。
-- 省电：家庭防护的后台任务仅在防护启用时运行，拦截列表仅在防护开启时更新，Android 后台隧道健康检查由每 5 秒一次改为每 30 秒一次。
-- 设置自动迁移到 v3 格式；原有的单个 SNI 会被保留。
-
-本版本首次包含 **Windows 版本**（x64 和 ARM64）。Windows 版本为 **测试版（Beta），尚未完全稳定**，可能存在已知问题。它提供无边框窗口、系统托盘、多语言安装程序、Lantern、通过官方 tor.exe 实现的 Tor over WARP、更可靠的设置保存、代理模式下可一键复制的本地代理地址，以及更低的空闲 CPU 和内存占用。欢迎反馈。
+本版本中 Windows 版本（x64 和 ARM64）仍为**实验性**。
 
 ### 协议与功能
 
@@ -337,7 +344,7 @@ AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中
 | --- | --- |
 | **核心协议** | MASQUE、WireGuard（WARP）、GOOL、GOOL Classic、MIM 和 Lantern |
 | **Tor 与 Psiphon** | 独立模式、通过 WARP 的链式模式和反向模式 |
-| **混合路由** | 按应用、精确域名、通配符域名和 IP/CIDR 进行路由 |
+| **混合路由** | 按协议：所有应用走主路由，所选应用走第二路由；另有精确域名、通配符域名和 IP/CIDR 规则 |
 | **隧道或代理** | 全设备 VPN 或本地 SOCKS5 代理；仅隧道传输指定应用，或排除指定应用 |
 | **国家路由** | 伊朗、土库曼斯坦、俄罗斯和中国的本地流量可直接路由 |
 | **核心设置** | TLS 分片、HTTP/2、QUIC v2、TLS 指纹、ECH 和扫描设置 |
@@ -346,28 +353,37 @@ AETHONE 将多种网络连接技术和核心整合在统一、简洁的界面中
 
 ### 下载与安装
 
-所有当前版本的安装文件均可在 [GitHub Releases 页面](https://github.com/CHAKCAAD/AETHONE/releases/latest) 获取。
+所有文件均可在 [GitHub Releases 页面](https://github.com/CHAKCAAD/AETHONE/releases/latest) 获取。请根据设备**只下载一个文件**；不确定时，手机选 **arm64-v8a**，电脑选 **x64**。
 
-- **Android 7 及更高版本：** APK 文件名为 `aethone-1.0.5-<abi>.apk`，每种处理器架构一个。
-- `aethone-1.0.5-arm64-v8a.apk`：推荐大多数现代 64 位 Android 手机使用。
-- `aethone-1.0.5-armeabi-v7a.apk`：适用于较旧的 32 位设备。
-- `aethone-1.0.5-x86_64.apk`：适用于 Android 模拟器及采用该架构的设备。
+#### 📱 Android 7+ —— 稳定版
 
-> **更新说明：** 1.0.5 使用与 1.0.4 相同的新签名密钥，因此可以**直接覆盖 1.0.4 安装更新**，并保留你的设置。如果你使用的是 1.0.3 或更早版本（旧密钥），仍需卸载后重新安装一次：
+| 文件 | 适用于 |
+| --- | --- |
+| [`aethone-1.0.6-arm64-v8a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-arm64-v8a.apk) ⭐ | **推荐** —— 大多数现代 64 位手机 |
+| [`aethone-1.0.6-armeabi-v7a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-armeabi-v7a.apk) | 较旧的 32 位手机（arm64 无法安装时） |
+| [`aethone-1.0.6-x86_64.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-x86_64.apk) | Android 模拟器、部分 Intel 平板、Chromebook |
+
+校验和：`SHA256SUMS-android.txt`
+
+> **更新说明：** 1.0.6 使用与 1.0.4、1.0.5 相同的签名密钥，因此可以**直接覆盖 1.0.5 和 1.0.4 安装**，并保留你的设置。1.0.5 没有应用内更新，请手动安装一次 1.0.6；之后新版本可通过 **设置 › 更新** 获取。如果你使用的是 1.0.3 或更早版本（旧密钥），仍需卸载后重新安装一次：
 >
 > 1. 在应用中导出设置。1.0.3 及更早版本没有导出功能，请先记下需要的设置。
 > 2. 卸载旧版本。
-> 3. 安装 1.0.5。
+> 3. 安装 1.0.6。
 > 4. 导入设置文件（家庭防护 → 设置 → 导入设置），然后重新启动应用。
 >
 > 完整指南：[docs/settings-migration.md](docs/settings-migration.md)。签名证书的 SHA-256 会在发布说明中公布，安装前请核对。
 
-- **Windows 10（1809 版）及更高版本、Windows 11，64 位——测试版：**
-- `aethone-1.0.5-windows-x64-setup.exe`：适用于大多数使用 Intel 或 AMD 处理器的电脑。
-- `aethone-1.0.5-windows-arm64-setup.exe`：适用于 ARM 处理器的 Windows 电脑（例如 Snapdragon）。
-- 校验和：`SHA256SUMS.txt`（x64）和 `SHA256SUMS-arm64.txt`（ARM64）。
+#### 💻 Windows 10（1809+）/ 11 —— ⚠️ 实验性
 
-> **Windows 版本为测试版：** 尚未完全稳定，可能存在已知问题。安装程序未经代码签名，Windows SmartScreen 可能会显示警告（More info → Run anyway）。安装需要管理员权限。如遇问题，请附上核心日志发送至 Telegram 频道或在 Issues 中提交。
+| 文件 | 适用于 |
+| --- | --- |
+| [`aethone-1.0.6-windows-x64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-x64-setup.exe) | 大多数使用 Intel 或 AMD 处理器的电脑 |
+| [`aethone-1.0.6-windows-arm64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-arm64-setup.exe) | ARM 处理器的 Windows 电脑（例如 Snapdragon） |
+
+校验和：`SHA256SUMS.txt`（x64）和 `SHA256SUMS-arm64.txt`（ARM64）。
+
+> ⚠️ **Windows 版本为实验性：** 尚未稳定，可能存在已知问题。安装程序未经代码签名，Windows SmartScreen 可能会显示警告（More info → Run anyway）。安装需要管理员权限，Windows 版没有应用内更新。如遇问题，请附上核心日志发送至 Telegram 频道或在 Issues 中提交。
 
 ### 核心组件与依赖
 
@@ -395,7 +411,7 @@ flutter analyze && flutter test
 
 ### 项目状态
 
-AETHONE 仍在积极开发中，以 Android 为主要平台；Windows 版本（x64 和 ARM64）自 1.0.5 起以测试版提供。Lantern 功能在 Android 和 Windows 版本中均可使用。系统级 Kill Switch 和 Android 隧道中的 IPv6 支持尚未完成。各项功能的详细状态请参阅[功能矩阵](docs/FEATURE_MATRIX.md)。
+AETHONE 仍在积极开发中，以 Android 为主要平台；Windows 版本（x64 和 ARM64）自 1.0.5 起提供，目前仍为**实验性**。Lantern 功能在 Android 和 Windows 版本中均可使用。系统级 Kill Switch 和 Android 隧道中的 IPv6 支持尚未完成。各项功能的详细状态请参阅[功能矩阵](docs/FEATURE_MATRIX.md)。
 
 如需反馈问题，请将错误信息和核心日志（设置 → Core log）发送至 [Telegram 频道](https://t.me/AETHONE)，或在 [Issues](https://github.com/CHAKCAAD/AETHONE/issues) 中提交问题。
 
@@ -414,22 +430,17 @@ AETHONE 使用 **GNU AGPL-3.0** 许可证发布。第三方组件仍遵循各自
 
 AETHONE birnäçe birikme tehnologiýalaryny we hereketlendirijilerini ýeke-täk, düşnükli interfeýsde birleşdirýär. Protokoly we çykış ýerini saýlaň-da birigiň — galan işleri AETHONE ýerine ýetirýär.
 
-### 1.0.5 wersiýadaky täzelikler
+### 1.0.6 wersiýadaky täzelikler
 
-- **Aether ýadrosy v2.5.0:** AETHONE indi Aether v2.5.0 bilen işleýär; Psiphon marşrutlaşdyrmasy indi ýadronyň özünde (upstream) ýerine ýetirilýär.
-- **MASQUE HTTP/3 — «Handshake arkaly»:** Öçük, Ýurt (Psiphon arkaly) ýa-da Öz proksiňiz (socks5:// ýa-da http://) görnüşli täze sazlama. Handshake saýlanan ýol arkaly geçýär, soňra QUIC birikme göçürilmesi birikmäni doly tizlikde siziň göni ýoluňyza geçirýär. Ýurt saýlananda çykış ýerini baş ekrandaky ýerleşiş tigirinden göni saýlap bolýar; HTTP/2-de ýa-da handshake Öçük ýa-da Öz proksiňiz bolanda tigir gulplanýar. (Diňe IPv4; upstream proksi bilen bilelikde ulanylmaýar.)
-- **GOOL çykış ýurdy:** NAT64 çykyşyny — Awtomatik, Niderlandlar, Beýik Britaniýa, Finlýandiýa ýa-da ABŞ — baş ekranyň tigirinden ýa-da Ýadro sazlamalarynda baýdakly saýlaýjy bilen saýlaň.
-- **MASQUE üçin birnäçe SNI:** 6 sana çenli at saýlap bolýar; «Ähli sagdyn atlary saýla» sagdyn atlary gijikme tertibinde saýlaýar.
-- **MASQUE indi default HTTP/3 ulanýar** (gerek bolsa, Ýadro sazlamalarynda HTTP/2-ä geçiň).
+- **Täzeden düzülen gibrid ugrukdyryş:** her gibrid protokol üçin (WARP üstünden Psiphon, Psiphon üstünden WARP, WARP üstünden Tor, Tor üstünden WARP) ähli programmalar protokolyň **esasy ugrundan** gidýär, siz diňe **ikinji ugurdan** gitmeli programmalary saýlaýarsyňyz. Ugur kartasy, protokollaryň arasynda çalt geçiş, täze programma saýlaýjy; işjeň däl protokoly hem öňünden sazlap bolýar. **Sazlamalar › Ugrukdyryş › Gibrid ugrukdyryş** (diňe tunel tertibinde).
+- **Programmanyň içinde täzelemek (Android):** **Sazlamalar › Täzelenmeler** — dowam etdirip bolýan ýükleme, gurnamazdan öň SHA-256 we gol barlagy, gurnamak siziň tassyklamaňyz bilen. 1.0.6-dan başlap täze wersiýalar programmanyň içinde gelýär.
+- **Akylly maglumat dolandyryjy:** her programma üçin trafik çägi (günlük, hepdelik, aýlyk, hasap döwri ýa-da öz seneleriňiz) mobil, Wi-Fi ýa-da rouming üçin, wagtynda duýduryş we «diňe duýdur» ýa-da «tunelde petikle».
+- **Täze akylly Auto:** her tor boýunça öwrenýär, iň gowy görnüşi ilki birikdirýär we gysga kesilmeden soň özi dikeldýär.
+- **SNI skaneri:** öz SNI-leriňiz, hakyky skan, «Ähli domenleri barla» we «Iň gowy 6-sy saýla».
+- **Täzelenen Eýran ugrukdyryş profili:** Eýranyň IP aralyklary (IPv4 + IPv6) we takmynan 57 müň eýran domeni göni gidýär, has çalt deňeşdirme bilen.
+- Batareýany az sarp etmek, has ýumşak ýerleşiş tigirjigi we has takyk trafik statistikasy.
 
-Bu wersiýadaky beýleki üýtgeşmeler:
-
-- TLS Fragment bölüminde täze düşündiriş: böleklendirme diňe HTTP/2 (TCP) transportyna we WARP API soraglaryna degişli, HTTP/3 (QUIC) we WireGuard üçin ulanylmaýar.
-- Düzediş: Android VPN rugsady berlenden soň ilkinji birikme indi «rugsat garaşylýar» ýagdaýynda galmaýar; rugsat berilmese, gaýtadan synanyşmak barada düşnükli habar görkezilýär.
-- Batareýa: Maşgala galkanynyň fon işleri diňe galkan işjeň wagty işleýär, gadagan sanawlary diňe galkan açyk wagty täzelenýär, Android-de fon tunel saglyk barlagy her 5 sekuntda däl-de, her 30 sekuntda geçirilýär.
-- Sazlamalar awtomatik usulda v3 formatyna geçirilýär; öňki ýeke SNI saklanýar.
-
-Bu wersiýa ilkinji gezek **Windows wersiýasyny** (x64 we ARM64) hem öz içine alýar. Windows wersiýasy **beta bolup, entek doly durnukly däl**; belli meseleler bolup biler. Onda çarçuwasyz penjire, ulgam ýaýlasyndaky nyşan, köp dilli gurnaýjy, Lantern, resmi tor.exe bilen WARP arkaly Tor, ygtybarly saklanýan sazlamalar, proksi tertibinde bir basyşda göçürilýän ýerli proksi salgysy we boş wagtda has az CPU we RAM sarp edilişi bar. Pikirleriňizi garaşýarys.
+Bu wersiýada Windows wersiýasy (x64 we ARM64) henizem **synag** tapgyrynda.
 
 ### Protokollar we mümkinçilikler
 
@@ -437,7 +448,7 @@ Bu wersiýa ilkinji gezek **Windows wersiýasyny** (x64 we ARM64) hem öz içine
 | --- | --- |
 | **Esasy protokollar** | MASQUE, WireGuard (WARP), GOOL, GOOL Classic, MIM we Lantern |
 | **Tor we Psiphon** | Aýratyn işlediş, WARP arkaly zynjyrly we ters tertipler |
-| **Gibrid marşrutlaşdyrma** | Programma, takyk domen, şablon domen we IP/CIDR boýunça marşrutlaşdyrma |
+| **Gibrid marşrutlaşdyrma** | Protokol boýunça: ähli programmalar esasy ugurda, saýlananlar ikinji ugurda; mundan başga takyk domen, şablon domen we IP/CIDR düzgünleri |
 | **Tunel ýa-da proksi** | Bütin enjam üçin VPN ýa-da ýerli SOCKS5 proksi; saýlanan programmalary tunelden geçirmek ýa-da olary aýratyn goýmak |
 | **Ýurt boýunça marşrutlaşdyrma** | Eýran, Türkmenistan, Russiýa we Hytaýyň içerki traffigini göni geçirmek |
 | **Ýadro sazlamalary** | TLS böleklendirmesi, HTTP/2, QUIC v2, TLS fingerprint, ECH we skanirleme sazlamalary |
@@ -446,28 +457,37 @@ Bu wersiýa ilkinji gezek **Windows wersiýasyny** (x64 we ARM64) hem öz içine
 
 ### Ýüklemek we gurnamak
 
-Iň täze faýllaryň hemmesi [GitHub Releases sahypasynda](https://github.com/CHAKCAAD/AETHONE/releases/latest) ýerleşýär.
+Ähli faýllar [GitHub Releases sahypasynda](https://github.com/CHAKCAAD/AETHONE/releases/latest) ýerleşýär. Enjamyňyz üçin **diňe bir faýl** ýükläň; ynamyňyz ýok bolsa, telefon üçin **arm64-v8a**, kompýuter üçin **x64** alyň.
 
-- **Android 7 we ondan täze:** APK faýllary `aethone-1.0.5-<abi>.apk` görnüşinde atlandyrylýar, her prosessor arhitekturasy üçin biri.
-- `aethone-1.0.5-arm64-v8a.apk`: häzirki zaman 64 bitli Android telefonlarynyň köpüsi üçin maslahat berilýär.
-- `aethone-1.0.5-armeabi-v7a.apk`: köne 32 bitli enjamlar üçin.
-- `aethone-1.0.5-x86_64.apk`: Android emulatorlary we şu arhitekturany ulanýan enjamlar üçin.
+#### 📱 Android 7+ — durnukly
 
-> **Täzelemek:** 1.0.5-e 1.0.4-de girizilen şol bir täze açar bilen gol çekildi, şonuň üçin ol **1.0.4-iň üstünden göni täzelenme hökmünde gurnalýar** we sazlamalaryňyz saklanýar. Eger sizde 1.0.3 ýa-da ondan öňki wersiýa (köne açar) bar bolsa, programmany bir gezek aýryp, täzeden gurnamaly bolarsyňyz:
+| Faýl | Kime niýetlenen |
+| --- | --- |
+| [`aethone-1.0.6-arm64-v8a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-arm64-v8a.apk) ⭐ | **Maslahat berilýär** — häzirki zaman 64 bitli telefonlaryň köpüsi |
+| [`aethone-1.0.6-armeabi-v7a.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-armeabi-v7a.apk) | Köne 32 bitli telefonlar (arm64 gurnalmasa) |
+| [`aethone-1.0.6-x86_64.apk`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-x86_64.apk) | Android emulatorlary, käbir Intel planşetleri, Chromebook |
+
+Barlag jemleri: `SHA256SUMS-android.txt`
+
+> **Täzelemek:** 1.0.6-a 1.0.4 we 1.0.5 bilen şol bir açar bilen gol çekildi, şonuň üçin ol **1.0.5-iň we 1.0.4-iň üstünden göni gurnalýar** we sazlamalaryňyz saklanýar. 1.0.5-de programmanyň içinde täzelemek ýok, şonuň üçin 1.0.6-ny bir gezek el bilen gurnaň; ondan soň täze wersiýalar **Sazlamalar › Täzelenmeler** arkaly gelýär. Eger sizde 1.0.3 ýa-da ondan öňki wersiýa (köne açar) bar bolsa, programmany bir gezek aýryp, täzeden gurnamaly bolarsyňyz:
 >
 > 1. Programmada sazlamalary eksport ediň. 1.0.3 we ondan öňki wersiýalarda eksport ýok; bu ýagdaýda gerekli sazlamalary ýazyp alyň.
 > 2. Köne wersiýany aýyryň.
-> 3. 1.0.5-i gurnaň.
+> 3. 1.0.6-ny gurnaň.
 > 4. Sazlamalar faýlyny import ediň (Maşgala galkany → Sazlamalar → Sazlamalary import et) we programmany täzeden açyň.
 >
 > Doly gollanma: [docs/settings-migration.md](docs/settings-migration.md). Gol çekiş sertifikatynyň SHA-256 kody wersiýa bellikleriniň içinde çap edilýär; gurnamazdan öň barlaň.
 
-- **Windows 10 (1809 wersiýasy) we ondan täze, Windows 11, 64 bit — beta:**
-- `aethone-1.0.5-windows-x64-setup.exe`: Intel ýa-da AMD prosessorly kompýuterleriň köpüsi üçin.
-- `aethone-1.0.5-windows-arm64-setup.exe`: ARM prosessorly Windows kompýuterleri üçin (meselem, Snapdragon).
-- Barlag jemleri: `SHA256SUMS.txt` (x64) we `SHA256SUMS-arm64.txt` (ARM64).
+#### 💻 Windows 10 (1809+) / 11 — ⚠️ synag
 
-> **Windows wersiýasy beta:** entek doly durnukly däl we belli meseleler bolup biler. Gurnaýjyda sanly gol ýok, şonuň üçin Windows SmartScreen duýduryş görkezip biler (More info → Run anyway). Gurnamak üçin administrator hukuklary gerek. Meseleler barada ýadro žurnaly bilen bilelikde Telegram kanalyna ýa-da Issues bölümine habar beriň.
+| Faýl | Kime niýetlenen |
+| --- | --- |
+| [`aethone-1.0.6-windows-x64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-x64-setup.exe) | Intel ýa-da AMD prosessorly kompýuterleriň köpüsi |
+| [`aethone-1.0.6-windows-arm64-setup.exe`](https://github.com/CHAKCAAD/AETHONE/releases/download/v1.0.6/aethone-1.0.6-windows-arm64-setup.exe) | ARM prosessorly Windows kompýuterleri (meselem, Snapdragon) |
+
+Barlag jemleri: `SHA256SUMS.txt` (x64) we `SHA256SUMS-arm64.txt` (ARM64).
+
+> ⚠️ **Windows wersiýasy synag tapgyrynda:** entek durnukly däl we belli meseleler bolup biler. Gurnaýjyda sanly gol ýok, şonuň üçin Windows SmartScreen duýduryş görkezip biler (More info → Run anyway). Administrator hukuklary gerek; Windows-da programmanyň içinde täzelemek ýok. Meseleler barada ýadro žurnaly bilen bilelikde Telegram kanalyna ýa-da Issues bölümine habar beriň.
 
 ### Ýadrolar we garaşlylyklar
 
@@ -495,7 +515,7 @@ Häzirki gurallar toplumy: Flutter 3.47.9, Android NDK r26d, JDK 17, cargo-ndk 4
 
 ### Taslamanyň ýagdaýy
 
-AETHONE işjeň ösdürilýär; esasy platforma Android bolup durýar, Windows wersiýasy (x64 we ARM64) bolsa 1.0.5-den başlap beta hökmünde elýeterli. Lantern Android we Windows wersiýalarynda elýeterlidir. Operasion ulgam derejesindäki Kill Switch we Android tunelindäki IPv6 goldawy entek doly taýýar däl. Aýratyn mümkinçilikleriň ýagdaýyny [Mümkinçilikler matrisasyndan](docs/FEATURE_MATRIX.md) görüň.
+AETHONE işjeň ösdürilýär; esasy platforma Android bolup durýar, Windows wersiýasy (x64 we ARM64) bolsa 1.0.5-den bäri elýeterli we henizem **synag** tapgyrynda. Lantern Android we Windows wersiýalarynda elýeterlidir. Operasion ulgam derejesindäki Kill Switch we Android tunelindäki IPv6 goldawy entek doly taýýar däl. Aýratyn mümkinçilikleriň ýagdaýyny [Mümkinçilikler matrisasyndan](docs/FEATURE_MATRIX.md) görüň.
 
 Meseläni habar bermek üçin ýalňyşlygyň tekstini we ýadro žurnalyny (Sazlamalar → Core log) [Telegram kanalyna](https://t.me/AETHONE) iberiň ýa-da [Issues](https://github.com/CHAKCAAD/AETHONE/issues) bölüminde habar açyň.
 
