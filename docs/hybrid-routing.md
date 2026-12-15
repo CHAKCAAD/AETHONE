@@ -164,3 +164,10 @@ now index the lists, with the same decision (block > direct > proxy):
 
 Licences: the project is GPL-3.0 (compatible with AETHONE's AGPL-3.0); the
 MaxMind / IP2Location data is CC BY-SA 4.0 and is credited in the file header.
+
+## Hybrid routing UX — per-protocol app routes (2026-12-15)
+
+The settings were redesigned around «every app uses the main route; chosen
+apps take the second route», with the four protocols always listed and
+configured independently. Engine and storage are unchanged — see
+[hybrid-routing-ux.md](hybrid-routing-ux.md).
