@@ -10,6 +10,7 @@
 //
 // Scenario numbers follow the brief (PHASE1_2_IAPE_BRIEF.md §tests).
 import 'dart:async';
+import 'dart:io';
 
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/connection_state.dart';
@@ -874,6 +875,126 @@ void main() {
         expect(r.last, VpnState.connected);
         expect(r.failures.length, 1);
         expect(r.vpn.oursActive, isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+  });
+
+  // Finalization §5 — a tunnel that goes down while CONNECTED without Dart
+  // asking (notification Disconnect fallback, system destroy, failed engine
+  // stop). Not a revocation: no ownership state, normal learning. Before,
+  // only `_jobId` was dropped and the core kept running.
+  group('§5 — tunnel lost while connected: the core never outlives it', () {
+    Future<bool> portOpen() async {
+      try {
+        final s = await Socket.connect(InternetAddress.loopbackIPv4, _port,
+            timeout: const Duration(milliseconds: 300));
+        s.destroy();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    test('C1. down(destroy) of the live session: tunnelDown at once, the core '
+        'job is cancelled and its listener closed, full failure stop', () async {
+      final r = _Rig(outcomes: ['ok', 'ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        expect(await portOpen(), isTrue, reason: 'the core serves');
+        final prepares = r.vpn.prepareCalls;
+        final starts = r.core.starts;
+        r.vpn.sessionUp = false; // the service is gone
+        await emitToDart({'event': 'down', 'reason': 'destroy',
+            'session': r.vpn.nativeSession});
+        await r.until(() => r.failures.isNotEmpty);
+        expect(r.failures.single.errorCode, 'tunnelDown');
+        await r.until(() => r.core.cancelled.isNotEmpty, maxMs: 3000);
+        await r.settle(500);
+        expect(r.core.cancelled.length, 1, reason: 'the core job was cancelled');
+        expect(await portOpen(), isFalse, reason: 'no SOCKS listener left');
+        expect(r.vpn.stopReasons.last, 'failure');
+        expect(r.adapter.debugIntent!.revoked, isFalse, reason: 'not a revoke');
+        // nothing automatic restarts it
+        r.adapter.networkPolicy.onEvent(NetChange.available,
+            present: true, captive: false, validated: true);
+        await r.settle(2500);
+        expect(r.core.starts, starts);
+        expect(r.vpn.prepareCalls, prepares);
+        expect(r.vpn.startRequests, 1);
+        expect(r.failures.length, 1);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('C2. a recovery in flight when the tunnel is lost never fails over', () async {
+      final r = _Rig(outcomes: ['ok', 'ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        final starts = r.core.starts;
+        r.adapter.networkPolicy.onEvent(NetChange.lost,
+            present: false, captive: false);
+        r.adapter.debugHealthFailed(); // parks in the network wait
+        await r.settle(300);
+        await emitToDart({'event': 'down', 'reason': 'destroy',
+            'session': r.vpn.nativeSession});
+        await r.until(() => r.failures.isNotEmpty);
+        r.adapter.networkPolicy.onEvent(NetChange.available,
+            present: true, captive: false, validated: true);
+        await r.settle(3000);
+        expect(r.core.starts, starts, reason: 'no failover walk on the dead session');
+        expect(r.vpn.startRequests, 1);
+        expect(r.core.cancelled.length, 1);
+        expect(r.failures.single.errorCode, 'tunnelDown');
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('C3. Connect right after: the old core is gone BEFORE the new one '
+        'starts (never two cores), one live session', () async {
+      final r = _Rig(outcomes: ['ok', 'ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        var cancelledAtSecondStart = -1;
+        r.core.onStart = (n) {
+          if (n == 2) cancelledAtSecondStart = r.core.cancelled.length;
+        };
+        r.vpn.stopDelay['failure'] = const Duration(milliseconds: 600);
+        await emitToDart({'event': 'down', 'reason': 'destroy',
+            'session': r.vpn.nativeSession});
+        await r.until(() => r.failures.isNotEmpty);
+        await r.adapter.connect(); // pressed while the cleanup still runs
+        await r.until(() => r.last == VpnState.connected);
+        expect(cancelledAtSecondStart, 1,
+            reason: 'the first core was cancelled before the second started');
+        expect(r.core.starts, 2);
+        expect(r.vpn.oursActive, isTrue);
+        expect(await portOpen(), isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('C4. the user disconnects after the loss (late notification answer): '
+        'clean disconnected, no second failure', () async {
+      final r = _Rig(outcomes: ['ok']);
+      try {
+        await r.adapter.connect();
+        await r.until(() => r.last == VpnState.connected);
+        await emitToDart({'event': 'down', 'reason': 'destroy',
+            'session': r.vpn.nativeSession});
+        await r.adapter.disconnect();
+        await r.settle(800);
+        expect(r.failures.length, 1);
+        expect(r.last, VpnState.disconnected);
+        expect(r.core.cancelled.length, 1);
+        expect(await portOpen(), isFalse);
       } finally {
         await r.dispose();
       }

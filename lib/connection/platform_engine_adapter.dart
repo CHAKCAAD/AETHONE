@@ -1080,10 +1080,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// Null = no intent (idle, or the user disconnected).
   _VpnIntent? _intent;
 
-  /// The teardown a revoke started (core cancel + full service stop). A new
-  /// explicit connect waits for it so the old cleanup can never stop the
-  /// new session's service.
-  Future<void>? _revokeTeardown;
+  /// The teardown a revoke — or a tunnel lost while connected — started
+  /// (core cancel + free, sidecar stop, durable job cleared, service stop).
+  /// A new explicit connect waits for it so the old cleanup can never stop
+  /// the new session's service or race its core for the port.
+  Future<void>? _terminalTeardown;
 
   /// The IAPE diagnostics record of the live Auto walk / session (null for
   /// a manual one): a revocation is noted there, never on an older record.
@@ -1199,7 +1200,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       unawaited(_iapeEndSession(unexpected: false));
       // A revoke's teardown still in flight finishes first (it stops the
       // old service; it must never race this session's start).
-      final teardown = _revokeTeardown;
+      final teardown = _terminalTeardown;
       if (teardown != null) await teardown;
       if (_stale(gen)) return;
       final config = _config;
@@ -4245,7 +4246,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         // VPN owns the network; native stop paths never call prepare().
         await _hardCleanup(stopReason: 'user');
       } finally {
-        if (identical(_revokeTeardown, teardown)) _revokeTeardown = null;
+        if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
         if (!_stale(gen)) {
           _emitFail(
             code,
@@ -4260,7 +4261,47 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         }
       }
     }();
-    _revokeTeardown = teardown;
+    _terminalTeardown = teardown;
+  }
+
+  /// Phase 1.2 × IAPE finalization (§5, core after tunnel down) — the VPN
+  /// service of the LIVE session went down while connected without Dart
+  /// asking for it (e.g. the notification / tile / widget Disconnect whose
+  /// Dart answer missed the 600 ms native fallback, the system destroying
+  /// the service, a failed engine stop). Before, this branch only dropped
+  /// `_jobId`: the in-process core job kept running with its SOCKS listener
+  /// bound, a Lantern sidecar kept running, the durable job id survived for
+  /// a later isolate to adopt, the IAPE session stayed open (an in-flight
+  /// recovery could still fail over → a new walk → prepare()), and the
+  /// next connect's cleanup had no job id left to cancel (two cores racing
+  /// for the port). Now the session ends for real: generation bump (every
+  /// await of the old session returns silently), IAPE session closed (no
+  /// failover), and the same full cleanup a terminal failure runs —
+  /// `_hardCleanup('failure')`: core cancel + free, sidecar stop, durable
+  /// job cleared, service stop (kill switch / lockdown may keep a blocking
+  /// hold). The failure is surfaced at once, as before; a new explicit
+  /// connect waits for the cleanup. Not a revocation: learning is unchanged
+  /// (the drop is a real session end) and no ownership state is touched.
+  void _onTunnelLostWhileConnected(String reason) {
+    _ticker?.cancel();
+    _ticker = null;
+    _tickerGeneration = null;
+    ++_walkGeneration;
+    final session = _iapeSession;
+    if (session != null) session.recovering = true; // no transient grace
+    _emitFail('tunnelDown', reason);
+    _debugLog('tunnel lost while connected ($reason) — the core and its '
+        'sidecars are stopped; nothing automatic restarts it');
+    late final Future<void> teardown;
+    teardown = () async {
+      try {
+        await _iapeEndSession(unexpected: true);
+        await _hardCleanup(stopReason: 'failure');
+      } finally {
+        if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
+      }
+    }();
+    _terminalTeardown = teardown;
   }
 
   // ---- platform → Dart -----------------------------------------------------
@@ -4316,12 +4357,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             // A tunnel that goes down while connected is surfaced
             // immediately instead of waiting for the next health probe.
             if (!_connecting && !_disconnecting) {
-              _ticker?.cancel();
-              _ticker = null;
-              _tickerGeneration = null;
-              _jobId = null;
-              _emitFail(
-                'tunnelDown',
+              _onTunnelLostWhileConnected(
                 _tunnelDownReason ?? 'the VPN service went down',
               );
             }
