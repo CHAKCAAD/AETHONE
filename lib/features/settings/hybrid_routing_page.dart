@@ -1,20 +1,27 @@
-/// v1.1.0 — «مسیریابی ترکیبی»: hybrid per-tunnel routing rules for ONE
-/// hybrid protocol (the profile). Reachable only while a hybrid protocol
-/// is selected (routing page entry). Every control here edits
-/// [ConnectionStore.hybridRules]; the store pushes the rules to the live
-/// native engine (HybridRouter.kt via the patched zeptun) when that
-/// profile's tunnel is up, and the page shows what the ENGINE reports as
-/// applied — never a success the engine did not confirm.
+/// Hybrid routing — the settings of ONE hybrid protocol (the profile),
+/// redesigned around the plain-language model (hybrid routing UX):
+///
+///  * every app uses the protocol's MAIN route (its own chain);
+///  * the user only picks the apps that take the SECOND route instead;
+///  * each of the four hybrid protocols keeps its own picks — the chips at
+///    the top switch which protocol is being EDITED, never which one is
+///    active, so an inactive protocol can be prepared ahead of time.
+///
+/// Every control still edits [ConnectionStore.hybridRules] for the edited
+/// profile through [ConnectionStore.setHybridRules] (unchanged): the store
+/// pushes the ACTIVE profile's rules to the live native engine
+/// (HybridRouter.kt via the patched zeptun) when its tunnel is up, and the
+/// technical-details card shows what the ENGINE reports as applied. The
+/// advanced website / IP rules keep the v1.1.0 editor unchanged.
 library;
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
-import '../../connection/app_catalog.dart';
-import '../../connection/app_tunnel.dart';
+import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
+import '../../connection/hybrid_app_selection.dart';
 import '../../connection/hybrid_routing.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
@@ -22,7 +29,11 @@ import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../core/visible_periodic.dart';
 import '../../l10n/app_strings.dart';
+import '../../l10n/hybrid_ux_strings.dart';
+import '../shared/protocol_glyph.dart';
 import 'app_icon_image.dart';
+import 'hybrid_app_picker_page.dart';
+import 'hybrid_route_widgets.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -30,6 +41,9 @@ class HybridRoutingPage extends StatefulWidget {
   const HybridRoutingPage({super.key, required this.store, required this.profile});
 
   final ConnectionStore store;
+
+  /// The protocol the page opens on (the user can switch to another
+  /// hybrid protocol's settings in place).
   final ProtocolId profile;
 
   @override
@@ -38,11 +52,13 @@ class HybridRoutingPage extends StatefulWidget {
 
 class _HybridRoutingPageState extends State<HybridRoutingPage> {
   VisiblePeriodic? _poll;
+  late ProtocolId _profile = widget.profile;
 
   ConnectionStore get store => widget.store;
-  ProtocolId get profile => widget.profile;
+  ProtocolId get profile => _profile;
   List<HybridTunnel> get tunnels => HybridRouting.profileOf(profile) ?? const [];
   List<HybridRule> get rules => store.hybridRulesFor(profile);
+  ProtocolId? get _active => HybridAppSelection.activeOf(store.selectedProtocol);
 
   @override
   void initState() {
@@ -79,16 +95,42 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
     unawaited(_save([for (final r in rules) if (r.id != rule.id) r]));
   }
 
+  void _toast(String text, {List<HybridRule>? undoTo, ProtocolId? undoProfile}) {
+    final s = hxScale(context);
+    final hx = HybridUxStrings.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AethColors.surfaceFloating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14 * s)),
+        content: Directionality(
+          textDirection: appContentDirection(context),
+          child: Text(text, style: hxText(s, size: 12.5, w: FontWeight.w600)),
+        ),
+        action: undoTo == null
+            ? null
+            : SnackBarAction(
+                key: const ValueKey('hx-undo'),
+                label: hx.undo,
+                textColor: AethColors.accentConnected,
+                onPressed: () => unawaited(store.setHybridRules(undoProfile ?? profile, undoTo)),
+              ),
+      ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final defaultTunnel = tunnels.firstWhere((t) => t.isDefault);
+    final hx = HybridUxStrings.of(context);
+    final s = hxScale(context);
     return SubPageFrame(
       store: store,
       title: strings.hybridRouting,
       icon: AppAssets.iconArrowSwapHorizontal,
-      subtitle: strings.hybridRoutingDesc,
+      subtitle: hx.sectionIntro,
       children: () {
         final all = rules;
         final invalid = HybridRouting.invalidRules(profile, all).map((r) => r.id).toSet();
@@ -131,14 +173,267 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
               ],
             );
 
-        final apps = all.where((r) => r.kind == HybridRuleKind.app);
+        final chosen = HybridAppSelection.chosenRules(profile, all);
+        final legacy = HybridAppSelection.legacyAppRules(profile, all);
         final domains = all.where((r) =>
             r.kind == HybridRuleKind.domain || r.kind == HybridRuleKind.wildcard);
         final ips = all.where((r) => r.kind == HybridRuleKind.cidr);
+        final active = _active;
+        final isActive = active == profile;
+        final main = hxMainName(context, profile);
+        final alt = hxAltName(context, profile);
+        final counts = {
+          for (final p in HybridAppSelection.profiles)
+            p: HybridAppSelection.chosen(p, store.hybridRulesFor(p)).length,
+        };
+        final copySources = [
+          for (final p in HybridAppSelection.profiles)
+            if (p != profile && (counts[p] ?? 0) > 0) p,
+        ];
 
         return [
-          // ---- the profile: routes + where the rest goes + live state ----
-          SubSectionHeading(icon: AppAssets.iconShuffle1, title: strings.hybridRoutes),
+          // ---- whose settings: the four hybrid protocols ----
+          Directionality(
+            textDirection: appContentDirection(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(hx.settingsFor,
+                    style: hxText(s, size: 11.5, w: FontWeight.w600, color: AethColors.textSecondary)),
+                SizedBox(height: 8 * s),
+                HxProfileSwitcher(
+                  editing: profile,
+                  active: active,
+                  counts: counts,
+                  onSelect: (p) => setState(() => _profile = p),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 16 * s),
+
+          // ---- the edited protocol: state + route map ----
+          AnimatedSwitcher(
+            duration: Duration(milliseconds: MotionScope.of(context).recipe.controlMs * 2),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: SlideTransition(
+                position: Tween(begin: const Offset(0, 0.03), end: Offset.zero).animate(a),
+                child: child,
+              ),
+            ),
+            child: SubSectionCard(
+              key: ValueKey('hx-overview-${profile.name}'),
+              child: Directionality(
+                textDirection: appContentDirection(context),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        ProtocolGlyph(id: profile, size: 30 * s),
+                        SizedBox(width: 10 * s),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(strings.protocolName(profile), style: hxText(s, size: 15, w: FontWeight.w800)),
+                              SizedBox(height: 2 * s),
+                              Text(
+                                isActive ? hx.activeLong : hx.notActiveLong,
+                                style: hxText(s, size: 11, w: FontWeight.w500, color: AethColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(width: 8 * s),
+                        HxStatusBadge(key: const ValueKey('hx-status-badge'), active: isActive),
+                      ],
+                    ),
+                    SizedBox(height: 14 * s),
+                    HxRouteMap(profile: profile, chosen: chosen),
+                    SizedBox(height: 12 * s),
+                    Text(
+                      hx.explain(main, alt),
+                      key: const ValueKey('hx-explain'),
+                      style: hxText(s, size: 12, w: FontWeight.w500, height: 1.55, color: AethColors.textSecondary),
+                    ),
+                    SizedBox(height: 10 * s),
+                    _Notice(
+                      keyId: 'hx-apply-note',
+                      text: !isActive
+                          ? hx.editingInactive(strings.protocolName(profile))
+                          : (store.connectionMode != ConnectionMode.tunnel
+                              ? hx.proxyModeNote
+                              : (store.hybridLive(profile) ? hx.activeLive : hx.activeIdle)),
+                      strong: !isActive,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // ---- the chosen apps ----
+          SizedBox(height: 24 * s),
+          SubSectionHeading(icon: AppAssets.iconCategory, title: hx.chosenApps),
+          const SubSectionGap.headingToCard(),
+          SubSectionCard(
+            child: Directionality(
+              textDirection: appContentDirection(context),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!appSupported)
+                    SettingInfoText(strings.hybridAppUnsupported)
+                  else ...[
+                    if (chosen.isEmpty)
+                      Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6 * s),
+                        child: Text(hx.noneChosen(main),
+                            key: const ValueKey('hx-none-chosen'),
+                            style: hxText(s, size: 12, w: FontWeight.w500, color: AethColors.textSecondary)),
+                      )
+                    else
+                      for (final r in chosen)
+                        _ChosenRow(
+                          key: ValueKey('hx-chosen-${r.value}'),
+                          rule: r,
+                          altName: alt,
+                          error: invalid.contains(r.id) ||
+                              (engineRejected.containsKey(r.id) && engineRejected[r.id] != 'tunnel-unavailable'),
+                          hits: (hits[r.id] as num?)?.toInt(),
+                          onRemove: () {
+                            final before = rules;
+                            unawaited(_save(HybridAppSelection.withApp(profile, before, r.value, chosen: false)));
+                          },
+                        ),
+                    SizedBox(height: 10 * s),
+                    SettingActionButton(
+                      keyId: 'hybrid-add-apps',
+                      label: chosen.isEmpty ? hx.chooseApps : hx.editApps,
+                      onTap: () => _openAppPicker(context),
+                    ),
+                    SizedBox(height: 8 * s),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: HxGhostButton(
+                            keyId: 'hybrid-copy-from',
+                            label: hx.copyFrom,
+                            icon: AppAssets.iconSwap1,
+                            onTap: () => _openCopy(context, copySources),
+                          ),
+                        ),
+                        SizedBox(width: 8 * s),
+                        HxGhostButton(
+                          keyId: 'hybrid-clear-apps',
+                          label: hx.clear,
+                          icon: AppAssets.iconDelete1,
+                          onTap: chosen.isEmpty
+                              ? null
+                              : () {
+                                  final before = rules;
+                                  final p = profile;
+                                  unawaited(_save(HybridAppSelection.clearChosen(p, before)));
+                                  _toast(hx.cleared(chosen.length), undoTo: before, undoProfile: p);
+                                },
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+
+          // ---- app rules from the older editor (kept as they are) ----
+          if (legacy.isNotEmpty) ...[
+            SizedBox(height: 24 * s),
+            SubSectionHeading(icon: AppAssets.iconTimeCircle1, title: hx.legacyTitle),
+            const SubSectionGap.headingToCard(),
+            SubSectionCard(
+              child: Directionality(
+                textDirection: appContentDirection(context),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SettingInfoText(hx.legacyNote),
+                    SizedBox(height: 8 * s),
+                    for (final r in legacy)
+                      _LegacyRow(
+                        key: ValueKey('hx-legacy-${r.id}'),
+                        rule: r,
+                        note: invalid.contains(r.id)
+                            ? hx.legacyBadRoute
+                            : (!r.enabled ? hx.legacyOff : hx.legacyPinned(main)),
+                        error: invalid.contains(r.id),
+                        removeLabel: hx.remove,
+                        onRemove: () => _remove(r),
+                      ),
+                    SizedBox(height: 4 * s),
+                    HxGhostButton(
+                      keyId: 'hybrid-legacy-clean',
+                      label: hx.legacyCleanUp,
+                      icon: AppAssets.iconDelete1,
+                      onTap: () {
+                        final ids = {for (final r in legacy) r.id};
+                        unawaited(_save([for (final r in rules) if (!ids.contains(r.id)) r]));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+
+          // ---- advanced: websites + IPs (the v1.1.0 editor) ----
+          SizedBox(height: 28 * s),
+          SubSectionHeading(icon: AppAssets.iconWebsite, title: hx.advanced),
+          const SubSectionGap.headingToCard(),
+          SettingInfoText(hx.advancedDesc),
+          SizedBox(height: 10 * s),
+          SubSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingLabel(strings.hybridDomains),
+                SizedBox(height: 8 * s),
+                if (domains.isEmpty) SettingInfoText(strings.hybridEmpty) else ruleList(domains, app: false),
+                SizedBox(height: 4 * s),
+                SettingActionButton(
+                  keyId: 'hybrid-add-domain',
+                  label: strings.hybridAddDomain,
+                  onTap: () => _openEditor(context, kind: HybridRuleKind.domain),
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(strings.hybridWildcardNote),
+              ],
+            ),
+          ),
+          SizedBox(height: 12 * s),
+          SubSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingLabel(strings.hybridIps),
+                SizedBox(height: 8 * s),
+                if (ips.isEmpty) SettingInfoText(strings.hybridEmpty) else ruleList(ips, app: false),
+                SizedBox(height: 4 * s),
+                SettingActionButton(
+                  keyId: 'hybrid-add-ip',
+                  label: strings.hybridAddIp,
+                  onTap: () => _openEditor(context, kind: HybridRuleKind.cidr),
+                ),
+              ],
+            ),
+          ),
+
+          // ---- technical details: the real listeners + engine state ----
+          SizedBox(height: 28 * s),
+          SubSectionHeading(icon: AppAssets.iconShuffle1, title: hx.technical),
           const SubSectionGap.headingToCard(),
           SubSectionCard(
             child: Column(
@@ -154,86 +449,82 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
                     ),
                   ),
                 const SubSectionDivider(),
-                SettingInfoText(
-                  strings.hybridDefaultNote.replaceAll('{route}', defaultTunnel.label),
-                ),
-                const SubSectionDivider(),
                 _StatusLine(store: store, profile: profile, status: status),
-              ],
-            ),
-          ),
-
-          // ---- A. apps ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(icon: AppAssets.iconCategory, title: strings.hybridApps),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!appSupported)
-                  SettingInfoText(strings.hybridAppUnsupported)
-                else ...[
-                  if (apps.isEmpty) SettingInfoText(strings.hybridEmpty) else ruleList(apps, app: true),
-                  SizedBox(height: 4 * s),
-                  SettingActionButton(
-                    keyId: 'hybrid-add-apps',
-                    label: strings.hybridAddApps,
-                    onTap: () => _openAppPicker(context),
-                  ),
-                ],
-              ],
-            ),
-          ),
-
-          // ---- B. domains ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(icon: AppAssets.iconWebsite, title: strings.hybridDomains),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (domains.isEmpty) SettingInfoText(strings.hybridEmpty) else ruleList(domains, app: false),
-                SizedBox(height: 4 * s),
-                SettingActionButton(
-                  keyId: 'hybrid-add-domain',
-                  label: strings.hybridAddDomain,
-                  onTap: () => _openEditor(context, kind: HybridRuleKind.domain),
-                ),
                 const SubSectionDivider(),
-                SettingInfoText(strings.hybridWildcardNote),
+                SettingInfoText(strings.hybridPriority),
+                SizedBox(height: 8 * s),
+                SettingInfoText(strings.hybridLimits),
               ],
             ),
           ),
 
-          // ---- C. IPs ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(icon: AppAssets.iconFilter5, title: strings.hybridIps),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (ips.isEmpty) SettingInfoText(strings.hybridEmpty) else ruleList(ips, app: false),
-                SizedBox(height: 4 * s),
-                SettingActionButton(
-                  keyId: 'hybrid-add-ip',
-                  label: strings.hybridAddIp,
-                  onTap: () => _openEditor(context, kind: HybridRuleKind.cidr),
-                ),
-              ],
-            ),
+          // ---- reset this protocol (only this one) ----
+          SizedBox(height: 20 * s),
+          HxGhostButton(
+            keyId: 'hybrid-reset-profile',
+            label: hx.resetProfile,
+            icon: AppAssets.iconRedo,
+            danger: true,
+            onTap: all.isEmpty ? null : () => _confirmReset(context),
           ),
-
-          SizedBox(height: 16 * s),
-          SettingInfoText(strings.hybridPriority),
-          SizedBox(height: 8 * s),
-          SettingInfoText(strings.hybridLimits),
           SizedBox(height: 16 * s),
         ];
       },
     );
+  }
+
+  // ---- reset --------------------------------------------------------------
+
+  Future<void> _confirmReset(BuildContext context) async {
+    final hx = HybridUxStrings.of(context);
+    final name = AppStrings.of(context).protocolName(profile);
+    final p = profile;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => hxConfirmDialog(
+        ctx,
+        title: hx.resetTitle(name),
+        body: hx.resetBody(hxMainName(ctx, p)),
+        confirm: hx.reset,
+        cancel: hx.cancel,
+        danger: true,
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final before = store.hybridRulesFor(p);
+    await store.setHybridRules(p, const []);
+    if (mounted) _toast(hx.resetDone, undoTo: before, undoProfile: p);
+  }
+
+  // ---- copy from another protocol -----------------------------------------
+
+  Future<void> _openCopy(BuildContext context, List<ProtocolId> sources) async {
+    final hx = HybridUxStrings.of(context);
+    if (sources.isEmpty) {
+      _toast(hx.nothingToCopy);
+      return;
+    }
+    final to = profile;
+    final from = await showModalBottomSheet<ProtocolId>(
+      context: context,
+      backgroundColor: AethColors.bgScreen,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => _CopySheet(store: store, to: to, sources: sources),
+    );
+    if (from == null || !mounted) return;
+    final before = store.hybridRulesFor(to);
+    final next = HybridAppSelection.copyChosen(
+      from: from,
+      fromRules: store.hybridRulesFor(from),
+      to: to,
+      toRules: before,
+    );
+    await store.setHybridRules(to, next);
+    if (mounted) {
+      _toast(hx.copied(HybridAppSelection.chosen(to, next).length), undoTo: before, undoProfile: to);
+    }
   }
 
   // ---- domain / IP editor -------------------------------------------------
@@ -260,19 +551,286 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
   // ---- app picker ---------------------------------------------------------
 
   Future<void> _openAppPicker(BuildContext context) async {
-    final picked = await Navigator.of(context).push<List<HybridRule>>(
-      aethPageRoute<List<HybridRule>>(
+    final p = profile;
+    final picked = await Navigator.of(context).push<HybridPickResult>(
+      aethPageRoute<HybridPickResult>(
         style: store.effectiveMotionStyle(context),
-        builder: (_) => _AppPickerPage(
+        builder: (_) => HybridAppPickerPage(
           store: store,
-          profile: profile,
-          tunnels: tunnels,
-          existing: rules.where((r) => r.kind == HybridRuleKind.app).map((r) => r.value).toSet(),
+          profile: p,
+          initial: HybridAppSelection.chosen(p, store.hybridRulesFor(p)),
         ),
       ),
     );
-    if (picked == null || picked.isEmpty) return;
-    unawaited(_save([...rules, ...picked]));
+    if (picked == null) return;
+    await store.setHybridRules(
+      p,
+      HybridAppSelection.withChosen(p, store.hybridRulesFor(p), picked.chosen, labels: picked.labels),
+    );
+  }
+}
+
+/// A one-line notice under the route map: where / when the choices apply.
+class _Notice extends StatelessWidget {
+  const _Notice({required this.keyId, required this.text, required this.strong});
+
+  final String keyId;
+  final String text;
+  final bool strong;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = hxScale(context);
+    return Container(
+      key: ValueKey(keyId),
+      padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 10 * s),
+      decoration: BoxDecoration(
+        color: strong ? AethColors.accentContainer : AethColors.sheetDescCard,
+        borderRadius: BorderRadius.circular(12 * s),
+        border: strong ? Border.all(color: AethColors.accentBorder) : null,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SvgGlyph(
+            asset: AppAssets.iconInformationCircle,
+            size: 16 * s,
+            color: strong ? AethColors.accentInk : AethColors.textSecondary,
+          ),
+          SizedBox(width: 8 * s),
+          Expanded(
+            child: Text(text,
+                style: hxText(s,
+                    size: 11.5,
+                    w: FontWeight.w500,
+                    height: 1.5,
+                    color: strong ? AethColors.accentInk : AethColors.textSecondary)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One chosen app: icon, name, «via WARP», remove.
+class _ChosenRow extends StatelessWidget {
+  const _ChosenRow({
+    super.key,
+    required this.rule,
+    required this.altName,
+    required this.error,
+    required this.hits,
+    required this.onRemove,
+  });
+
+  final HybridRule rule;
+  final String altName;
+  final bool error;
+  final int? hits;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = hxScale(context);
+    final strings = AppStrings.of(context);
+    final hx = HybridUxStrings.of(context);
+    final name = rule.label ?? rule.value;
+    return Padding(
+      padding: EdgeInsets.only(bottom: 8 * s),
+      child: Container(
+        padding: EdgeInsetsDirectional.only(start: 10 * s, top: 8 * s, bottom: 8 * s, end: 2 * s),
+        decoration: BoxDecoration(
+          color: AethColors.sheetDescCard,
+          borderRadius: BorderRadius.circular(14 * s),
+          border: error ? Border.all(color: AethColors.statusDisconnected, width: 1.2) : null,
+        ),
+        child: Row(
+          children: [
+            AppIconImage(packageName: rule.value, label: name, size: 32 * s),
+            SizedBox(width: 10 * s),
+            Expanded(
+              child: Semantics(
+                label: hx.semChosen(name, altName),
+                child: ExcludeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: hxText(s, size: 13)),
+                      SizedBox(height: 2 * s),
+                      Text(
+                        [
+                          error ? strings.hybridEngineRejected : '${hx.viaLabel} $altName',
+                          if (hits != null && !error) strings.hybridFlows.replaceAll('{n}', '$hits'),
+                        ].join('  |  '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: hxText(s,
+                            size: 10.5,
+                            w: FontWeight.w600,
+                            color: error ? AethColors.statusDisconnected : AethColors.accentInk),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              key: ValueKey('hx-remove-${rule.value}'),
+              tooltip: '${hx.remove} $name',
+              constraints: BoxConstraints(minWidth: 44 * s, minHeight: 44 * s),
+              onPressed: onRemove,
+              icon: SvgGlyph(asset: AppAssets.iconClose, size: 18 * s, color: AethColors.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// An app rule from the older editor, shown as it is (with what it does).
+class _LegacyRow extends StatelessWidget {
+  const _LegacyRow({
+    super.key,
+    required this.rule,
+    required this.note,
+    required this.error,
+    required this.removeLabel,
+    required this.onRemove,
+  });
+
+  final HybridRule rule;
+  final String note;
+  final bool error;
+  final String removeLabel;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = hxScale(context);
+    final name = rule.label ?? rule.value;
+    return Padding(
+      padding: EdgeInsets.only(bottom: 8 * s),
+      child: Container(
+        padding: EdgeInsetsDirectional.only(start: 10 * s, top: 8 * s, bottom: 8 * s, end: 2 * s),
+        decoration: BoxDecoration(
+          color: AethColors.sheetDescCard,
+          borderRadius: BorderRadius.circular(14 * s),
+          border: error ? Border.all(color: AethColors.statusDisconnected, width: 1.2) : null,
+        ),
+        child: Row(
+          children: [
+            Opacity(
+              opacity: rule.enabled ? 1 : 0.55,
+              child: AppIconImage(packageName: rule.value, label: name, size: 30 * s),
+            ),
+            SizedBox(width: 10 * s),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: hxText(s, size: 12.5)),
+                  SizedBox(height: 2 * s),
+                  Text(note,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: hxText(s,
+                          size: 10.5,
+                          w: FontWeight.w500,
+                          color: error ? AethColors.statusDisconnected : AethColors.textSecondary)),
+                ],
+              ),
+            ),
+            IconButton(
+              key: ValueKey('hx-legacy-remove-${rule.id}'),
+              tooltip: '$removeLabel $name',
+              constraints: BoxConstraints(minWidth: 44 * s, minHeight: 44 * s),
+              onPressed: onRemove,
+              icon: SvgGlyph(asset: AppAssets.iconClose, size: 18 * s, color: AethColors.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// «Copy the chosen apps of …» — the other protocols that have picks.
+class _CopySheet extends StatelessWidget {
+  const _CopySheet({required this.store, required this.to, required this.sources});
+
+  final ConnectionStore store;
+  final ProtocolId to;
+  final List<ProtocolId> sources;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = hxScale(context);
+    final strings = AppStrings.of(context);
+    final hx = HybridUxStrings.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20 * s, 20 * s, 20 * s, 16 * s),
+        child: Directionality(
+          textDirection: appContentDirection(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(hx.copyFromTitle, style: hxText(s, size: 15, w: FontWeight.w700)),
+              SizedBox(height: 6 * s),
+              Text(hx.copyNote(hxAltName(context, to)),
+                  style: hxText(s, size: 11.5, w: FontWeight.w500, height: 1.5, color: AethColors.textSecondary)),
+              SizedBox(height: 14 * s),
+              for (final p in sources)
+                Padding(
+                  padding: EdgeInsets.only(bottom: 8 * s),
+                  child: Semantics(
+                    button: true,
+                    onTap: () => Navigator.of(context).pop(p),
+                    label: '${strings.protocolName(p)}, ${hx.chosenCount(HybridAppSelection.chosen(p, store.hybridRulesFor(p)).length)}',
+                    child: ExcludeSemantics(
+                      child: GestureDetector(
+                        key: ValueKey('hybrid-copy-src-${p.name}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => Navigator.of(context).pop(p),
+                        child: Container(
+                          constraints: BoxConstraints(minHeight: 56 * s),
+                          padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 10 * s),
+                          decoration: BoxDecoration(
+                            color: AethColors.cardDark,
+                            borderRadius: BorderRadius.circular(14 * s),
+                            border: Border.all(color: AethColors.hairline),
+                          ),
+                          child: Row(
+                            children: [
+                              ProtocolGlyph(id: p, size: 26 * s),
+                              SizedBox(width: 10 * s),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(strings.protocolName(p), style: hxText(s, size: 13, w: FontWeight.w700)),
+                                    Text(
+                                      hx.chosenCount(HybridAppSelection.chosen(p, store.hybridRulesFor(p)).length),
+                                      style: hxText(s, size: 11, w: FontWeight.w500, color: AethColors.accentInk),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              HxAppStack(rules: HybridAppSelection.chosenRules(p, store.hybridRulesFor(p)), size: 22),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -700,197 +1258,6 @@ class _RuleEditorState extends State<_RuleEditor> {
             SizedBox(height: 16 * s),
             SettingActionButton(keyId: 'hybrid-editor-save', label: strings.hybridSave, onTap: _submit),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// app picker (search + multi-select + one route for the selection)
-// ---------------------------------------------------------------------------
-
-class _AppPickerPage extends StatefulWidget {
-  const _AppPickerPage({
-    required this.store,
-    required this.profile,
-    required this.tunnels,
-    required this.existing,
-  });
-
-  final ConnectionStore store;
-  final ProtocolId profile;
-  final List<HybridTunnel> tunnels;
-  final Set<String> existing;
-
-  @override
-  State<_AppPickerPage> createState() => _AppPickerPageState();
-}
-
-class _AppPickerPageState extends State<_AppPickerPage> {
-  List<InstalledApp>? _apps;
-  bool _failed = false;
-  String _query = '';
-  final Set<String> _picked = {};
-  late String _tunnel =
-      widget.tunnels.firstWhere((t) => !t.isDefault, orElse: () => widget.tunnels.first).id;
-
-  @override
-  void initState() {
-    super.initState();
-    AppCatalog.instance.apps().then((a) {
-      if (mounted) setState(() => _apps = a);
-    }, onError: (_) {
-      if (mounted) setState(() => _failed = true);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final q = _query.trim().toLowerCase();
-    final apps = (_apps ?? const <InstalledApp>[])
-        .where((a) => !widget.existing.contains(a.packageName))
-        .where((a) => q.isEmpty || a.label.toLowerCase().contains(q) || a.packageName.toLowerCase().contains(q))
-        .toList();
-    return SubPageFrame(
-      store: widget.store,
-      title: strings.hybridAddApps,
-      children: () => [
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                key: const ValueKey('hybrid-app-search'),
-                onChanged: (v) => setState(() => _query = v),
-                style: _t(s, size: 13, w: FontWeight.w500),
-                decoration: InputDecoration(
-                  hintText: strings.hybridSearchApps,
-                  hintStyle: _t(s, size: 12, w: FontWeight.w400, color: AethColors.textSecondary),
-                  filled: true,
-                  fillColor: AethColors.sheetDescCard,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12 * s),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              SizedBox(height: 12 * s),
-              Text(strings.hybridPickTunnel, style: _t(s, size: 12)),
-              SizedBox(height: 8 * s),
-              _TunnelChooser(
-                keyId: 'hybrid-picker-tunnel',
-                tunnels: widget.tunnels,
-                selected: _tunnel,
-                onSelect: (t) => setState(() => _tunnel = t),
-              ),
-              SizedBox(height: 12 * s),
-              SettingActionButton(
-                keyId: 'hybrid-picker-save',
-                label: '${strings.hybridSave} (${_picked.length})',
-                onTap: () {
-                  final byPkg = {for (final a in _apps ?? const <InstalledApp>[]) a.packageName: a};
-                  Navigator.of(context).pop([
-                    for (final p in _picked)
-                      HybridRule(
-                        id: HybridRouting.newId(),
-                        kind: HybridRuleKind.app,
-                        value: p,
-                        tunnel: _tunnel,
-                        label: byPkg[p]?.label,
-                      ),
-                  ]);
-                },
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: 16 * s),
-        SubSectionCard(
-          child: _apps == null
-              ? SettingInfoText(_failed ? strings.tunnelAppsLoadFailed : strings.tunnelAppsLoading)
-              : apps.isEmpty
-                  ? SettingInfoText(strings.hybridEmpty)
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final a in apps)
-                          Padding(
-                            padding: EdgeInsets.only(bottom: 8 * s),
-                            child: _PickRow(
-                              key: ValueKey('hybrid-pick-${a.packageName}'),
-                              app: a,
-                              selected: _picked.contains(a.packageName),
-                              onTap: () => setState(() {
-                                _picked.contains(a.packageName)
-                                    ? _picked.remove(a.packageName)
-                                    : _picked.add(a.packageName);
-                              }),
-                            ),
-                          ),
-                      ],
-                    ),
-        ),
-        SizedBox(height: 16 * s),
-      ],
-    );
-  }
-}
-
-class _PickRow extends StatelessWidget {
-  const _PickRow({super.key, required this.app, required this.selected, required this.onTap});
-
-  final InstalledApp app;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final recipe = MotionScope.of(context).recipe;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Duration(milliseconds: recipe.controlMs),
-        curve: ClampedCurve(recipe.controlCurve),
-        padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 9 * s),
-        decoration: BoxDecoration(
-          color: selected ? AethColors.accentConnected : AethColors.sheetDescCard,
-          borderRadius: BorderRadius.circular(14 * s),
-        ),
-        child: Directionality(
-          textDirection: appContentDirection(context),
-          child: Row(
-            children: [
-              AppIconImage(packageName: app.packageName, label: app.label, size: 28 * s),
-              SizedBox(width: 10 * s),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: _t(s)),
-                    Text(app.packageName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
-                  ],
-                ),
-              ),
-              SizedBox(
-                width: 22 * s,
-                height: 22 * s,
-                child: selected
-                    ? SvgPicture.asset(
-                        AppAssets.iconTick,
-                        colorFilter: ColorFilter.mode(AethColors.textPrimary, BlendMode.srcIn),
-                      )
-                    : null,
-              ),
-            ],
-          ),
         ),
       ),
     );
