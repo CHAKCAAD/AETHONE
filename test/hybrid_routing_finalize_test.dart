@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aethone/app.dart';
@@ -17,8 +18,10 @@ import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
+import 'package:aethone/connection/hybrid_app_selection.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
+import 'package:aethone/connection/settings_persistence.dart';
 import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/features/settings/hybrid_app_picker_page.dart';
 import 'package:aethone/features/settings/hybrid_route_widgets.dart';
@@ -228,6 +231,49 @@ Future<_Harness> _connected({ProtocolId active = ProtocolId.psiphonChain}) async
   return _Harness(store, sent);
 }
 
+String _rulesJson(ConnectionStore store, ProtocolId p) =>
+    jsonEncode([for (final r in store.hybridRulesFor(p)) r.toJson()]);
+
+/// What the persisted settings blob holds for [p] after a save.
+Future<Object?> _persisted(ConnectionStore store, ProtocolId p) async {
+  await SettingsPersistence().save(store);
+  final prefs = await SharedPreferences.getInstance();
+  return (jsonDecode(prefs.getString(SettingsKeys.hybridRules)!) as Map)[p.name];
+}
+
+/// Everything about the ACTIVE protocol an edit elsewhere must not move.
+class _ActiveSnapshot {
+  _ActiveSnapshot(this.selected, this.state, this.rules, this.persisted, this.document);
+  final ProtocolId selected;
+  final VpnState state;
+  final String rules;
+  final String persisted;
+  final String document; // the exact policy string the engine is sent
+
+  static Future<_ActiveSnapshot> of(ConnectionStore store) async {
+    final p = store.selectedProtocol;
+    return _ActiveSnapshot(
+      p,
+      store.state,
+      _rulesJson(store, p),
+      jsonEncode(await _persisted(store, p)),
+      HybridRouting.policyJson(p, store.hybridRulesFor(p))!,
+    );
+  }
+
+  Future<void> expectUnchanged(ConnectionStore store, List<String> sent, {required String after}) async {
+    expect(store.selectedProtocol, selected, reason: '$after: the active protocol is still the active one');
+    expect(store.effectiveProtocol, selected, reason: after);
+    expect(store.state, state, reason: '$after: still connected');
+    expect(store.hybridLive(selected), isTrue, reason: after);
+    expect(_rulesJson(store, selected), rules, reason: '$after: active rules in memory');
+    expect(jsonEncode(await _persisted(store, selected)), persisted, reason: '$after: active rules persisted');
+    for (final doc in sent) {
+      expect(doc, document, reason: '$after: every document sent to the engine is the active one, byte-identical');
+    }
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -334,5 +380,115 @@ void main() {
         await tester.runAsync(() => h.store.disconnect());
       });
     }
+  });
+  // -------------------------------------------------------------------------
+  group('editing an INACTIVE protocol while connected', () {
+    test('store: every edit of every inactive protocol leaves the active one byte-identical', () async {
+      final h = await _connected(active: ProtocolId.psiphonChain);
+      final store = h.store;
+      final before = await _ActiveSnapshot.of(store);
+      // what the engine holds right now: one explicit push of the active set
+      await store.pushHybridRules();
+      expect(h.sent, [before.document]);
+      final inactive = [for (final p in HybridAppSelection.profiles) if (p != before.selected) p];
+      var edits = 0;
+      for (final p in inactive) {
+        final other = {for (final q in HybridAppSelection.profiles) if (q != p) q: _rulesJson(store, q)};
+        final steps = <String, List<HybridRule> Function()>{
+          'choose apps': () => HybridAppSelection.withChosen(p, store.hybridRulesFor(p), {_tg, _ig, _wa}),
+          'un-choose one': () => HybridAppSelection.withApp(p, store.hybridRulesFor(p), _ig, chosen: false),
+          'copy from the active protocol': () => HybridAppSelection.copyChosen(
+              from: before.selected,
+              fromRules: store.hybridRulesFor(before.selected),
+              to: p,
+              toRules: store.hybridRulesFor(p)),
+          'add a website rule': () => [
+                ...store.hybridRulesFor(p),
+                _r('w-${p.name}', HybridRuleKind.domain, 'example.org', HybridAppSelection.secondRoute(p).id),
+              ],
+          'clear chosen apps': () => HybridAppSelection.clearChosen(p, store.hybridRulesFor(p)),
+          'reset the protocol': () => const [],
+        };
+        for (final step in steps.entries) {
+          final next = step.value();
+          await store.setHybridRules(p, next);
+          edits++;
+          expect(_rulesJson(store, p), jsonEncode([for (final r in next) r.toJson()]),
+              reason: '${p.name} ${step.key}: the edit itself is saved');
+          await before.expectUnchanged(store, h.sent, after: '${p.name} ${step.key}');
+          // and no OTHER protocol moved either
+          for (final q in other.keys) {
+            expect(_rulesJson(store, q), other[q], reason: '${p.name} ${step.key} vs ${q.name}');
+          }
+          // the inactive protocol is never routed, never sent
+          expect(store.hybridLive(p), isFalse);
+          expect(h.sent.where((d) => (jsonDecode(d) as Map)['profile'] == p.name), isEmpty);
+        }
+      }
+      // The store re-sends the active document after any edit (its live
+      // push does not look at which profile was edited) — measured here:
+      // one identical re-send per edit, never a different document. The
+      // native side (HybridRouter.update) rebuilds the same policy from
+      // the same document and keeps its flow counters, so the re-send is
+      // a no-op for routing.
+      expect(h.sent, hasLength(1 + edits));
+      expect(h.sent.toSet(), {before.document});
+      await store.disconnect();
+    });
+
+    testWidgets('UI: picker, clear + undo and reset on an inactive protocol page keep the engine document identical',
+        (tester) async {
+      await _surface(tester, height: 1600);
+      late _Harness h;
+      await tester.runAsync(() async => h = await _connected(active: ProtocolId.torChain));
+      final store = h.store;
+      late _ActiveSnapshot before;
+      await tester.runAsync(() async => before = await _ActiveSnapshot.of(store));
+
+      await tester.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.psiphonReverse), locale: 'en'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<HxStatusBadge>(find.byKey(const ValueKey('hx-status-badge'))).active, isFalse);
+
+      // pick two apps in the picker and save
+      await tester.ensureVisible(find.byKey(const ValueKey('action-hybrid-add-apps')));
+      await tester.tap(find.byKey(const ValueKey('action-hybrid-add-apps')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hybrid-pick-$_tg')));
+      await tester.tap(find.byKey(const ValueKey('hybrid-pick-$_ig')));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('action-hybrid-picker-save')));
+      await tester.tap(find.byKey(const ValueKey('action-hybrid-picker-save')));
+      await tester.pumpAndSettle();
+      expect(HybridAppSelection.chosen(ProtocolId.psiphonReverse, store.hybridRulesFor(ProtocolId.psiphonReverse)),
+          {_tg, _ig});
+      await tester.runAsync(() => before.expectUnchanged(store, h.sent, after: 'picker save'));
+
+      // clear (with its undo toast) and undo
+      await tester.ensureVisible(find.byKey(const ValueKey('action-hybrid-clear-apps')));
+      await tester.tap(find.byKey(const ValueKey('action-hybrid-clear-apps')));
+      await tester.pumpAndSettle();
+      expect(store.hybridRulesFor(ProtocolId.psiphonReverse), isEmpty);
+      await tester.runAsync(() => before.expectUnchanged(store, h.sent, after: 'clear'));
+      await tester.tap(find.byKey(const ValueKey('hx-undo')));
+      await tester.pumpAndSettle();
+      expect(HybridAppSelection.chosen(ProtocolId.psiphonReverse, store.hybridRulesFor(ProtocolId.psiphonReverse)),
+          {_tg, _ig});
+      await tester.runAsync(() => before.expectUnchanged(store, h.sent, after: 'undo'));
+
+      // reset this (inactive) protocol
+      await tester.ensureVisible(find.byKey(const ValueKey('action-hybrid-reset-profile')));
+      await tester.tap(find.byKey(const ValueKey('action-hybrid-reset-profile')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hx-dialog-confirm')));
+      await tester.pumpAndSettle();
+      expect(store.hybridRulesFor(ProtocolId.psiphonReverse), isEmpty);
+      await tester.runAsync(() => before.expectUnchanged(store, h.sent, after: 'reset'));
+
+      expect(h.sent, isNotEmpty, reason: 'the live push path really ran');
+      expect(_rulesJson(store, ProtocolId.psiphonChain), jsonEncode([for (final r in _seed()['psiphonChain']!) r.toJson()]),
+          reason: 'the third protocol is untouched too');
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => store.disconnect());
+    });
   });
 }
