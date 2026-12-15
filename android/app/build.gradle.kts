@@ -138,3 +138,14 @@ dependencies {
 flutter {
     source = "../.."
 }
+
+// CI evidence: every JVM unit test prints its own PASSED / SKIPPED /
+// FAILED line, so the routing suites the workflows select with --tests
+// (HybridPolicyTest, HybridAppSelectionBoundaryTest, …) are countable
+// from the job log itself. Logging only — no test, filter or task changes.
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
