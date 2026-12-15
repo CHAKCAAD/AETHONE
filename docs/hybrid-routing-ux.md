@@ -74,6 +74,18 @@ document (tested). Reverting the branch needs no data migration.
   filters, chosen apps first (stable order), lazy bounded list, animated
   check, count, unselect-all, Save (N), unsaved-changes guard.
 
+* Settings main page, Routing row: the hybrid part counts the ACTIVE
+  protocol only, with chosen apps, website/IP rules (switched on) and
+  rules from an earlier version kept apart («Hybrid: 2 apps on route 2,
+  1 site/IP rules, 2 older rules»); with no hybrid protocol active it says
+  «N protocols set up, not active». It no longer adds up every enabled rule
+  of every protocol (`HybridAppSelection.summaryOf`).
+* Glyphs: IRANYekanX has no → ← · — –. Route hops are drawn with the route
+  map's chevron icon (`HxRouteLabel`, `HxArrowText`, mirrored in RTL);
+  separators use • (and ، ؛ in Persian) via `hxFontSafe`.
+* The protocol switcher scrolls the edited chip into view on open and on
+  every switch (only the chip row scrolls).
+
 All strings: `lib/l10n/hybrid_ux_strings.dart` (fa/en/ru/zh/tk), separate
 from `app_strings.dart` to avoid conflicts with concurrent work.
 
@@ -88,3 +100,12 @@ from `app_strings.dart` to avoid conflicts with concurrent work.
   `HybridAppSelectionBoundaryTest.kt` runs that file through
   `HybridRouter.parse → HybridPolicy.build → decide` (CI `routing.*`).
 * `test/zz_hybrid_ux_shots_test.dart` — PNGs when `HR_SHOTS_DIR` is set.
+* `test/hybrid_routing_finalize_test.dart` — no glyph missing from the
+  bundled font (read from its `cmap`) on the hybrid pages in fa/en;
+  editing an inactive protocol while connected (store and UI) leaves the
+  active protocol, the connection state, the in-memory and persisted
+  active rules and every document sent to the engine byte-identical (the
+  store re-sends the unchanged active document after any edit — a no-op
+  for HybridRouter.update); switcher chip in view (fa/en, 280–402 dp).
+* JVM tests log each test (`build.gradle.kts` testLogging) so CI logs show
+  the routing suites' counts.
