@@ -451,9 +451,9 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
                 const SubSectionDivider(),
                 _StatusLine(store: store, profile: profile, status: status),
                 const SubSectionDivider(),
-                SettingInfoText(strings.hybridPriority),
+                _InfoArrowText(strings.hybridPriority),
                 SizedBox(height: 8 * s),
-                SettingInfoText(strings.hybridLimits),
+                _InfoArrowText(strings.hybridLimits),
               ],
             ),
           ),
@@ -870,20 +870,55 @@ class _TunnelLine extends StatelessWidget {
             ),
           ),
           SizedBox(width: 8 * s),
+          // the hops with the route map's chevrons (the font has no → / ·)
           Expanded(
-            child: Text(
-              tunnel.isDefault ? '${tunnel.label} · $defaultLabel' : tunnel.label,
-              textDirection: TextDirection.ltr,
-              textAlign: TextAlign.start,
-              style: _t(s, size: 12),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: HxRouteLabel(
+                route: tunnel,
+                suffix: tunnel.isDefault ? defaultLabel : null,
+                style: _t(s, size: 12),
+              ),
             ),
           ),
-          Text('127.0.0.1:${tunnel.port}', style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
+          Text('127.0.0.1:${tunnel.port}',
+              textDirection: TextDirection.ltr,
+              style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
           if (flows != null) ...[
             SizedBox(width: 8 * s),
-            Text('· $flows', style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
+            Text('\u2022 $flows', style: _t(s, size: 10, w: FontWeight.w400, color: AethColors.textSecondary)),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// [SettingInfoText]'s look for the technical notes, with their arrows
+/// drawn as chevrons and the font-missing dashes replaced ([HxArrowText]).
+class _InfoArrowText extends StatelessWidget {
+  const _InfoArrowText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final dir = appContentDirection(context);
+    return Directionality(
+      textDirection: dir,
+      child: SizedBox(
+        width: double.infinity,
+        child: HxArrowText(
+          text,
+          textDirection: dir,
+          style: TextStyle(
+            fontFamily: 'IRANYekanX',
+            fontWeight: FontWeight.w400,
+            fontSize: 11,
+            height: 1.7,
+            color: AethColors.textSecondary,
+          ),
+        ),
       ),
     );
   }
@@ -990,7 +1025,7 @@ class _RuleRow extends StatelessWidget {
                           if (app || note != null) ...[
                             SizedBox(height: 2 * s),
                             Text(
-                              [if (app) rule.value, ?note].join(' · '),
+                              [if (app) rule.value, ?note].join(' \u2022 '),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: _t(s,
@@ -1071,12 +1106,9 @@ class _TunnelChooser extends StatelessWidget {
                   color: t.id == selected ? AethColors.accentConnected : AethColors.bgScreen,
                   borderRadius: BorderRadius.circular(10 * s),
                 ),
-                child: Text(
-                  t.label,
-                  textAlign: TextAlign.center,
-                  textDirection: TextDirection.ltr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: HxRouteLabel(
+                  route: t,
+                  center: true,
                   style: _t(s,
                       size: 11,
                       w: t.id == selected ? FontWeight.w700 : FontWeight.w500),

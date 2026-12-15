@@ -252,7 +252,12 @@ void main() {
       store.selectedProtocol = ProtocolId.psiphonChain;
       await tester.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.psiphonChain)));
       await tester.pumpAndSettle();
-      expect(find.text('WARP → Psiphon · پیش‌فرض'), findsOneWidget);
+      // the default tunnel line: its hops with chevrons (the font has no
+      // → / ·), then «• پیش‌فرض»
+      final line = find.byKey(const ValueKey('hx-route-label-psiphon'));
+      expect(find.descendant(of: line, matching: find.text('وارپ')), findsOneWidget);
+      expect(find.descendant(of: line, matching: find.text('سایفون')), findsOneWidget);
+      expect(find.descendant(of: line, matching: find.text(' \u2022 پیش‌فرض')), findsOneWidget);
 
       await tester.ensureVisible(find.byKey(const ValueKey('action-hybrid-add-domain')));
       await tester.tap(find.byKey(const ValueKey('action-hybrid-add-domain')));

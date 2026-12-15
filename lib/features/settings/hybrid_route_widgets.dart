@@ -90,6 +90,120 @@ class HxFlowArrow extends StatelessWidget {
   }
 }
 
+/// The punctuation the bundled IRANYekanX font has no glyph for (checked
+/// against its cmap: no U+2192 →, U+2190 ←, U+00B7 ·, U+2014 —, U+2013 –).
+/// Anything the hybrid pages draw goes through [hxFontSafe] /
+/// [HxArrowText] so none of them reaches the screen as a tofu box or a
+/// fallback-font glyph. The bullet • (U+2022) and the Persian ، ؛ are in
+/// the font and are what the rest of AETHONE already uses
+/// (home_map_state.dart maps · → • the same way).
+const Set<String> hxGlyphsMissingFromFont = {'\u2192', '\u2190', '\u00B7', '\u2014', '\u2013'};
+
+/// [text] with the separators the font lacks replaced by ones it has:
+/// · → •, a spaced dash → «؛ » (RTL) / «; » (LTR), a bare dash → «-».
+/// Arrows are not touched here: [HxArrowText] draws them as chevrons.
+String hxFontSafe(String text, {required bool rtl}) => text
+    .replaceAll('\u00B7', '\u2022')
+    .replaceAll(RegExp(' [\u2014\u2013] '), rtl ? '\u061B ' : '; ')
+    .replaceAll(RegExp('[\u2014\u2013]'), '-');
+
+/// A sentence whose «→ / ←» arrows are drawn with the same chevron glyph
+/// as the route map ([HxFlowArrow]), pointing in the paragraph's reading
+/// direction (the strings write → in LTR locales and ← in Persian; both
+/// mean «then»). Directional marks around each chevron keep it between
+/// the two words it separates under the bidi algorithm, even when those
+/// words are Latin inside a Persian sentence.
+class HxArrowText extends StatelessWidget {
+  const HxArrowText(this.text, {super.key, required this.style, this.textDirection});
+
+  final String text;
+  final TextStyle style;
+  final TextDirection? textDirection;
+
+  @override
+  Widget build(BuildContext context) {
+    final dir = textDirection ?? Directionality.of(context);
+    final rtl = dir == TextDirection.rtl;
+    final mark = rtl ? '\u200F' : '\u200E';
+    final parts = hxFontSafe(text, rtl: rtl).split(RegExp(r'\s*[\u2192\u2190]\s*'));
+    final size = (style.fontSize ?? 12) * 0.95;
+    return Text.rich(
+      key: const ValueKey('hx-arrow-text'),
+      TextSpan(children: [
+        for (var i = 0; i < parts.length; i++) ...[
+          TextSpan(text: parts[i]),
+          if (i < parts.length - 1) ...[
+            TextSpan(text: '$mark '),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: SvgGlyph(
+                asset: rtl ? AppAssets.iconLeft2 : AppAssets.iconRight2,
+                size: size,
+                color: style.color ?? AethColors.textSecondary,
+              ),
+            ),
+            TextSpan(text: '$mark '),
+          ],
+        ],
+      ]),
+      textDirection: dir,
+      style: style,
+    );
+  }
+}
+
+/// A route's hops in one line of text with chevrons between them
+/// («WARP › Psiphon»), in the reading direction like [HxRouteChain] —
+/// for compact places (technical details, the rule route chooser) where
+/// chips would not fit. [suffix] is appended after a bullet.
+class HxRouteLabel extends StatelessWidget {
+  const HxRouteLabel({
+    super.key,
+    required this.route,
+    required this.style,
+    this.suffix,
+    this.center = false,
+  });
+
+  final HybridTunnel route;
+  final TextStyle style;
+  final String? suffix;
+  final bool center;
+
+  @override
+  Widget build(BuildContext context) {
+    final hx = HybridUxStrings.of(context);
+    final hops = HybridAppSelection.hopsOf(route);
+    final s = hxScale(context);
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final chevron = Padding(
+      padding: EdgeInsets.symmetric(horizontal: 3 * s),
+      child: SvgGlyph(
+        asset: rtl ? AppAssets.iconLeft2 : AppAssets.iconRight2,
+        size: (style.fontSize ?? 12) * 0.95,
+        color: style.color ?? AethColors.textPrimary,
+      ),
+    );
+    return Row(
+      key: ValueKey('hx-route-label-${route.id}'),
+      mainAxisSize: center ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: center ? MainAxisAlignment.center : MainAxisAlignment.start,
+      children: [
+        for (var i = 0; i < hops.length; i++) ...[
+          Flexible(
+            child: Text(hx.hop(hops[i]), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+          if (i < hops.length - 1) chevron,
+        ],
+        if (suffix != null)
+          Flexible(
+            child: Text(' \u2022 $suffix', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+      ],
+    );
+  }
+}
+
 /// A route as hop chips: «[WARP] › [Psiphon] › Internet».
 class HxRouteChain extends StatelessWidget {
   const HxRouteChain({super.key, required this.route, required this.strong, this.showInternet = true});

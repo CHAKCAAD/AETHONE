@@ -17,6 +17,7 @@ import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/features/settings/hybrid_routing_page.dart';
 import 'package:aethone/features/settings/routing_page.dart';
+import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -112,10 +113,20 @@ void main() {
         t.view.physicalSize = const Size(402, 1500);
         await t.pumpWidget(_booth(RoutingSettingsPage(store: store), loc));
         await _save(t, 'after_routing_nohybrid_$sfx');
+        // settings main page: the Routing row's hybrid summary
+        // (no hybrid protocol active → «saved for N protocols»)
+        t.view.physicalSize = const Size(402, 1100);
+        await t.pumpWidget(_booth(SettingsScreen(store: store), loc));
+        await _save(t, 'after_settings_main_nohybrid_$sfx');
+        t.view.physicalSize = const Size(402, 1500);
         // routing page, psiphonChain active
         store.selectedProtocol = ProtocolId.psiphonChain;
         await t.pumpWidget(_booth(RoutingSettingsPage(store: store), loc));
         await _save(t, 'after_routing_active_$sfx');
+        // settings main page with psiphonChain active (its own counts)
+        t.view.physicalSize = const Size(402, 1100);
+        await t.pumpWidget(_booth(SettingsScreen(store: store), loc));
+        await _save(t, 'after_settings_main_active_$sfx');
         // hybrid page of the active protocol (with a legacy rule)
         t.view.physicalSize = const Size(402, 2500);
         await t.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.psiphonChain), loc));
