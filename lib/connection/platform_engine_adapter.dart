@@ -3852,6 +3852,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_stale(gen) || !_lanternActive) return;
     final countries = lanternCountriesOf(reply);
     if (countries.isNotEmpty) _emit(EngineLanternServers(countries));
+    // v1.2.1 — «WARP over Lantern»: the pick already rode `--location`
+    // at start; a post-connect server switch would cut the WARP carrier,
+    // and the session's exit is WARP, not this Lantern server.
+    if (_lanternHybridSession == ProtocolId.lanternReverse) return;
     final pick = _config?.lanternLocation ?? LocationWheelPolicy.autoCode;
     final active = _lanternActiveCountry(reply);
     if (pick != LocationWheelPolicy.autoCode && active != pick) {
@@ -3933,6 +3937,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// session (the sidecar switches servers without a reconnect).
   Future<void> applyLanternLocation(String code) async {
     if (!_lanternActive) return;
+    if (_lanternHybridSession == ProtocolId.lanternReverse) return;
     await _selectLanternLocation(code);
   }
 

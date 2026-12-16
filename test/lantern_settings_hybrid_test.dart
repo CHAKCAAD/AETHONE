@@ -64,13 +64,10 @@ void main() {
             await t.pumpWidget(_booth(LanternSettingsPage(store: store), locale));
             await t.pumpAndSettle();
             final s = _strings(t);
-            expect(find.text(s.secLanternModes), findsOneWidget);
-            for (final id in LanternSettingsPage.modes) {
-              final row = find.byKey(ValueKey('nav-lantern-mode-${id.name}'));
-              await t.ensureVisible(row);
-              await t.pumpAndSettle();
-              expect(row, findsOneWidget);
-            }
+            // v1.2.1 — no «Lantern modes» list; the exit location leads.
+            expect(find.text(s.secLanternModes), findsNothing);
+            final exit = find.text(s.secExitLocation);
+            expect(exit, findsOneWidget);
             final leg = find.text(s.secLanternLeg);
             await t.ensureVisible(leg);
             expect(leg, findsOneWidget);
@@ -123,57 +120,18 @@ void main() {
     expect(find.text(s.lanternLegReverseMapped), findsNothing);
   });
 
-  testWidgets('the mode rows show the REAL base per direction', (t) async {
-    await _surface(t, const Size(402, 874));
-    final store = _store()
-      ..updateCore((c) => c.lanternLegProtocol = AetherLegProtocol.goolClassic);
-    await t.pumpWidget(_booth(LanternSettingsPage(store: store), 'en'));
-    await t.pumpAndSettle();
-    final s = _strings(t);
-    String descOf(ProtocolId id) {
-      final row = find.byKey(ValueKey('nav-lantern-mode-${id.name}'));
-      final texts = t
-          .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
-          .map((w) => w.data ?? '')
-          .join('\n');
-      return texts;
-    }
-
-    final low = descOf(ProtocolId.lanternChain);
-    final wol = descOf(ProtocolId.lanternReverse);
-    expect(low, contains('WARP → Lantern'));
-    expect(low, contains(s.aetherLegName(AetherLegProtocol.goolClassic)));
-    expect(wol, contains('Lantern → WARP'));
-    expect(wol, contains('${s.aetherLegName(AetherLegProtocol.masque)} · HTTP/2'));
-    expect(wol, isNot(contains(s.aetherLegName(AetherLegProtocol.goolClassic))));
-    // Standalone Lantern carries no Aether base line.
-    expect(descOf(ProtocolId.lantern), isNot(contains(s.lanternModeBaseIs)));
-  });
-
-  testWidgets('a tap on a mode selects exactly that protocol (item 8, 12)',
+  testWidgets('v1.2.1 — the exit location heads the page, no mode list',
       (t) async {
     await _surface(t, const Size(402, 874));
     final store = _store();
     await t.pumpWidget(_booth(LanternSettingsPage(store: store), 'fa'));
     await t.pumpAndSettle();
     final s = _strings(t);
-    for (final id in [
-      ProtocolId.lanternReverse,
-      ProtocolId.lanternChain,
-      ProtocolId.lantern,
-    ]) {
-      final row = find.byKey(ValueKey('nav-lantern-mode-${id.name}'));
-      await t.ensureVisible(row);
-      await t.tap(row);
-      await t.pumpAndSettle();
-      expect(store.selectedProtocol, id);
-      // the selected row is marked «in use», only that one
-      expect(
-        find.descendant(of: row, matching: find.text(s.lanternModeInUse)),
-        findsOneWidget,
-      );
-      expect(find.text(s.lanternModeInUse), findsOneWidget);
-    }
+    expect(find.byKey(const ValueKey('nav-lantern-mode-lantern')), findsNothing);
+    expect(find.text(s.lanternModeInUse), findsNothing);
+    final exitY = t.getTopLeft(find.text(s.secExitLocation)).dy;
+    final legY = t.getTopLeft(find.text(s.secLanternLeg)).dy;
+    expect(exitY, lessThan(legY), reason: 'exit location first');
   });
 
   testWidgets('no hybrid build (Windows/Linux): the honest platform note',

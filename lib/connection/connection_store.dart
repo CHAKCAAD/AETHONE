@@ -509,9 +509,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     final engine = _engine;
     if (engine is PlatformEngineAdapter &&
         _machine.current == VpnState.connected &&
-        // v1.2 — every sidecar session: the exit (Lantern, Lantern over
-        // WARP) or the carrier of WARP (WARP over Lantern).
-        effectiveProtocol.usesLantern) {
+        // v1.2.1 — only where Lantern is the EXIT (Lantern, Lantern over
+        // WARP). Under «WARP over Lantern» a live server switch would cut
+        // the WARP carrier mid-session, so the pick applies on the next
+        // connect there.
+        effectiveProtocol.isLanternExit) {
       unawaited(engine.applyLanternLocation(pick));
     }
   }
@@ -598,7 +600,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       if (torLocation == code) return;
       torLocation = code;
       notifyListeners();
-    } else if (effective.isLanternExit) {
+    } else if (effective.usesLanternLocation) {
       setLanternLocation(code);
     } else {
       selectCountry(code);
@@ -618,7 +620,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     }
     if (effective.isPsiphon) return psiphonLocation;
     if (effective.isTor) return torLocation;
-    if (effective.isLanternExit) return lanternLocation;
+    if (effective.usesLanternLocation) return lanternLocation;
     return selectedCountryCode ?? 'ir';
   }
 

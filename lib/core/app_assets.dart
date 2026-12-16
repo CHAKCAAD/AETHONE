@@ -77,6 +77,12 @@ extension ProtocolIdX on ProtocolId {
   /// «WARP over Lantern» exits through WARP.
   bool get isLanternExit =>
       this == ProtocolId.lantern || this == ProtocolId.lanternChain;
+
+  /// v1.2.1 — the modes whose home wheel picks the Lantern location: every
+  /// sidecar mode. Under «WARP over Lantern» the pick is the Lantern
+  /// server that CARRIES WARP (the exit stays WARP), so it applies on the
+  /// next connect there, never as a live server switch.
+  bool get usesLanternLocation => usesLantern;
 }
 
 abstract final class AppAssets {

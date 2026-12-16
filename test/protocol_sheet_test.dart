@@ -127,16 +127,17 @@ void main() {
         reason: 'horizontally centred on the 402 frame',
       );
 
-      // The first row's top sits 53 below the panel's top edge (y355).
-      final wg = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-wireguard')),
+      // The first row's top sits 53 below the panel's top edge; v1.2.1 —
+      // that row is the full-width Auto card (402 − 2×33 = 336).
+      final auto = tester.getRect(
+        find.byKey(const ValueKey('proto-tile-auto')),
       );
       expect(
-        wg.top,
+        auto.top,
         closeTo(panel.top + AethGeometry.protoSheetGridTop, 1),
       );
-      expect(wg.height, closeTo(AethGeometry.protoSheetCardH, 1));
-      expect(wg.width, closeTo(AethGeometry.protoSheetCardW, 1.5));
+      expect(auto.height, closeTo(AethGeometry.protoSheetCardH, 1));
+      expect(auto.width, closeTo(402 - 2 * AethGeometry.protoSheetInset, 1.5));
 
       // The barrier dims (flutterfx recipe, alpha 0.38 at full open).
       final barrier = tester.widget<DecoratedBox>(
@@ -175,46 +176,64 @@ void main() {
         expect(sheetText(label), findsOneWidget, reason: label);
       }
 
-      // LTR-locked reading (the grid never bidi-flips under the fa
-      // locale): wireguard on the visual LEFT, auto on the RIGHT.
-      final wg = tester.getCenter(sheetText('Wireguard'));
-      final auto = tester.getCenter(sheetText('Auto'));
-      expect(auto.dx, greaterThan(wg.dx));
+      for (final label in ['Lantern', 'low', 'wol']) {
+        expect(sheetText(label), findsOneWidget, reason: label);
+      }
 
-      // Column order down the rows: mim below wireguard, masq below auto.
-      expect(
-        tester.getCenter(sheetText('M I M')).dy,
-        greaterThan(wg.dy),
-      );
-      expect(
-        tester.getCenter(sheetText('Masque')).dx,
-        greaterThan(tester.getCenter(sheetText('M I M')).dx),
-      );
+      // v1.2.1 (owner round, 2026-12-16) — Auto is the ONE full-width
+      // card on top; every other card is a grid cell.
+      Rect tile(ProtocolId id) =>
+          tester.getRect(find.byKey(ValueKey('proto-tile-${id.name}')));
+      final auto = tile(ProtocolId.auto);
+      for (final id in ProtocolId.values) {
+        if (id == ProtocolId.auto) continue;
+        final f = find.byKey(ValueKey('proto-tile-${id.name}'));
+        if (f.evaluate().isEmpty) continue;
+        expect(tester.getRect(f).width, lessThan(auto.width - 1),
+            reason: '${id.name} narrower than Auto');
+        expect(tester.getRect(f).top, greaterThan(auto.bottom),
+            reason: '${id.name} below Auto');
+      }
+      expect(tile(ProtocolId.lantern).height,
+          closeTo(AethGeometry.protoSheetCardH, 1));
+      expect(tile(ProtocolId.lantern).width,
+          closeTo(tile(ProtocolId.torOnly).width, 1),
+          reason: 'Lantern is a regular card now');
 
-      // The grid's last pair row sits one Lantern row (84) above the
-      // wide Lantern card; v1.2 — the wol | low pair row (another 84)
-      // follows it and ends 25 above the panel's bottom.
+      // The family COLUMNS (LTR-locked): Tor | Psiphon | Lantern, and
+      // only → chain → reverse straight down each column.
+      void column(List<ProtocolId> ids) {
+        for (var i = 1; i < ids.length; i++) {
+          expect(tile(ids[i]).left, closeTo(tile(ids[0]).left, 1),
+              reason: '${ids[i].name} under ${ids[0].name}');
+          expect(tile(ids[i]).top, greaterThan(tile(ids[i - 1]).bottom),
+              reason: '${ids[i].name} below ${ids[i - 1].name}');
+        }
+      }
+
+      column([ProtocolId.torOnly, ProtocolId.torChain, ProtocolId.torReverse]);
+      column([
+        ProtocolId.psiphonOnly,
+        ProtocolId.psiphonChain,
+        ProtocolId.psiphonReverse,
+      ]);
+      column([
+        ProtocolId.lantern,
+        ProtocolId.lanternChain,
+        ProtocolId.lanternReverse,
+      ]);
+      expect(tile(ProtocolId.psiphonOnly).left,
+          greaterThan(tile(ProtocolId.torOnly).left));
+      expect(tile(ProtocolId.lantern).left,
+          greaterThan(tile(ProtocolId.psiphonOnly).left));
+
+      // The last family row ends 25 above the panel's bottom.
       final panel = tester.getRect(
         find.byKey(const ValueKey('proto-sheet-panel')),
       );
-      final lastRow = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-psiphonReverse')),
-      );
-      expect(
-        panel.bottom - lastRow.bottom,
-        closeTo(25 +
-            AethGeometry.protoSheetLanternRow +
-            AethGeometry.protoSheetLanternHybridRow, 2),
-      );
-      final wol = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-lanternReverse')),
-      );
-      final low = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-lanternChain')),
-      );
-      expect(panel.bottom - wol.bottom, closeTo(25, 2));
-      expect(low.top, closeTo(wol.top, 0.5));
-      expect(low.left, greaterThan(wol.left), reason: 'chain on the right');
+      expect(panel.bottom - tile(ProtocolId.lanternReverse).bottom,
+          closeTo(25, 2));
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -325,8 +344,8 @@ void main() {
   );
 
   testWidgets(
-    'Lantern round — the full-width Lantern card closes the grid and '
-    'commits ProtocolId.lantern', (tester) async {
+    'v1.2.1 — the Lantern card heads the Lantern column and commits '
+    'ProtocolId.lantern', (tester) async {
       tester.view.physicalSize = const Size(402 * 3, 874 * 3);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
@@ -337,19 +356,12 @@ void main() {
       final lantern = tester.getRect(
         find.byKey(const ValueKey('proto-tile-lantern')),
       );
-      final wot = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-torReverse')),
+      final psiphon = tester.getRect(
+        find.byKey(const ValueKey('proto-tile-psiphonOnly')),
       );
-      final wop = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-psiphonReverse')),
-      );
-      // Spans both grid columns, one card + gap below the last row.
-      expect(lantern.left, closeTo(wot.left, 1));
-      expect(lantern.right, closeTo(wop.right, 1));
-      expect(
-        lantern.top,
-        closeTo(wot.bottom + AethGeometry.protoSheetCardGap, 1),
-      );
+      // Same row as Tor | Psiphon, one regular card wide.
+      expect(lantern.top, closeTo(psiphon.top, 0.5));
+      expect(lantern.width, closeTo(psiphon.width, 1));
       expect(lantern.height, closeTo(AethGeometry.protoSheetCardH, 1));
       expect(find.text('Lantern'), findsOneWidget);
 
@@ -454,8 +466,8 @@ void main() {
   );
 
   testWidgets(
-    'round 25 — the logos pack to the tile\'s LEFT edge (two aligned '
-    'columns) and the per-tile calibrated heights are back', (tester) async {
+    'v1.2.1 — every cell centres its logo over its label: one x per '
+    'family column, the logos capped, one label size', (tester) async {
       tester.view.physicalSize = const Size(402 * 3, 874 * 3);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
@@ -463,66 +475,39 @@ void main() {
       final store = ConnectionStore(engine: ScriptedEngine());
       await _openSheet(tester, store);
 
-      // The glyph inside a tile (the view is 402 logical — s = 1).
       Finder glyph(ProtocolId id) => find.descendant(
             of: find.byKey(ValueKey('proto-tile-${id.name}')),
             matching: find.byType(ProtocolGlyph),
           );
+      Rect tile(ProtocolId id) =>
+          tester.getRect(find.byKey(ValueKey('proto-tile-${id.name}')));
+      double cx(ProtocolId id) => tester.getCenter(glyph(id)).dx;
 
-      // The column anchors are derived from the tiles' OWN rects (the
-      // grid rides Expanded slots, so the right column starts at 209.5,
-      // not the frame's nominal 209): a Container with BOTH a decoration
-      // border and padding MERGES them (_paddingIncludingDecoration), so
-      // every glyph leads its column from the tile's left edge + the
-      // 4px ring band + the round-25 left pad.
-      final colLeft = tester
-              .getRect(find.byKey(const ValueKey('proto-tile-wireguard')))
-              .left +
-          AethGeometry.protoSheetCardBorder +
-          AethGeometry.protoSheetTilePadLeft;
-      final colRight =
-          tester.getRect(find.byKey(const ValueKey('proto-tile-auto'))).left +
-              AethGeometry.protoSheetCardBorder +
-              AethGeometry.protoSheetTilePadLeft;
-      for (final id in [
-        ProtocolId.wireguard,
-        ProtocolId.mim,
-        ProtocolId.goolClassic,
-        ProtocolId.torOnly,
-        ProtocolId.torChain,
-        ProtocolId.torReverse,
-      ]) {
-        expect(tester.getTopLeft(glyph(id)).dx, closeTo(colLeft, 0.5),
-            reason: '${id.name} leads the left column');
+      for (final id in ProtocolId.values) {
+        if (id == ProtocolId.auto) continue;
+        if (find.byKey(ValueKey('proto-tile-${id.name}')).evaluate().isEmpty) {
+          continue;
+        }
+        expect(cx(id), closeTo(tile(id).center.dx, 0.5), reason: id.name);
+        expect(tester.getSize(glyph(id)).height, lessThanOrEqualTo(24.5),
+            reason: id.name);
       }
-
-      // RIGHT COLUMN — same rule, its own anchor.
-      for (final id in [
-        ProtocolId.auto,
-        ProtocolId.masque,
-        ProtocolId.gool,
-        ProtocolId.psiphonOnly,
-        ProtocolId.psiphonChain,
-        ProtocolId.psiphonReverse,
+      for (final col in [
+        [ProtocolId.wireguard, ProtocolId.torOnly, ProtocolId.torChain,
+          ProtocolId.torReverse],
+        [ProtocolId.masque, ProtocolId.psiphonOnly, ProtocolId.psiphonChain,
+          ProtocolId.psiphonReverse],
+        [ProtocolId.mim, ProtocolId.lantern, ProtocolId.lanternChain,
+          ProtocolId.lanternReverse],
       ]) {
-        expect(tester.getTopLeft(glyph(id)).dx, closeTo(colRight, 0.5),
-            reason: '${id.name} leads the right column');
+        for (final id in col.skip(1)) {
+          expect(cx(id), closeTo(cx(col.first), 0.5), reason: id.name);
+        }
       }
-      expect(colRight, greaterThan(colLeft));
-
-      // The per-tile calibrated heights are RESTORED (the round-24
-      // uniform 24 ref-px box is retired): spot-check the extremes +
-      // the frame's own values.
-      expect(tester.getSize(glyph(ProtocolId.wireguard)).height,
-          closeTo(19, 0.5));
+      // Auto keeps its calibrated 23 on the wide card.
       expect(tester.getSize(glyph(ProtocolId.auto)).height,
           closeTo(23, 0.5));
-      expect(tester.getSize(glyph(ProtocolId.mim)).height,
-          closeTo(28, 0.5));
-      expect(tester.getSize(glyph(ProtocolId.psiphonOnly)).height,
-          closeTo(34, 0.5));
-      expect(tester.getSize(glyph(ProtocolId.psiphonReverse)).height,
-          closeTo(31, 0.5));
+      expect(tester.takeException(), isNull);
     },
   );
 }

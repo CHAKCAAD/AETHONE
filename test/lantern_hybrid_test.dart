@@ -48,6 +48,16 @@ void main() {
       expect(ProtocolId.lantern.isLanternExit, isTrue);
       expect(_low.isLanternExit, isTrue);
       expect(_wol.isLanternExit, isFalse, reason: 'WOL exits through WARP');
+      // v1.2.1 — the Lantern location still applies under WOL (the
+      // Lantern server that carries WARP): every sidecar mode picks it.
+      expect(ProtocolId.lantern.usesLanternLocation, isTrue);
+      expect(_low.usesLanternLocation, isTrue);
+      expect(_wol.usesLanternLocation, isTrue);
+      expect(LocationWheelPolicy.selectable(_wol), isTrue);
+      expect(
+        LocationWheelPolicy.allowedCodes(_wol, lanternCountries: ['de', 'nl']),
+        [LocationWheelPolicy.autoCode, 'de', 'nl'],
+      );
       for (final id in ProtocolId.values) {
         if (id == ProtocolId.lantern || id.isLanternHybrid) continue;
         expect(id.usesLantern, isFalse, reason: '$id');
@@ -76,11 +86,11 @@ void main() {
           TransportModes.all.length);
     });
 
-    test('the Lantern location wheel: LOW picks the exit, WOL does not '
-        'offer an exit wheel', () {
+    test('the Lantern location wheel: LOW picks the exit; v1.2.1 — WOL '
+        'picks the Lantern server that carries WARP', () {
       expect(LocationWheelPolicy.selectable(ProtocolId.lantern), isTrue);
       expect(LocationWheelPolicy.selectable(_low), isTrue);
-      expect(LocationWheelPolicy.selectable(_wol), isFalse);
+      expect(LocationWheelPolicy.selectable(_wol), isTrue);
     });
 
     test('names in every locale; tiles in the protocol sheet', () {
@@ -388,6 +398,20 @@ void main() {
       expect(File('scripts/radiance-upstream-chain.patch').existsSync(), isTrue);
       expect(File('.github/workflows/native-ci.yml').readAsStringSync(),
           contains('scripts/check_radiance_patches.sh'));
+    });
+  });
+
+  group('v1.2.1 — the home wheel under WARP over Lantern', () {
+    test('selectable; a pick writes the Lantern location', () {
+      final store = ConnectionStore(engine: EngineNotWiredAdapter())
+        ..selectProtocol(_wol)
+        ..applyLanternCountries(['de', 'nl']);
+      expect(store.wheelSelectable, isTrue);
+      expect(store.wheelAllowedCodes,
+          [LocationWheelPolicy.autoCode, 'de', 'nl']);
+      store.selectLocation('nl');
+      expect(store.lanternLocation, 'nl');
+      expect(store.wheelAnchorCode, 'nl');
     });
   });
 }

@@ -125,7 +125,15 @@ device capture was not possible here (no device/emulator).
   takes MASQUE; the legacy single `aetherLegProtocol` is deliberately not
   migrated into it.
 * Lantern location: exit country in Lantern and LOW; in WOL it picks the
-  Lantern server carrying WARP (the exit is WARP).
+  Lantern server carrying WARP (the exit is WARP). v1.2.1: the home wheel
+  is a selector in all three modes. Under WOL the pick rides `--location`
+  at start only; a change applies on the next connect (a live `/select`
+  would cut the WARP carrier), and no Lantern country is published as
+  the exit.
+* v1.2.1 UI: the Lantern settings page opens on the exit location (the
+  «Lantern modes» list is retired). Protocol sheet, compact style: Auto is
+  the one full-width card; Tor, Psiphon and Lantern are one column each
+  (only / chain / reverse). Gallery style: Lantern | low | wol row.
 * Lantern UDP: Lantern and LOW; WOL is TCP only.
 * Compatible (sequential) SOCKS handshake and the connect budget: all three.
 

@@ -16,11 +16,9 @@
 ///
 /// v1.2 — the Lantern FAMILY page (like the Psiphon page owns the psiphon
 /// family's combined-mode base):
-///  * «Lantern modes» — the three independent choices (Lantern, Lantern
-///    over WARP, WARP over Lantern), each with its real hop order, its exit
-///    and — for the two hybrids — the Aether base it really runs; a tap
-///    selects that exact protocol (ConnectionStore.selectProtocol), the one
-///    in use is marked;
+///  * v1.2.1 (owner round, 2026-12-16): the «Lantern modes» list is
+///    retired (the protocol sheet already selects the three modes) and the
+///    exit location leads the page;
 ///  * «Base of the Lantern combined modes» — CoreSettings.lanternLegProtocol
 ///    (independent of psiphonLegProtocol / torLegProtocol). All five legs
 ///    run verbatim under «Lantern over WARP»; «WARP over Lantern» reaches
@@ -113,17 +111,6 @@ class LanternSettingsPage extends StatelessWidget {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final core = store.coreSettings;
 
-    String modeDescription(ProtocolId id) {
-      final desc = switch (id) {
-        ProtocolId.lanternChain => strings.lanternModeChainDesc,
-        ProtocolId.lanternReverse => strings.lanternModeReverseDesc,
-        _ => strings.lanternModeStandaloneDesc,
-      };
-      if (!id.isLanternHybrid) return desc;
-      return '${strings.lanternModeChain(id)}\n$desc\n'
-          '${strings.lanternModeBaseIs} '
-          '${effectiveBaseLabel(strings, core.lanternLegProtocol, id)}';
-    }
     // Read INSIDE the builder: the frame rebuilds on store changes, and
     // the sidecar's /servers report lands after the page is open.
     List<String> countries() =>
@@ -135,37 +122,28 @@ class LanternSettingsPage extends StatelessWidget {
       icon: AppAssets.protocolLanternLogo(light: AethThemeSync.light),
       iconTinted: false,
       children: () => [
-        // ---- Section (v1.2): the three Lantern modes ----
+        // ---- Section: exit location ----
         SubSectionHeading(
-          icon: AppAssets.iconSwap1,
-          title: strings.secLanternModes,
+          icon: AppAssets.iconLocation,
+          title: strings.secExitLocation,
         ),
         const SubSectionGap.headingToCard(),
         SubSectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < modes.length; i++) ...[
-                if (i > 0) const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'lantern-mode-${modes[i].name}',
-                  icon: AppAssets.protocolLanternLogo(
-                    light: AethThemeSync.light,
-                  ),
-                  title: strings.protocolName(modes[i]),
-                  description: modeDescription(modes[i]),
-                  // The one in use reads «In use» (no chevron); the
-                  // others offer the tap that selects them.
-                  trailingValue: store.selectedProtocol == modes[i]
-                      ? strings.lanternModeInUse
-                      : null,
-                  onTap: () => store.selectProtocol(modes[i]),
-                ),
-              ],
-              if (!LanternPlatform.hybridSupported) ...[
-                const SubSectionDivider(),
-                SettingInfoText(strings.lanternHybridPlatformNote),
-              ],
+              // The SAME list the home wheel's Lantern band offers.
+              SettingsLocationWheel(
+                codes: [LocationWheelPolicy.autoCode, ...countries()],
+                selected: store.lanternLocation,
+                onSelect: store.setLanternLocation,
+              ),
+              const SubSectionDivider(),
+              SettingInfoText(
+                countries().isEmpty
+                    ? strings.lanternLocationEmpty
+                    : strings.lanternLocationDesc,
+              ),
             ],
           ),
         ),
@@ -208,33 +186,10 @@ class LanternSettingsPage extends StatelessWidget {
                     ? strings.lanternLegReverseMapped
                     : strings.lanternLegReverseH2,
               ),
-            ],
-          ),
-        ),
-
-        // ---- Section: exit location ----
-        SizedBox(height: 24 * s),
-        SubSectionHeading(
-          icon: AppAssets.iconLocation,
-          title: strings.secExitLocation,
-        ),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // The SAME list the home wheel's Lantern band offers.
-              SettingsLocationWheel(
-                codes: [LocationWheelPolicy.autoCode, ...countries()],
-                selected: store.lanternLocation,
-                onSelect: store.setLanternLocation,
-              ),
-              const SubSectionDivider(),
-              SettingInfoText(
-                countries().isEmpty
-                    ? strings.lanternLocationEmpty
-                    : strings.lanternLocationDesc,
-              ),
+              if (!LanternPlatform.hybridSupported) ...[
+                const SubSectionDivider(),
+                SettingInfoText(strings.lanternHybridPlatformNote),
+              ],
             ],
           ),
         ),

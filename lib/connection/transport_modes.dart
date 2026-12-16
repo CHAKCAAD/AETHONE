@@ -311,7 +311,7 @@ abstract final class LocationWheelPolicy {
   /// نشون داده نمیشن؟»). Everything else keeps the plain display band
   /// (hidden until connected — the v4.15 #3 rule).
   static bool selectable(ProtocolId id) =>
-      id.isTor || id.isPsiphon || id.isLanternExit;
+      id.isTor || id.isPsiphon || id.usesLanternLocation;
 
   /// The allowed wheel entries for a family selector, AUTO FIRST; null =
   /// the whole flag manifest (plain modes / the post-connect display).
@@ -340,8 +340,11 @@ abstract final class LocationWheelPolicy {
         // Lantern — only the countries Lantern's own server list offered
         // on the last connect (no static list exists); AUTO alone until
         // the first Lantern session reports one.
+        // v1.2.1 — «WARP over Lantern» too: there the pick is the Lantern
+        // server carrying WARP.
         ProtocolId.lantern ||
-        ProtocolId.lanternChain =>
+        ProtocolId.lanternChain ||
+        ProtocolId.lanternReverse =>
           [autoCode, ...(lanternCountries ?? const [])],
         _ => null,
       };
