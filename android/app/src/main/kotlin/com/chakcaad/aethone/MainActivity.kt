@@ -90,12 +90,9 @@ class MainActivity : FlutterActivity() {
 
         /// v2.1.0 — the control-center surfaces' (QS tile / widget)
         /// quick-connect hand-off: the launch intent carries the flag,
-        /// the engine channel consumes it. Set by [onCreate]/
-        /// [onNewIntent] before the Flutter side can ask.
-        const val EXTRA_QUICK_CONNECT = "com.chakcaad.aethone.QUICK_CONNECT"
-
-        @Volatile
-        private var pendingQuickConnect: Boolean = false
+        /// the engine channel consumes it. The request and its wire
+        /// contract live in [QuickConnectHandoff] (one owner).
+        const val EXTRA_QUICK_CONNECT = QuickConnectHandoff.EXTRA
 
         /// True between the consent dialog's launch and its answer
         /// (process-wide: survives an activity recreation).
@@ -108,9 +105,15 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         installCoreLogRedirect()
         // v2.1.0 — the tile/widget launch path: remember the ask; the
-        // Flutter side polls it once the channel is live.
-        pendingQuickConnect =
-            intent?.getBooleanExtra(EXTRA_QUICK_CONNECT, false) == true
+        // Flutter side polls it once the channel is live (the Dart
+        // entrypoint runs after onCreate, so the ask is always armed
+        // before the first pull). A restored activity or a Recents
+        // relaunch re-delivers the old intent — never a new request.
+        QuickConnectHandoff.armOnCreate(
+            extra = QuickConnectHandoff.extraOf(intent),
+            restored = savedInstanceState != null,
+            fromHistory = QuickConnectHandoff.isFromHistory(intent),
+        )
     }
 
     /// v2.1.0 — the singleTop relaunch (the tile/widget tapped while
@@ -118,9 +121,11 @@ class MainActivity : FlutterActivity() {
     /// the engine channel is already up, hand it over directly.
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_QUICK_CONNECT, false)) {
-            pendingQuickConnect = true
-            EngineBridge.channel?.invokeMethod("quickConnect", null)
+        // The poke carries no request: Dart answers it with the same
+        // takeQuickConnect pull the resume path runs, and the atomic
+        // test-and-clear lets exactly one of them connect.
+        if (QuickConnectHandoff.armOnNewIntent(QuickConnectHandoff.extraOf(intent))) {
+            EngineBridge.channel?.invokeMethod(QuickConnectHandoff.METHOD_POKE, null)
         }
     }
 
@@ -451,13 +456,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "vpnStatus" -> result.success(AethoneVpnService.status())
                 // v2.1.0 — the tile/widget quick-connect hand-off: the
-                // Flutter side asks once at startup; the flag clears as
-                // it is read (a stale ask never re-fires).
-                "takeQuickConnect" -> {
-                    val ask = pendingQuickConnect
-                    pendingQuickConnect = false
-                    // v1.0.1 shape: the Dart side reads answer['connect'].
-                    result.success(mapOf("connect" to ask))
+                // Flutter side pulls at startup, on every resume and on
+                // the onNewIntent poke; the flag clears as it is read (a
+                // stale ask never re-fires). Always the contract map
+                // {connect: Boolean} — see QuickConnectHandoff.
+                QuickConnectHandoff.METHOD_TAKE -> {
+                    result.success(QuickConnectHandoff.take())
                 }
                 // v1.0.1 — the transient walk phases for the home widget
                 // ("connecting" while the engine walks, "idle" on a failed
