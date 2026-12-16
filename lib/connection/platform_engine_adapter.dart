@@ -3176,6 +3176,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;
+    // v1.2 — a Lantern hybrid runs TWO processes: when one half dies (the
+    // sidecar, or the Aether job) the other is still alive and must not be
+    // left running a half chain (a WARP job holding 1819 with nothing on
+    // top, or a sidecar whose upstream is gone). The full teardown stops
+    // both in chain order and drops the env upstream; a dead job's cancel
+    // is a no-op.
+    if (_lanternHybridSession != null) {
+      await _hardCleanup();
+    }
     _jobId = null;
     await _clearCoreJob();
     if (_activeMode == ConnectionMode.tunnel) {
