@@ -70,6 +70,7 @@ object LanternSidecar {
         connectTimeout: Int = 180,
         location: String = "",
         routesFile: String = "",
+        upstream: String = "",
     ) {
         stop()
         val bin = File(context.applicationInfo.nativeLibraryDir, BINARY)
@@ -109,7 +110,7 @@ object LanternSidecar {
             // the VpnService excludes from the TUN (no loop).
             if (routesFile.isNotEmpty() && File(routesFile).isFile) listOf("--routes-file", routesFile)
             else emptyList()
-        )
+        ) + upstreamArgs(upstream)
         // Family Shield 2.1 — the gate session's secret FILE (never the secret
         // itself in argv: the shell uid can read other processes' cmdline).
         val gate = com.chakcaad.aethone.shield.LoopbackSession.current(context)
@@ -127,8 +128,28 @@ object LanternSidecar {
         controlToken = token
         Log.i(
             TAG,
-            "Lantern sidecar started (socks 127.0.0.1:$port, session auth ${if (gate != null) "required" else "off"}, routes=${routesFile.ifEmpty { "off" }})",
+            "Lantern sidecar started (socks 127.0.0.1:$port, session auth ${if (gate != null) "required" else "off"}, routes=${routesFile.ifEmpty { "off" }}, upstream=${upstream.ifEmpty { "off" }})",
         )
+    }
+
+    private val LOOPBACK_UPSTREAM = Regex("^127\\.0\\.0\\.1:([0-9]{1,5})$")
+
+    /// v1.2 «Lantern over WARP» — the sidecar chains every Radiance dial
+    /// through the Aether core's WARP listener (`--upstream-socks`,
+    /// native/lanternbridge/cmd/lanternsidecar/upstream.go). Only a
+    /// 127.0.0.1 address is accepted; anything else is refused HERE (an
+    /// IllegalArgumentException the channel reports), never silently dropped
+    /// — a dropped flag would start a standalone Lantern dialling directly.
+    /// Under the gate the sidecar authenticates with the SAME session secret
+    /// file (--socks-auth-file); no secret reaches argv.
+    @JvmStatic
+    fun upstreamArgs(upstream: String): List<String> {
+        if (upstream.isEmpty()) return emptyList()
+        val m = LOOPBACK_UPSTREAM.matchEntire(upstream)
+            ?: throw IllegalArgumentException("Lantern upstream must be 127.0.0.1:<port>, got '$upstream'")
+        val port = m.groupValues[1].toInt()
+        require(port in 1..65535) { "Lantern upstream port out of range: $port" }
+        return listOf("--upstream-socks", upstream)
     }
 
     @Synchronized

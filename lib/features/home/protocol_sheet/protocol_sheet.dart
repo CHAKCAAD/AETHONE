@@ -525,6 +525,13 @@ const List<List<_TileSpec>> _sheetRows = [
   [
     _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
   ],
+  // v1.2 — the Lantern ⇄ WARP hybrids under the Lantern card, chain on the
+  // right like the tow|pow / wot|wop columns (low = Lantern over WARP,
+  // wol = WARP over Lantern).
+  [
+    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
+    _TileSpec(ProtocolId.lanternChain, 'low', 34),
+  ],
 ];
 
 /// One protocol card: 159×67 r17, the LEFT-packed [icon 18 label]
@@ -783,6 +790,10 @@ const List<List<_TileSpec>> _galleryRows = [
   ],
   [
     _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
+  ],
+  [
+    _TileSpec(ProtocolId.lanternChain, 'low', 34),
+    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
   ],
 ];
 

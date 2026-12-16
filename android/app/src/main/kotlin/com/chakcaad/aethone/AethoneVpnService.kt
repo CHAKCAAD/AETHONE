@@ -472,7 +472,11 @@ class AethoneVpnService : VpnService() {
         // as its own process either way). Lantern under the gate is TCP-only:
         // sing-box's SOCKS UDP relay re-latches to any sender on loopback.
         val gate = com.chakcaad.aethone.shield.LoopbackSession.current(this)
-        val tcpOnly = tcpOnly || (gate != null && port == com.chakcaad.aethone.shield.SocksAuth.Listener.LANTERN.port)
+        // v1.2 (Lantern hybrids): ANY route reaching 1822 counts — «WARP over
+        // Lantern» serves Lantern as a hybrid route server, not the default.
+        val tcpOnly = tcpOnly || com.chakcaad.aethone.shield.LanternGate.forcesTcpOnly(
+            gate != null, port, routing?.endpoints?.values ?: emptyList(),
+        )
         val gateKey = gate?.secret?.take(8) ?: ""
         val routingKey = routing?.key ?: ""
         // Family Shield — compiled and handed to libzeptun-jni BEFORE any

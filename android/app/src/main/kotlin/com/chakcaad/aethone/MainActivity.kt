@@ -553,6 +553,9 @@ class MainActivity : FlutterActivity() {
                             call.argument<Int>("connectTimeout") ?: 180,
                             call.argument<String>("location") ?: "",
                             call.argument<String>("routesFile") ?: "",
+                            // v1.2 «Lantern over WARP»: the WARP listener
+                            // the sidecar chains through ("" = standalone).
+                            call.argument<String>("upstream") ?: "",
                         )
                         result.success(null)
                     } catch (t: Throwable) {

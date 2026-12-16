@@ -9,6 +9,13 @@
 /// | PSIPHON → AETHER  | Psiphon → WARP  (1819)         | Psiphon       (1821)|
 /// | AETHER → TOR      | WARP → Tor      (1820)         | WARP          (1819)|
 /// | TOR → AETHER      | Tor → WARP      (1819)         | Tor           (1820)|
+/// | LANTERN OVER WARP | WARP → Lantern  (1822)         | WARP          (1819)|
+/// | WARP OVER LANTERN | Lantern → WARP  (1819)         | Lantern       (1822)|
+///
+/// v1.2 — the two Lantern rows: two PROCESSES (the in-process Aether core
+/// and the Lantern sidecar), both listeners live for the whole session, the
+/// sidecar's 1822 chained through WARP (LOW) or WARP's dials chained
+/// through 1822 (WOL) — see docs/lantern-hybrid.md.
 ///
 /// Every route listed is a real, independently dialable listener; nothing
 /// else is offered (a tunnel that only exists INSIDE another one is shown
@@ -114,7 +121,7 @@ class HybridTunnel {
     required this.isDefault,
   });
 
-  /// 'warp' | 'psiphon' | 'tor' — stable across profiles.
+  /// 'warp' | 'psiphon' | 'tor' | 'lantern' — stable across profiles.
   final String id;
 
   /// The honest chain the traffic takes («WARP → Psiphon»).
@@ -148,6 +155,14 @@ abstract final class HybridRouting {
         ProtocolId.torReverse => const [
             HybridTunnel(id: 'warp', label: 'Tor → WARP', port: 1819, isDefault: true),
             HybridTunnel(id: 'tor', label: 'Tor', port: 1820, isDefault: false),
+          ],
+        ProtocolId.lanternChain => const [
+            HybridTunnel(id: 'lantern', label: 'WARP → Lantern', port: 1822, isDefault: true),
+            HybridTunnel(id: 'warp', label: 'WARP', port: 1819, isDefault: false),
+          ],
+        ProtocolId.lanternReverse => const [
+            HybridTunnel(id: 'warp', label: 'Lantern → WARP', port: 1819, isDefault: true),
+            HybridTunnel(id: 'lantern', label: 'Lantern', port: 1822, isDefault: false),
           ],
         _ => null,
       };

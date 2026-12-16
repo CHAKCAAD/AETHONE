@@ -72,6 +72,8 @@ const List<ProtocolId> protocolCycleOrder = [
   ProtocolId.psiphonChain,
   ProtocolId.psiphonReverse,
   ProtocolId.lantern,
+  ProtocolId.lanternChain,
+  ProtocolId.lanternReverse,
 ];
 
 /// The protocol after [current] in [protocolCycleOrder] (wraps; a
@@ -507,7 +509,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     final engine = _engine;
     if (engine is PlatformEngineAdapter &&
         _machine.current == VpnState.connected &&
-        effectiveProtocol.isLantern) {
+        // v1.2 — every sidecar session: the exit (Lantern, Lantern over
+        // WARP) or the carrier of WARP (WARP over Lantern).
+        effectiveProtocol.usesLantern) {
       unawaited(engine.applyLanternLocation(pick));
     }
   }
@@ -594,7 +598,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       if (torLocation == code) return;
       torLocation = code;
       notifyListeners();
-    } else if (effective.isLantern) {
+    } else if (effective.isLanternExit) {
       setLanternLocation(code);
     } else {
       selectCountry(code);
@@ -614,7 +618,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     }
     if (effective.isPsiphon) return psiphonLocation;
     if (effective.isTor) return torLocation;
-    if (effective.isLantern) return lanternLocation;
+    if (effective.isLanternExit) return lanternLocation;
     return selectedCountryCode ?? 'ir';
   }
 
@@ -1218,7 +1222,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         // park a stale flag on the disconnected home screen.
         if (_machine.current == VpnState.connected) {
           exitCountryCode = code;
-          if (effectiveProtocol.isLantern) _lanternExitPinned = true;
+          if (effectiveProtocol.isLanternExit) _lanternExitPinned = true;
         }
       case EngineSmartAttempt(
           :final candidate,
