@@ -3445,6 +3445,8 @@ void _lanternHybridWalks() {
         adapter.events.listen(events.add);
         adapter.bind(_FixedConfig(
           selectedProtocol: ProtocolId.lanternReverse,
+          // v1.2.1 — a stale WARP wheel pick must NOT pin WARP's exit.
+          selectedCountryCode: 'ir',
           coreSettings: CoreSettings(
             lanternLegProtocol: AetherLegProtocol.wireguard,
           ),
@@ -3462,6 +3464,9 @@ void _lanternHybridWalks() {
             reason: 'WireGuard needs UDP to Cloudflare: mapped to MASQUE');
         expect(args.join(' '), isNot(contains('1822')),
             reason: 'the upstream never rides argv');
+        expect(args, isNot(contains('--exit-loc')),
+            reason: 'v1.2.1 owner log: WARP over Lantern exits where the '
+                'Lantern server is; a WARP pin dropped every tunnel');
         await adapter.disconnect();
         await pumpEventQueue();
         expect(log.indexOf('jobCancel'), lessThan(log.lastIndexOf('lanternStop')),

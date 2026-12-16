@@ -2496,6 +2496,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       case ProtocolId.torChain:
       case ProtocolId.torOnly:
         return null; // no core pin exists — never a fake flag
+      // v1.2.1 — the Lantern hybrids never pin WARP's country. Under «WARP
+      // over Lantern» WARP reaches Cloudflare THROUGH the Lantern server,
+      // so its exit is that server's region (the Lantern location picks
+      // it); the stale WARP wheel pick (e.g. IR) went out as `--exit-loc`
+      // and the core dropped every validated tunnel («exit location DE
+      // does not satisfy the requested policy» — owner device log,
+      // 2026-12-16). Under «Lantern over WARP» the exit is Lantern.
+      case ProtocolId.lanternChain:
+      case ProtocolId.lanternReverse:
+        return null;
       default:
         return config.selectedCountryCode;
     }

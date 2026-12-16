@@ -204,11 +204,11 @@ void main() {
   group('v4.45 — the protocol BOTTOM SHEET geometry (owner CSS + frame)',
       () {
     test('panel, handle, cards, ring and the flutterfx entrance', () {
-      // Panel 402×565: v1.2.1 — six grid rows again (Auto full width,
-      // then the family columns). Top corners r38, shadow 0 -6 64
-      // rgba(0,0,0,0.09).
-      expect(AethGeometry.protoSheetCompactRows, 6);
-      expect(AethGeometry.protoSheetH, 565);
+      // Panel 402×565 + the Lantern round's full-width row (67 + 17):
+      // 649. Top corners r38, shadow 0 -6 64 rgba(0,0,0,0.09).
+      expect(AethGeometry.protoSheetLanternRow, 84);
+      expect(AethGeometry.protoSheetLanternHybridRow, 84);
+      expect(AethGeometry.protoSheetH, 733); // v1.2: + the wol | low row (84)
       expect(AethGeometry.protoSheetRadius, 38);
       expect(AethGeometry.protoSheetShadowDy, -6);
       expect(AethGeometry.protoSheetShadowBlur, 64);

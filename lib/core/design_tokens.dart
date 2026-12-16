@@ -1179,12 +1179,19 @@ abstract final class AethGeometry {
   /// light / `#0F1511` night), top corners r38 (pixel-measured on the
   /// committed frame), shadow `0 -6 64 rgba(0,0,0,0.09)` (owner CSS
   /// Rectangle 88).
-  /// v1.2.1 (owner round, 2026-12-16) — the grid is SIX rows again
-  /// (Auto full width, the direct rows, then the Tor | Psiphon | Lantern
-  /// family columns), so the panel is the frame's own 565 (the Lantern
-  /// rounds' 649 → 733 growth is retired).
-  static const int protoSheetCompactRows = 6;
-  static const double protoSheetH = 565;
+  /// Lantern round — the owner's frame adds ONE full-width Lantern card
+  /// under the 2×6 grid (one more 67 card + 17 gap = 84): 565 → 649, the
+  /// sheet's top rises from y309 to y225 on the 874 reference.
+  static const double protoSheetLanternRow =
+      protoSheetCardH + protoSheetCardGap;
+  /// v1.2 — the Lantern ⇄ WARP hybrids (wol | low) add one more pair row
+  /// under the Lantern card (67 + 17 = 84): 649 → 733. On a squat
+  /// viewport the existing clamp lets the grid scroll, as before.
+  static const double protoSheetLanternHybridRow =
+      protoSheetCardH + protoSheetCardGap;
+  /// v1.2.1 — the same 8 rows (Auto full width + 7 pair rows), so 733.
+  static const double protoSheetH =
+      565 + protoSheetLanternRow + protoSheetLanternHybridRow;
   static const double protoSheetRadius = 38;
   static const double protoSheetShadowDy = -6;
   static const double protoSheetShadowBlur = 64;

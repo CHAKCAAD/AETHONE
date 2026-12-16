@@ -306,7 +306,7 @@ const double _galleryGap = 10;
 
 double protocolSheetHeightFor(ProtocolPickerStyle style) {
   if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
-  const compactRows = AethGeometry.protoSheetCompactRows;
+  const compactRows = 8; // Auto + 7 pair rows
   const compactGridEnd = AethGeometry.protoSheetGridTop +
       compactRows * AethGeometry.protoSheetCardH +
       (compactRows - 1) * AethGeometry.protoSheetCardGap;
@@ -455,7 +455,6 @@ class _SheetPanel extends StatelessWidget {
                     Expanded(
                       child: _ProtoTile(
                         spec: _sheetRows[row][col],
-                        narrow: _sheetRows[row].length >= 2,
                         selected:
                             store.selectedProtocol == _sheetRows[row][col].id,
                         pulsing: pulseId == _sheetRows[row][col].id,
@@ -492,16 +491,15 @@ class _TileSpec {
   final bool wide;
 }
 
-/// The frame's grid, row by row, visual LEFT → RIGHT (v1.2.1 owner round,
-/// 2026-12-16: Auto is the one full-width card; every family is ONE
-/// column — Tor, Psiphon, Lantern side by side, only / chain / reverse
-/// straight down each):
-///   auto (full width)
-///   wireguard | masque | mim
-///   g classic | gool
-///   tor | psiphon | lantern
-///   tow | pow     | low
-///   wot | wop     | wol
+/// The frame's grid, row by row, visual LEFT → RIGHT:
+///   wireguard | auto      mim | masque    g classic | gool
+///   tor | psiphon         tow | pow       wot | wop
+///   lantern (full width)
+///   wol | low
+// v1.2.1 (owner round, 2026-12-16) — pairs as before, the frame's card
+// heights untouched; Auto is the one full-width card, and every family is
+// ONE column (only → chain → reverse straight down): Lantern on the right
+// beside the direct cards, then Tor | Psiphon.
 const List<List<_TileSpec>> _sheetRows = [
   [
     _TileSpec(ProtocolId.auto, 'Auto', 23, wide: true),
@@ -509,26 +507,30 @@ const List<List<_TileSpec>> _sheetRows = [
   [
     _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
     _TileSpec(ProtocolId.masque, 'Masque', 19),
+  ],
+  [
     _TileSpec(ProtocolId.mim, 'M I M', 28),
+    _TileSpec(ProtocolId.lantern, 'Lantern', 34),
   ],
   [
     _TileSpec(ProtocolId.goolClassic, 'G Classic', 26),
+    _TileSpec(ProtocolId.lanternChain, 'low', 34),
+  ],
+  [
     _TileSpec(ProtocolId.gool, 'Gool', 26),
+    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
   ],
   [
     _TileSpec(ProtocolId.torOnly, 'Tor', 28),
     _TileSpec(ProtocolId.psiphonOnly, 'Psiphon', 34),
-    _TileSpec(ProtocolId.lantern, 'Lantern', 34),
   ],
   [
     _TileSpec(ProtocolId.torChain, 'tow', 28),
     _TileSpec(ProtocolId.psiphonChain, 'pow', 30),
-    _TileSpec(ProtocolId.lanternChain, 'low', 34),
   ],
   [
     _TileSpec(ProtocolId.torReverse, 'wot', 31),
     _TileSpec(ProtocolId.psiphonReverse, 'wop', 31),
-    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
   ],
 ];
 
@@ -545,7 +547,6 @@ class _ProtoTile extends StatefulWidget {
     required this.selected,
     required this.pulsing,
     required this.onSelect,
-    this.narrow = false,
   });
 
   final _TileSpec spec;
@@ -553,58 +554,9 @@ class _ProtoTile extends StatefulWidget {
   final bool pulsing;
   final void Function(ProtocolId) onSelect;
 
-  /// v1.2.1 — a grid cell (every tile but the full-width Auto card): the
-  /// logo centred over its label ([_cellContent]).
-  final bool narrow;
-
   @override
   State<_ProtoTile> createState() => _ProtoTileState();
 }
-
-/// v1.2.1 — the compact grid cell (owner round, 2026-12-16: three
-/// family columns): the logo centred over its label, one label size for
-/// every cell, so the columns line up and no label is squeezed.
-const double _cellPadX = 4;
-const double _cellIconMax = 24;
-const double _cellIconBox = 26;
-const double _cellIconGap = 5;
-const double _cellLabelSize = 13;
-
-TextStyle _labelStyle(double t, double size) => TextStyle(
-      fontFamily: 'IRANYekanX',
-      fontWeight: t > 0.5 ? FontWeight.w700 : FontWeight.w400,
-      fontSize: size,
-      height: 18 / 16,
-      color: Color.lerp(AethColors.textPrimary, AethColors.onAccent, t),
-    );
-
-Widget _cellContent(_TileSpec spec, double s, double t) => Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          height: _cellIconBox * s,
-          child: Center(
-            child: ProtocolGlyph(
-              id: spec.id,
-              size: spec.iconH.clamp(0.0, _cellIconMax) * s,
-              white: t > 0.5,
-            ),
-          ),
-        ),
-        SizedBox(height: _cellIconGap * s),
-        // A label wider than the cell scales down rather than cut.
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            spec.label,
-            maxLines: 1,
-            softWrap: false,
-            textAlign: TextAlign.center,
-            style: _labelStyle(t, _cellLabelSize * s),
-          ),
-        ),
-      ],
-    );
 
 class _ProtoTileState extends State<_ProtoTile>
     with SingleTickerProviderStateMixin {
@@ -747,21 +699,15 @@ class _ProtoTileState extends State<_ProtoTile>
                 // grid reads as two tidy aligned logo columns. The grid
                 // itself is LTR-locked (see _grid), so «start» is the
                 // VISUAL left under the fa locale too.
-                padding: widget.narrow && !spec.wide
-                    ? EdgeInsets.symmetric(horizontal: _cellPadX * s)
-                    : EdgeInsets.only(
-                        left: AethGeometry.protoSheetTilePadLeft * s,
-                        // The wide Auto card mirrors the pad so its label
-                        // centers on the whole card.
-                        right: spec.wide
-                            ? AethGeometry.protoSheetTilePadLeft * s
-                            : 0,
-                      ),
+                padding: EdgeInsets.only(
+                  left: AethGeometry.protoSheetTilePadLeft * s,
+                  // The wide Auto card mirrors the pad so its label
+                  // centers on the whole card.
+                  right: spec.wide ? AethGeometry.protoSheetTilePadLeft * s : 0,
+                ),
                 child: spec.wide
                     ? _wideContent(spec, s, t)
-                    : widget.narrow
-                        ? _cellContent(spec, s, t)
-                        : Row(
+                    : Row(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
                     // Round 25 — the per-tile calibrated heights are
@@ -787,9 +733,17 @@ class _ProtoTileState extends State<_ProtoTile>
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.ellipsis,
-                        style: _labelStyle(
-                          t,
-                          AethGeometry.protoSheetLabelSize * s,
+                        style: TextStyle(
+                          fontFamily: 'IRANYekanX',
+                          fontWeight:
+                              t > 0.5 ? FontWeight.w700 : FontWeight.w400,
+                          fontSize: AethGeometry.protoSheetLabelSize * s,
+                          height: 18 / 16,
+                          color: Color.lerp(
+                            AethColors.textPrimary,
+                            AethColors.onAccent,
+                            t,
+                          ),
                         ),
                       ),
                     ),

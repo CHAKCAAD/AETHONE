@@ -225,13 +225,18 @@ void main() {
       expect(tile(ProtocolId.psiphonOnly).left,
           greaterThan(tile(ProtocolId.torOnly).left));
       expect(tile(ProtocolId.lantern).left,
-          greaterThan(tile(ProtocolId.psiphonOnly).left));
+          closeTo(tile(ProtocolId.psiphonOnly).left, 1));
 
-      // The last family row ends 25 above the panel's bottom.
+      // Pairs, like every round before: two cards per row, all one size.
+      expect(tile(ProtocolId.wireguard).width,
+          closeTo(AethGeometry.protoSheetCardW, 1.5));
+      expect(tile(ProtocolId.lantern).top,
+          closeTo(tile(ProtocolId.mim).top, 0.5));
+      // The last row (wot | wop) ends 25 above the panel's bottom.
       final panel = tester.getRect(
         find.byKey(const ValueKey('proto-sheet-panel')),
       );
-      expect(panel.bottom - tile(ProtocolId.lanternReverse).bottom,
+      expect(panel.bottom - tile(ProtocolId.psiphonReverse).bottom,
           closeTo(25, 2));
       expect(tester.takeException(), isNull);
     },
@@ -356,12 +361,12 @@ void main() {
       final lantern = tester.getRect(
         find.byKey(const ValueKey('proto-tile-lantern')),
       );
-      final psiphon = tester.getRect(
-        find.byKey(const ValueKey('proto-tile-psiphonOnly')),
+      final mim = tester.getRect(
+        find.byKey(const ValueKey('proto-tile-mim')),
       );
-      // Same row as Tor | Psiphon, one regular card wide.
-      expect(lantern.top, closeTo(psiphon.top, 0.5));
-      expect(lantern.width, closeTo(psiphon.width, 1));
+      // Beside M I M, one regular card wide.
+      expect(lantern.top, closeTo(mim.top, 0.5));
+      expect(lantern.width, closeTo(mim.width, 1));
       expect(lantern.height, closeTo(AethGeometry.protoSheetCardH, 1));
       expect(find.text('Lantern'), findsOneWidget);
 
@@ -466,8 +471,8 @@ void main() {
   );
 
   testWidgets(
-    'v1.2.1 — every cell centres its logo over its label: one x per '
-    'family column, the logos capped, one label size', (tester) async {
+    'round 25 / v1.2.1 — the logos pack to the tile\'s LEFT edge (two '
+    'aligned columns) at their calibrated heights', (tester) async {
       tester.view.physicalSize = const Size(402 * 3, 874 * 3);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
@@ -479,34 +484,39 @@ void main() {
             of: find.byKey(ValueKey('proto-tile-${id.name}')),
             matching: find.byType(ProtocolGlyph),
           );
-      Rect tile(ProtocolId id) =>
-          tester.getRect(find.byKey(ValueKey('proto-tile-${id.name}')));
-      double cx(ProtocolId id) => tester.getCenter(glyph(id)).dx;
-
-      for (final id in ProtocolId.values) {
-        if (id == ProtocolId.auto) continue;
-        if (find.byKey(ValueKey('proto-tile-${id.name}')).evaluate().isEmpty) {
-          continue;
-        }
-        expect(cx(id), closeTo(tile(id).center.dx, 0.5), reason: id.name);
-        expect(tester.getSize(glyph(id)).height, lessThanOrEqualTo(24.5),
-            reason: id.name);
-      }
-      for (final col in [
-        [ProtocolId.wireguard, ProtocolId.torOnly, ProtocolId.torChain,
-          ProtocolId.torReverse],
-        [ProtocolId.masque, ProtocolId.psiphonOnly, ProtocolId.psiphonChain,
-          ProtocolId.psiphonReverse],
-        [ProtocolId.mim, ProtocolId.lantern, ProtocolId.lanternChain,
-          ProtocolId.lanternReverse],
+      double anchor(ProtocolId id) =>
+          tester.getRect(find.byKey(ValueKey('proto-tile-${id.name}'))).left +
+          AethGeometry.protoSheetCardBorder +
+          AethGeometry.protoSheetTilePadLeft;
+      final colLeft = anchor(ProtocolId.wireguard);
+      final colRight = anchor(ProtocolId.masque);
+      for (final id in [
+        ProtocolId.wireguard, ProtocolId.mim, ProtocolId.goolClassic,
+        ProtocolId.gool, ProtocolId.torOnly, ProtocolId.torChain,
+        ProtocolId.torReverse,
       ]) {
-        for (final id in col.skip(1)) {
-          expect(cx(id), closeTo(cx(col.first), 0.5), reason: id.name);
-        }
+        expect(tester.getTopLeft(glyph(id)).dx, closeTo(colLeft, 0.5),
+            reason: '${id.name} leads the left column');
       }
-      // Auto keeps its calibrated 23 on the wide card.
+      for (final id in [
+        ProtocolId.masque, ProtocolId.lantern, ProtocolId.lanternChain,
+        ProtocolId.lanternReverse, ProtocolId.psiphonOnly,
+        ProtocolId.psiphonChain, ProtocolId.psiphonReverse,
+      ]) {
+        expect(tester.getTopLeft(glyph(id)).dx, closeTo(colRight, 0.5),
+            reason: '${id.name} leads the right column');
+      }
+      expect(colRight, greaterThan(colLeft));
+      expect(tester.getSize(glyph(ProtocolId.wireguard)).height,
+          closeTo(19, 0.5));
       expect(tester.getSize(glyph(ProtocolId.auto)).height,
           closeTo(23, 0.5));
+      expect(tester.getSize(glyph(ProtocolId.mim)).height,
+          closeTo(28, 0.5));
+      expect(tester.getSize(glyph(ProtocolId.psiphonOnly)).height,
+          closeTo(34, 0.5));
+      expect(tester.getSize(glyph(ProtocolId.psiphonReverse)).height,
+          closeTo(31, 0.5));
       expect(tester.takeException(), isNull);
     },
   );

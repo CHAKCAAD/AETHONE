@@ -130,10 +130,15 @@ device capture was not possible here (no device/emulator).
   at start only; a change applies on the next connect (a live `/select`
   would cut the WARP carrier), and no Lantern country is published as
   the exit.
+* v1.2.1 fix (owner device log, 2026-12-16): neither Lantern hybrid passes
+  `--exit-loc`. Under WOL the stale WARP wheel pick went out as the WARP
+  exit pin and the core dropped every validated tunnel («exit location DE
+  does not satisfy the requested policy»).
 * v1.2.1 UI: the Lantern settings page opens on the exit location (the
-  «Lantern modes» list is retired). Protocol sheet, compact style: Auto is
-  the one full-width card; Tor, Psiphon and Lantern are one column each
-  (only / chain / reverse). Gallery style: Lantern | low | wol row.
+  «Lantern modes» list is retired). Protocol sheet, compact style: pairs at
+  the frame's card size; Auto is the one full-width card; Lantern, Tor and
+  Psiphon are one column each (only / chain / reverse). Gallery style:
+  Lantern | low | wol row.
 * Lantern UDP: Lantern and LOW; WOL is TCP only.
 * Compatible (sequential) SOCKS handshake and the connect budget: all three.
 
