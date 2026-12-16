@@ -16,20 +16,6 @@ import 'connection/iape/iape_hub.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
 
-/// v2.1.0 — the cold-start half of the tile/widget quick-connect: asks
-/// the activity once whether the launch intent carried the flag (the
-/// method clears it natively as it answers — a stale ask never re-fires).
-/// No method / no activity (the test hosts) stays silent.
-Future<void> _takeQuickConnectAsk(ConnectionStore store) async {
-  final asked = await DesktopWindowChannel.invokeRawBool('takeQuickConnect');
-  if (asked == true) {
-    if (store.state == VpnState.disconnected ||
-        store.state == VpnState.failed) {
-      unawaited(store.connect());
-    }
-  }
-}
-
 Future<void> main() async {
   // r33 — the splash's minimum-visible clock (2 s, load time included):
   // on Android the native launch screen is ALREADY on glass when main()
@@ -108,16 +94,12 @@ Future<void> main() async {
 
   // v2.1.0 (the owner's decree, 2026-11-17: «برای بخش کنترل سنتر گوشی هم
   // ویجت اضافه کن») — the quick-settings tile / home widget quick-connect:
-  // the tile's connect tap launches the app with the QUICK_CONNECT flag;
-  // the activity hands it over as a `quickConnect` method call (live
-  // activity) or a one-shot `takeQuickConnect` poll (cold start). The
-  // store's own connect() runs the walk — no second engine channel.
-  PlatformEngineAdapter.onQuickConnect = () {
-    if (store.state == VpnState.disconnected || store.state == VpnState.failed) {
-      unawaited(store.connect());
-    }
-  };
-  unawaited(_takeQuickConnectAsk(store));
+  // the tile's connect tap launches the app with the QUICK_CONNECT flag.
+  // ONE consumer owns it — the app shell (AethoneApp): it pulls
+  // `takeQuickConnect` at start, on every resume and on the live
+  // activity's `quickConnect` poke (lib/connection/quick_connect.dart).
+  // The second, pre-runApp cold-start pull that used to live here read
+  // the wrong shape and lost the request (fix/quick-connect-cold-start).
 
   await splashIcon;
   runApp(AethoneApp(store: store));
