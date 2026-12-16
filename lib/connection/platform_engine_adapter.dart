@@ -2785,8 +2785,23 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (!_controller.isClosed) _controller.add(event);
   }
 
-  void _emitState(VpnState state) =>
-      _emit(EngineStateChanged(state));
+  void _emitState(VpnState state) {
+    _emit(EngineStateChanged(state));
+    if (state == VpnState.connected) _onConnectedClearStaleRevokeNotice();
+  }
+
+  /// Revoke lifecycle cleanup (2026-12-16) — a session that really
+  /// CONNECTED makes the revoke notification of an EARLIER session stale
+  /// (Redmi S4 → S5: the old notice outlived a successful manual
+  /// reconnect). Only for the live, un-revoked intent (a revoked session
+  /// keeps its own notice; Starting / Connecting / permission waits and
+  /// failed attempts never reach Connected); the native side cancels id 3
+  /// only while that session owns the VPN. Fire-and-forget.
+  void _onConnectedClearStaleRevokeNotice() {
+    final intent = _intent;
+    if (intent == null || !_intentLive(intent) || _disconnecting) return;
+    unawaited(_revokeNotice.clearStale(intent));
+  }
 
   void _emitFail(String code, String? message) {
     _lastFailCode = code;

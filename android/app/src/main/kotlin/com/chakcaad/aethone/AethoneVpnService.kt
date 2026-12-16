@@ -277,6 +277,23 @@ class AethoneVpnService : VpnService() {
             return mapOf("running" to true, "port" to svc.socksPort, "engine" to st.name)
         }
 
+        /// Revoke lifecycle cleanup (2026-12-16) — whether a NEW session
+        /// really owns the VPN right now (RevokeNotice.mayClear): the
+        /// service alive, its engine RUNNING over an installed TUN session,
+        /// no revoke latched since. Read by MainActivity's
+        /// `clearStaleRevokeNotice`.
+        fun ownsLiveTunnel(): Boolean {
+            val svc = instance ?: return false
+            val snap = svc.tun.snapshot()
+            return RevokeNotice.mayClear(
+                serviceAlive = true,
+                engineRunning = svc.zeptunUp &&
+                    svc.engine.state() == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING,
+                tunSession = snap.session,
+                consentLost = snap.consentLost,
+            )
+        }
+
         /// Security Phase 1 — the honest protection picture for the UI:
         /// what is enforced now, by whom, and what is merely configured.
         /// `alwaysOn` / `lockdown` are only knowable from a RUNNING service

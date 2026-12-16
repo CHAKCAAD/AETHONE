@@ -18,7 +18,14 @@
 ///    happens;
 ///  * fire-and-forget: [notify] never throws and the adapter never awaits
 ///    it, so the security cleanup and the core stop are never delayed or
-///    disrupted by it.
+///    disrupted by it;
+///  * revoke lifecycle cleanup (2026-12-16): once a NEW session really
+///    connects, the earlier session's posted notification is stale and
+///    [clearStale] asks the native side to cancel it (id 3 only — the VPN
+///    service's foreground notification is never touched). The native side
+///    cancels only while that new session owns the VPN (engine running on
+///    an established TUN, no revoke since); the session's OWN notice (it
+///    was revoked) is never cleared from here.
 library;
 
 import 'dart:async';
@@ -30,6 +37,25 @@ import 'package:flutter/services.dart';
 import '../core/app_activity.dart';
 import '../l10n/app_strings.dart';
 import 'desktop_window.dart' show appNavigatorKey;
+
+/// What one [RevokeNotice.clearStale] did (diagnostics + tests).
+enum StaleNoticeOutcome {
+  /// No posted notification of an earlier session is pending: no call.
+  nothingPending,
+
+  /// The live session is the one whose notice was posted (it was itself
+  /// revoked): kept, no call.
+  ownSession,
+
+  /// The native side cancelled the earlier session's notification.
+  cleared,
+
+  /// The native side refused: no new session owns the VPN right now.
+  kept,
+
+  /// The platform call failed (old native half, no channel): swallowed.
+  failed,
+}
 
 /// What one notice did (diagnostics + tests).
 enum RevokeNoticeOutcome {
@@ -71,6 +97,13 @@ class RevokeNotice {
 
   /// The last session key that got its notice (identity, never equality).
   Object? _lastSession;
+
+  /// The session key whose Android notification was POSTED and is not
+  /// cleared yet (an in-app message needs no clearing).
+  Object? _postedFor;
+
+  /// Every [clearStale] outcome so far, oldest first (bounded).
+  final List<StaleNoticeOutcome> clearOutcomes = [];
 
   /// Every outcome so far, oldest first (bounded; diagnostics + tests).
   final List<RevokeNoticeOutcome> outcomes = [];
@@ -140,6 +173,7 @@ class RevokeNotice {
             : r == 'notifications-off'
                 ? RevokeNoticeOutcome.notificationsOff
                 : RevokeNoticeOutcome.failed;
+        if (outcome == RevokeNoticeOutcome.posted) _postedFor = session;
       }
     } catch (_) {
       outcome = RevokeNoticeOutcome.failed; // never disturbs the caller
@@ -148,9 +182,45 @@ class RevokeNotice {
     return outcome;
   }
 
+  /// Revoke lifecycle cleanup — [liveSession] (the adapter's intent key)
+  /// has really CONNECTED: the posted notification of an EARLIER session is
+  /// stale and is cleared. Nothing pending → no platform call; the live
+  /// session's own notice is never cleared. The native side re-checks that
+  /// a new session owns the VPN before it cancels (id 3 only). Never
+  /// throws; callers must not await it.
+  Future<StaleNoticeOutcome> clearStale(Object liveSession) async {
+    final pending = _postedFor;
+    StaleNoticeOutcome outcome;
+    if (pending == null) {
+      outcome = StaleNoticeOutcome.nothingPending;
+    } else if (identical(pending, liveSession)) {
+      outcome = StaleNoticeOutcome.ownSession;
+    } else {
+      try {
+        final r = await _channel.invokeMethod<String>('clearStaleRevokeNotice');
+        if (r == 'cleared') {
+          // a notice posted for another session meanwhile stays pending
+          if (identical(_postedFor, pending)) _postedFor = null;
+          outcome = StaleNoticeOutcome.cleared;
+        } else if (r == 'kept') {
+          outcome = StaleNoticeOutcome.kept;
+        } else {
+          outcome = StaleNoticeOutcome.failed;
+        }
+      } catch (_) {
+        outcome = StaleNoticeOutcome.failed;
+      }
+    }
+    clearOutcomes.add(outcome);
+    if (clearOutcomes.length > 20) clearOutcomes.removeAt(0);
+    return outcome;
+  }
+
   @visibleForTesting
   void debugReset() {
     _lastSession = null;
+    _postedFor = null;
+    clearOutcomes.clear();
     outcomes.clear();
     lastInApp.value = null;
   }
