@@ -130,7 +130,7 @@ func (f *fakeWARP) serve(c net.Conn) {
 	io.Copy(c, up)
 }
 
-func echoServer(t *testing.T) *net.TCPAddr {
+func upEchoServer(t *testing.T) *net.TCPAddr {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -180,7 +180,7 @@ func TestUpstreamEnvAndClear(t *testing.T) {
 
 func TestUpstreamCheckAndDialThroughWARP(t *testing.T) {
 	warp := newFakeWARP(t, "aethone", "s3cret")
-	echo := echoServer(t)
+	echo := upEchoServer(t)
 	ctx := context.Background()
 
 	good, _ := newUpstream(warp.addr(), "aethone", "s3cret")
@@ -257,7 +257,7 @@ func TestChainedBypassRelaysOwnProcessThroughUpstream(t *testing.T) {
 		t.Skip("own-process check is Linux/Android only")
 	}
 	warp := newFakeWARP(t, "aethone", "s3cret")
-	echo := echoServer(t)
+	echo := upEchoServer(t)
 	up, _ := newUpstream(warp.addr(), "aethone", "s3cret")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -357,7 +357,7 @@ func TestChainedBypassFailsClosedOnBusyPort(t *testing.T) {
 
 func TestStandaloneBypassUnchangedWithoutUpstream(t *testing.T) {
 	// The Windows physical bypass keeps its direct dial (no upstream, no admit).
-	echo := echoServer(t)
+	echo := upEchoServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeLoopback(t)

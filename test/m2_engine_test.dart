@@ -41,6 +41,7 @@ const int _tourPortOffset = 41000;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  _lanternHybridWalks();
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -3286,4 +3287,331 @@ class _FixedConfig implements EngineConfigSource {
   /// walk tests may inject their own — e.g. the v4.31c per-family legs).
   @override
   final CoreSettings coreSettings;
+}
+
+// ---- v1.2 Lantern ⇄ WARP hybrids: the engine walk with fakes ----------
+// (test items 2, 3, 4, 5, 13, 15). The fake core logs into the SAME
+// ordered list as the platform channel, so «who started first» and «who
+// stopped first» are read off one timeline.
+class _OrderedCore extends _FakeCore {
+  _OrderedCore(this.log, {this.onStart});
+  final List<String> log;
+  final void Function(List<String> args)? onStart;
+  final List<String?> upstreamAtStart = [];
+
+  @override
+  int coreStart(List<String> args) {
+    log.add('coreStart');
+    upstreamAtStart.add(aetherEnvVar('AETHER_UPSTREAM'));
+    onStart?.call(args);
+    return super.coreStart(args);
+  }
+
+  @override
+  bool jobCancel(int id) {
+    log.add('jobCancel');
+    return super.jobCancel(id);
+  }
+}
+
+void _lanternHybridWalks() {
+  group('v1.2 Lantern hybrid walks (fakes)', () {
+    setUp(() => LanternPlatform.debugHybridSupported = true);
+    tearDown(() {
+      LanternPlatform.debugHybridSupported = null;
+      unsetAetherEnvVar('AETHER_UPSTREAM');
+    });
+
+    /// A fake sidecar on the channel: lanternStart serves the requested
+    /// port (unless [dies]); lanternStatus follows it; lanternStop frees it.
+    ({List<Map<Object?, Object?>> starts, Future<void> Function() dispose,
+        void Function() kill})
+        sidecar(List<String> log, {bool dies = false,
+            Map<Object?, Object?>? Function(bool)? gate}) {
+      final starts = <Map<Object?, Object?>>[];
+      _FakeSocks5Server? server;
+      var running = false;
+      mockChannel(
+        onCall: log.add,
+        loopbackGate: gate,
+        onOther: (call) async {
+          switch (call.method) {
+            case 'lanternStart':
+              final a = ((call.arguments as Map?) ?? const {})
+                  .cast<Object?, Object?>();
+              starts.add(a);
+              if (!dies) {
+                server = await _FakeSocks5Server().startOn(a['port'] as int);
+                running = true;
+              }
+              return null;
+            case 'lanternStatus':
+              return running
+                  ? <String, Object?>{'running': true}
+                  : <String, Object?>{
+                      'running': false,
+                      'exitCode': 1,
+                      'lastLine': 'lantern: no servers',
+                    };
+            case 'lanternStop':
+              running = false;
+              await server?.dispose();
+              server = null;
+              return null;
+          }
+          return null;
+        },
+      );
+      return (
+        starts: starts,
+        dispose: () async => server?.dispose(),
+        kill: () {
+          running = false;
+          unawaited(server?.dispose());
+          server = null;
+        },
+      );
+    }
+
+    Future<void> until(List<EngineEvent> events, VpnState s,
+        {int tries = 80}) async {
+      for (var i = 0; i < tries; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (statesOf(events).contains(s)) return;
+      }
+    }
+
+    test('Lantern over WARP: WARP job first and proven, THEN the sidecar '
+        'with --upstream 127.0.0.1:1819; connected on 1822; disconnect '
+        'stops the sidecar BEFORE the WARP job', () async {
+      const off = 45000;
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.lanternChain,
+          coreSettings: CoreSettings(
+            lanternLegProtocol: AetherLegProtocol.wireguard,
+            psiphonLegProtocol: AetherLegProtocol.gool,
+            upstreamProxy: 'socks5://10.0.0.1:1080',
+          ),
+        ));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        expect(log.indexOf('coreStart'), greaterThanOrEqualTo(0));
+        expect(log.indexOf('coreStart'), lessThan(log.indexOf('lanternStart')),
+            reason: 'WARP (the bottom of the chain) starts first');
+        expect(warp.lastConnectTarget, isNotNull,
+            reason: 'WARP carried a probe before Lantern was started');
+        final a = fake.starts.single;
+        expect(a['upstream'], '127.0.0.1:${1819 + off}');
+        expect(a['port'], 1822 + off);
+        final args = core.startedArgs.single;
+        // the Lantern family's own leg, verbatim (WireGuard), never the
+        // psiphon pick; no user upstream / handshake-via in the chain
+        expect(args.join(' '), contains('--protocol wg'));
+        expect(args, isNot(contains('--upstream')));
+        expect(core.upstreamAtStart.single, isNull,
+            reason: 'LOW: the core dials Cloudflare itself');
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(log.indexOf('lanternStop'), greaterThanOrEqualTo(0));
+        expect(log.indexOf('lanternStop'), lessThan(log.indexOf('jobCancel')),
+            reason: 'top of the chain (Lantern) stops first');
+        expect(statesOf(events).last, VpnState.disconnected);
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern: the sidecar first (standalone, proven), THEN '
+        'the core with AETHER_UPSTREAM → 1822 and MASQUE for a WireGuard '
+        'pick; disconnect stops the core first and clears the env', () async {
+      const off = 45100;
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.lanternReverse,
+          coreSettings: CoreSettings(
+            lanternLegProtocol: AetherLegProtocol.wireguard,
+          ),
+        ));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        expect(log.indexOf('lanternStart'), lessThan(log.indexOf('coreStart')),
+            reason: 'Lantern (the carrier) is up before WARP starts');
+        expect(fake.starts.single['upstream'], '',
+            reason: 'the carrier is a standalone Lantern');
+        expect(core.upstreamAtStart.single, 'socks5://127.0.0.1:${1822 + off}');
+        final args = core.startedArgs.single;
+        expect(args.join(' '), contains('--protocol masque'),
+            reason: 'WireGuard needs UDP to Cloudflare: mapped to MASQUE');
+        expect(args.join(' '), isNot(contains('1822')),
+            reason: 'the upstream never rides argv');
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(log.indexOf('jobCancel'), lessThan(log.lastIndexOf('lanternStop')),
+            reason: 'WARP (top) stops before its carrier');
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull,
+            reason: 'the upstream (and any secret) leaves the env');
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern under the Family Shield gate: the upstream '
+        'carries the session secret in the ENV only', () async {
+      const off = 45200;
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log, gate: (_) => <Object?, Object?>{
+            'file': '/f/nobackup/loopback-gate/secret',
+            'user': 'aethone',
+            'secret': 'ab' * 32,
+          });
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternReverse));
+        unawaited(adapter.connect());
+        for (var i = 0; i < 80 && core.upstreamAtStart.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(fake.starts.single['socksAuthFile'],
+            '/f/nobackup/loopback-gate/secret');
+        expect(core.upstreamAtStart.single,
+            'socks5://aethone:${'ab' * 32}@127.0.0.1:${1822 + off}');
+        expect(core.startedArgs.single.join(' '), isNot(contains('ab' * 32)));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull);
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern: a Lantern that dies fails the walk and the '
+        'core is NEVER started (no direct WARP fallback)', () async {
+      const off = 45300;
+      final log = <String>[];
+      final fake = sidecar(log, dies: true);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternReverse));
+        unawaited(adapter.connect());
+        await until(events, VpnState.failed, tries: 120);
+        expect(statesOf(events), contains(VpnState.failed));
+        expect(statesOf(events), isNot(contains(VpnState.connected)));
+        expect(core.startedArgs, isEmpty);
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull);
+        expect(log, contains('lanternStop'));
+      } finally {
+        await fake.dispose();
+      }
+    });
+
+    test('Lantern over WARP: a WARP core that fails never starts Lantern',
+        () async {
+      const off = 45400;
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log)
+          ..pollState = 'error'
+          ..pollError = 'warp: handshake failed';
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternChain));
+        unawaited(adapter.connect());
+        await until(events, VpnState.failed, tries: 120);
+        expect(statesOf(events), contains(VpnState.failed));
+        expect(statesOf(events), isNot(contains(VpnState.connected)));
+        expect(log, isNot(contains('lanternStart')));
+      } finally {
+        await fake.dispose();
+      }
+    });
+
+    test('Lantern over WARP: the sidecar dying mid-session takes the WARP '
+        'job down too (no half chain left running)', () async {
+      const off = 45500;
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter = PlatformEngineAdapter(
+          coreFactory: () => core,
+          portOffset: off,
+          statsInterval: const Duration(milliseconds: 200),
+        );
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternChain));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        fake.kill();
+        for (var i = 0; i < 60 && !log.contains('jobCancel'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(log, contains('jobCancel'),
+            reason: 'the WARP job under a dead Lantern is stopped');
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('no hybrid build: platformLimit before any engine work', () async {
+      LanternPlatform.debugHybridSupported = false;
+      for (final id in [ProtocolId.lanternChain, ProtocolId.lanternReverse]) {
+        final log = <String>[];
+        final fake = sidecar(log);
+        final core = _OrderedCore(log);
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: id));
+        await adapter.connect();
+        await pumpEventQueue();
+        final failed = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failed.errorCode, 'platformLimit', reason: '$id');
+        expect(log, isNot(contains('lanternStart')));
+        expect(core.startedArgs, isEmpty);
+        await fake.dispose();
+      }
+    });
+  });
 }
