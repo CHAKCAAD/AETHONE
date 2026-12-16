@@ -1,0 +1,128 @@
+diff --git a/aether/src/modes/gool.rs b/aether/src/modes/gool.rs
+index bf52777..ba6c1bc 100644
+--- a/aether/src/modes/gool.rs
++++ b/aether/src/modes/gool.rs
+@@ -445,6 +445,7 @@ pub(crate) async fn run_gool_tunnel(
+             outer: true,
+             startup: masque_startup_timeout(),
+             label: "outer",
++            remote: None,
+         },
+     )
+     .await?;
+diff --git a/aether/src/modes/masque.rs b/aether/src/modes/masque.rs
+index 14dc7d7..ba4d2e3 100644
+--- a/aether/src/modes/masque.rs
++++ b/aether/src/modes/masque.rs
+@@ -420,6 +420,21 @@ pub(crate) struct Hop<'a> {
+     pub(crate) outer: bool,
+     pub(crate) startup: std::time::Duration,
+     pub(crate) label: &'a str,
++    /// The gateway this hop really reaches when `peer` is a local forwarder (the inner
++    /// masque-in-masque hop); None when `peer` is the gateway itself.
++    pub(crate) remote: Option<SocketAddr>,
++}
++
++/// The line a hop logs once its data plane answered: which gateway it reached, on which carrier,
++/// over which transport, and the server name its handshake sent. AETHONE reads it from the
++/// captured core log to show the connection's details, so its shape stays put.
++pub(crate) fn connection_line(label: &str, h2: bool, peer: SocketAddr, sni: &str) -> String {
++    let (carrier, transport) = if h2 {
++        ("masque-h2", "tcp")
++    } else {
++        ("masque-h3", "udp")
++    };
++    format!("[+] [connection] hop={label} carrier={carrier} transport={transport} peer={peer} sni={sni}")
+ }
+ 
+ pub(crate) async fn establish_masque(
+@@ -436,8 +451,10 @@ pub(crate) async fn establish_masque(
+         outer,
+         startup,
+         label,
++        remote,
+     } = hop;
+     let sni = crate::sni::current()?;
++    let sni_for_log = sni.clone();
+     let (chans, internals) = quic::channels();
+     let quic::Channels {
+         outbound_tx,
+@@ -536,7 +553,12 @@ pub(crate) async fn establish_masque(
+         startup
+     };
+     match tokio::time::timeout(startup_timeout, ready_rx).await {
+-        Ok(Ok(())) => {}
++        Ok(Ok(())) => {
++            log::info!(
++                "{}",
++                connection_line(label, h2, remote.unwrap_or(peer), &sni_for_log)
++            );
++        }
+         Ok(Err(_)) => {
+             let joined = tunnel_task.await;
+             return Err(AetherError::from(match joined {
+@@ -593,6 +615,7 @@ pub(crate) async fn run_masque_tunnel(
+             outer: true,
+             startup: masque_startup_timeout(),
+             label: "masque",
++            remote: None,
+         },
+     )
+     .await?;
+@@ -619,6 +642,20 @@ mod tests {
+     use crate::modes::{H2_TUNNEL_MTU, TUNNEL_MTU, TUNNEL_STAYED_UP};
+     use crate::upstream;
+ 
++    #[test]
++    fn a_ready_hop_names_its_gateway_carrier_and_server_name() {
++        let v4: SocketAddr = "162.159.198.1:443".parse().expect("an address");
++        assert_eq!(
++            connection_line("masque", false, v4, "www.cloudflare.com"),
++            "[+] [connection] hop=masque carrier=masque-h3 transport=udp peer=162.159.198.1:443 sni=www.cloudflare.com"
++        );
++        let v6: SocketAddr = "[2606:4700:103::1]:443".parse().expect("an address");
++        assert_eq!(
++            connection_line("inner", true, v6, "cdnjs.cloudflare.com"),
++            "[+] [connection] hop=inner carrier=masque-h2 transport=tcp peer=[2606:4700:103::1]:443 sni=cdnjs.cloudflare.com"
++        );
++    }
++
+     const SOON: std::time::Duration = std::time::Duration::from_secs(10);
+ 
+     #[test]
+@@ -831,6 +868,7 @@ mod tests {
+                                     outer: false,
+                                     startup,
+                                     label: "test",
++                                    remote: None,
+                                 },
+                             );
+                             let _ = hop.await;
+@@ -946,6 +984,7 @@ mod tests {
+                     outer: false,
+                     startup,
+                     label: "test",
++                    remote: None,
+                 },
+             );
+             let _ = hop.await;
+diff --git a/aether/src/modes/mim.rs b/aether/src/modes/mim.rs
+index 68f16d0..3665000 100644
+--- a/aether/src/modes/mim.rs
++++ b/aether/src/modes/mim.rs
+@@ -173,6 +173,7 @@ async fn run_masque_in_masque(
+             outer: true,
+             startup: masque_startup_timeout(),
+             label: "outer",
++            remote: None,
+         },
+     )
+     .await?;
+@@ -214,6 +215,7 @@ async fn run_masque_in_masque(
+                 outer: false,
+                 startup: mim_inner_startup(),
+                 label: "inner",
++                remote: Some(inner_peer),
+             },
+         )
+         .await

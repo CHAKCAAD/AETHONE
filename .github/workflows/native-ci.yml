@@ -1114,6 +1114,9 @@ jobs:
           # Round 34 — battery (psiphon.rs, wireguard.rs, tor.rs), so cargo test covers it.
           git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-battery.patch"
           echo "aether battery patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-battery.patch" | cut -c1-16)"
+          # Connection details (modes/*.rs), so cargo test covers connection_line.
+          git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-connection-info.patch"
+          echo "aether connection-info patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-connection-info.patch" | cut -c1-16)"
 
       - name: Fetch locked sources and apply the boring-sys 5.3.0 patch (byte-identical to build_native.sh)
         run: |

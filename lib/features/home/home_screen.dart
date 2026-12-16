@@ -85,6 +85,7 @@ import 'map/world_map_data.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
 import 'widgets/connect_core.dart';
+import 'widgets/connection_details_sheet.dart';
 import 'widgets/connection_timer.dart';
 import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
@@ -138,10 +139,16 @@ class _HomeScreenState extends State<HomeScreen> {
   /// for the current pending change (shown once per change, not per
   /// rebuild).
   bool _pendingNoticeShown = false;
+  /// Connection details — the last [ConnectionStore.connectionDetailsSerial]
+  /// this screen has seen, so the «show on connect» sheet opens once per
+  /// session's details.
+  int _seenDetailsSerial = 0;
 
   @override
   void initState() {
     super.initState();
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    store.addListener(_maybeShowDetailsOnConnect);
     widget.store.addListener(_onPendingChange);
   }
 
@@ -176,12 +183,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+
+  void _maybeShowDetailsOnConnect() {
+    if (store.connectionDetailsSerial == _seenDetailsSerial) return;
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    if (!store.showConnectionDetailsOnConnect || !mounted) return;
+    // Only over the home screen itself, never over a page the user opened.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || store.connectionDetails == null) return;
+      openConnectionDetailsSheet(context, store);
+    });
+  }
+
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
     if (old.store != widget.store) {
       old.store.removeListener(_onPendingChange);
       widget.store.addListener(_onPendingChange);
+      old.store.removeListener(_maybeShowDetailsOnConnect);
+      _seenDetailsSerial = widget.store.connectionDetailsSerial;
+      widget.store.addListener(_maybeShowDetailsOnConnect);
     }
     if (old.store != widget.store ||
         old.locationProvider != widget.locationProvider ||
@@ -194,6 +217,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     widget.store.removeListener(_onPendingChange);
+    store.removeListener(_maybeShowDetailsOnConnect);
     _protocolSheet.detach();
     _map?.dispose();
     super.dispose();
@@ -798,9 +822,23 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             )
-          : const SizedBox(width: double.infinity),
+          : _detailsSummary != null
+              ? Padding(
+                  padding: EdgeInsets.only(top: 8 * s),
+                  child: ConnectionDetailsCaption(
+                    summary: _detailsSummary!,
+                    onTap: () => openConnectionDetailsSheet(context, store),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
     );
   }
+
+  /// Connection details — the entry summary under the status pill, shown
+  /// while connected once the post-connect harvest found an entry hop.
+  String? get _detailsSummary => store.state == VpnState.connected
+      ? connectionDetailsSummary(store.connectionDetails)
+      : null;
 
   /// The panel's protocol label (v4.32/v4.35 rule): the SMART session's
   /// own display — the carrying protocol while resolved, the in-flight
