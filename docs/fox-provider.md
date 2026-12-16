@@ -1,4 +1,4 @@
-# Fox provider (Firefox VPN / IP Protection) — Milestone 1: proof of concept
+# Fox provider (Firefox VPN / IP Protection) — M1 proof of concept + Phase 1.1 hardening
 
 > **Unofficial — not Mozilla.** Fox is an optional AETHONE provider that will
 > use Mozilla's Firefox VPN / IP Protection service through an unofficial,
@@ -6,9 +6,12 @@
 > use their own Firefox Account and respect Mozilla's terms. Any UI that
 > exposes Fox must show this disclaimer.
 
-Status: **M1 PoC, debug builds only, OFF by default.** No user-visible UI. No
-change to Aether, Tor, Psiphon, Lantern, Smart Auto (IAPE), hybrid routing or
-the VPN service. The core does not talk to Mozilla yet (that is M2+).
+Status: **Phase 1.1 — release-ready architecture, OFF by default.** No
+user-visible UI. Release activation is wired and **ready pending production
+key pinning** (`FoxPinnedKeys.RELEASE` is empty until the owner approves
+production keys; test keys are never release pins). No change to Aether, Tor,
+Psiphon, Lantern, Smart Auto (IAPE), hybrid routing or the VPN service; Fox is
+not in AUTO. The core does not talk to Mozilla yet (that is M2+).
 
 Branch: `feature/fox-provider` (from `095f7d4c`). Core repo: `CHAKCAAD/AETHONE-fox-core`
 (prepared locally; not yet pushed).
@@ -25,7 +28,7 @@ Branch: `feature/fox-provider` (from `095f7d4c`). Core repo: `CHAKCAAD/AETHONE-f
 | Trust | Signed manifest, ECDSA P-256 / SHA-256, detached signature over the exact published bytes; two pinned public keys (active + standby), revocation list, monotonic serial, expiry. |
 | Loading | `System.load()` inside a dedicated `android:process=":fox"` service, from app-private storage, only after a fresh hash re-check. |
 | Connection (later) | SOCKS5 on `127.0.0.1:1823` only, mandatory per-session random user/pass (RFC 1929), zeptun via the existing VpnService, **TCP-only v1 (UDP explicitly rejected)**, **not in AUTO**. |
-| Play | Disabled entirely for a Play-distributed build (`-Paethone.distribution=play`). |
+| Distribution | **AETHONE is not distributed on Google Play** (owner decision, P1.1). No Play gate: Fox core download/load is part of normal Release builds; gated only by the runtime flag (default off) and, in Release, by pinned production keys. |
 
 ## 2. Architecture
 
@@ -59,7 +62,10 @@ Files (all in `android/app/src/main/kotlin/com/chakcaad/aethone/fox/` unless not
 | `FoxSession.kt` | per-session random SOCKS credentials, config JSON (port 1823) | yes |
 | `FoxNative.kt` | JNI declarations + one-time `System.load` per process | yes |
 | `FoxBytes.kt` | Base64 (minSdk 24 has no `java.util.Base64`), hex, SHA-256 | yes |
-| `FoxFeature.kt` | gate: distribution allowed ∧ debuggable ∧ runtime flag (default off) | Android |
+| `FoxFeature.kt` | gate: runtime flag (default off) ∧ `FoxReleaseReadiness` (debuggable, or Release with pinned production keys) | Android (+ pure `FoxReleaseReadiness`) |
+| `FoxElf.kt` | P1.1: bounds-checked ELF inspector (class/e_machine per ABI, ET_DYN, PT_LOAD align ≥ 16 KB, no PT_INTERP/TEXTREL) | yes |
+| `FoxFailurePolicy.kt` | P1.1: classified failure policy (§12) + reply error classes `E_*` | yes |
+| `FoxLink.kt` | P1.1: `FoxLink` link state machine + `FoxIpc` protocol/validation (§13) | yes |
 | `FoxCoreService.kt` | `:fox` host, Messenger IPC, uid check, never accepts a path over IPC | Android |
 | `FoxCoreClient.kt` | main-process client, timeouts, binder death handling, `healthCheck()` | Android |
 | `src/debug/.../FoxPocReceiver.kt` | adb-only PoC driver (DUMP permission + `debug.aethone.foxpoc=1`) | Android, debug only |
@@ -67,10 +73,10 @@ Files (all in `android/app/src/main/kotlin/com/chakcaad/aethone/fox/` unless not
 | `scripts/device-test/fox-poc.sh` | real-device run of the 7 proof points | — |
 
 Manifest / build changes: `AndroidManifest.xml` adds `.fox.FoxCoreService`
-(`process=":fox"`, `exported=false`, `enabled=${foxServiceEnabled}`); debug
-manifest adds the PoC receiver; `build.gradle.kts` adds the
-`aethone.distribution` property → `foxServiceEnabled` placeholder +
-`R.bool.fox_distribution_allowed`. No dependency was added.
+(`process=":fox"`, `exported=false`); debug manifest adds the PoC receiver.
+P1.1 removed the M1 `aethone.distribution` property, the `foxServiceEnabled`
+placeholder and `R.bool.fox_distribution_allowed` — `build.gradle.kts` is
+identical to `095f7d4c` again. No dependency was added.
 
 ## 3. Manifest (schema 1)
 
@@ -129,7 +135,9 @@ field order, no whitespace, no trailing newline):
    refused), per-session random credentials (never logged or echoed), TCP
    CONNECT only (UDP ASSOCIATE / BIND → reply 0x07).
 9. **Platform risk:** `dlopen` of app-data files is permitted by AOSP for
-   targetSdk 36 (W^X only removed `execve`), but it is not a promised contract;
+   targetSdk 36 (W^X only removed `execve`); for targetSdk 37+ Android 17
+   requires the file to be read-only (§11), which the store enforces. It is
+   not a promised contract;
    hardened ROMs may block it. A failed load surfaces as
    `UnsatisfiedLinkError` in the `MSG_LOAD` reply.
 
@@ -150,17 +158,25 @@ Two keys are always pinned: **active** (signs) and **standby** (offline).
   A manifest cannot revoke its own key (rejected).
 * **Both keys compromised:** only an app release can recover (new pins).
 
-## 6. Google Play gating
+## 6. Distribution and release readiness (P1.1 — replaces the M1 Play gate)
 
-Play policy forbids apps from downloading executable code. A Play build must
-be made with `-Paethone.distribution=play`, which sets
-`foxServiceEnabled=false` (the `:fox` service is disabled in the merged
-manifest) and `fox_distribution_allowed=false` (`FoxFeature.enabled()` is
-false). The default (`github`) changes nothing for existing build commands.
-A Gradle property was chosen instead of a product flavor because a flavor
-would rename every Flutter build output and change every existing CI command.
-Before any Play listing the Fox code should additionally be moved behind a
-source set excluded from that build (later milestone).
+AETHONE is **not** distributed on Google Play, so the Play-policy gate of M1
+(`-Paethone.distribution=play`) and its docs were removed. The architecture is
+release-ready:
+
+* Normal Release builds contain the downloader, verifier, store and `:fox`
+  service. `FoxFeature.enabled()` = runtime flag (default **off**) ∧
+  `FoxReleaseReadiness.activationReady(debuggable, FoxPinnedKeys.RELEASE)`.
+* Debug builds pass the PoC **test** keys explicitly (`src/debug/FoxDebugKeys`).
+* Release builds use `FoxPinnedKeys.RELEASE`, which stays **empty** until the
+  owner approves two production keys (active + standby). With it empty, a
+  Release build refuses to turn the flag on, and every manifest would fail
+  `UNKNOWN_KEY` anyway. `FoxReleaseReadinessTest` fails the build if the list
+  becomes non-empty without review, if only one key is pinned, or if a test
+  key id/SPKI is ever pinned as a release key.
+* **Release activation = ready, pending key pinning.** Turning it on is a
+  reviewed commit adding the two `FoxPinnedKey` lines (and updating the
+  "stays empty" test) — no other code change.
 
 ## 7. Proof-of-concept plan (real device, Android 10+)
 
@@ -211,7 +227,13 @@ a `ps16k` emulator) → P3/P4 still pass.
    key, 3 `.so`, source tarball, LICENSE/NOTICE/UPSTREAM). The manifest expires
    on 2027-03-16 (Unix 1805197274) and names commit `ac7d18b`.
 3. Build the DA APK (`flutter build apk --debug`) and run
-   `scripts/device-test/fox-poc.sh` on an Android 10+ phone.
+   `scripts/device-test/fox-poc.sh`, then `scripts/device-test/fox-acceptance.sh`
+   (matrix: `docs/fox-device-acceptance.md`) on real devices.
+   P1.1 prepared a second TEST-signed bundle built with the **real NDK
+   toolchain** (`/workspace/work/fox/p11/poc-release-ndk`, serial 2, release
+   tag `v0.1.0-poc.2`, core commit `a2be007`); prefer it over the M1 bundle,
+   whose `.so` files were built with `FOX_CC_MODE=sysroot` (not the NDK
+   toolchain).
 4. Before any non-PoC release: generate the two production keys offline,
    add `FOX_MANIFEST_SIGNING_KEY` to environment `fox-manifest-signing`, commit
    the public keys in the core repo and pin them in `FoxPinnedKeys.RELEASE`.
@@ -231,3 +253,94 @@ a `ps16k` emulator) → P3/P4 still pass.
   Failed / Rolled back), activation-after-disconnect wiring, health check on
   first real session.
 * Auth (M3): WebView sign-in + Keystore vault. UDP allow-list (M4).
+
+---
+
+## 11. Store chain and Android 17 (P1.1)
+
+Android 17 behaviour change for apps targeting API 37+ ("Safer Native DCL—C",
+https://developer.android.com/about/versions/17/behavior-changes-17, page dated
+2026-12-09): *"All native files loaded using `System.load()` must be marked as
+read-only. Otherwise, the system throws `UnsatisfiedLinkError`."* AETHONE
+targets `flutter.targetSdkVersion` = 36 today (Flutter 3.47.9); the store is
+already compliant for 37.
+
+Install (`FoxCoreStore.install`), nothing becomes loadable before every step:
+manifest signature (pipeline) → staged part is a regular file inside
+`staging/`, no symlink → size cap (64 MiB) + exact signed size → SHA-256 ==
+signed → `FoxElf.check` (ABI class/machine, ET_DYN, PT_LOAD ≥ 16 KB, no
+PT_INTERP/TEXTREL) → rename into `cores/.tmp-<rand>/<abi>/` → file **0444** →
+atomic directory rename to `cores/<serial>-<sha8>` → dirs **0500** → state.json
+(pending). The downloader closed its write handle before; the store never
+opens a core for writing.
+
+Load (`FoxCoreStore.verifyForLoad`, called by `:fox` immediately before
+`System.load`): path shape regex → canonical path == absolute path (no symlink
+in any component; API-24-safe, no `java.nio.file`) → inside `cores/` →
+regular file → read-only (re-applied, then required) → size → SHA-256 → ELF.
+Residual TOCTOU: a same-uid writer could race between the check and `dlopen`;
+the file and its directory are read-only, and same-uid code could do anything
+anyway (§4.2).
+
+Updates: a new core is only staged while Fox is connected; activation happens
+after disconnect, then `:fox` is restarted (a loaded Go runtime is never
+replaced in-process); the previous healthy core stays until the new one passes
+its health check.
+
+## 12. Failure policy (P1.1 — replaces the permanent hash blacklist)
+
+| Failure | Action | Notes |
+|---|---|---|
+| Integrity (bytes ≠ signed sha256/size) | delete bytes, never load (REJECT those bytes) | the **signed** hash stays eligible: a network attacker must not be able to get a release banned |
+| Manifest signature/key/schema | refuse; persist nothing | contents of an unauthenticated manifest are never stored |
+| ABI mismatch (ELF class/machine) | refuse install, no record | |
+| ELF invalid | quarantine (this app build) | lifted by an app update |
+| Deterministic load failure (`UnsatisfiedLinkError`, api/version mismatch) | rollback to previous, keep staged; quarantine after **2** | |
+| Native crash of `:fox` | keep; quarantine version after **3** | cause via `ApplicationExitInfo` (API 30+); system kills (low memory, force-stop) not counted; unknown cause (API < 30) counts as crash |
+| Network timeout in health check | rollback, keep staged, **no** blacklist | |
+| Control plane / auth / quota (M2+) | keep core | |
+| Owner revocation | permanent reject | only via `revoked_artifacts` inside a **verified** signed manifest |
+
+## 13. `:fox` lifecycle (P1.1)
+
+`FoxLink` (pure, tested) drives `FoxCoreClient`: one request in flight (fair
+lock, bounded wait), each request carries `(generation, id)`, replies must match
+the single outstanding `(generation, id, what)` and the `:fox` instance nonce
+learned at bind (random per process) — late replies after a timeout and replies
+from a previous `:fox` are dropped. Timeout ⇒ UNRESPONSIVE (restart required:
+the client kills that `:fox` pid). `linkToDeath`, `onServiceDisconnected`,
+`onBindingDied` fail the in-flight request and move to DEAD. **Connected** is
+reported only after `start` and a `status` reply showing a `127.0.0.1:` listener.
+Server side (`FoxIpc.validate`): sending uid must equal the app uid (`-1`
+refused), known request codes only, only START carries data (bounded JSON,
+loopback host, non-empty credentials, no unknown keys); no path is ever
+accepted. One HandlerThread ⇒ strictly serial execution. SHUTDOWN stops the
+listener and confirms it is closed before the process exits; `onUnbind` closes
+the listener when the last client disappears.
+
+## 14. NDK toolchain build (P1.1)
+
+On the linux-aarch64 sandbox the NDK r26d `linux-x86_64` prebuilts run through
+Debian's `qemu-user` 10.0.13 + `binfmt_misc` (`qemu-user-binfmt`, with
+`libc6:amd64` from the official Debian archive). `scripts/build-android.sh`
+with `FOX_CC_MODE=ndk` (the CI path) built all ABIs with NDK clang 17.0.2,
+byte-identical after `go clean -cache`:
+
+| ABI | sha256 | size | PT_LOAD align |
+|---|---|---|---|
+| arm64-v8a | `81e0addc0783f3c3c11c53068dd7159d83d5301a335d83ed49889232d715e01f` | 3456376 | 0x4000 |
+| armeabi-v7a | `8b198ec6c51f7f734d13581e75ff812dd1b1450164423fa13ba48855f429960c` | 3376372 | 0x4000 |
+| x86_64 | `816ac29d35c15ca7edde315d1fa75385f0763087746a2d3e75ede2eeceba3cdb` | 3665304 | 0x4000 |
+| x86 (evaluation only, not released) | `7e13db4b70dba81332e6fdb55ecb6e203633f1b9e169021d91d480cf3299caca` | 3331092 | 0x4000 |
+
+The M1 bundle (`poc-release/`, `FOX_CC_MODE=sysroot`, host clang 19) remains
+labelled non-NDK-toolchain.
+
+## 15. Status (Phase 1.1, 2026-12-16)
+
+See `/workspace/work/fox/P11-REPORT.md` for the full PASS / NOT TESTED /
+BLOCKED table with evidence. Summary: JVM tests 110 PASS (standalone
+kotlinc 2.4.0, not Gradle); Go tests PASS; NDK-toolchain build PASS (3 ABIs +
+x86 eval); Debug APK BLOCKED (Gradle 9.8.2 distribution is served only from
+GitHub release assets — forbidden in P1.1 — and no cached copy exists); device
+acceptance NOT TESTED (no device).

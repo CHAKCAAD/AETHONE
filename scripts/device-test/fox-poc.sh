@@ -83,7 +83,7 @@ cmd shutdown >/dev/null
 active="$(adb shell run-as "$PKG" sh -c 'ls no_backup/fox/cores/*/*/libfoxcore.so' | head -1 | tr -d '\r')"
 adb shell run-as "$PKG" sh -c "chmod u+w $active && printf X | dd of=$active bs=1 seek=4096 conv=notrunc 2>/dev/null"
 r="$(cmd load)"
-echo "$r" | grep -q "no verified active core" && mark "NEG tampered core refused" PASS || mark "NEG tampered core refused" "FAIL $r"
+echo "$r" | grep -q "E_INTEGRITY" && mark "NEG tampered core refused" PASS || mark "NEG tampered core refused" "FAIL $r"
 r="$(cmd install "${EXTRA[@]}")"; okjson "$r" && mark "repair: re-download after tamper" PASS || mark "repair" "FAIL $r"
 cmd health >/dev/null
 cmd state >/dev/null
