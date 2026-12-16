@@ -207,7 +207,8 @@ void main() {
       // Panel 402×565 + the Lantern round's full-width row (67 + 17):
       // 649. Top corners r38, shadow 0 -6 64 rgba(0,0,0,0.09).
       expect(AethGeometry.protoSheetLanternRow, 84);
-      expect(AethGeometry.protoSheetH, 649);
+      expect(AethGeometry.protoSheetLanternHybridRow, 84);
+      expect(AethGeometry.protoSheetH, 733); // v1.2: + the wol | low row (84)
       expect(AethGeometry.protoSheetRadius, 38);
       expect(AethGeometry.protoSheetShadowDy, -6);
       expect(AethGeometry.protoSheetShadowBlur, 64);
