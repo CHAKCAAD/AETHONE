@@ -14,6 +14,21 @@
 ///  * the connect budget — the sidecar's `--connect-timeout` (30–300 s,
 ///    default 180).
 ///
+/// v1.2 — the Lantern FAMILY page (like the Psiphon page owns the psiphon
+/// family's combined-mode base):
+///  * «Lantern modes» — the three independent choices (Lantern, Lantern
+///    over WARP, WARP over Lantern), each with its real hop order, its exit
+///    and — for the two hybrids — the Aether base it really runs; a tap
+///    selects that exact protocol (ConnectionStore.selectProtocol), the one
+///    in use is marked;
+///  * «Base of the Lantern combined modes» — CoreSettings.lanternLegProtocol
+///    (independent of psiphonLegProtocol / torLegProtocol). All five legs
+///    run verbatim under «Lantern over WARP»; «WARP over Lantern» reaches
+///    WARP over Lantern's TCP, so WireGuard / GOOL Classic run as MASQUE
+///    there — shown on the WOL row and in the note under the pills
+///    (AetherArguments.lanternEffectiveLeg), never hidden;
+///  * «Which setting applies where» — standalone vs hybrid scope.
+///
 /// No DNS picker on purpose: the tunnel's fake-IP DNS hands every NAME to
 /// Lantern, which resolves it on its own server — a local resolver choice
 /// would change nothing on the wire.
@@ -23,7 +38,9 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/core_settings.dart';
 import '../../../connection/lantern_platform.dart';
+import '../../../connection/platform_engine_adapter.dart' show AetherArguments;
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
@@ -59,11 +76,54 @@ class LanternSettingsPage extends StatelessWidget {
     if (!ok) messenger?.showSnackBar(SnackBar(content: Text(failed)));
   }
 
+  /// The three Lantern-family modes, in the order the page lists them.
+  static const List<ProtocolId> modes = [
+    ProtocolId.lantern,
+    ProtocolId.lanternChain,
+    ProtocolId.lanternReverse,
+  ];
+
+  /// v1.2 — the Aether base a Lantern hybrid REALLY runs for the family
+  /// pick, as the page prints it («MASQUE · HTTP/2» under WARP over
+  /// Lantern). Pure (tested): the same mapping the engine applies.
+  static String effectiveBaseLabel(
+    AppStrings strings,
+    AetherLegProtocol pick,
+    ProtocolId hybrid,
+  ) {
+    final id = AetherArguments.lanternEffectiveLeg(pick, hybrid);
+    final leg = AetherLegProtocol.values.firstWhere(
+      (l) => AetherArguments.legProtocolId(l) == id,
+      orElse: () => pick,
+    );
+    final name = strings.aetherLegName(leg);
+    return hybrid == ProtocolId.lanternReverse && id == ProtocolId.masque
+        ? '$name · HTTP/2'
+        : name;
+  }
+
+  /// True when «WARP over Lantern» runs a different leg than the pick.
+  static bool reverseRemaps(AetherLegProtocol pick) =>
+      AetherArguments.lanternEffectiveLeg(pick, ProtocolId.lanternReverse) !=
+      AetherArguments.legProtocolId(pick);
+
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final core = store.coreSettings;
+
+    String modeDescription(ProtocolId id) {
+      final desc = switch (id) {
+        ProtocolId.lanternChain => strings.lanternModeChainDesc,
+        ProtocolId.lanternReverse => strings.lanternModeReverseDesc,
+        _ => strings.lanternModeStandaloneDesc,
+      };
+      if (!id.isLanternHybrid) return desc;
+      return '${strings.lanternModeChain(id)}\n$desc\n'
+          '${strings.lanternModeBaseIs} '
+          '${effectiveBaseLabel(strings, core.lanternLegProtocol, id)}';
+    }
     // Read INSIDE the builder: the frame rebuilds on store changes, and
     // the sidecar's /servers report lands after the page is open.
     List<String> countries() =>
@@ -75,7 +135,85 @@ class LanternSettingsPage extends StatelessWidget {
       icon: AppAssets.protocolLanternLogo(light: AethThemeSync.light),
       iconTinted: false,
       children: () => [
+        // ---- Section (v1.2): the three Lantern modes ----
+        SubSectionHeading(
+          icon: AppAssets.iconSwap1,
+          title: strings.secLanternModes,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < modes.length; i++) ...[
+                if (i > 0) const SubSectionDivider(),
+                SettingNavRow(
+                  keyId: 'lantern-mode-${modes[i].name}',
+                  icon: AppAssets.protocolLanternLogo(
+                    light: AethThemeSync.light,
+                  ),
+                  title: strings.protocolName(modes[i]),
+                  description: modeDescription(modes[i]),
+                  // The one in use reads «In use» (no chevron); the
+                  // others offer the tap that selects them.
+                  trailingValue: store.selectedProtocol == modes[i]
+                      ? strings.lanternModeInUse
+                      : null,
+                  onTap: () => store.selectProtocol(modes[i]),
+                ),
+              ],
+              if (!LanternPlatform.hybridSupported) ...[
+                const SubSectionDivider(),
+                SettingInfoText(strings.lanternHybridPlatformNote),
+              ],
+            ],
+          ),
+        ),
+
+        // ---- Section (v1.2): the Lantern combined-mode base — the
+        // Lantern family's own leg (CoreSettings.lanternLegProtocol) ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconSetting,
+          title: strings.secLanternLeg,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingLabel(strings.lanternLegLabel),
+              const SizedBox(height: 10),
+              SettingPills<AetherLegProtocol>(
+                keyId: 'lantern-leg',
+                options: [
+                  for (final leg in const [
+                    AetherLegProtocol.wireguard,
+                    AetherLegProtocol.masque,
+                    AetherLegProtocol.gool,
+                    AetherLegProtocol.goolClassic,
+                    AetherLegProtocol.mim,
+                  ])
+                    (leg, strings.aetherLegName(leg)),
+                ],
+                selected: core.lanternLegProtocol,
+                onSelect: (v) =>
+                    store.updateCore((c) => c.lanternLegProtocol = v),
+              ),
+              const SubSectionDivider(),
+              SettingInfoText(strings.lanternLegDesc),
+              const SubSectionDivider(),
+              SettingInfoText(
+                reverseRemaps(core.lanternLegProtocol)
+                    ? strings.lanternLegReverseMapped
+                    : strings.lanternLegReverseH2,
+              ),
+            ],
+          ),
+        ),
+
         // ---- Section: exit location ----
+        SizedBox(height: 24 * s),
         SubSectionHeading(
           icon: AppAssets.iconLocation,
           title: strings.secExitLocation,
@@ -165,6 +303,27 @@ class LanternSettingsPage extends StatelessWidget {
               ),
               const SubSectionDivider(),
               SettingInfoText(strings.lanternTimingsDesc),
+            ],
+          ),
+        ),
+        // ---- Section (v1.2): which setting applies where ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconInformationCircle,
+          title: strings.secLanternScope,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingInfoText(strings.lanternScopeLocation),
+              const SubSectionDivider(),
+              SettingInfoText(strings.lanternScopeUdp),
+              const SubSectionDivider(),
+              SettingInfoText(strings.lanternScopeCommon),
+              const SubSectionDivider(),
+              SettingInfoText(strings.lanternScopeShieldUdp),
             ],
           ),
         ),
