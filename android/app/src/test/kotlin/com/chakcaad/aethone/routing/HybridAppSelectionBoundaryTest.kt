@@ -33,7 +33,7 @@ class HybridAppSelectionBoundaryTest {
 
     @Test fun everyProtocolRoutesWhatTheUiShows() {
         val cases = fixture().getJSONArray("cases")
-        assertEquals(4, cases.length())
+        assertEquals(6, cases.length()) // v1.2: + the Lantern pair
         val seen = mutableSetOf<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)

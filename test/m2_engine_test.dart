@@ -3294,16 +3294,14 @@ class _FixedConfig implements EngineConfigSource {
 // ordered list as the platform channel, so «who started first» and «who
 // stopped first» are read off one timeline.
 class _OrderedCore extends _FakeCore {
-  _OrderedCore(this.log, {this.onStart});
+  _OrderedCore(this.log);
   final List<String> log;
-  final void Function(List<String> args)? onStart;
   final List<String?> upstreamAtStart = [];
 
   @override
   int coreStart(List<String> args) {
     log.add('coreStart');
     upstreamAtStart.add(aetherEnvVar('AETHER_UPSTREAM'));
-    onStart?.call(args);
     return super.coreStart(args);
   }
 

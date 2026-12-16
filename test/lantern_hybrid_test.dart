@@ -224,7 +224,7 @@ void main() {
       );
       expect(
         () => AetherArguments.lanternUpstreamUrl(
-            port: 1822, credentials: SocksCredentials('aethone', 'p@ss:/')),
+            port: 1822, credentials: const SocksCredentials('aethone', 'p@ss:/')),
         throwsArgumentError,
       );
     });

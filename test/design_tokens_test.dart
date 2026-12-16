@@ -304,11 +304,13 @@ void main() {
       expect(TransportModes.psiphonOnly.tcpOnly, isTrue);
     });
 
-    test('the aether family kept its 11 modes; firefox makes 12', () {
+    test('the aether family kept its 11 modes; + Lantern and its two hybrids make 14', () {
       // v2.1.0 — the Firefox engine mode is RETIRED: exactly the 11
       // aether modes remain (regression guard).
       // Lantern round — the Lantern sidecar mode joins them: 12.
-      expect(TransportModes.all.length, 12);
+      // v1.2 — the two Lantern ⇄ WARP hybrids (lanternChain,
+      // lanternReverse): 14.
+      expect(TransportModes.all.length, 14);
     });
 
     test('LANTERN is a standalone core on its own 1822 listener', () {
