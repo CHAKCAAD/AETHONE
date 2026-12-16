@@ -1727,6 +1727,11 @@ jobs:
         run: |
           [ "${NDK_INSTALLED_FULL}" = "${NDK_PKG_REVISION}" ] || { echo "::error::NDK ${NDK_INSTALLED_FULL} != ${NDK_PKG_REVISION}"; exit 1; }
 
+      # v1.2 — fail fast when the Radiance patches (socks-auth, then the
+      # «Lantern over WARP» upstream chain) stop applying to the pin.
+      - name: Radiance patches apply (guard)
+        run: bash scripts/check_radiance_patches.sh
+
       - name: Build liblantern.so for ${{ matrix.abi }}
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
