@@ -8,7 +8,6 @@
 // What this suite cannot show (device: NOT TESTED): a real TUN, a real
 // zeptun/JNI engine thread, the Lantern sidecar process, Android's own
 // service scheduling and packet-level leak behavior.
-import 'dart:async';
 import 'dart:io';
 
 import 'package:aethone/connection/app_tunnel.dart';

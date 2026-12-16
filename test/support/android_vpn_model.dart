@@ -420,7 +420,7 @@ class ScriptedCore implements AetherCoreApi {
 
   @override
   AetherReply jobPoll(int id) {
-    if (pollThrows) throw AetherFfiException('pollFailed', 'scripted poll failure');
+    if (pollThrows) throw const AetherFfiException('pollFailed', 'scripted poll failure');
     return _done
         ? AetherReply(true, const {'state': 'done', 'result': {'state': 'closed'}})
         : AetherReply(true, const {'state': 'running'});
