@@ -6,6 +6,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Fox provider (docs/fox-provider.md): a build meant for Google Play must not
+// contain a path that downloads and loads native code (Play policy on
+// executable code). Build such an APK/AAB with -Paethone.distribution=play:
+// the :fox service is disabled in the manifest and FoxFeature reports the
+// distribution as not allowed. Default ("github") changes nothing for the
+// existing build commands — Fox is still OFF by default at runtime.
+val aethoneDistribution = (project.findProperty("aethone.distribution") as String?) ?: "github"
+val foxAllowedByDistribution = aethoneDistribution != "play"
+
 android {
     namespace = "com.chakcaad.aethone"
     compileSdk = flutter.compileSdkVersion
@@ -38,6 +47,9 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Fox gate (see aethoneDistribution above).
+        manifestPlaceholders["foxServiceEnabled"] = foxAllowedByDistribution.toString()
+        resValue("bool", "fox_distribution_allowed", foxAllowedByDistribution.toString())
     }
 
     // Signing-key rotation (Family Shield phase 2, owner decision
