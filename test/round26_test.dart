@@ -86,7 +86,9 @@ void main() {
           protocolCycleOrder[(i + 1) % protocolCycleOrder.length],
         );
       }
-      expect(nextProtocolInCycle(ProtocolId.lantern), ProtocolId.auto);
+      // v1.2 — the Lantern ⇄ WARP pair follows Lantern; the last one wraps
+      expect(nextProtocolInCycle(ProtocolId.lantern), ProtocolId.lanternChain);
+      expect(nextProtocolInCycle(ProtocolId.lanternReverse), ProtocolId.auto);
     });
 
     test('cycleProtocol commits through selectProtocol (notifies once)', () {

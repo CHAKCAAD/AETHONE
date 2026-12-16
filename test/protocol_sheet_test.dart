@@ -191,8 +191,9 @@ void main() {
         greaterThan(tester.getCenter(sheetText('M I M')).dx),
       );
 
-      // The grid's last row now sits one Lantern row (84) above the
-      // wide Lantern card, which ends 25 above the panel's bottom.
+      // The grid's last pair row sits one Lantern row (84) above the
+      // wide Lantern card; v1.2 — the wol | low pair row (another 84)
+      // follows it and ends 25 above the panel's bottom.
       final panel = tester.getRect(
         find.byKey(const ValueKey('proto-sheet-panel')),
       );
@@ -201,8 +202,19 @@ void main() {
       );
       expect(
         panel.bottom - lastRow.bottom,
-        closeTo(25 + AethGeometry.protoSheetLanternRow, 2),
+        closeTo(25 +
+            AethGeometry.protoSheetLanternRow +
+            AethGeometry.protoSheetLanternHybridRow, 2),
       );
+      final wol = tester.getRect(
+        find.byKey(const ValueKey('proto-tile-lanternReverse')),
+      );
+      final low = tester.getRect(
+        find.byKey(const ValueKey('proto-tile-lanternChain')),
+      );
+      expect(panel.bottom - wol.bottom, closeTo(25, 2));
+      expect(low.top, closeTo(wol.top, 0.5));
+      expect(low.left, greaterThan(wol.left), reason: 'chain on the right');
     },
   );
 

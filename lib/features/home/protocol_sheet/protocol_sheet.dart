@@ -307,12 +307,12 @@ const double _galleryGap = 10;
 
 double protocolSheetHeightFor(ProtocolPickerStyle style) {
   if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
-  const compactRows = 7; // 6 pair rows + the Lantern card
+  const compactRows = 8; // 6 pair rows + the Lantern card + wol|low
   const compactGridEnd = AethGeometry.protoSheetGridTop +
       compactRows * AethGeometry.protoSheetCardH +
       (compactRows - 1) * AethGeometry.protoSheetCardGap;
   const bottom = AethGeometry.protoSheetH - compactGridEnd;
-  const galleryRows = 5; // 4 tile rows + the Lantern card
+  const galleryRows = 6; // 4 tile rows + the Lantern card + low|wol
   return AethGeometry.protoSheetGridTop +
       (galleryRows - 1) * _galleryTileH +
       _galleryWideH +
@@ -495,6 +495,7 @@ class _TileSpec {
 ///   wireguard | auto      mim | masque    g classic | gool
 ///   tor | psiphon         tow | pow       wot | wop
 ///   lantern (full width)
+///   wol | low
 const List<List<_TileSpec>> _sheetRows = [
   [
     _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
