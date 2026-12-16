@@ -51,6 +51,17 @@ class AndroidVpnModel {
   int startRequests = 0;
   final List<String> calls = [];
   final List<String> stopReasons = [];
+
+  /// Core Lifecycle Phase 1 — the session each APPLIED stop carried, the
+  /// latest noted start (AethoneVpnService.liveSession) and the stops the
+  /// native StopGate rule ignored as stale (a stop of an older session than
+  /// the latest noted start never touches the newer session).
+  final List<int?> stopSessions = [];
+  final List<int?> staleStops = [];
+  int noted = 0;
+
+  /// Core Lifecycle Phase 1 — what `vpnStatus` answers (process recreation).
+  Map<String, Object?> status = <String, Object?>{'running': false, 'port': null};
   final List<Map<String, Object?>> sentToDart = [];
 
   /// Dart events not yet delivered (onRevoke ran natively, its event is
@@ -262,6 +273,7 @@ class AndroidVpnModel {
         case 'startVpn':
           startRequests++;
           final session = args?['session'] as int? ?? 0;
+          noted = session; // AethoneVpnService.noteStart
           // MainActivity.startVpn → AethoneVpnService.noteStart(session, intent)
           final walkPrepared = args?['intent'] != null;
           _noteRevocations = (args?['intent'] as int?) ?? revocations;
@@ -295,6 +307,13 @@ class AndroidVpnModel {
           return null;
         case 'stopVpn':
           final reason = args?['reason'] as String? ?? 'user';
+          // Core Lifecycle Phase 1 — net/StopGate.kt
+          final stopSession = args?['session'] as int?;
+          if (stopSession != null && stopSession > 0 && stopSession < noted) {
+            staleStops.add(stopSession);
+            return <String, Object?>{'outcome': 'stale'};
+          }
+          stopSessions.add(stopSession);
           stopReasons.add(reason);
           final delay = stopDelay[reason];
           if (delay != null) await Future<void>.delayed(delay);
@@ -311,7 +330,7 @@ class AndroidVpnModel {
         case 'vpnTerminalFailure':
           return null;
         case 'vpnStatus':
-          return <String, Object?>{'running': false, 'port': null};
+          return status;
         case 'coreHoldStatus':
           return <String, Object?>{'running': false, 'port': null};
         case 'getCoreJob':
@@ -344,6 +363,19 @@ class ScriptedCore implements AetherCoreApi {
   int starts = 0;
   final List<int> cancelled = [];
   bool _done = false;
+
+  /// Core Lifecycle Phase 1 — registry frees, a poll that throws (the FFI
+  /// poll failing while the job may still run) and a free that throws.
+  final List<int> freed = [];
+  bool pollThrows = false;
+  bool freeThrows = false;
+
+  /// The core dies on its own (process/thread death): the job reports
+  /// `done` and its listener goes away.
+  void kill() {
+    _done = true;
+    _closeServer();
+  }
   ServerSocket? _server;
   Future<void> _ops = Future<void>.value();
   final List<Socket> _parked = [];
@@ -387,9 +419,12 @@ class ScriptedCore implements AetherCoreApi {
   }
 
   @override
-  AetherReply jobPoll(int id) => _done
-      ? AetherReply(true, const {'state': 'done', 'result': {'state': 'closed'}})
-      : AetherReply(true, const {'state': 'running'});
+  AetherReply jobPoll(int id) {
+    if (pollThrows) throw AetherFfiException('pollFailed', 'scripted poll failure');
+    return _done
+        ? AetherReply(true, const {'state': 'done', 'result': {'state': 'closed'}})
+        : AetherReply(true, const {'state': 'running'});
+  }
 
   @override
   bool jobCancel(int id) {
@@ -400,7 +435,11 @@ class ScriptedCore implements AetherCoreApi {
   }
 
   @override
-  bool jobFree(int id) => true;
+  bool jobFree(int id) {
+    freed.add(id);
+    if (freeThrows) throw StateError('scripted free failure');
+    return true;
+  }
 
   Future<void> _serve(Socket socket, {required bool hang}) async {
     final reader = StreamIterator<List<int>>(socket);
