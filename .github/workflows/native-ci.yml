@@ -985,7 +985,10 @@ jobs:
             echo "EXEC PASS: ${name} ran on-device (rc=${rc} — a config/usage error exit IS an execution proof)"
           }
           check_exec psiphon-tunnel-core runtime-evidence/psiphon-tunnel-core-exec.txt error
-          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt warning
+          # v6 (fix/lyrebird-16kb-sigsegv): lyrebird is now linked with -R 0x4000
+          # on the x86_64 leg (pt-build-pin.patch v6 + build_native.sh 16KB LOAD
+          # gate), so a Go runtime crash here is a real failure again — fail-closed.
+          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt error
           echo "NOTE: these runs prove ON-DEVICE EXECUTION only — no connection to the Psiphon/Tor networks is attempted (N2)."
 
       - name: Record runtime status (real result, uploaded even on failure)

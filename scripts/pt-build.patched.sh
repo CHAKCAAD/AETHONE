@@ -321,7 +321,10 @@ mkdir -p "$out"
         go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0" -o "$out/lyrebird$ext" ./cmd/lyrebird
     else
         export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0
-        go build -trimpath -ldflags "-s -w" -o "$out/lyrebird$ext" ./cmd/lyrebird
+        # AETHONE (pt-build-pin.patch v6): optional extra linker flags from the
+        # caller; unset = the upstream "-s -w" byte-for-byte. build_native.sh
+        # passes "-R 0x4000" on the Android x86_64 leg only (16 KB LOAD rounding).
+        go build -trimpath -ldflags "-s -w${PT_LINUX_EXTRA_LDFLAGS:+ $PT_LINUX_EXTRA_LDFLAGS}" -o "$out/lyrebird$ext" ./cmd/lyrebird
     fi
     if [ -n "$licensedir" ]; then
         go_notices lyrebird ./cmd/lyrebird "$licensedir/lyrebird-THIRD-PARTY-NOTICES.txt"
