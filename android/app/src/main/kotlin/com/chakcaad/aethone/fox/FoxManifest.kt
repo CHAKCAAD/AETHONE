@@ -32,6 +32,10 @@ data class FoxManifest(
     val revokedKeyIds: List<String>,
     val revokedSerials: List<Long>,
     val artifacts: List<FoxArtifact>,
+    /// Owner revocation of specific artifacts (sha256 hex). OPTIONAL field
+    /// (absent = empty), so M1 manifests verify unchanged. Only honoured
+    /// because it is inside the signed bytes (see FoxFailure.OWNER_REVOKED).
+    val revokedArtifacts: List<String> = emptyList(),
 )
 
 /// The detached signature file `fox-manifest.json.sig`.
@@ -79,6 +83,9 @@ internal object FoxManifestParser {
             revokedKeyIds = m.list("revoked_key_ids").map { it as? String ?: throw Invalid("revoked_key_ids") },
             revokedSerials = m.list("revoked_serials").map { it as? Long ?: throw Invalid("revoked_serials") },
             artifacts = arts,
+            revokedArtifacts = (m["revoked_artifacts"] ?: emptyList<Any>()).let { v ->
+                (v as? List<*> ?: throw Invalid("revoked_artifacts")).map { it as? String ?: throw Invalid("revoked_artifacts") }
+            },
         )
         validate(mf)
         return mf
@@ -90,6 +97,8 @@ internal object FoxManifestParser {
         if (m.serial < 1 || m.version.isEmpty() || m.coreApi < 1) throw Invalid("serial/version/core_api")
         if (m.expiresAt <= m.issuedAt) throw Invalid("expires_at")
         if (m.artifacts.isEmpty()) throw Invalid("no artifacts")
+        if (m.revokedArtifacts.size > 256 || m.revokedArtifacts.any { !HEX64.matches(it) }) throw Invalid("revoked_artifacts")
+        if (m.artifacts.any { it.sha256 in m.revokedArtifacts }) throw Invalid("manifest revokes its own artifact")
         val seen = HashSet<String>()
         for (a in m.artifacts) {
             if (a.abi !in KNOWN_ABIS || !seen.add(a.abi)) throw Invalid("abi ${a.abi}")

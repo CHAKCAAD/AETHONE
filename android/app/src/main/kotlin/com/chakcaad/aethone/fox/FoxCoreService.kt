@@ -12,6 +12,7 @@ import android.os.Messenger
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
+import java.security.SecureRandom
 
 /// Hosts the downloaded Fox core in the dedicated ":fox" process
 /// (AndroidManifest: android:process=":fox", exported=false).
@@ -24,30 +25,41 @@ import android.util.Log
 /// Same UID: ":fox" is a process of the same app, so it runs under AETHONE's
 /// uid, SELinux domain and private storage. It is NOT a security boundary
 /// against the core — a malicious core has the app's full privileges. The
-/// boundary is the signed manifest + hash re-check before System.load.
+/// boundary is the signed manifest + the load checks of
+/// [FoxCoreStore.verifyForLoad] (hash re-check immediately before System.load).
 ///
-/// IPC: a bound [Messenger]. Requests carry arg1 = request id; replies echo
-/// it with a Bundle {ok, json?, error?}. Only the app's own uid is served.
-/// The service never accepts a file path over IPC — it loads only what
-/// [FoxCoreStore.activeForLoad] (re-hashed on every call) returns.
+/// IPC: a bound [Messenger] whose Handler runs on ONE thread, so requests are
+/// executed strictly in order. Requests carry arg1 = request id, arg2 = link
+/// generation; replies echo both plus [FoxIpc.KEY_INSTANCE] (a random nonce
+/// per :fox process) so the client can drop stale replies. Every request is
+/// gated by [FoxIpc.validate] (caller uid == own uid, known code, bounded
+/// config, no file path ever accepted).
+///
+/// Errors carry a class code ([FoxFailurePolicy] E_*) so the main process can
+/// apply the failure policy.
 class FoxCoreService : Service() {
     companion object {
-        const val MSG_LOAD = 1
-        const val MSG_START = 2
-        const val MSG_STOP = 3
-        const val MSG_STATUS = 4
-        const val MSG_SHUTDOWN = 5
-        const val MSG_PING = 6
-        const val KEY_OK = "ok"
-        const val KEY_JSON = "json"
-        const val KEY_ERROR = "error"
-        const val KEY_CONFIG = "config"
-        const val KEY_PID = "pid"
+        // Kept for source compatibility with the M1 PoC driver.
+        const val MSG_LOAD = FoxIpc.MSG_LOAD
+        const val MSG_START = FoxIpc.MSG_START
+        const val MSG_STOP = FoxIpc.MSG_STOP
+        const val MSG_STATUS = FoxIpc.MSG_STATUS
+        const val MSG_SHUTDOWN = FoxIpc.MSG_SHUTDOWN
+        const val MSG_PING = FoxIpc.MSG_PING
+        const val KEY_OK = FoxIpc.KEY_OK
+        const val KEY_JSON = FoxIpc.KEY_JSON
+        const val KEY_ERROR = FoxIpc.KEY_ERROR
+        const val KEY_CONFIG = FoxIpc.KEY_CONFIG
+        const val KEY_PID = FoxIpc.KEY_PID
         private const val TAG = "AethoneFox"
+
+        /// Per-process nonce: changes whenever :fox is restarted.
+        val INSTANCE: Long = SecureRandom().nextLong().let { if (it == 0L) 1L else it }
     }
 
     private lateinit var thread: HandlerThread
     private lateinit var messenger: Messenger
+    @Volatile private var shuttingDown = false
 
     override fun onCreate() {
         super.onCreate()
@@ -63,30 +75,51 @@ class FoxCoreService : Service() {
         return messenger.binder
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        // Last client gone (main process died or unbound): close the listener
+        // so no orphan SOCKS port outlives its session.
+        stopListenerQuietly()
+        return false
+    }
+
     override fun onDestroy() {
-        if (FoxNative.loadedPath != null) runCatching { FoxNative.nativeStop() }
+        stopListenerQuietly()
         thread.quitSafely()
         super.onDestroy()
     }
 
+    private fun stopListenerQuietly() {
+        if (FoxNative.loadedPath != null) runCatching { FoxNative.nativeStop() }
+    }
+
     private fun handle(msg: Message): Boolean {
-        val replyTo = msg.replyTo ?: return true
-        val out = Bundle()
-        if (msg.sendingUid != -1 && msg.sendingUid != Process.myUid()) {
-            out.putBoolean(KEY_OK, false)
-            out.putString(KEY_ERROR, "caller uid refused")
-            reply(replyTo, msg, out)
+        val replyTo = msg.replyTo
+        val data = msg.data
+        val keys = data?.keySet()?.toSet() ?: emptySet()
+        val config = if (msg.what == MSG_START) data?.getString(KEY_CONFIG) else null
+        val refusal = FoxIpc.validate(msg.what, msg.sendingUid, Process.myUid(), replyTo != null, keys, config)
+        if (refusal != null) {
+            Log.w(TAG, "request ${msg.what} refused: $refusal")
+            if (replyTo != null && msg.sendingUid == Process.myUid()) {
+                reply(replyTo, msg, Bundle().apply { putBoolean(KEY_OK, false); putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: $refusal") })
+            }
             return true
         }
+        val out = Bundle()
         out.putInt(KEY_PID, Process.myPid())
+        if (shuttingDown) {
+            out.putBoolean(KEY_OK, false)
+            out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: shutting down")
+            reply(replyTo!!, msg, out)
+            return true
+        }
         try {
             when (msg.what) {
                 MSG_PING -> out.putBoolean(KEY_OK, true)
                 MSG_LOAD -> load(out)
                 MSG_START -> {
                     requireLoaded()
-                    val cfg = msg.data?.getString(KEY_CONFIG) ?: throw IllegalArgumentException("no config")
-                    json(out, FoxNative.nativeStart(cfg))
+                    json(out, FoxNative.nativeStart(config!!))
                 }
                 MSG_STOP -> {
                     requireLoaded()
@@ -97,9 +130,16 @@ class FoxCoreService : Service() {
                     json(out, FoxNative.nativeStatus())
                 }
                 MSG_SHUTDOWN -> {
-                    if (FoxNative.loadedPath != null) FoxNative.nativeStop()
-                    out.putBoolean(KEY_OK, true)
-                    reply(replyTo, msg, out)
+                    shuttingDown = true
+                    // Graceful: close the listener first and confirm it is closed.
+                    var stopped = true
+                    if (FoxNative.loadedPath != null) {
+                        FoxNative.nativeStop()
+                        stopped = !FoxIpc.statusListening(FoxNative.nativeStatus())
+                    }
+                    out.putBoolean(KEY_OK, stopped)
+                    if (!stopped) out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: listener still open; killing anyway")
+                    reply(replyTo!!, msg, out)
                     // The Go runtime cannot be unloaded: end the process so the
                     // next bind starts clean (and can load another version).
                     Handler(Looper.getMainLooper()).postDelayed({
@@ -108,38 +148,55 @@ class FoxCoreService : Service() {
                     }, 200)
                     return true
                 }
-                else -> throw IllegalArgumentException("unknown request ${msg.what}")
             }
+        } catch (t: UnsatisfiedLinkError) {
+            // The platform/linker refused the downloaded library (deterministic
+            // for these bytes: read-only rule, SELinux, missing symbol …).
+            fail(out, FoxFailurePolicy.E_LOAD, t)
         } catch (t: Throwable) {
-            // UnsatisfiedLinkError here = platform refused the downloaded library.
-            Log.w(TAG, "request ${msg.what} failed: ${t.javaClass.simpleName}: ${t.message}")
-            out.putBoolean(KEY_OK, false)
-            out.putString(KEY_ERROR, "${t.javaClass.simpleName}: ${t.message}")
+            fail(out, null, t)
         }
-        reply(replyTo, msg, out)
+        reply(replyTo!!, msg, out)
         return true
     }
 
-    private fun requireLoaded() = check(FoxNative.loadedPath != null) { "core not loaded" }
+    private fun fail(out: Bundle, code: String?, t: Throwable) {
+        val msg = t.message ?: ""
+        val c = code ?: if (msg.startsWith("E_")) "" else "${FoxFailurePolicy.E_IPC}: "
+        Log.w(TAG, "request failed: ${t.javaClass.simpleName}: $msg")
+        out.putBoolean(KEY_OK, false)
+        out.putString(KEY_ERROR, if (code != null) "$code: ${t.javaClass.simpleName}: $msg" else "$c$msg")
+    }
+
+    private fun requireLoaded() = check(FoxNative.loadedPath != null) { "${FoxFailurePolicy.E_IPC}: core not loaded" }
 
     private fun load(out: Bundle) {
         val store = FoxCoreStore(FoxFeature.storeRoot(this))
-        val (entry, file) = store.activeForLoad()
-            ?: throw IllegalStateException("no verified active core (missing or hash mismatch)")
         val loaded = FoxNative.loadedPath
-        if (loaded != null && loaded != file.absolutePath) throw IllegalStateException("restart_required")
-        FoxNative.load(file)
-        val version = FoxNative.nativeVersion()
-        val api = FoxNative.nativeApiLevel()
-        if (api != entry.coreApi) throw IllegalStateException("core_api $api != manifest ${entry.coreApi}")
-        if (version != entry.version) throw IllegalStateException("version $version != manifest ${entry.version}")
-        out.putBoolean(KEY_OK, true)
-        out.putString(
-            KEY_JSON,
-            com.chakcaad.aethone.shield.MiniJson.write(
-                linkedMapOf("version" to version, "api" to api.toLong(), "serial" to entry.serial, "abi" to entry.abi, "sha256" to entry.sha256),
-            ),
-        )
+        // Every load check (path, symlink, read-only, size, SHA-256, ELF) runs
+        // here, immediately before System.load.
+        when (val chk = store.verifyForLoad()) {
+            is FoxCoreStore.LoadCheck.Refused -> throw IllegalStateException("${chk.code}: ${chk.detail}")
+            is FoxCoreStore.LoadCheck.Ok -> {
+                val (entry, file) = chk
+                if (loaded != null && loaded != file.absolutePath) {
+                    // A different core is already mapped: never replaced in-process.
+                    throw IllegalStateException("${FoxFailurePolicy.E_RESTART}: restart :fox to switch cores")
+                }
+                FoxNative.load(file)
+                val version = FoxNative.nativeVersion()
+                val api = FoxNative.nativeApiLevel()
+                if (api != entry.coreApi) throw IllegalStateException("${FoxFailurePolicy.E_API}: core_api $api != manifest ${entry.coreApi}")
+                if (version != entry.version) throw IllegalStateException("${FoxFailurePolicy.E_API}: version $version != manifest ${entry.version}")
+                out.putBoolean(KEY_OK, true)
+                out.putString(
+                    KEY_JSON,
+                    com.chakcaad.aethone.shield.MiniJson.write(
+                        linkedMapOf("version" to version, "api" to api.toLong(), "serial" to entry.serial, "abi" to entry.abi, "sha256" to entry.sha256),
+                    ),
+                )
+            }
+        }
     }
 
     private fun json(out: Bundle, s: String) {
@@ -149,7 +206,8 @@ class FoxCoreService : Service() {
     }
 
     private fun reply(to: Messenger, req: Message, data: Bundle) {
-        val r = Message.obtain(null, req.what, req.arg1, 0)
+        val r = Message.obtain(null, req.what, req.arg1, req.arg2)
+        data.putLong(FoxIpc.KEY_INSTANCE, INSTANCE)
         r.data = data
         try {
             to.send(r)

@@ -224,4 +224,28 @@ class FoxManifestVerifierTest {
             }
         }
     }
+
+    // ---- Phase 1.1: owner revocation of artifacts (optional signed field)
+
+    @Test fun revokedArtifactsOptionalAndParsed() {
+        val absent = FoxTestKeys.manifest(k1.id)
+        assertTrue(verifier().verify(absent, k1.sign(absent), trust, device).manifest.revokedArtifacts.isEmpty())
+        val sha = "b".repeat(64)
+        val raw = FoxTestKeys.manifest(k1.id, revokedArtifacts = listOf(sha))
+        assertEquals(listOf(sha), verifier().verify(raw, k1.sign(raw), trust, device).manifest.revokedArtifacts)
+    }
+
+    @Test fun revokedArtifactsMustBeHexAndNotSelf() {
+        val bad = FoxTestKeys.manifest(k1.id, revokedArtifacts = listOf("not-a-hash"))
+        expect(Reason.SCHEMA) { verifier().verify(bad, k1.sign(bad), trust, device) }
+        val self = FoxTestKeys.manifest(k1.id, revokedArtifacts = listOf(FoxTestKeys.H0))
+        expect(Reason.SCHEMA) { verifier().verify(self, k1.sign(self), trust, device) }
+    }
+
+    @Test fun revocationListIsCoveredBySignature() {
+        val raw = FoxTestKeys.manifest(k1.id, revokedArtifacts = listOf("b".repeat(64)))
+        val sig = k1.sign(raw)
+        val stripped = FoxTestKeys.manifest(k1.id)
+        expect(Reason.BAD_SIGNATURE) { verifier().verify(stripped, sig, trust, device) }
+    }
 }

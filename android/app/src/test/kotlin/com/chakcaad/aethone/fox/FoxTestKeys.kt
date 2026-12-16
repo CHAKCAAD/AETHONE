@@ -38,11 +38,13 @@ object FoxTestKeys {
         revokedSerials: List<Long> = emptyList(),
         artifacts: List<String> = listOf(artifact("arm64-v8a"), artifact("x86_64", H1, minApi = 29)),
         version: String = "0.1.0-poc",
+        revokedArtifacts: List<String>? = null,
     ): ByteArray = (
         """{"schema":1,"engine":"fox","key_id":"$keyId","serial":$serial,"version":"$version","core_api":$coreApi,""" +
             """"issued_at":${NOW - 10},"expires_at":$expiresAt,""" +
             """"source":{"repo":"https://github.com/CHAKCAAD/AETHONE-fox-core","commit":"${"a".repeat(40)}","upstream":"armanlife/arman-vpn-client@dbceb19e266d6e771a42dd1f144bc6d3a4e39dcc"},""" +
             """"revoked_key_ids":[${revokedKeys.joinToString(",") { "\"$it\"" }}],"revoked_serials":[${revokedSerials.joinToString(",")}],""" +
-            """"artifacts":[${artifacts.joinToString(",")}]}"""
+            """"artifacts":[${artifacts.joinToString(",")}]""" +
+            (revokedArtifacts?.let { r -> ""","revoked_artifacts":[${r.joinToString(",") { "\"$it\"" }}]""" } ?: "") + "}"
         ).toByteArray()
 }

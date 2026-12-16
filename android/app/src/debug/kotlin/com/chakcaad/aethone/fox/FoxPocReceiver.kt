@@ -22,7 +22,7 @@ import java.net.Socket
 ///
 /// cmd: enable | disable | install [--es manifest_url U --es sig_url U] |
 ///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
-///      stop | shutdown | health | rollback | state
+///      stop | shutdown | health | rollback | state | link | remove
 /// Output: logcat tag AethoneFoxPoc, one line `RESULT <cmd> <json>` per command.
 class FoxPocReceiver : BroadcastReceiver() {
     companion object {
@@ -70,12 +70,12 @@ class FoxPocReceiver : BroadcastReceiver() {
     private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to r.json, "error" to r.error)
 
     private fun run(app: Context, cmd: String, intent: Intent) {
-        val store = FoxCoreStore(FoxFeature.storeRoot(app))
+        val store = FoxFeature.store(app)
         when (cmd) {
-            "enable" -> result(cmd, mapOf("ok" to FoxFeature.setPocEnabled(app, true), "enabled" to FoxFeature.enabled(app)))
+            "enable" -> result(cmd, mapOf("ok" to FoxFeature.setEnabled(app, true), "enabled" to FoxFeature.enabled(app)))
             "disable" -> {
                 client?.let { runCatching { it.shutdown() } }
-                FoxFeature.setPocEnabled(app, false)
+                FoxFeature.setEnabled(app, false)
                 result(cmd, mapOf("ok" to true, "enabled" to FoxFeature.enabled(app)))
             }
             "install" -> {
@@ -121,17 +121,35 @@ class FoxPocReceiver : BroadcastReceiver() {
                 val dport = intent.getIntExtra("dport", 80)
                 result(cmd, probe(s, host, dport))
             }
-            "rollback" -> result(cmd, mapOf("ok" to true, "restored" to store.rollback()?.toMap()))
+            "rollback" -> result(cmd, mapOf("ok" to true, "restored" to store.rollback()?.toMap(), "staged_again" to store.pending()?.toMap()))
+            // Device acceptance: drop the PoC/test core and all Fox state (keeps nothing).
+            "remove" -> {
+                client?.let { runCatching { it.shutdown() } }
+                session = null
+                val ok = FoxFeature.storeRoot(app).deleteRecursivelyForce()
+                result(cmd, mapOf("ok" to ok, "store_exists" to FoxFeature.storeRoot(app).exists()))
+            }
+            "link" -> result(cmd, mapOf("state" to client(app).state().name, "connected" to client(app).isConnected()))
             "state" -> result(
                 cmd,
                 linkedMapOf(
                     "enabled" to FoxFeature.enabled(app), "active" to store.active()?.toMap(), "previous" to store.previous()?.toMap(),
                     "pending" to store.pending()?.toMap(), "trust" to store.trustState().toString(),
                     "active_verifies" to (store.activeForLoad() != null),
+                    "load_check" to store.verifyForLoad().toString(),
+                    "active_read_only" to store.active()?.let { !store.fileOf(it).canWrite() },
                 ),
             )
             else -> result(cmd, mapOf("ok" to false, "error" to "unknown cmd"))
         }
+    }
+
+    private fun java.io.File.deleteRecursivelyForce(): Boolean {
+        if (isDirectory) {
+            setWritable(true, true); setExecutable(true, true); setReadable(true, true)
+            listFiles()?.forEach { it.deleteRecursivelyForce() }
+        }
+        return delete() || !exists()
     }
 
     private fun readN(ins: InputStream, n: Int): ByteArray {
