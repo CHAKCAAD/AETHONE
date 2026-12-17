@@ -132,7 +132,7 @@ index 33c489b..cb025bd 100644
                  s.failed = true;
                  return null;
 diff --git a/src/engine.zig b/src/engine.zig
-index b4dd13e..b7ca1fb 100644
+index b4dd13e..1ed3e52 100644
 --- a/src/engine.zig
 +++ b/src/engine.zig
 @@ -13,6 +13,7 @@ const pool = @import("packet/pool.zig");
@@ -223,9 +223,9 @@ index b4dd13e..b7ca1fb 100644
 +            const ep = e.retarget_epoch.load(.acquire);
 +            e.retarget_data.unlock();
 +            w.handler.target = t;
-+            var closed: u64 = 0;
-+            if (has_userspace_tcp) closed += w.tcp.abortAll(w);
-+            closed += w.udp.sessions.len;
++            var closed: u32 = 0;
++            if (has_userspace_tcp) closed +|= w.tcp.abortAll(w);
++            closed +|= std.math.lossyCast(u32, w.udp.sessions.len);
 +            w.udp.shutdownAll(w);
 +            w.handler.dropPool(w);
 +            w.retarget_epoch = ep;
@@ -256,7 +256,7 @@ index b4dd13e..b7ca1fb 100644
      route_state: route.State = .{},
      netns: route.netns.Handle = .{},
      workers: ?Workers = null,
-@@ -902,12 +954,23 @@ pub const Engine = struct {
+@@ -902,12 +954,25 @@ pub const Engine = struct {
      bind_index_live: std.atomic.Value(u32) = .init(0),
      redirect_fds4: [device.linux.max_queues]sys.fd_t = @splat(sys.invalid_fd),
      redirect_fds6: [device.linux.max_queues]sys.fd_t = @splat(sys.invalid_fd),
@@ -268,7 +268,9 @@ index b4dd13e..b7ca1fb 100644
 +    retarget_next: handler_mod.Target = .{},
 +    retarget_epoch: std.atomic.Value(u32) = .init(0),
 +    retarget_acks: [retarget_max_workers]std.atomic.Value(u32) = [_]std.atomic.Value(u32){.init(0)} ** retarget_max_workers,
-+    retarget_closed: std.atomic.Value(u64) = .init(0),
++    // u32: 64-bit atomics are not available on every Android ABI
++    // (armeabi-v7a, x86); the counter wraps, like the shield counters.
++    retarget_closed: std.atomic.Value(u32) = .init(0),
  
      pub fn create(allocator: std.mem.Allocator, cfg: config.Config) !*Engine {
          try cfg.validate();
@@ -280,7 +282,7 @@ index b4dd13e..b7ca1fb 100644
          if (cfg.dnsActive() and e.cfg.route.dns.len == 0) {
              if (cfg.dnsAddress4()) |a| e.cfg.route.dns.append(.{ .addr = a, .bits = 32 }) catch {};
              if (cfg.dnsAddress6()) |a| e.cfg.route.dns.append(.{ .addr = a, .bits = 128 }) catch {};
-@@ -954,7 +1017,106 @@ pub const Engine = struct {
+@@ -954,7 +1019,106 @@ pub const Engine = struct {
      }
  
      pub fn setJudge(e: *Engine, f: ?verdict.Fn, ctx: ?*anyopaque) void {
@@ -388,7 +390,7 @@ index b4dd13e..b7ca1fb 100644
      }
  
      pub fn setProtect(e: *Engine, f: ?*const fn (ctx: ?*anyopaque, fd: c_int) callconv(.c) bool, ctx: ?*anyopaque) void {
-@@ -1486,6 +1648,7 @@ pub const Engine = struct {
+@@ -1486,6 +1650,7 @@ pub const Engine = struct {
          if (e.external) |s| s.deinit();
          if (e.passthrough_shared) |s| s.deinit();
          if (e.fake_dns) |t| t.deinit();
