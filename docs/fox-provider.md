@@ -344,3 +344,15 @@ kotlinc 2.4.0, not Gradle); Go tests PASS; NDK-toolchain build PASS (3 ABIs +
 x86 eval); Debug APK BLOCKED (Gradle 9.8.2 distribution is served only from
 GitHub release assets — forbidden in P1.1 — and no cached copy exists); device
 acceptance NOT TESTED (no device).
+
+## Running the Fox JVM tests without Gradle
+
+`scripts/fox-jvm-tests.sh` compiles the Fox package and its tests with `-no-jdk` against `android.jar`,
+matching Gradle's Android unit-test classpath, so JDK-only APIs (for example `com.sun.net.httpserver`)
+fail locally the same way they fail in CI.
+
+```bash
+KT_DIR=/path/to/kotlin-2.4.0-jars ANDROID_JAR=/path/to/android-36/android.jar ./scripts/fox-jvm-tests.sh
+```
+
+Optional: `FOX_POCBUNDLE`, `FOX_DIST`, `COMPILE_ONLY=1`, `OUT_DIR`. In CI, Gradle remains the source of truth.
