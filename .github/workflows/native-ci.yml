@@ -473,7 +473,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -1482,7 +1490,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -2619,7 +2635,15 @@ jobs:
           set -euo pipefail
           ZIG_PREFIX="$RUNNER_TEMP/.tools/zig"
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
