@@ -35,7 +35,11 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 # v6 (pt-build-pin.patch v6): optional $PT_LINUX_EXTRA_LDFLAGS hook on the
 # GOOS=linux lyrebird build line — UNSET on the desktop legs, so the desktop
 # lyrebird command is the v5 one byte-for-byte (4 KB-page desktops unaffected).
-PT_PATCHED_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
+# v7: proxy-path cleanup fix (read-only Go module cache, run 50127122222).
+PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
+# The v6 patched content — what a restored source cache may still hold.
+# Recognized and replaced from the blob; never trusted.
+PT_PATCHED_V6_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
 # The v5 patched content — what a source cache restored under the unchanged
 # srccache key may still hold. Recognized and replaced from the blob; never trusted.
 PT_PATCHED_V5_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
@@ -596,10 +600,12 @@ elif [ "$cur_sha" = "$PT_PRISTINE_SHA256" ]; then
   echo "pt-build.sh: verified against the pristine derivation base (sha256 $PT_PRISTINE_SHA256)"
 elif [ "$cur_sha" = "$PT_PATCHED_CRLF_SHA256" ]; then
   echo "pt-build.sh: recognized as the CRLF variant the git-apply era could leave in a cache — replacing from the blob"
+elif [ "$cur_sha" = "$PT_PATCHED_V6_SHA256" ]; then
+  echo "pt-build.sh: recognized as the v6 patched copy a restored cache can hold — replacing from the v7 blob"
 elif [ "$cur_sha" = "$PT_PATCHED_V5_SHA256" ]; then
-  echo "pt-build.sh: recognized as the v5 patched copy a restored cache can hold — replacing from the v6 blob"
+  echo "pt-build.sh: recognized as the v5 patched copy a restored cache can hold — replacing from the v7 blob"
 else
-  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-v5 $PT_PATCHED_V5_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
+  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-v6 $PT_PATCHED_V6_SHA256 / legacy-v5 $PT_PATCHED_V5_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
 fi
 if [ "$cur_sha" = "$PT_PATCHED_SHA256" ]; then
   echo "pt-build.sh: keeping the installed copy (byte-identical to the blob)"

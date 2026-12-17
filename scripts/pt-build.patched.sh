@@ -255,6 +255,11 @@ else
         exit 1
     fi
     goverify="$(mktemp -d)"
+    # AETHONE (CI run 50127122222): Go writes its module cache read-only
+    # (files 0444, dirs 0555), so a bare 'rm -rf' of it fails with
+    # "Permission denied" and, under 'set -e', aborts an otherwise verified
+    # build. Make it writable first; cleanup must never fail the build.
+    rm_goverify() { chmod -R u+w "$goverify" 2>/dev/null || true; rm -rf "$goverify" || true; }
     if ! (
         export GOFLAGS= GONOPROXY= GONOSUMDB= GOPRIVATE=
         export GOPROXY="https://proxy.golang.org,direct" GOSUMDB="sum.golang.org"
@@ -267,22 +272,22 @@ else
     ) > "$work/lyrebird_goclient_transcript.log" 2>&1; then
         cat "$work/lyrebird_goclient_transcript.log" >&2
         echo "pt-build: FATAL: the official Go client did NOT verify the signed sumdb record for $module@$version — SOURCE NOT PROVEN, refusing to build (pin $commit)" >&2
-        rm -rf "$goverify"
+        rm_goverify
         exit 1
     fi
     go_zip="$goverify/gomodcache/cache/download/$module/@v/$version.zip"
     if [ ! -f "$go_zip" ]; then
         echo "pt-build: FATAL: go-client-verified zip not found in module cache: $go_zip (pin $commit)" >&2
-        rm -rf "$goverify"
+        rm_goverify
         exit 1
     fi
     go_zip_sha256="$(sha256sum "$go_zip" | awk '{print $1}')"
     if [ "$go_zip_sha256" != "$zip_sha256" ]; then
         echo "pt-build: FATAL: zip identity mismatch: downloaded $zip_sha256 != go-client-verified $go_zip_sha256 — the verified zip is not the build zip, refusing to build (pin $commit)" >&2
-        rm -rf "$goverify"
+        rm_goverify
         exit 1
     fi
-    rm -rf "$goverify"
+    rm_goverify
     echo "pt-build: signed sumdb record verified by the official Go client (GOSUMDB=sum.golang.org); build zip is byte-identical to the verified zip: $go_zip_sha256" >&2
     printf '{"path":"proxy","module":"%s","version":"%s","pin":"%s","zip_sha256":"%s","dirhash":"%s","sumdb_response_sha256":"%s","sumdb_goclient":"verified-by-official-go-client","zip_identity":"curl==go-client","goclient_transcript_sha256":"%s"}\n' \
         "$module" "$version" "$commit" "$zip_sha256" "$local_h1" \

@@ -99,7 +99,11 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 #         GOOS=linux lyrebird build line (set to "-R 0x4000" on the x86_64
 #         leg below: 16 KB-page LOAD rounding; runtime smoke run 49780299305
 #         showed the 4 KB-rounded lyrebird SIGSEGV before main()). Pin unchanged.
-PT_PATCHED_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
+#   v7:   pt-build-pin.patch v7 — proxy-path cleanup of the Go-client
+#         verification dir makes the read-only Go module cache writable
+#         before 'rm -rf' (run 50127122222: "Permission denied" under set -e
+#         aborted a verified build). No verification step changed. Pin unchanged.
+PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
 
 ABI=""; RUST_TARGET=""; GOARCH=""; GOARM=""; API_LEVEL=""; SRC_CACHE=""; OUT=""
 while [ $# -gt 0 ]; do
