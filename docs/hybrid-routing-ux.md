@@ -1,7 +1,7 @@
 # Hybrid Routing UX — per-protocol app routes (2026-12-15)
 
 Branch `feature/hybrid-routing-ux` (base `ci-bootstrap/v4.4` @ `5aa91ac2`).
-A settings/UX change only: the routing engine, the four hybrid protocols,
+A settings/UX change only: the routing engine, the four hybrid protocols (six since v1.2 — the Lantern pair, see lantern-hybrid.md),
 their tunnel topology and route order, HybridRouter / HybridPolicy, TCP/UDP,
 fake-IP / domain routing and tunnel chaining are untouched.
 

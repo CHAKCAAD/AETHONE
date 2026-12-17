@@ -86,11 +86,21 @@ cp -r "$RAD_SRC" "$SHIELD_MOD/radiance"
 chmod -R u+w "$SHIELD_MOD/radiance"
 patch -p1 --forward -d "$SHIELD_MOD/radiance" < "$RAD_PATCH" || die "radiance patch does not apply"
 grep -q 'AETHONE_SOCKS_PASSWORD' "$SHIELD_MOD/radiance/vpn/boxoptions_novpn.go" || die "radiance patch not in effect"
+# v1.2 «Lantern over WARP» (shared Radiance: the Windows sidecar refuses
+# --upstream-socks — no own-process check — so here the patch is inert;
+# applied so both platforms build ONE Radiance tree) — the sing-box detour through the sidecar's
+# --upstream-socks (scripts/radiance-upstream-chain.patch, vpn/aethone_upstream.go).
+# Applied ON TOP of the socks-auth patch; inert unless AETHONE_UPSTREAM_SOCKS
+# is set (standalone Lantern = the same box as before).
+RAD_CHAIN_PATCH="$ROOT/scripts/radiance-upstream-chain.patch"
+[ -f "$RAD_CHAIN_PATCH" ] || die "radiance chain patch not found: $RAD_CHAIN_PATCH"
+patch -p1 --forward -d "$SHIELD_MOD/radiance" < "$RAD_CHAIN_PATCH" || die "radiance chain patch does not apply"
+grep -q 'aethoneChainOptions(&opts)' "$SHIELD_MOD/radiance/vpn/boxoptions.go" || die "radiance chain patch not in effect"
 cp go.mod "$SHIELD_MOD/go.shield.mod"
 cp go.sum "$SHIELD_MOD/go.shield.sum"
 go mod edit -modfile="$SHIELD_MOD/go.shield.mod" -replace "github.com/getlantern/radiance=$SHIELD_MOD/radiance"
 MODFILE="-modfile=$SHIELD_MOD/go.shield.mod"
-echo "[radiance] socks-auth patch applied ($(sha256sum "$RAD_PATCH" | cut -c1-16))"
+echo "[radiance] socks-auth patch applied ($(sha256sum "$RAD_PATCH" | cut -c1-16)), upstream-chain patch applied ($(sha256sum "$RAD_CHAIN_PATCH" | cut -c1-16))"
 
 # Host unit tests of the sidecar (incl. the round-32 bypass proxy) — never
 # contact Lantern servers.

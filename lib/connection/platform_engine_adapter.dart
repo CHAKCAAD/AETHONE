@@ -218,14 +218,23 @@ class AetherArguments {
     String? loopbackGateFile,
     bool routeDirectInCore = true,
     bool externalTor = false,
+    ProtocolId? lanternHybrid,
   }) {
     final overlay = chain;
+    // v1.2 — the Lantern hybrids run the Aether core as their WARP half:
+    // the leg [protocol] with the family's core adjustments (see
+    // [lanternHybridCore]); never with a tor/psiphon overlay.
+    assert(lanternHybrid == null || lanternHybrid.isLanternHybrid);
+    assert(lanternHybrid == null || overlay == null);
+    if (lanternHybrid != null && core != null) {
+      core = lanternHybridCore(core, lanternHybrid);
+    }
     // Windows «Tor over WARP» (see [usesExternalTor]): the core runs the
     // plain WARP leg; tor.exe supplies the Tor half on 1820.
     final inProcessTor =
         overlay != null && overlay.isTor &&
         !(externalTor && overlay == ProtocolId.torChain);
-    final modeId = effectiveMode(protocol, overlay);
+    final modeId = lanternHybrid ?? effectiveMode(protocol, overlay);
     final mode = TransportModes.byId(modeId);
     final args = <String>[
       // Listener + identity storage (writable app dir — the core creates
@@ -260,7 +269,7 @@ class AetherArguments {
     // the args read exactly like the owner's decree («اول وایرگارد وصل شه
     // و بعد سایفون»): --protocol wg --psiphon = WireGuard WARP first,
     // Psiphon over it.
-    args.addAll(protocolArgs(protocol, overlay));
+    args.addAll(protocolArgs(protocol, overlay, lanternHybrid: lanternHybrid));
 
     // --- the overlay family's own flag (cli.rs L584-600) ---
     if (overlay != null) {
@@ -611,6 +620,64 @@ class AetherArguments {
     AetherLegProtocol.mim => ProtocolId.mim,
   };
 
+  /// v1.2 — the Aether leg a Lantern hybrid really runs for the family pick
+  /// [leg] (the Lantern settings page shows it): «WARP over Lantern» maps
+  /// the UDP-needing legs to MASQUE (see [protocolArgs]); «Lantern over
+  /// WARP» runs the pick verbatim.
+  static ProtocolId lanternEffectiveLeg(
+    AetherLegProtocol leg,
+    ProtocolId hybrid,
+  ) {
+    final id = legProtocolId(leg);
+    if (hybrid != ProtocolId.lanternReverse) return id;
+    return id == ProtocolId.wireguard || id == ProtocolId.goolClassic
+        ? ProtocolId.masque
+        : id;
+  }
+
+  /// v1.2 — the core layer of a Lantern hybrid's Aether job (a COPY; the
+  /// user's settings are never written):
+  ///  * no user `--upstream`: in «WARP over Lantern» the core's upstream IS
+  ///    Lantern (AETHER_UPSTREAM, set by the walk) and a second value would
+  ///    fight the chain; in «Lantern over WARP» WARP is the bottom of the
+  ///    chain, exactly like the tor/psiphon chain modes (coreArgs drops it
+  ///    there for every overlay);
+  ///  * no `--handshake-via`: it starts Psiphon for the HTTP/3 handshake —
+  ///    a third core outside the chosen chain (the family modes refuse it
+  ///    the same way);
+  ///  * «WARP over Lantern» forces MASQUE over HTTP/2: WARP is reached over
+  ///    Lantern's TCP only (the reverse modes' rule — lib.rs sets
+  ///    AETHER_MASQUE_HTTP2 itself for --tor/--psiphon-reverse).
+  static CoreSettings lanternHybridCore(CoreSettings core, ProtocolId hybrid) {
+    final c = CoreSettings.fromJson(core.toJson())
+      ..upstreamProxy = ''
+      ..handshakeViaMode = HandshakeViaMode.off;
+    if (hybrid == ProtocolId.lanternReverse) c.h2Transport = true;
+    return c;
+  }
+
+  /// v1.2 «WARP over Lantern» — the core's AETHER_UPSTREAM: the sidecar's
+  /// loopback mixed inbound, with the loopback gate's session credentials
+  /// when the walk armed it (the sidecar's inbound then demands them —
+  /// scripts/radiance-socks-auth.patch). Planted in the PROCESS
+  /// ENVIRONMENT (never argv, never a log line: the core logs only
+  /// «dialling out through the socks5 proxy at 127.0.0.1:1822»; its
+  /// Debug form redacts the password). The secret is 64 hex digits, so no
+  /// percent-encoding is ever needed; anything else is refused.
+  static String lanternUpstreamUrl({
+    required int port,
+    SocksCredentials? credentials,
+  }) {
+    if (credentials == null) return 'socks5://127.0.0.1:$port';
+    final ok = RegExp(r'^[A-Za-z0-9]+$');
+    if (!ok.hasMatch(credentials.username) ||
+        !ok.hasMatch(credentials.password)) {
+      throw ArgumentError('the session credentials are not URL-safe');
+    }
+    return 'socks5://${credentials.username}:${credentials.password}'
+        '@127.0.0.1:$port';
+  }
+
   /// The mode the ENGINE actually runs: the overlay when one is selected,
   /// else the leg tile (AUTO resolves to the core's own default, MASQUE).
   static ProtocolId effectiveMode(ProtocolId leg, ProtocolId? overlay) {
@@ -629,13 +696,23 @@ class AetherArguments {
   ///    core's own error text blesses "--masque or --gool");
   ///  * CHAIN modes take the leg VERBATIM: `--protocol wg --psiphon` is
   ///    exactly "WireGuard WARP first, Psiphon over it".
-  static List<String> protocolArgs(ProtocolId leg, ProtocolId? overlay) {
+  ///  * v1.2 «WARP over Lantern» ([lanternHybrid] = lanternReverse) maps
+  ///    exactly like the reverse modes: WARP is dialled through Lantern's
+  ///    TCP (AETHER_UPSTREAM + HTTP/2), so the UDP-to-WARP legs can never
+  ///    be reached through it; «Lantern over WARP» takes the leg verbatim
+  ///    (WARP dials Cloudflare itself, under Lantern).
+  static List<String> protocolArgs(
+    ProtocolId leg,
+    ProtocolId? overlay, {
+    ProtocolId? lanternHybrid,
+  }) {
     if (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly) {
       return const ['--protocol', 'masque'];
     }
     var l = leg;
     if (overlay == ProtocolId.torReverse ||
-        overlay == ProtocolId.psiphonReverse) {
+        overlay == ProtocolId.psiphonReverse ||
+        lanternHybrid == ProtocolId.lanternReverse) {
       if (l == ProtocolId.auto ||
           l == ProtocolId.wireguard ||
           l == ProtocolId.goolClassic) {
@@ -947,6 +1024,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         const Duration(seconds: 210),
         core?.psiphonReadySecs == 180 ? null : core?.psiphonReadySecs,
       ),
+      // v1.2 «WARP over Lantern» — the WARP scan, registration and the
+      // HTTP/2 handshake all ride Lantern's servers: one extra minute on
+      // top of the scan-aware budget (Lantern itself was proven first).
+      ProtocolId.lanternReverse =>
+        scanAwarePlainBudget(scanSpeed) + const Duration(seconds: 60),
       _ => scanAwarePlainBudget(scanSpeed),
     };
   }
@@ -1784,6 +1866,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // promised LANDED in v4.31 (see the leg line below).
     final selection = config.selectedProtocol;
     final overlay = selection.isTor || selection.isPsiphon ? selection : null;
+    // v1.2 — the Lantern ⇄ WARP hybrids: two processes (the Aether core
+    // and the Lantern sidecar) in a fixed order, see [_bringUpWarpForLantern]
+    // and [_bringUpLanternCarrier]. Never a SMART candidate.
+    final lanternHybrid =
+        selection.isLanternHybrid && legOverride == null ? selection : null;
     // v4.32 — a SMART candidate PINNS the plain tile (legOverride); the
     // walk's every mode/port/arg decision then reads the candidate.
     final overridden = legOverride != null && overlay == null;
@@ -1797,6 +1884,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // tor family reads torLegProtocol, the psiphon family its own.
     final leg = overridden
         ? legOverride
+        : lanternHybrid != null
+        // v1.2 — the Lantern family's own Aether leg (Lantern settings).
+        ? AetherArguments.legProtocolId(config.coreSettings.lanternLegProtocol)
         : overlay == null
         ? selection
         : AetherArguments.legProtocolId(
@@ -1804,11 +1894,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
                 ? config.coreSettings.torLegProtocol
                 : config.coreSettings.psiphonLegProtocol,
           );
-    final modeId = AetherArguments.effectiveMode(leg, overlay);
+    final modeId = lanternHybrid ?? AetherArguments.effectiveMode(leg, overlay);
     final mode = TransportModes.byId(modeId);
     final tunnel = config.connectionMode == ConnectionMode.tunnel;
     final lantern = leg == ProtocolId.lantern;
     _activeMode = config.connectionMode;
+    _lanternHybridSession = lanternHybrid;
     _activePort = mode.socksEndpoint.port + portOffset;
 
     // v4.36 — the `-only` family modes (tor-only / psiphon-only) dial the
@@ -1848,6 +1939,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       );
       return false;
     }
+    // v1.2 — the Lantern hybrids: Android only (LanternPlatform
+    // .hybridSupported). Refused BEFORE any engine work — never a fake mode.
+    if (lanternHybrid != null && !LanternPlatform.hybridSupported) {
+      fail(
+        'platformLimit',
+        'the Lantern combined modes are built for Android only in this '
+        'version',
+      );
+      return false;
+    }
 
     // v4.21 — bind-race guard: after a previous session, wait until its
     // SOCKS port actually refuses connections before the new coreStart
@@ -1855,6 +1956,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (hadPreviousSession) {
       await _waitForPortFree(gen, _activePort);
       if (_stale(gen)) return false;
+      // v1.2 — a Lantern hybrid binds BOTH listeners: the other one must be
+      // free too (a stale sidecar or job still holding it would serve the
+      // new chain from the old session).
+      if (lanternHybrid != null) {
+        final other = _lanternHybridOtherPort(lanternHybrid);
+        await _waitForPortFree(gen, other);
+        if (_stale(gen)) return false;
+      }
     }
 
     // --- 1. VPN permission (tunnel mode only) — asked BEFORE any core work
@@ -1946,7 +2055,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // proxy worked).
           // Lantern — the user's UDP switch (settings › Lantern › Tunnel).
           'tcpOnly': mode.tcpOnly ||
-              (lantern && !config.coreSettings.lanternUdp),
+              ((lantern || lanternHybrid == ProtocolId.lanternChain) &&
+                  !config.coreSettings.lanternUdp),
           // v4.41 (round 17, item 4) — the per-app tunneling pick:
           // 'all' | 'allow' | 'disallow' + the selected packages. The
           // service applies them to the VpnService Builder (allow-list /
@@ -1991,10 +2101,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // Lantern joins them when its compatible-handshake switch is on
           // (default): Telegram stalled on the TUN while its own
           // sequential SOCKS client on 1822 connected at once.
+          // v1.2 — both Lantern hybrids reach 1822 on one of their routes
+          // (zeptun shares one handshake setting across its route servers);
+          // the sequential handshake is harmless toward Aether's 1819.
           'socksStrict':
               overlay == ProtocolId.psiphonChain ||
               overlay == ProtocolId.psiphonOnly ||
-              (lantern && config.coreSettings.lanternStrictSocks),
+              ((lantern || lanternHybrid != null) &&
+                  config.coreSettings.lanternStrictSocks),
         });
       } on PlatformException catch (e) {
         if (!_stale(gen)) {
@@ -2079,6 +2193,25 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (_stale(gen)) return false; // a cancel must never hear `connecting`
       _emitState(VpnState.connecting);
 
+      // --- 2W. v1.2 «WARP over Lantern»: the Lantern sidecar comes up
+      // FIRST and must carry real traffic (listener + an end-to-end probe
+      // through 1822) before the Aether core is pointed at it. A Lantern
+      // that fails here fails the walk — the core is never started, so
+      // WARP can never fall back to dialling Cloudflare directly.
+      if (lanternHybrid == ProtocolId.lanternReverse) {
+        final carrier = await _bringUpLanternCarrier(
+          gen,
+          gateFile: gateFile,
+          windowEnd: windowEnd,
+        );
+        if (_stale(gen)) return false;
+        if (carrier != null) {
+          await _hardCleanup();
+          fail(carrier.$1, carrier.$2);
+          return false;
+        }
+      }
+
       // v4.21 — PROCESS-ENVIRONMENT HYGIENE (the engineClosed fix). The
       // in-process core's CLI parser only ever SETS `AETHER_*` variables
       // (cli.rs), so without this cleanup session N+1 inherited session N's
@@ -2100,6 +2233,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         return false;
       }
       clearAetherEnvironment();
+
+      // v1.2 «WARP over Lantern» — every dial the core makes (the WARP API,
+      // its DNS, the MASQUE carrier) goes through the sidecar's loopback
+      // inbound, never around it (upstream.rs: a configured upstream has
+      // no direct fallback). ENV only: the session secret never enters the
+      // argument list; it leaves the environment again in [_hardCleanup].
+      if (lanternHybrid == ProtocolId.lanternReverse) {
+        setAetherEnvVar(
+          'AETHER_UPSTREAM',
+          AetherArguments.lanternUpstreamUrl(
+            port: _lanternPort,
+            credentials: TunnelProbe.sessionCredentials,
+          ),
+        );
+      }
 
       // v4.22 — the tor family's log verbosity is ENV-ONLY in the pinned
       // core (AETHER_TOR_LOG, cli.rs L432): injected AFTER the inventory
@@ -2224,6 +2372,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           loopbackGateFile: gateFile,
           routeDirectInCore: coreDirect,
           externalTor: externalTor,
+          lanternHybrid: lanternHybrid,
         )..addAll(
           relayPort == null
               ? const <String>[]
@@ -2278,6 +2427,28 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           return false;
         }
       }
+
+      // --- 2L-W. v1.2 «Lantern over WARP»: WARP must be serving 1819 and
+      // carry real traffic (listener + end-to-end probe) BEFORE the sidecar
+      // starts with `--upstream-socks 127.0.0.1:1819`. The shared listener
+      // wait + probe below then gate Connected on Lantern's 1822 while
+      // following BOTH processes ([_pollCoreOnce]).
+      if (lanternHybrid == ProtocolId.lanternChain) {
+        final low = await _bringUpWarpForLantern(
+          gen,
+          leg: leg,
+          config: config,
+          filesDir: paths.filesDir,
+          gateFile: gateFile,
+          windowEnd: windowEnd,
+        );
+        if (_stale(gen)) return false;
+        if (low != null) {
+          await _hardCleanup();
+          fail(low.$1, low.$2);
+          return false;
+        }
+      }
     }
 
     // --- 3. Wait for the SOCKS listener of the SELECTED mode (no fallback,
@@ -2292,7 +2463,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _activePort,
       timeout:
           _remainingUntil(windowEnd) ??
-          (lantern ? _lanternListenerBudget : _listenerBudget),
+          (lantern || lanternHybrid == ProtocolId.lanternChain
+              ? _lanternListenerBudget
+              : _listenerBudget),
     );
     // v4.26 — a stale walk (cancelled or superseded by a newer connect)
     // stays SILENT from here on: the cancel owns the terminal state, and a
@@ -2439,7 +2612,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _lanternWatch = null;
     _iapeBeginSession(
       IapeCandidates.ofTile(
-        overlay ?? leg,
+        lanternHybrid ?? overlay ?? leg,
         h2: (coreOverride ?? config.coreSettings).h2Transport,
       ),
       auto: autoSession,
@@ -2579,6 +2752,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       case ProtocolId.torChain:
       case ProtocolId.torOnly:
         return null; // no core pin exists — never a fake flag
+      // v1.2.1 — the Lantern hybrids never pin WARP's country. Under «WARP
+      // over Lantern» WARP reaches Cloudflare THROUGH the Lantern server,
+      // so its exit is that server's region (the Lantern location picks
+      // it); the stale WARP wheel pick (e.g. IR) went out as `--exit-loc`
+      // and the core dropped every validated tunnel («exit location DE
+      // does not satisfy the requested policy» — owner device log,
+      // 2026-12-16). Under «Lantern over WARP» the exit is Lantern.
+      case ProtocolId.lanternChain:
+      case ProtocolId.lanternReverse:
+        return null;
       default:
         return config.selectedCountryCode;
     }
@@ -3626,6 +3809,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (afterServiceStop != null) {
       await step('report', afterServiceStop);
     }
+    // v1.2 «Lantern over WARP» — the chain comes down top first: the
+    // sidecar riding WARP stops before the WARP job it dials through (no
+    // window in which Lantern keeps running with its upstream gone).
+    if (_lanternHybridSession == ProtocolId.lanternChain) {
+      await step('lantern-chain', _stopLantern);
+    }
     final jobId = _jobId;
     final core = _core;
     _jobId = null;
@@ -3660,6 +3849,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         }
       });
     }
+    // v1.2 «WARP over Lantern» — the upstream URL carries the session
+    // secret: it leaves the process environment with the job.
+    if (_lanternHybridSession == ProtocolId.lanternReverse) {
+      unsetAetherEnvVar('AETHER_UPSTREAM');
+    }
     // SNI Scanner 2.1: the job is cancelled/freed (or there was none), so
     // its environment reads are over; give the gate back.
     await step('env-lease', _releaseEnvLeaseIfIdle);
@@ -3667,8 +3861,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // must not adopt a cancelled core).
     await step('durable-job', _clearCoreJob);
     // Lantern: the sidecar is a separate process — stop it on every
-    // cleanup road (idempotent on the platform side).
+    // cleanup road (idempotent on the platform side). «WARP over Lantern»
+    // reaches here AFTER its WARP job is gone (bottom of the chain last).
     await step('lantern', _stopLantern);
+    _lanternHybridSession = null;
     // r32 (item 15) — Windows: a child core (psiphon.exe / lyrebird.exe)
     // that outlived the cancel grace keeps its ports and data dir locked;
     // reap it so the NEXT connect — any protocol — starts clean.
@@ -4032,6 +4228,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<String?> _startLantern(
     String filesDir, {
     String? socksAuthFile,
+    int? port,
+    String upstream = '',
   }) async {
     _lanternFailure = null;
     // Round 28 — the routing area reaches Lantern: the session's rules file
@@ -4053,7 +4251,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     try {
       await _channel.invokeMethod<void>('lanternStart', {
         'routesFile': routesFile ?? '',
-        'port': TransportModes.lantern.socksEndpoint.port,
+        'port': port ?? TransportModes.lantern.socksEndpoint.port,
+        // v1.2 «Lantern over WARP» — the WARP listener every Radiance dial
+        // is chained through (`--upstream-socks`); '' = standalone Lantern.
+        'upstream': upstream,
         'dataDir': '$filesDir/lantern',
         'locale': PlatformDispatcher.instance.locale.toLanguageTag(),
         'connectTimeout': _config?.coreSettings.lanternConnectSecs ?? 180,
@@ -4210,6 +4411,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_stale(gen) || !_lanternActive) return;
     final countries = lanternCountriesOf(reply);
     if (countries.isNotEmpty) _emit(EngineLanternServers(countries));
+    // v1.2.1 — «WARP over Lantern»: the pick already rode `--location`
+    // at start; a post-connect server switch would cut the WARP carrier,
+    // and the session's exit is WARP, not this Lantern server.
+    if (_lanternHybridSession == ProtocolId.lanternReverse) return;
     final pick = _config?.lanternLocation ?? LocationWheelPolicy.autoCode;
     final active = _lanternActiveCountry(reply);
     if (pick != LocationWheelPolicy.autoCode && active != pick) {
@@ -4291,7 +4496,179 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// session (the sidecar switches servers without a reconnect).
   Future<void> applyLanternLocation(String code) async {
     if (!_lanternActive) return;
+    if (_lanternHybridSession == ProtocolId.lanternReverse) return;
     await _selectLanternLocation(code);
+  }
+
+  /// v1.2 — the platform reports the sidecar RUNNING (an explicit yes;
+  /// no platform / no answer is "no").
+  Future<bool> _lanternRunning() async {
+    try {
+      final st = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'lanternStatus',
+      );
+      return st?['running'] == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  // ---- v1.2 Lantern ⇄ WARP hybrids --------------------------------------
+
+  /// The Lantern hybrid of the session being built / running (null for
+  /// every other protocol). Drives [_hardCleanup]'s chain order.
+  ProtocolId? _lanternHybridSession;
+
+  /// The sidecar's listener (1822; displaced in tests like every port).
+  int get _lanternPort => TransportModes.lantern.socksEndpoint.port + portOffset;
+
+  /// The hybrid's NON-session listener (both must be free before a new
+  /// session binds): «Lantern over WARP» serves 1822, so 1819 is the other;
+  /// «WARP over Lantern» serves 1819, so 1822 is.
+  int _lanternHybridOtherPort(ProtocolId hybrid) =>
+      hybrid == ProtocolId.lanternChain
+          ? TransportModes.masque.socksEndpoint.port + portOffset
+          : _lanternPort;
+
+  /// v1.2 «Lantern over WARP», steps 2-4 of the chain (step 1, the Aether
+  /// job, was started by the walk): WARP serving 1819 → a real egress probe
+  /// through 1819 (the WARP data path exists) → the sidecar started with
+  /// `--upstream-socks 127.0.0.1:1819`. Returns null when the sidecar is
+  /// starting on a proven WARP, else the (code, detail) to fail with. A
+  /// failure leaves the cleanup to the caller (both processes stop).
+  Future<(String, String)?> _bringUpWarpForLantern(
+    int gen, {
+    required ProtocolId leg,
+    required EngineConfigSource config,
+    required String filesDir,
+    String? gateFile,
+    DateTime? windowEnd,
+  }) async {
+    final warpPort = TransportModes.masque.socksEndpoint.port + portOffset;
+    _coreLogLine(
+      '[lantern-hybrid] Lantern over WARP: WARP first on 127.0.0.1:$warpPort, '
+      'then Lantern chained through it on 127.0.0.1:$_lanternPort',
+    );
+    final listening = await _waitForListenerFollowingCore(
+      gen,
+      warpPort,
+      timeout: _remainingUntil(windowEnd) ?? _listenerBudget,
+    );
+    if (_stale(gen)) return null;
+    if (!listening) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'engineStartTimeout',
+              'the WARP leg under Lantern did not serve 127.0.0.1:$warpPort '
+                  'within $_listenerBudget',
+            );
+    }
+    final budget = _remainingUntil(windowEnd) ??
+        readyBudget(leg, scanSpeed: config.scanSpeed);
+    final warp = await _probeUntilReadyFollowingCore(
+      gen,
+      warpPort,
+      budget: budget,
+      deadline: windowEnd,
+    );
+    if (_stale(gen)) return null;
+    if (warp == null) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'endToEndProbeFailed',
+              'the WARP leg under Lantern carried no traffic through '
+                  '127.0.0.1:$warpPort within ${budget.inSeconds} s'
+                  '${_probeLastErrorKind == null ? '' : ' — last attempt: $_probeLastErrorKind'}',
+            );
+    }
+    _coreLogLine(
+      '[lantern-hybrid] WARP ready (exit ${warp.exitIp ?? '?'}, '
+      '${warp.pingMs} ms) — starting Lantern with --upstream-socks '
+      '127.0.0.1:$warpPort',
+    );
+    final started = await _startLantern(
+      filesDir,
+      socksAuthFile: gateFile,
+      port: _lanternPort,
+      upstream: '127.0.0.1:$warpPort',
+    );
+    if (_stale(gen)) {
+      await _stopLantern();
+      return null;
+    }
+    if (started != null) return ('lanternStartFailed', started);
+    return null;
+  }
+
+  /// v1.2 «WARP over Lantern», step 1: the sidecar (standalone, no
+  /// upstream) up and PROVEN — its 1822 listener serving and an end-to-end
+  /// probe answered through it — before the Aether core is started with
+  /// AETHER_UPSTREAM pointing at it. Returns null when Lantern carries
+  /// traffic, else the (code, detail) to fail with.
+  Future<(String, String)?> _bringUpLanternCarrier(
+    int gen, {
+    String? gateFile,
+    DateTime? windowEnd,
+  }) async {
+    final port = _lanternPort;
+    final paths = await _paths();
+    if (_stale(gen)) return null;
+    _coreLogLine(
+      '[lantern-hybrid] WARP over Lantern: Lantern first on 127.0.0.1:$port, '
+      'then the WARP leg dialled through it',
+    );
+    final started = await _startLantern(
+      paths.filesDir,
+      socksAuthFile: gateFile,
+      port: port,
+    );
+    if (_stale(gen)) {
+      await _stopLantern();
+      return null;
+    }
+    if (started != null) return ('lanternStartFailed', started);
+    final listening = await _waitForListenerFollowingCore(
+      gen,
+      port,
+      timeout: _remainingUntil(windowEnd) ?? _lanternListenerBudget,
+    );
+    if (_stale(gen)) return null;
+    if (!listening) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'engineStartTimeout',
+              'the Lantern carrier did not serve 127.0.0.1:$port within '
+                  '$_lanternListenerBudget',
+            );
+    }
+    final budget = _remainingUntil(windowEnd) ?? const Duration(seconds: 90);
+    final probe = await _probeUntilReadyFollowingCore(
+      gen,
+      port,
+      budget: budget,
+      deadline: windowEnd,
+    );
+    if (_stale(gen)) return null;
+    if (probe == null) {
+      return _coreFailureDuringStart != null
+          ? ('coreExited', _coreFailureDuringStart!)
+          : (
+              'endToEndProbeFailed',
+              'the Lantern carrier under WARP carried no traffic through '
+                  '127.0.0.1:$port within ${budget.inSeconds} s'
+                  '${_probeLastErrorKind == null ? '' : ' — last attempt: $_probeLastErrorKind'}',
+            );
+    }
+    _coreLogLine(
+      '[lantern-hybrid] Lantern carrier ready (exit ${probe.exitIp ?? '?'}, '
+      '${probe.pingMs} ms) — starting the WARP leg through it',
+    );
+    return null;
   }
 
   Future<void> _stopLantern() async {
@@ -4809,8 +5186,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (mode == ConnectionMode.tunnel) _intent = _VpnIntent()..adopted = true;
     // Lantern: a recreated isolate adopts the still-running sidecar so the
     // ticker follows it and disconnect stops it.
-    if (port == TransportModes.lantern.socksEndpoint.port &&
-        await _lanternExitReason() == null) {
+    // v1.2 — «WARP over Lantern» resumes on 1819 with the sidecar under
+    // it: a sidecar the platform reports RUNNING is adopted on any port.
+    if ((port == TransportModes.lantern.socksEndpoint.port &&
+            await _lanternExitReason() == null) ||
+        await _lanternRunning()) {
       _lanternActive = true;
       // Battery audit — no 1 s watch here: the connect walk that needed
       // it is long over, and the steady ticker checks the sidecar every

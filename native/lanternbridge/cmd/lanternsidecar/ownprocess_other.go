@@ -1,0 +1,13 @@
+//go:build !linux && !android
+
+package main
+
+import "net"
+
+// The own-process check walks /proc/self/fd (Linux/Android). Elsewhere the
+// chained bypass relay is not offered: --upstream-socks refuses to start
+// (startChainedBypass), so «Lantern over WARP» is honestly unavailable
+// there instead of serving an open relay.
+func ownProcessCheckSupported() bool { return false }
+
+func ownProcessConn(net.Conn) bool { return false }

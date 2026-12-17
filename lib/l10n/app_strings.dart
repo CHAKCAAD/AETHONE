@@ -27,6 +27,7 @@ part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
 part 'app_strings_protection.dart';
 part 'app_strings_revoke_notice.dart';
+part 'app_strings_lantern_hybrid.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -647,12 +648,15 @@ class AppStrings {
       ProtocolId.psiphonReverse => 'protoWarpOverPsiphon',
       ProtocolId.psiphonOnly => 'protoPsiphon',
       ProtocolId.lantern => 'protoLantern',
+      ProtocolId.lanternChain => 'protoLanternOverWarp',
+      ProtocolId.lanternReverse => 'protoWarpOverLantern',
     };
     return _v[key] ?? _v['protoMasque']!;
   }
 
   static const Map<String, Map<String, String>> _table = {
     'fa': {
+      ..._lhFa,
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
@@ -1085,6 +1089,7 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — قطع',
     },
     'en': {
+      ..._lhEn,
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
@@ -1504,6 +1509,7 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — disconnected',
     },
     'ru': {
+      ..._lhRu,
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
@@ -1919,6 +1925,7 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — отключено',
     },
     'zh': {
+      ..._lhZh,
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
@@ -2340,6 +2347,7 @@ class AppStrings {
     // stays 'en' (flutter_localizations ships no tk) while AppStrings
     // resolves tk natively now.
     'tk': {
+      ..._lhTk,
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,

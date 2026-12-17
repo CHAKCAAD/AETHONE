@@ -23,7 +23,10 @@ void main() {
         'point; every other protocol uses Aether\'s router', () {
       for (final p in ProtocolId.values) {
         final expected = switch (p) {
-          ProtocolId.lantern => CountryRoutingPath.lanternSidecar,
+          // v1.2 — «Lantern over WARP»: the default route enters the
+          // sidecar's routed front, like Lantern alone.
+          ProtocolId.lantern ||
+          ProtocolId.lanternChain => CountryRoutingPath.lanternSidecar,
           ProtocolId.psiphonOnly ||
           ProtocolId.psiphonChain => CountryRoutingPath.psiphonListener,
           _ => CountryRoutingPath.aetherRouter,

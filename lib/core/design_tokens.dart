@@ -1184,7 +1184,14 @@ abstract final class AethGeometry {
   /// sheet's top rises from y309 to y225 on the 874 reference.
   static const double protoSheetLanternRow =
       protoSheetCardH + protoSheetCardGap;
-  static const double protoSheetH = 565 + protoSheetLanternRow;
+  /// v1.2 — the Lantern ⇄ WARP hybrids (wol | low) add one more pair row
+  /// under the Lantern card (67 + 17 = 84): 649 → 733. On a squat
+  /// viewport the existing clamp lets the grid scroll, as before.
+  static const double protoSheetLanternHybridRow =
+      protoSheetCardH + protoSheetCardGap;
+  /// v1.2.1 — the same 8 rows (Auto full width + 7 pair rows), so 733.
+  static const double protoSheetH =
+      565 + protoSheetLanternRow + protoSheetLanternHybridRow;
   static const double protoSheetRadius = 38;
   static const double protoSheetShadowDy = -6;
   static const double protoSheetShadowBlur = 64;

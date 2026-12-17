@@ -3,7 +3,7 @@
 ///
 ///  * every app uses the protocol's MAIN route (its own chain);
 ///  * the user only picks the apps that take the SECOND route instead;
-///  * each of the four hybrid protocols keeps its own picks — the chips at
+///  * each of the six hybrid protocols keeps its own picks — the chips at
 ///    the top switch which protocol is being EDITED, never which one is
 ///    active, so an inactive protocol can be prepared ahead of time.
 ///
@@ -192,7 +192,7 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
         ];
 
         return [
-          // ---- whose settings: the four hybrid protocols ----
+          // ---- whose settings: the six hybrid protocols ----
           Directionality(
             textDirection: appContentDirection(context),
             child: Column(

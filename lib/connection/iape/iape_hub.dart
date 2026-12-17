@@ -98,6 +98,10 @@ abstract final class IapeCandidates {
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
         ProtocolId.torOnly || ProtocolId.torChain || ProtocolId.torReverse =>
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .7),
+        // v1.2 — the Lantern hybrids record under their own key (stats
+        // only, never an Auto candidate: two cores, two bootstraps).
+        ProtocolId.lanternChain || ProtocolId.lanternReverse =>
+          IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
       };
 }
 

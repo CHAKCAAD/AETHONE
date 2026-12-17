@@ -183,6 +183,44 @@ abstract final class TransportModes {
         'RADIANCE_SOCKS_ADDRESS=127.0.0.1:1822)',
   );
 
+  /// v1.2 «LANTERN OVER WARP» — the Aether core serves WARP on 1819 FIRST;
+  /// the sidecar then starts with `--upstream-socks 127.0.0.1:1819` and the
+  /// patched Radiance (scripts/radiance-upstream-chain.patch) detours every
+  /// dial through it. zeptun's default target is the sidecar's 1822; the
+  /// exit is a Lantern server reached THROUGH WARP. The device's UDP rides
+  /// the sing-box mixed inbound like standalone Lantern (the user's switch;
+  /// forced off under the Family Shield gate — LanternGate.kt).
+  static final TransportMode lanternChain = TransportMode(
+    id: ProtocolId.lanternChain,
+    label: 'LANTERN OVER WARP',
+    cliValue: 'aether --bind 127.0.0.1:1819, then liblantern.so '
+        '--upstream-socks 127.0.0.1:1819',
+    socksEndpoint: Uri(scheme: 'socks5', host: _host, port: 1822),
+    exitKind: ExitKind.lanternExit,
+    tcpOnly: false,
+    evidence: 'native/lanternbridge/cmd/lanternsidecar/upstream.go; '
+        'scripts/radiance-upstream-chain.patch (vpn/aethone_upstream.go)',
+  );
+
+  /// v1.2 «WARP OVER LANTERN» — the sidecar serves 1822 FIRST (proven end
+  /// to end); the Aether core then starts with AETHER_UPSTREAM =
+  /// socks5://[aethone:<session secret>@]127.0.0.1:1822 (upstream.rs: every
+  /// core dial — WARP API, DNS, the tunnel — goes through it, never around
+  /// it) and the MASQUE carrier forced to HTTP/2. zeptun's default target
+  /// is 1819; the exit is WARP. TCP-only like the other reverse modes: the
+  /// WARP leg reaches Cloudflare over Lantern's TCP.
+  static final TransportMode lanternReverse = TransportMode(
+    id: ProtocolId.lanternReverse,
+    label: 'WARP OVER LANTERN',
+    cliValue: 'liblantern.so --socks-address 127.0.0.1:1822, then aether '
+        '(AETHER_UPSTREAM=socks5://127.0.0.1:1822, --h2)',
+    socksEndpoint: Uri(scheme: 'socks5', host: _host, port: 1819),
+    exitKind: ExitKind.warp,
+    tcpOnly: true,
+    evidence: 'aether/src/upstream.rs configured()/associate(); '
+        'cli.rs --upstream (AETHER_UPSTREAM)',
+  );
+
   static final List<TransportMode> all = [
     masque,
     wireguard,
@@ -196,6 +234,8 @@ abstract final class TransportModes {
     psiphonReverse,
     psiphonOnly,
     lantern,
+    lanternChain,
+    lanternReverse,
   ];
 
   static TransportMode byId(ProtocolId id) => all.firstWhere((m) => m.id == id);
@@ -271,7 +311,7 @@ abstract final class LocationWheelPolicy {
   /// نشون داده نمیشن؟»). Everything else keeps the plain display band
   /// (hidden until connected — the v4.15 #3 rule).
   static bool selectable(ProtocolId id) =>
-      id.isTor || id.isPsiphon || id.isLantern;
+      id.isTor || id.isPsiphon || id.usesLanternLocation;
 
   /// The allowed wheel entries for a family selector, AUTO FIRST; null =
   /// the whole flag manifest (plain modes / the post-connect display).
@@ -300,7 +340,12 @@ abstract final class LocationWheelPolicy {
         // Lantern — only the countries Lantern's own server list offered
         // on the last connect (no static list exists); AUTO alone until
         // the first Lantern session reports one.
-        ProtocolId.lantern => [autoCode, ...(lanternCountries ?? const [])],
+        // v1.2.1 — «WARP over Lantern» too: there the pick is the Lantern
+        // server carrying WARP.
+        ProtocolId.lantern ||
+        ProtocolId.lanternChain ||
+        ProtocolId.lanternReverse =>
+          [autoCode, ...(lanternCountries ?? const [])],
         _ => null,
       };
 

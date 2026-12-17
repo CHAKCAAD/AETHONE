@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 /// src/test/resources/hybrid/app_selection_policies.json, the EXACT policy
 /// document the Flutter side sends (start extra `hybridRouting` /
 /// `hybridRoutingUpdate`) for the UI selection {Telegram, Instagram} on
-/// each of the four hybrid protocols, plus the route the UI shows for
+/// each of the six hybrid protocols, plus the route the UI shows for
 /// each app. This test feeds that document through the REAL native path —
 /// HybridRouter.parse → HybridPolicy.build → decide — and checks the
 /// engine answers what the UI shows: chosen apps on the protocol's second
@@ -33,7 +33,7 @@ class HybridAppSelectionBoundaryTest {
 
     @Test fun everyProtocolRoutesWhatTheUiShows() {
         val cases = fixture().getJSONArray("cases")
-        assertEquals(4, cases.length())
+        assertEquals(6, cases.length()) // v1.2: + the Lantern pair
         val seen = mutableSetOf<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
@@ -74,7 +74,10 @@ class HybridAppSelectionBoundaryTest {
             // a flow nobody owns (unattributed) keeps the main route
             assertEquals(0, (policy.decide(emptyList(), null, byteArrayOf(8, 8, 8, 8)) as Decision.Route).tunnel)
         }
-        assertEquals(setOf("psiphonChain", "psiphonReverse", "torChain", "torReverse"), seen)
+        assertEquals(
+            setOf("psiphonChain", "psiphonReverse", "torChain", "torReverse", "lanternChain", "lanternReverse"),
+            seen,
+        )
     }
 
     @Test fun noSelectionMeansEveryAppOnTheMainRoute() {

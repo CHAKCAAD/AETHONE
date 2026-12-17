@@ -118,7 +118,13 @@ enum CountryRoutingPath {
 /// Which enforcement point carries the routing area for [protocol].
 CountryRoutingPath countryRoutingPath(ProtocolId protocol) =>
     switch (protocol) {
-      ProtocolId.lantern => CountryRoutingPath.lanternSidecar,
+      // v1.2 — «Lantern over WARP»: the default route enters the sidecar
+      // (its routed front enforces the area); the Aether core under it
+      // gets the same rules file for the WARP alternate route. «WARP over
+      // Lantern»: the default route enters Aether (aetherRouter below);
+      // the sidecar's front carries the area for the Lantern alternate.
+      ProtocolId.lantern ||
+      ProtocolId.lanternChain => CountryRoutingPath.lanternSidecar,
       ProtocolId.psiphonOnly ||
       ProtocolId.psiphonChain => CountryRoutingPath.psiphonListener,
       _ => CountryRoutingPath.aetherRouter,
