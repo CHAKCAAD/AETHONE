@@ -66,6 +66,7 @@ import 'ahre/connection_orchestrator.dart';
 import 'ahre/network_intelligence.dart';
 import 'ahre/route_model.dart';
 import 'ahre/route_policy.dart';
+import 'ahre/session_supervisor.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
 import 'aether_process_gate.dart';
@@ -1300,6 +1301,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _connecting = true;
     _probeStrikes = 0;
     _coreFailureDuringStart = null;
+    _ahreEnd();
     // Security Phase 1.2 × IAPE — an explicit connect is a NEW intent: it
     // may ask for (and, with consent already given, take) the VPN even
     // after an earlier revoke. Its native token is minted by its first
@@ -1559,6 +1561,98 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// settings). Fixed = the existing manual behaviour, untouched.
   AutoScope ahreScope = AutoScope.fixed;
 
+  /// AHRE M5 — the live AHRE route and its supervisor (null otherwise).
+  RouteCandidate? _ahreRoute;
+  SessionSupervisor? _ahreSup;
+
+  void _ahreEnd({bool userStop = false}) {
+    final sup = _ahreSup;
+    if (sup != null && userStop) {
+      sup.on(
+        SupervisorEvent(
+          SupervisorEventKind.userStop,
+          DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }
+    _ahreRoute = null;
+    _ahreSup = null;
+  }
+
+  /// AHRE M5 — executes the supervisor's recovery plan with the EXISTING
+  /// machinery: every dial is a tunnel walk whose cleanup stops the old
+  /// session with reason `reconnect`, i.e. under the native Protection
+  /// Hold (FAILED_CLOSED authority stays native). Same route first with
+  /// backoff, then a gate-admitted failover, then an honest failure.
+  Future<bool> _ahreSupervise(_IapeSession s, EngineConfigSource config) async {
+    final sup = _ahreSup;
+    if (sup == null) return false;
+    int now() => DateTime.now().millisecondsSinceEpoch;
+    await _iapeEndSession(unexpected: true);
+    var acts = sup.on(SupervisorEvent(SupervisorEventKind.tunDown, now()));
+    final h2 = config.coreSettings.h2Transport;
+    for (var guard = 0; guard < 16; guard++) {
+      final dial = acts.where(
+        (a) =>
+            a.kind == SupervisorActionKind.retrySame ||
+            a.kind == SupervisorActionKind.failover,
+      );
+      if (dial.isEmpty) {
+        _ahreEnd();
+        _emitFail('tunnelDown', 'AHRE recovery exhausted');
+        return true;
+      }
+      final d = dial.first;
+      if (d.delay > Duration.zero) await Future<void>.delayed(d.delay);
+      if (_disconnecting || !_intentLive(s.intent) || _ahreSup != sup) {
+        return true;
+      }
+      final route = d.route ?? sup.route ?? _ahreRoute!;
+      final wantH2 = switch (route.transport) {
+        WarpTransport.h2 => true,
+        WarpTransport.h3 => false,
+        _ => null,
+      };
+      final settings = wantH2 == null || wantH2 == h2
+          ? null
+          : (CoreSettings.fromJson(
+              (jsonDecode(jsonEncode(config.coreSettings.toJson())) as Map)
+                  .cast<String, dynamic>(),
+            )..h2Transport = wantH2);
+      final gen = ++_walkGeneration;
+      _connecting = true;
+      _probeStrikes = 0;
+      _emitState(VpnState.connecting);
+      var ok = false;
+      try {
+        ok = await _connectInner(
+          gen,
+          legOverride: route.protocol,
+          coreOverride: settings,
+          autoSession: true,
+          onCandidateFail: (_, _) {},
+        );
+      } catch (_) {
+        ok = false;
+      } finally {
+        if (!_stale(gen)) _connecting = false;
+      }
+      if (_stale(gen)) return true;
+      if (ok) {
+        _ahreRoute = route;
+        sup.on(
+          SupervisorEvent(SupervisorEventKind.recoveryOk, now(), route: route),
+        );
+        _controller.add(EngineSmartResolved(route.protocol));
+        return true;
+      }
+      acts = sup.on(SupervisorEvent(SupervisorEventKind.recoveryFailed, now()));
+    }
+    _ahreEnd();
+    _emitFail('tunnelDown', 'AHRE recovery exhausted');
+    return true;
+  }
+
   AutoScope _scopeOf(EngineConfigSource c) =>
       c is AhreSettingsSource ? (c as AhreSettingsSource).ahreAutoScope : ahreScope;
 
@@ -1639,6 +1733,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_stale(gen)) return;
     switch (res.end) {
       case WalkEnd.connected:
+        _ahreRoute = res.connected;
+        _ahreSup = SessionSupervisor(
+          // Failover targets: exactly what the Policy Gate admitted for
+          // this intent (never anything else), anchor first.
+          failoverRoutes: RoutePolicy.evaluate(ahre.catalog, intent).allowed,
+        )..on(
+            SupervisorEvent(
+              SupervisorEventKind.connected,
+              ahre.now(),
+              route: res.connected,
+            ),
+          );
         _controller.add(EngineSmartResolved(res.connected!.protocol));
       case WalkEnd.cancelled:
         return;
@@ -1863,6 +1969,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // something else) it must not run — its walk would call prepare() and
     // take the VPN back from the app the user chose.
     if (!_intentLive(s.intent)) return false;
+    // AHRE M5 — a session an AHRE walk produced is supervised by AHRE's
+    // own state machine (behind AhreFlags.supervisor); without that flag
+    // it is treated like a manual pick: never changed behind the user.
+    if (_ahreRoute != null) {
+      if (!AhreFlags.supervisor) {
+        await _iapeEndSession(unexpected: true);
+        return false;
+      }
+      return _ahreSupervise(s, config);
+    }
     final action = s.auto
         ? _iape.engine.onDegraded(s.ctx, s.cand, uptime: s.uptime)
         : FailoverAction.giveUp;
@@ -3074,6 +3190,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     ++_walkGeneration;
     _connecting = false; // no live walk remains after a cancel
     _intent = null; // the user ended the intent: later revokes are moot
+    _ahreEnd(userStop: true);
     unawaited(_iapeEndSession(unexpected: false));
     // Release anyone still waiting on connect-phase events.
     if (_tunnelUp != null && !_tunnelUp!.isCompleted) {
