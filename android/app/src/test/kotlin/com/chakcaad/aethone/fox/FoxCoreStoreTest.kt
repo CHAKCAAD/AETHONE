@@ -299,13 +299,17 @@ class FoxCoreStoreTest {
         assertEquals(e.copy(healthy = true), s.active())
     }
 
-    @Test fun integrityOfInstalledCoreRejectsThoseBytesAndRestoresPrevious() {
+    @Test fun integrityOfInstalledCoreDiscardsLocalCopyAndRestoresPrevious() {
         val s = FoxCoreStore(tmp.newFolder())
-        stage(s, 1, "core-1"); s.activate(false); s.markHealthy()
+        val e1 = stage(s, 1, "core-1"); s.activate(false); s.markHealthy()
         val e2 = stage(s, 2, "core-2"); s.activate(false)
-        assertEquals(FoxAction.REJECT_PERMANENT, s.reportFailure(FoxFailure.INTEGRITY))
+        // P1.2: local corruption retires the copy; the signed hash is NOT banned.
+        assertEquals(FoxAction.DISCARD_LOCAL_COPY, s.reportFailure(FoxFailure.INTEGRITY))
         assertEquals(1L, s.active()!!.serial)
         assertFalse(s.fileOf(e2).exists())
+        assertTrue(s.fileOf(e1).exists())
+        assertFalse(s.isRejected(e2.sha256))
+        assertFalse(s.isQuarantined(e2.sha256))
     }
 
     @Test fun ownerRevocationOnlyViaVerifiedManifest() {

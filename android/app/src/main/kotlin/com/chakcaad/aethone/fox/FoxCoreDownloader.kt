@@ -55,7 +55,8 @@ fun interface FoxUrlPolicy {
 ///   equal the signed value or the part is deleted.
 /// * Uses only HttpURLConnection (platform on Android, JDK on the JVM tests);
 ///   redirects are followed manually so every hop passes [policy].
-class FoxCoreDownloader(
+/// * open (P1.2) only so pipeline tests can substitute the transport.
+open class FoxCoreDownloader(
     private val policy: FoxUrlPolicy = FoxUrlPolicy.httpsOnly(FoxUrlPolicy.GITHUB_RELEASE_HOSTS),
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
@@ -63,7 +64,7 @@ class FoxCoreDownloader(
     private val userAgent: String = "AETHONE-fox-core-downloader/1",
 ) {
     /// Small whole-body fetch (manifest + signature), capped at [maxBytes].
-    fun fetchSmall(url: String, maxBytes: Int): ByteArray {
+    open fun fetchSmall(url: String, maxBytes: Int): ByteArray {
         val c = open(url, null)
         try {
             if (c.responseCode != 200) throw FoxDownloadException(FoxDownloadException.Kind.HTTP, "HTTP ${c.responseCode} for $url")
@@ -89,7 +90,7 @@ class FoxCoreDownloader(
 
     /// Downloads [url] into [part] (resuming), verifies size + SHA-256 and
     /// returns [part]. The caller moves it into the store.
-    fun download(
+    open fun download(
         url: String,
         expectedSize: Long,
         expectedSha256: String,

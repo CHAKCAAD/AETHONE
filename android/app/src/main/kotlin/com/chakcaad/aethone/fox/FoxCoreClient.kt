@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -45,8 +46,10 @@ class FoxCoreClient(context: Context) {
     @Volatile private var slot: Slot? = null
     @Volatile private var service: Messenger? = null
     @Volatile private var binder: IBinder? = null
-    @Volatile private var bindLatch = CountDownLatch(1)
     @Volatile private var lastFoxPid = -1
+    @Volatile var lastBind: FoxBindResult? = null
+        private set
+    private val bindLock = Any()
 
     private val replyMessenger = Messenger(Handler(replyThread.looper) { m ->
         val s = slot
@@ -70,52 +73,73 @@ class FoxCoreClient(context: Context) {
         slot?.let { it.died = true; it.latch.countDown() }
     }
 
-    private val conn = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, b: IBinder?) {
-            if (b == null) {
-                bindLatch.countDown()
-                return
+    /// Android side of [FoxBinder]: one ServiceConnection per attempt.
+    private val port = object : FoxBindPort<IBinder> {
+        private val conns = ConcurrentHashMap<FoxBindCallbacks<IBinder>, ServiceConnection>()
+
+        override fun bind(cb: FoxBindCallbacks<IBinder>): Boolean {
+            val c = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, b: IBinder?) = cb.onConnected(b)
+                override fun onServiceDisconnected(name: ComponentName?) = cb.onDisconnected()
+                override fun onBindingDied(name: ComponentName?) = cb.onBindingDied()
+                override fun onNullBinding(name: ComponentName?) = cb.onNullBinding()
             }
-            runCatching { b.linkToDeath(death, 0) }
-            binder = b
-            service = Messenger(b)
-            bindLatch.countDown()
+            conns[cb] = c
+            return app.bindService(Intent(app, FoxCoreService::class.java), c, Context.BIND_AUTO_CREATE)
         }
 
-        override fun onServiceDisconnected(name: ComponentName?) = onDied()
-
-        override fun onBindingDied(name: ComponentName?) {
-            onDied()
-            runCatching { app.unbindService(this) }
-            link.onUnbound()
+        override fun unbind(cb: FoxBindCallbacks<IBinder>) {
+            // Also required after bindService() returned false.
+            conns.remove(cb)?.let { c -> runCatching { app.unbindService(c) } }
         }
 
-        override fun onNullBinding(name: ComponentName?) {
-            link.onBindFailed() // feature disabled: service refused the bind
-            bindLatch.countDown()
+        override fun ping(binder: IBinder, timeoutMs: Long): Long? = rawPing(Messenger(binder), timeoutMs)
+
+        override fun foxPids(): List<Int> {
+            val am = app.getSystemService(ActivityManager::class.java) ?: return emptyList()
+            val me = android.os.Process.myPid()
+            return am.runningAppProcesses.orEmpty()
+                .filter { it.processName == app.packageName + ":fox" && it.pid != me && it.uid == android.os.Process.myUid() }
+                .map { it.pid }
         }
+
+        override fun kill(pid: Int) = android.os.Process.killProcess(pid) // same uid: allowed
+
+        override fun sleep(ms: Long) = Thread.sleep(ms)
     }
+
+    private val foxBinder = FoxBinder(port, expectEnabled = { FoxFeature.enabled(app) }, onLost = {
+        onDied()
+    })
 
     fun state(): FoxLink.State = link.state
 
     /// True only when start succeeded and status confirmed the listener.
     fun isConnected(): Boolean = link.isConnected()
 
-    fun bind(timeoutMs: Long = 5_000): Boolean {
+    /// "E_IPC: <cause>" of the last failed bind (refused / null binding /
+    /// timeout / PING failed / died), for diagnostics.
+    fun bindError(): String = lastBind?.error ?: "${FoxFailurePolicy.E_IPC}: not bound"
+
+    fun bind(timeoutMs: Long = 5_000): Boolean = synchronized(bindLock) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "blocking call on main thread" }
         if (link.needsRestart()) restart()
         if (service != null && link.state != FoxLink.State.UNBOUND) return true
         if (!link.onBindRequested()) return service != null
-        bindLatch = CountDownLatch(1)
-        if (!app.bindService(Intent(app, FoxCoreService::class.java), conn, Context.BIND_AUTO_CREATE)) {
+        // Every failed attempt is unbound inside FoxBinder, so a null binding
+        // or a stale :fox can never stick to later binds.
+        val r = foxBinder.bind(timeoutMs)
+        lastBind = r
+        val b = foxBinder.bound
+        if (!r.ok || b == null) {
             link.onBindFailed()
             return false
         }
-        bindLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
-        val s = service ?: run { link.onBindFailed(); return false }
-        // Learn the :fox instance nonce with a raw PING (before generation 1).
-        val inst = rawPing(s, timeoutMs) ?: run { unbind(); return false }
-        link.onConnected(inst)
+        runCatching { b.binder.linkToDeath(death, 0) }
+        binder = b.binder
+        service = Messenger(b.binder)
+        // The :fox instance nonce came from the raw PING handshake (before generation 1).
+        link.onConnected(b.instance)
         return true
     }
 
@@ -142,7 +166,7 @@ class FoxCoreClient(context: Context) {
 
     fun unbind() {
         binder?.let { b -> runCatching { b.unlinkToDeath(death, 0) } }
-        runCatching { app.unbindService(conn) }
+        foxBinder.release()
         service = null
         binder = null
         link.onUnbound()
@@ -229,7 +253,7 @@ class FoxCoreClient(context: Context) {
     fun healthCheck(store: FoxCoreStore): Reply {
         if (service != null) shutdown()
         Thread.sleep(400) // let the old :fox process die before re-binding
-        if (!bind()) return Reply(false, null, "${FoxFailurePolicy.E_IPC}: bind failed (feature disabled?)", -1)
+        if (!bind()) return Reply(false, null, bindError(), -1)
         val steps = listOf(
             { load() },
             { start(FoxSession.create(port = 0)) },

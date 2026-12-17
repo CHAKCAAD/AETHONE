@@ -291,10 +291,10 @@ its health check.
 
 | Failure | Action | Notes |
 |---|---|---|
-| Integrity (bytes ≠ signed sha256/size) | delete bytes, never load (REJECT those bytes) | the **signed** hash stays eligible: a network attacker must not be able to get a release banned |
+| Integrity (bytes ≠ signed sha256/size; local copy fails path/read-only/size/sha256 load checks, `E_INTEGRITY`) | `DISCARD_LOCAL_COPY` (P1.2): retire only that local copy (out of active/previous/pending, previous healthy core restored, files deleted after the atomic state write) | the **signed** hash is never recorded, so the same artifact can be re-downloaded from a valid manifest. Legacy `rejected[sha]="integrity"` entries (written by P1.1 for local corruption) are dropped on read; other reasons (`owner-revoked`, `legacy-m1-bad`) are kept |
 | Manifest signature/key/schema | refuse; persist nothing | contents of an unauthenticated manifest are never stored |
 | ABI mismatch (ELF class/machine) | refuse install, no record | |
-| ELF invalid | quarantine (this app build) | lifted by an app update |
+| ELF invalid (install, or at load time: `E_ELF`) | quarantine (this app build) | lifted by an app update; never a permanent rejection of the signed hash |
 | Deterministic load failure (`UnsatisfiedLinkError`, api/version mismatch) | rollback to previous, keep staged; quarantine after **2** | |
 | Native crash of `:fox` | keep; quarantine version after **3** | cause via `ApplicationExitInfo` (API 30+); system kills (low memory, force-stop) not counted; unknown cause (API < 30) counts as crash |
 | Network timeout in health check | rollback, keep staged, **no** blacklist | |
@@ -302,6 +302,19 @@ its health check.
 | Owner revocation | permanent reject | only via `revoked_artifacts` inside a **verified** signed manifest |
 
 ## 13. `:fox` lifecycle (P1.1)
+
+Bind (P1.2, `FoxBinder`, pure and tested): the runtime flag is a file
+(`noBackupFilesDir/fox_enabled.flag`, `1`/`0`, atomic replace) re-read by `:fox`
+on every `onBind` and on every LOAD/START (`E_DISABLED`); SharedPreferences are
+cached per process and are only the legacy source for a one-time migration in
+the main process. The system caches what `onBind` returns, null included, for
+the life of a service instance, so every failed attempt (`bindService=false`,
+null binding, timeout, failed PING handshake, early `onBindingDied`) is unbound
+at once with its own ServiceConnection, and is reported with its own
+`E_IPC: …` cause. One bounded recovery per bind: on a null binding while the
+main process says ON, a timeout, a failed PING or an early death, leftover `:fox`
+processes are ended and the bind is tried once more; a system refusal and a null
+binding while OFF are final.
 
 `FoxLink` (pure, tested) drives `FoxCoreClient`: one request in flight (fair
 lock, bounded wait), each request carries `(generation, id)`, replies must match

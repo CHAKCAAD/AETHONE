@@ -89,7 +89,9 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         val pending: FoxCoreEntry? = null,
         val maxSerial: Long = 0,
         val revokedKeyIds: Set<String> = emptySet(),
-        /// sha256 → reason. Permanent (owner revocation, tampered bytes).
+        /// sha256 → reason. Permanent: owner revocation in a verified manifest
+        /// ("owner-revoked") and legacy M1 entries ("legacy-m1-bad"). Local
+        /// corruption is NEVER recorded here (FoxAction.DISCARD_LOCAL_COPY).
         val rejected: Map<String, String> = emptyMap(),
         val quarantine: Map<String, Quarantine> = emptyMap(),
         val counters: Map<String, Counters> = emptyMap(),
@@ -101,6 +103,13 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         private val REL_PATH = Regex("^cores/[0-9]{1,19}-[0-9a-f]{8}/(arm64-v8a|armeabi-v7a|x86_64)/libfoxcore\\.so$")
         private val HEX64 = Regex("^[0-9a-f]{64}$")
         private val rnd = SecureRandom()
+
+        /// Reason written by the pre-P1.2 policy (FoxFailure.INTEGRITY ⇒
+        /// REJECT_PERMANENT, reason = failure.name.lowercase()) when a LOCAL copy
+        /// failed its load checks. Such entries banned a publisher-signed hash for
+        /// local corruption; they are dropped on read (migration) and the next
+        /// write persists the migrated state. Other reasons are kept.
+        const val LEGACY_LOCAL_INTEGRITY_REASON = "integrity"
     }
 
     /// Canonical root: every containment check compares canonical paths.
@@ -129,6 +138,9 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         (m["rejected"] as? Map<*, *>)?.forEach { (k, v) -> rejected[k as String] = v as String }
         // schema 1 (M1) "bad" list: kept conservatively as permanent rejections.
         (m["bad"] as? List<*>)?.forEach { rejected.putIfAbsent(it as String, "legacy-m1-bad") }
+        // Migration: local-integrity rejections never ban the signed hash.
+        val it = rejected.entries.iterator()
+        while (it.hasNext()) if (it.next().value == LEGACY_LOCAL_INTEGRITY_REASON) it.remove()
         val quarantine = LinkedHashMap<String, Quarantine>()
         (m["quarantine"] as? Map<*, *>)?.forEach { (k, v) ->
             val q = v as Map<*, *>
@@ -279,6 +291,7 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
     }
 
     /// Applies [FoxFailurePolicy] to a runtime failure of the core [sha256]
+    /// (INTEGRITY ⇒ DISCARD_LOCAL_COPY: the copy is retired, the signed hash stays eligible)
     /// (default: the active one) and returns the action taken.
     fun reportFailure(failure: FoxFailure, sha256: String? = null): FoxAction = synchronized(lock) {
         val s = read()
@@ -321,6 +334,14 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
             when (action) {
                 FoxAction.KEEP_CORE, FoxAction.REFUSE_INSTALL -> return
                 FoxAction.REJECT_PERMANENT -> write(without(s).copy(rejected = s.rejected + (sha to reason), counters = s.counters - sha))
+                // Retire only the local copy: out of active/previous/pending (the
+                // previous healthy core comes back), files deleted by cleanup()
+                // below. The signed hash is NOT recorded anywhere, so a valid
+                // manifest can download and install the same artifact again.
+                // state.json is replaced atomically BEFORE any file is deleted,
+                // and cleanup() only deletes dirs no entry references, so a
+                // healthy previous core is never touched.
+                FoxAction.DISCARD_LOCAL_COPY -> write(without(s).copy(counters = s.counters - sha))
                 FoxAction.QUARANTINE -> write(without(s).copy(quarantine = s.quarantine + (sha to Quarantine(reason, appBuild))))
                 FoxAction.ROLLBACK_KEEP_ELIGIBLE -> {
                     val cur = s.active
@@ -365,7 +386,10 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         try {
             FoxElf.check(f, e.abi)
         } catch (x: FoxElf.ElfException) {
-            return LoadCheck.Refused(FoxFailure.ELF_INVALID, FoxFailurePolicy.E_INTEGRITY, "elf: ${x.message}")
+            // Bytes match the signed hash but fail ELF/ABI inspection: a load
+            // failure class of its own (E_ELF ⇒ ELF_INVALID ⇒ QUARANTINE on this
+            // app build), never a local-integrity failure.
+            return LoadCheck.Refused(FoxFailure.ELF_INVALID, FoxFailurePolicy.E_ELF, "elf: ${x.message}")
         }
         return LoadCheck.Ok(e, f)
     }

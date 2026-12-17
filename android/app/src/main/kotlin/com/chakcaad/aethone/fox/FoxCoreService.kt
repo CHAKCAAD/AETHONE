@@ -68,7 +68,11 @@ class FoxCoreService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? {
-        if (!FoxFeature.enabled(this)) {
+        // Fresh cross-process read (flag file), never the per-process cached
+        // SharedPreferences. The system caches what onBind returns (null too)
+        // for this service instance; FoxCoreClient unbinds after a null
+        // binding so the instance is destroyed and the next bind asks again.
+        if (!FoxFeature.enabledFresh(this)) {
             Log.w(TAG, "bind refused: Fox feature disabled")
             return null
         }
@@ -110,6 +114,14 @@ class FoxCoreService : Service() {
         if (shuttingDown) {
             out.putBoolean(KEY_OK, false)
             out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: shutting down")
+            reply(replyTo!!, msg, out)
+            return true
+        }
+        // A link bound while ON must not load or start a core after Fox was
+        // turned OFF (fresh read per request; STOP/STATUS/SHUTDOWN stay allowed).
+        if ((msg.what == MSG_LOAD || msg.what == MSG_START) && !FoxFeature.enabledFresh(this)) {
+            out.putBoolean(KEY_OK, false)
+            out.putString(KEY_ERROR, "${FoxFailurePolicy.E_DISABLED}: Fox feature disabled")
             reply(replyTo!!, msg, out)
             return true
         }

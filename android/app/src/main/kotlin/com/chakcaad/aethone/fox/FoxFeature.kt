@@ -3,6 +3,8 @@ package com.chakcaad.aethone.fox
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /// Gate for everything Fox.
 ///
@@ -21,19 +23,49 @@ import java.io.File
 /// Fox is not part of AUTO.
 object FoxFeature {
     private const val PREFS = "aethone_fox"
-    private const val KEY_ENABLED = "poc_enabled" // M1 key name kept: existing debug installs keep their flag
+    private const val KEY_ENABLED = "poc_enabled" // M1 key name kept: legacy source for the migration below
 
     fun debuggable(ctx: Context): Boolean = (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     fun activationReady(ctx: Context): Boolean = FoxReleaseReadiness.activationReady(debuggable(ctx), FoxPinnedKeys.RELEASE)
 
-    fun enabled(ctx: Context): Boolean =
-        activationReady(ctx) && ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+    /// Cross-process source of truth for the runtime flag (P1.2). SharedPreferences
+    /// are cached per process for the life of the process, so ":fox" kept seeing
+    /// the value it loaded first (e.g. OFF after a disable) even after the main
+    /// process turned Fox back on. The flag file is re-read on every call.
+    fun flag(ctx: Context) = FoxFeatureFlag(File(ctx.noBackupFilesDir, FoxFeatureFlag.FILE_NAME))
+
+    /// Main-process view. A missing flag file (install that predates P1.2)
+    /// is migrated once from the legacy SharedPreferences value; the main
+    /// process is the only writer.
+    fun enabled(ctx: Context): Boolean {
+        if (!activationReady(ctx)) return false
+        val f = flag(ctx)
+        f.read()?.let { return it }
+        val legacy = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+        runCatching { f.write(legacy) }
+        return legacy
+    }
+
+    /// ":fox" view: fresh read of the flag file on every call, never written
+    /// from :fox. Before the main process has migrated (no file yet) it falls
+    /// back to the legacy preference, which a fresh :fox process reads from
+    /// disk on first use; every later change writes the file, which then wins.
+    fun enabledFresh(ctx: Context): Boolean {
+        if (!activationReady(ctx)) return false
+        return flag(ctx).read() ?: ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+    }
 
     /// Sets the runtime flag. Refuses to turn it on while trust is not ready
-    /// (release build without pinned production keys).
+    /// (release build without pinned production keys). The flag file (read by
+    /// :fox) is written first and atomically; the preference is a legacy mirror.
     fun setEnabled(ctx: Context, on: Boolean): Boolean {
         if (on && !activationReady(ctx)) return false
+        try {
+            flag(ctx).write(on)
+        } catch (_: IOException) {
+            return false
+        }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, on).commit()
         return true
     }
@@ -76,5 +108,38 @@ object FoxReleaseReadiness {
         if (releasePins.map { it.keyId }.toSet().size != releasePins.size) p += "duplicate key id"
         releasePins.filter { it.keyId in forbiddenKeyIds }.forEach { p += "test key ${it.keyId} pinned as release key" }
         return p
+    }
+}
+
+/// Pure-JVM runtime flag file shared by the main process (writer) and ":fox"
+/// (reader). Content is exactly "1" (on) or "0" (off). Replaced atomically
+/// (temp + fsync + rename(2)), so a reader sees the old or the new value,
+/// never a torn one. No caching: every [read] goes to the file. Anything
+/// unreadable or unexpected reads as OFF (fail closed).
+class FoxFeatureFlag(private val file: File) {
+    companion object {
+        const val FILE_NAME = "fox_enabled.flag"
+    }
+
+    /// null = no flag file yet (legacy install before the migration).
+    fun read(): Boolean? {
+        if (!file.exists()) return null
+        val t = try {
+            file.readText()
+        } catch (_: IOException) {
+            return false
+        }
+        return t == "1"
+    }
+
+    @Throws(IOException::class)
+    fun write(on: Boolean) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        FileOutputStream(tmp).use { it.write(if (on) byteArrayOf('1'.code.toByte()) else byteArrayOf('0'.code.toByte())); it.flush(); it.fd.sync() }
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            throw IOException("atomic rename of ${file.name} failed")
+        }
     }
 }

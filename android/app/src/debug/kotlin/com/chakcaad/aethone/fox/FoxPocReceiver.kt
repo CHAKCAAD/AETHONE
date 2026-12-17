@@ -93,12 +93,12 @@ class FoxPocReceiver : BroadcastReceiver() {
             "health" -> result(cmd, reply(client(app).healthCheck(store)) + ("store_active" to store.active()?.toMap()))
             "load" -> {
                 val c = client(app)
-                if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to "bind failed"))
+                if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to c.bindError()))
                 result(cmd, reply(c.load()) + ("main_pid" to android.os.Process.myPid().toLong()))
             }
             "start" -> {
                 val c = client(app)
-                if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to "bind failed"))
+                if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to c.bindError()))
                 val s = FoxSession.create(intent.getIntExtra("port", FoxSession.FOX_SOCKS_PORT))
                 val r = c.start(s)
                 if (r.ok) session = s

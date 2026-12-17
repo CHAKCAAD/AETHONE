@@ -1,0 +1,268 @@
+package com.chakcaad.aethone.fox
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/// P1.2 regression tests for blocker B (device: enabled=true, health
+/// "E_IPC: bind failed (feature disabled?)"). MOCK tests: [FakeSystem] is a
+/// deterministic model of the Android service-binding rules that matter here,
+/// not a device:
+///  * a service instance is created on the first bind and its onBind result,
+///    INCLUDING null, is cached and handed to every later bind while the
+///    instance lives; onBind runs again only for a new instance;
+///  * the instance is destroyed when its last connection unbinds; the
+///    ":fox" process itself stays cached until killed;
+///  * the service (like FoxCoreService) answers onBind from the flag file.
+class FoxBindTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    class FakeSystem(private val flag: FoxFeatureFlag) : FoxBindPort<String> {
+        inner class Proc(val pid: Int) {
+            var record: Record? = null
+        }
+        inner class Record(val instance: Long) {
+            var binderRequested = false
+            var binder: String? = null
+            val conns = LinkedHashSet<FoxBindCallbacks<String>>()
+        }
+
+        var proc: Proc? = null
+        var nextPid = 2000
+        var nextInstance = 1L
+        var bindReturns = true
+        var deliver = true
+        var pingHangs = false
+        var onBindCalls = 0
+        val killed = ArrayList<Int>()
+        val unbinds = ArrayList<FoxBindCallbacks<String>>()
+        val allAttempts = ArrayList<FoxBindCallbacks<String>>()
+
+        fun liveConnections(): Int = proc?.record?.conns?.size ?: 0
+
+        override fun bind(cb: FoxBindCallbacks<String>): Boolean {
+            allAttempts += cb
+            if (!bindReturns) return false
+            val p = proc ?: Proc(nextPid++).also { proc = it }
+            val r = p.record ?: Record(nextInstance++).also { p.record = it }
+            r.conns += cb
+            if (!r.binderRequested) {
+                r.binderRequested = true
+                onBindCalls++
+                r.binder = if (flag.read() == true) "binder-${r.instance}" else null // FoxCoreService.onBind
+            }
+            if (deliver) {
+                val b = r.binder
+                if (b == null) cb.onNullBinding() else cb.onConnected(b)
+            }
+            return true
+        }
+
+        override fun unbind(cb: FoxBindCallbacks<String>) {
+            unbinds += cb
+            val p = proc ?: return
+            val r = p.record ?: return
+            r.conns -= cb
+            if (r.conns.isEmpty()) p.record = null // last connection gone: instance destroyed
+        }
+
+        override fun ping(binder: String, timeoutMs: Long): Long? {
+            if (pingHangs) return null
+            val r = proc?.record ?: return null
+            return if (r.binder == binder) r.instance else null
+        }
+
+        override fun foxPids(): List<Int> = listOfNotNull(proc?.pid)
+
+        override fun kill(pid: Int) {
+            val p = proc ?: return
+            if (p.pid != pid) return
+            killed += pid
+            val conns = p.record?.conns?.toList().orEmpty()
+            proc = null
+            conns.forEach { it.onBindingDied() }
+        }
+
+        override fun sleep(ms: Long) = Unit
+
+        /// A connection that is bound but never unbound (the pre-P1.2 client).
+        fun leakyBind(): FoxBindCallbacks<String> {
+            val cb = object : FoxBindCallbacks<String> {
+                override fun onConnected(binder: String?) = Unit
+                override fun onNullBinding() = Unit
+                override fun onDisconnected() = Unit
+                override fun onBindingDied() = Unit
+            }
+            bind(cb)
+            return cb
+        }
+    }
+
+    private fun flag() = FoxFeatureFlag(File(tmp.newFolder(), FoxFeatureFlag.FILE_NAME))
+
+    private fun binder(sys: FakeSystem, f: FoxFeatureFlag, lost: () -> Unit = {}) =
+        FoxBinder(sys, expectEnabled = { f.read() == true }, onLost = lost)
+
+    // ------------------------------------------------ the original failure
+
+    /// Model check of the root cause: a connection held after onNullBinding
+    /// keeps the null-binding instance alive, so enabling Fox does not help.
+    @Test fun rootCause_heldNullBindingIsCachedEvenAfterEnable() {
+        val f = flag().apply { write(false) }
+        val sys = FakeSystem(f)
+        sys.leakyBind() // POC: "disable" then "load"; old client never unbinds
+        f.write(true) // POC: "enable"
+        var nulls = 0
+        val cb = object : FoxBindCallbacks<String> {
+            override fun onConnected(binder: String?) { if (binder == null) nulls++ }
+            override fun onNullBinding() { nulls++ }
+            override fun onDisconnected() = Unit
+            override fun onBindingDied() = Unit
+        }
+        sys.bind(cb)
+        assertEquals("cached null binding, onBind not called again", 1, nulls)
+        assertEquals(1, sys.onBindCalls)
+    }
+
+    @Test fun nullBindingIsUnboundAndLaterBindSucceeds_disableEnableBind() {
+        val f = flag().apply { write(false) }
+        val sys = FakeSystem(f)
+        val b = binder(sys, f)
+        val r1 = b.bind(1000)
+        assertEquals(FoxBindStatus.NULL_BINDING, r1.status)
+        assertTrue(r1.error!!.startsWith("E_IPC: null binding"))
+        assertTrue(r1.error!!.contains("Fox is disabled"))
+        assertEquals("disabled: final, no recovery, no kill", 1, b.attempts)
+        assertTrue(sys.killed.isEmpty())
+        assertEquals("null binding released", 0, sys.liveConnections())
+        assertNull(b.bound)
+        f.write(true)
+        val r2 = b.bind(1000)
+        assertTrue(r2.toString(), r2.ok)
+        assertFalse(r2.recoveredStale)
+        assertEquals("a fresh instance ran onBind again", 2, sys.onBindCalls)
+        assertNotNull(b.bound)
+        assertEquals(1, sys.liveConnections())
+    }
+
+    @Test fun staleFoxHoldingNullBindingIsRecoveredOnce() {
+        val f = flag().apply { write(false) }
+        val sys = FakeSystem(f)
+        sys.leakyBind() // a stale :fox instance whose null binding someone still holds
+        val stalePid = sys.proc!!.pid
+        f.write(true)
+        val b = binder(sys, f)
+        val r = b.bind(1000)
+        assertTrue(r.toString(), r.ok)
+        assertTrue(r.recoveredStale)
+        assertEquals(listOf(stalePid), sys.killed)
+        assertEquals("exactly one retry", 2, b.attempts)
+        assertTrue(sys.proc!!.pid != stalePid)
+    }
+
+    @Test fun recoveryIsBoundedWhenStillNull() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        // Main process says ON but :fox keeps refusing (e.g. flag file unreadable there).
+        val b = FoxBinder(sys, expectEnabled = { true }, onLost = {})
+        f.write(false)
+        val r = b.bind(1000)
+        assertEquals(FoxBindStatus.NULL_BINDING, r.status)
+        assertTrue(r.detail.contains("after one stale :fox recovery"))
+        assertEquals(2, b.attempts)
+        assertEquals(0, sys.liveConnections())
+    }
+
+    // ----------------------------------------------- distinct diagnostics
+
+    @Test fun bindServiceFalseIsRefusedUnboundAndFinal() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f).apply { bindReturns = false }
+        val b = binder(sys, f)
+        val r = b.bind(1000)
+        assertEquals(FoxBindStatus.REFUSED, r.status)
+        assertEquals("E_IPC: bind refused (bindService=false)", r.error)
+        assertEquals(1, b.attempts)
+        assertEquals("unbindService called even after false", 1, sys.unbinds.size)
+        assertTrue(sys.killed.isEmpty())
+    }
+
+    @Test fun timeoutReleasesResources() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f).apply { deliver = false }
+        val b = binder(sys, f)
+        val r = b.bind(50)
+        assertEquals(FoxBindStatus.TIMEOUT, r.status)
+        assertTrue(r.error!!.startsWith("E_IPC: bind timeout after 50 ms"))
+        assertEquals(2, b.attempts)
+        assertEquals("every timed-out attempt unbound", 2, sys.unbinds.size)
+        assertEquals(0, sys.liveConnections())
+        assertNull(b.bound)
+        // A late callback of an abandoned attempt changes nothing.
+        sys.allAttempts.first().onConnected("binder-late")
+        assertNull(b.bound)
+    }
+
+    @Test fun pingFailureIsDistinguishedFromRefusal() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f).apply { pingHangs = true }
+        val b = binder(sys, f)
+        val r = b.bind(50)
+        assertEquals(FoxBindStatus.PING_FAILED, r.status)
+        assertTrue(r.error!!.startsWith("E_IPC: binder PING failed"))
+        assertEquals(0, sys.liveConnections())
+        val refused = binder(FakeSystem(f).apply { bindReturns = false }, f).bind(50)
+        assertTrue(r.error != refused.error)
+        // Handshake works again → the next bind succeeds.
+        sys.pingHangs = false
+        assertTrue(b.bind(50).ok)
+    }
+
+    @Test fun lostLinkIsReportedAndRebindWorks() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        var lost = 0
+        val b = binder(sys, f) { lost++ }
+        assertTrue(b.bind(100).ok)
+        sys.kill(sys.proc!!.pid) // :fox died / was killed
+        assertEquals(1, lost)
+        assertNull(b.bound)
+        assertTrue(b.bind(100).ok)
+    }
+
+    @Test fun releaseUnbindsTheLiveLink() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        val b = binder(sys, f)
+        assertTrue(b.bind(100).ok)
+        assertEquals(1, sys.liveConnections())
+        b.release()
+        assertEquals(0, sys.liveConnections())
+        assertNull(b.bound)
+        b.release() // idempotent
+    }
+
+    // ------------------------------------------------- cross-process flag
+
+    @Test fun flagFileIsConsistentAcrossReaders() {
+        val dir = tmp.newFolder()
+        val main = FoxFeatureFlag(File(dir, FoxFeatureFlag.FILE_NAME))
+        val fox = FoxFeatureFlag(File(dir, FoxFeatureFlag.FILE_NAME)) // another process' view
+        assertNull("no file yet: legacy migration path", fox.read())
+        main.write(true)
+        assertEquals(true, fox.read())
+        main.write(false)
+        assertEquals("no caching: the next read sees the change", false, fox.read())
+        main.write(true)
+        assertEquals(true, fox.read())
+        assertFalse("no temp file left", File(dir, FoxFeatureFlag.FILE_NAME + ".tmp").exists())
+        File(dir, FoxFeatureFlag.FILE_NAME).writeText("garbage")
+        assertEquals("unexpected content fails closed", false, fox.read())
+    }
+}

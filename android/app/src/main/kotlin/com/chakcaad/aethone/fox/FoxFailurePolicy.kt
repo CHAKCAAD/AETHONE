@@ -32,8 +32,15 @@ enum class FoxFailure {
 }
 
 enum class FoxAction {
-    /// Never accept these bytes again (owner revocation; tampered bytes).
+    /// Never accept this SIGNED sha256 again. Only for verified, genuinely
+    /// permanent trust decisions (owner revocation inside a verified manifest).
     REJECT_PERMANENT,
+    /// The LOCAL copy of a signed artifact no longer verifies (size/sha256/
+    /// path/read-only check failed on disk): retire only that copy (remove it
+    /// from active/previous/pending, restore the previous healthy core, delete
+    /// its files). Nothing is recorded against the signed hash, so the same
+    /// artifact can be downloaded and installed again from a valid manifest.
+    DISCARD_LOCAL_COPY,
     /// Do not install; nothing is recorded (wrong ABI for this device;
     /// bad manifest signature — its contents are untrusted, so nothing from
     /// it may be persisted).
@@ -64,7 +71,8 @@ object FoxFailurePolicy {
 
     /// [loadFailures]/[crashes] are the counts recorded BEFORE this failure.
     fun decide(f: FoxFailure, loadFailures: Int = 0, crashes: Int = 0): FoxAction = when (f) {
-        FoxFailure.INTEGRITY -> FoxAction.REJECT_PERMANENT
+        // Local corruption/tampering of a copy on disk: never bans the signed hash.
+        FoxFailure.INTEGRITY -> FoxAction.DISCARD_LOCAL_COPY
         FoxFailure.OWNER_REVOKED -> FoxAction.REJECT_PERMANENT
         FoxFailure.SIGNATURE -> FoxAction.REFUSE_INSTALL
         FoxFailure.ABI_MISMATCH -> FoxAction.REFUSE_INSTALL
@@ -80,6 +88,11 @@ object FoxFailurePolicy {
 
     /// Error codes carried in :fox replies (FoxCoreService) — "<CODE>: detail".
     const val E_INTEGRITY = "E_INTEGRITY"
+    /// The bytes match the signed sha256 but fail the ELF/ABI inspection at
+    /// load time (deterministic for those bytes on this app build).
+    const val E_ELF = "E_ELF"
+    /// :fox refused a LOAD/START because the runtime flag is off.
+    const val E_DISABLED = "E_DISABLED"
     const val E_NO_CORE = "E_NO_CORE"
     const val E_LOAD = "E_LOAD"
     const val E_API = "E_API"
@@ -98,11 +111,12 @@ object FoxFailurePolicy {
         val e = error ?: return null
         return when {
             e.startsWith(E_INTEGRITY) -> FoxFailure.INTEGRITY
+            e.startsWith(E_ELF) -> FoxFailure.ELF_INVALID
             e.startsWith(E_LOAD) || e.startsWith(E_API) -> FoxFailure.LOAD_FAILED
             e.startsWith(E_NET_TIMEOUT) -> FoxFailure.NETWORK_TIMEOUT
             // timeouts of the IPC itself mean the core hung: treated like a crash
             e == "timeout" -> FoxFailure.NATIVE_CRASH
-            else -> null // IPC/usage errors (not bound, busy, restart required) are not the core's fault
+            else -> null // IPC/usage errors (not bound, busy, disabled, restart required) are not the core's fault
         }
     }
 }
