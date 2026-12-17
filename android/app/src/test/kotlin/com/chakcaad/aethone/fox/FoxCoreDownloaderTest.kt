@@ -1,7 +1,5 @@
 package com.chakcaad.aethone.fox
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,17 +9,17 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.net.InetSocketAddress
 import java.net.URL
 import java.util.Collections
 
-/// Real HTTP on 127.0.0.1 (JDK HttpServer). The production policy is
+/// Real HTTP on 127.0.0.1 (FoxTestHttpServer: java.net only, so it compiles
+/// against the Android unit-test classpath, where com.sun.net.httpserver is absent). The production policy is
 /// https-only; these tests inject a loopback-http policy for the transport
 /// mechanics and separately prove the production policy refuses http.
 class FoxCoreDownloaderTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private lateinit var server: HttpServer
+    private lateinit var server: FoxTestHttpServer
     private val body = ByteArray(300_000) { (it * 31 + 7).toByte() }
     private val sha = FoxBytes.sha256(body)
     private val ranges = Collections.synchronizedList(mutableListOf<String?>())
@@ -33,7 +31,7 @@ class FoxCoreDownloaderTest {
     }
 
     @Before fun up() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server = FoxTestHttpServer()
         server.createContext("/core.so") { ex -> serve(ex) }
         server.createContext("/redirect-evil") { ex ->
             ex.responseHeaders.add("Location", "http://evil.example/core.so")
@@ -50,11 +48,11 @@ class FoxCoreDownloaderTest {
         server.start()
     }
 
-    @After fun down() = server.stop(0)
+    @After fun down() = server.stop()
 
-    private fun url(p: String = "/core.so") = "http://127.0.0.1:${server.address.port}$p"
+    private fun url(p: String = "/core.so") = "http://127.0.0.1:${server.port}$p"
 
-    private fun serve(ex: HttpExchange) {
+    private fun serve(ex: FoxTestHttpServer.Exchange) {
         val range = ex.requestHeaders.getFirst("Range")
         ranges.add(range)
         val start = range?.removePrefix("bytes=")?.removeSuffix("-")?.toIntOrNull() ?: 0
