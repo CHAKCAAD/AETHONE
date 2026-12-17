@@ -1,4 +1,4 @@
-# AETHONE — pt-build-pin.patch v5 (N8 pin hardening + source-origin proof)
+# AETHONE — pt-build-pin.patch v6 (N8 pin hardening + source-origin proof)
 # Applied by scripts/build_native.sh to the FROZEN Aether pt-build.sh
 # @ 88393a60b4976f334446ce59f125fa7426fa4ec7 (Aether v2.5.0). The patched file is
 # sha256-verified (PT_PATCHED_SHA256 in build_native.sh) before use.
@@ -36,8 +36,18 @@
 #   AETHONE still builds lyrebird with GOOS=linux (static, CGO_ENABLED=0),
 #   so that branch is unused here. Pin: unchanged (N8, fc105a03c0e0).
 #
+# v6 (16 KB page fix, Android x86_64 lyrebird SIGSEGV): the GOOS=linux build
+#   line appends the caller's optional $PT_LINUX_EXTRA_LDFLAGS to "-s -w".
+#   Unset (desktop legs, arm64-v8a, armeabi-v7a) = the v5 command byte-for-byte.
+#   build_native.sh sets "-R 0x4000" on the x86_64 Android leg only: Go's
+#   linux/amd64 linker rounds LOAD segments to 4 KB, so on a 16 KB-page kernel
+#   the R-only rodata LOAD (vaddr%16K=0x3000) is mapped over the last text
+#   page and lyrebird died before main() with SIGSEGV code=2 pc==addr
+#   (runtime smoke, run 49780299305). Same fix psiphon-tunnel-core already
+#   carries. Pin: unchanged (N8, fc105a03c0e0).
+#
 diff --git a/pt-build.sh b/pt-build.sh
-index 136dbc3..aee73e3 100755
+index 136dbc3..dc92683 100755
 --- a/pt-build.sh
 +++ b/pt-build.sh
 @@ -156,14 +156,139 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
@@ -181,3 +191,15 @@ index 136dbc3..aee73e3 100755
      (cd "$work" && unzip -q lyrebird.zip)
  
      src="$work/$module@$version"
+@@ -196,7 +321,10 @@ mkdir -p "$out"
+         go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0" -o "$out/lyrebird$ext" ./cmd/lyrebird
+     else
+         export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0
+-        go build -trimpath -ldflags "-s -w" -o "$out/lyrebird$ext" ./cmd/lyrebird
++        # AETHONE (pt-build-pin.patch v6): optional extra linker flags from the
++        # caller; unset = the upstream "-s -w" byte-for-byte. build_native.sh
++        # passes "-R 0x4000" on the Android x86_64 leg only (16 KB LOAD rounding).
++        go build -trimpath -ldflags "-s -w${PT_LINUX_EXTRA_LDFLAGS:+ $PT_LINUX_EXTRA_LDFLAGS}" -o "$out/lyrebird$ext" ./cmd/lyrebird
+     fi
+     if [ -n "$licensedir" ]; then
+         go_notices lyrebird ./cmd/lyrebird "$licensedir/lyrebird-THIRD-PARTY-NOTICES.txt"
