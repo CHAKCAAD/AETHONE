@@ -48,6 +48,13 @@ abstract final class AhreFlags {
   };
 }
 
+/// The user's AHRE settings, as the engine adapter reads them from its
+/// config source (ConnectionStore implements it; test fakes need not).
+abstract interface class AhreSettingsSource {
+  AutoScope get ahreAutoScope;
+  bool get ahreAllowTransportSwitch;
+}
+
 class PrefsRouteKv implements IapeKv {
   @override
   Future<String?> read() async =>

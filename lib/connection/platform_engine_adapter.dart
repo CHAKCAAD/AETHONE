@@ -1325,7 +1325,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (_stale(gen)) return;
       final config = _config;
       if (config != null &&
-          AhreCoordinator.handles(config.selectedProtocol, ahreScope)) {
+          AhreCoordinator.handles(config.selectedProtocol, _scopeOf(config))) {
         // AHRE M3 — behind AhreFlags.orchestrator (default OFF) and only
         // for a non-Fixed scope: Fixed is the plain manual walk below.
         await _ahreConnect(gen, config);
@@ -1559,6 +1559,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// settings). Fixed = the existing manual behaviour, untouched.
   AutoScope ahreScope = AutoScope.fixed;
 
+  AutoScope _scopeOf(EngineConfigSource c) =>
+      c is AhreSettingsSource ? (c as AhreSettingsSource).ahreAutoScope : ahreScope;
+
   /// AHRE M3 — a family AUTO walk through the orchestrator. Each attempt
   /// is the existing [_connectInner] (generation/cancel, Protection Hold,
   /// Kill Switch, the end-to-end probe as the only path to Connected);
@@ -1574,8 +1577,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     const power = PowerState();
     final intent = ahre.intent(
       anchor: anchor,
-      scope: ahreScope,
+      scope: _scopeOf(config),
       h2: h2,
+      allowTransportSwitch: config is AhreSettingsSource &&
+          (config as AhreSettingsSource).ahreAllowTransportSwitch,
       power: power,
       metered: ctx.metered,
     );

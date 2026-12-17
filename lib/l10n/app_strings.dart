@@ -28,6 +28,7 @@ part 'app_strings_sni3.dart';
 part 'app_strings_protection.dart';
 part 'app_strings_revoke_notice.dart';
 part 'app_strings_lantern_hybrid.dart';
+part 'app_strings_ahre.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -665,6 +666,7 @@ class AppStrings {
       ..._protFa,
       ..._revokeNoticeFa,
       ..._iapeFa,
+      ..._ahreFa,
       ..._polishFa,
       ..._updFa,
       'offline': 'آفلاین',
@@ -1098,6 +1100,7 @@ class AppStrings {
       ..._protEn,
       ..._revokeNoticeEn,
       ..._iapeEn,
+      ..._ahreEn,
       ..._polishEn,
       ..._updEn,
       'offline': 'Offline',
@@ -1518,6 +1521,7 @@ class AppStrings {
       ..._protRu,
       ..._revokeNoticeRu,
       ..._iapeRu,
+      ..._ahreRu,
       ..._polishRu,
       ..._updRu,
       'offline': 'Офлайн',
@@ -1934,6 +1938,7 @@ class AppStrings {
       ..._protZh,
       ..._revokeNoticeZh,
       ..._iapeZh,
+      ..._ahreZh,
       ..._polishZh,
       ..._updZh,
       'offline': '离线',
@@ -2356,6 +2361,7 @@ class AppStrings {
       ..._protTk,
       ..._revokeNoticeTk,
       ..._iapeTk,
+      ..._ahreTk,
       ..._polishTk,
       ..._updTk,
       'offline': 'Oflaýn',

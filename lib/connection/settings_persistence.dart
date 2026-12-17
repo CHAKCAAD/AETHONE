@@ -41,6 +41,7 @@ import 'durable_prefs_store.dart';
 import 'egress_locations.dart';
 import 'transport_modes.dart';
 import 'protection_channel.dart';
+import 'ahre/route_policy.dart';
 
 abstract final class SettingsKeys {
   static const protocol = 'aethone.settings.protocol';
@@ -61,6 +62,10 @@ abstract final class SettingsKeys {
   static const torLocation = 'aethone.settings.torLocation';
   static const lanternLocation = 'aethone.settings.lanternLocation';
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
+
+  /// AHRE (M4) — Auto scope + MASQUE transport-switch permission.
+  static const ahreScope = 'aethone.settings.ahreScope';
+  static const ahreTransportSwitch = 'aethone.settings.ahreTransportSwitch';
 
   /// IAPE one-time migration marker (protocolModeSmart → true).
   static const iapeMigrated = 'aethone.iape.migrated';
@@ -204,6 +209,12 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
       }
+      // AHRE (M4): an unknown / corrupt value falls back to Fixed.
+      store.ahreAutoScope = AutoScope.fromName(
+        prefs.getString(SettingsKeys.ahreScope),
+      );
+      store.ahreAllowTransportSwitch =
+          prefs.getBool(SettingsKeys.ahreTransportSwitch) ?? false;
       // IAPE (docs/iape.md) — the intelligent Auto replaces the core's
       // fixed default for EVERY install, once: the v4.40 decree removed the
       // AUTO/SMART picker, so a persisted `false` was never a choice the
@@ -542,6 +553,11 @@ class SettingsPersistence {
       await prefs.setBool(
         SettingsKeys.protocolModeSmart,
         store.protocolModeSmart,
+      );
+      await prefs.setString(SettingsKeys.ahreScope, store.ahreAutoScope.name);
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitch,
+        store.ahreAllowTransportSwitch,
       );
       await prefs.setString(
         SettingsKeys.routingRegion,

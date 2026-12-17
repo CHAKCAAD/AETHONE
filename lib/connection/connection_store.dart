@@ -27,6 +27,8 @@ import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'platform_engine_adapter.dart';
 import 'smart_scorecard.dart';
+import 'ahre/ahre_coordinator.dart';
+import 'ahre/route_policy.dart';
 import 'transport_modes.dart';
 import 'protection_channel.dart';
 
@@ -106,7 +108,8 @@ enum PingReadout {
   unavailable,
 }
 
-class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
+class ConnectionStore extends ChangeNotifier
+    implements EngineConfigSource, AhreSettingsSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
   /// the async disk restore later merges into it in place.
@@ -364,6 +367,27 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// The selected packages ([AppTunnelMode.allow] / [AppTunnelMode.disallow]).
   @override
   Set<String> appTunnelApps = <String>{};
+
+  /// AHRE (M4) — how far Auto may move from the user's manual tile.
+  /// Fixed (default) = the manual walk exactly as before.
+  @override
+  AutoScope ahreAutoScope = AutoScope.fixed;
+
+  /// AHRE (M4) — explicit permission to change MASQUE HTTP/2 ⇄ HTTP/3.
+  @override
+  bool ahreAllowTransportSwitch = false;
+
+  void setAhreAutoScope(AutoScope v) {
+    if (ahreAutoScope == v) return;
+    ahreAutoScope = v;
+    notifyListeners();
+  }
+
+  void setAhreAllowTransportSwitch(bool v) {
+    if (ahreAllowTransportSwitch == v) return;
+    ahreAllowTransportSwitch = v;
+    notifyListeners();
+  }
 
   /// Settings setters (notify; the settings page + status cards rebuild).
   void setProtocolModeSmart(bool smart) {

@@ -16,6 +16,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../connection/ahre/ahre_coordinator.dart';
+import '../../../connection/ahre/route_policy.dart';
 import '../../../connection/connection_store.dart';
 import '../../../connection/iape/iape_hub.dart';
 import '../../../core/app_assets.dart';
@@ -144,6 +146,56 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
             ],
           ),
         ),
+
+        // ---- Section: AHRE Auto scope (M4; behind AhreFlags.orchestrator) ----
+        if (AhreFlags.orchestrator) ...[
+          SizedBox(height: 24 * s),
+          SubSectionHeading(
+            icon: AppAssets.iconFilter5,
+            title: t.ahreSecScope,
+          ),
+          const SubSectionGap.headingToCard(),
+          SubSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingSegmented<AutoScope>(
+                  keyId: 'ahre-scope',
+                  options: [
+                    (AutoScope.fixed, t.ahreScopeFixed),
+                    (AutoScope.shape, t.ahreScopeShape),
+                    (AutoScope.compatible, t.ahreScopeCompatible),
+                    (AutoScope.extended, t.ahreScopeExtended),
+                  ],
+                  selected: widget.store.ahreAutoScope,
+                  onSelect: (v) => setState(
+                    () => widget.store.setAhreAutoScope(v),
+                  ),
+                  slotKeyOf: (v) => 'ahre-scope-${v.name}',
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(switch (widget.store.ahreAutoScope) {
+                  AutoScope.fixed => t.ahreScopeFixedDesc,
+                  AutoScope.shape => t.ahreScopeShapeDesc,
+                  AutoScope.compatible => t.ahreScopeCompatibleDesc,
+                  AutoScope.extended => t.ahreScopeExtendedDesc,
+                }),
+                const SubSectionDivider(),
+                SettingToggleRow(
+                  keyId: 'ahre-transport-switch',
+                  title: t.ahreTransportSwitch,
+                  description: t.ahreTransportSwitchDesc,
+                  value: widget.store.ahreAllowTransportSwitch,
+                  onChanged: (v) => setState(
+                    () => widget.store.setAhreAllowTransportSwitch(v),
+                  ),
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(t.ahrePrivacyGuard),
+              ],
+            ),
+          ),
+        ],
 
         // ---- Section: what Auto learned (real counters only) ----
         SizedBox(height: 24 * s),
