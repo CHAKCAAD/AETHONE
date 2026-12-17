@@ -23,6 +23,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'preflight.dart' show WireEvidence;
 import 'route_model.dart';
 import 'route_store.dart';
 
@@ -218,13 +219,28 @@ class RouteScorer {
     return defaultStageMs(r.family, s).toDouble();
   }
 
-  RouteScore score(ScoreContext ctx, RouteCandidate r, int nowMs) {
+  /// [weak] (M8 preflight, this walk only): one observation of weight
+  /// [WireEvidence.weight] on the bootstrap stage of the routes it informs,
+  /// against the posterior's prior strength (a preflight runs only on a
+  /// cold network, where that is the posterior's whole strength).
+  RouteScore score(
+    ScoreContext ctx,
+    RouteCandidate r,
+    int nowMs, {
+    WireEvidence? weak,
+  }) {
     final ps = <RouteStage, double>{};
     var reach = 1.0;
     var p = 1.0;
     var et = 0.0;
+    final obs = weak?.observationFor(r);
     for (final s in RouteStage.values) {
-      final ps1 = _stageP(ctx, r, s, nowMs);
+      var ps1 = _stageP(ctx, r, s, nowMs);
+      if (obs != null && s == RouteStage.bootstrap) {
+        const w = WireEvidence.weight;
+        final k = tuning.priorStrength;
+        ps1 = ((k * ps1 + w * obs) / (k + w)).clamp(0.001, 0.999);
+      }
       ps[s] = ps1;
       final passMs = _stageMs(ctx, r, s);
       final failMs = stageTimeoutMs[s]!.toDouble();
@@ -258,8 +274,9 @@ class RouteScorer {
     int nowMs, {
     RouteCandidate? anchor,
     math.Random? explore,
+    WireEvidence? weak,
   }) {
-    final scores = [for (final r in allowed) score(ctx, r, nowMs)];
+    final scores = [for (final r in allowed) score(ctx, r, nowMs, weak: weak)];
     double key(RouteScore s) {
       if (explore == null) return s.ratio;
       // Thompson-style jitter on P only, bounded so exploration never

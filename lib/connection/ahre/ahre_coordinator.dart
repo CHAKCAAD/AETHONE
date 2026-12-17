@@ -15,6 +15,7 @@ import '../iape/iape_store.dart';
 import 'connection_orchestrator.dart';
 import 'diagnostics_journal.dart';
 import 'network_intelligence.dart';
+import 'preflight.dart';
 import 'route_catalog.dart';
 import 'route_model.dart';
 import 'route_policy.dart';
@@ -99,6 +100,9 @@ class AhreCoordinator {
   late final RouteScorer scorer;
   late final NetworkIntelligence intelligence;
   late final ConnectionOrchestrator orchestrator;
+
+  /// M8: the socket prober a preflight uses (tests inject a fake).
+  PreflightProber prober = SocketPreflightProber();
   final int Function()? _clock;
   bool _loaded = false;
 
@@ -145,6 +149,7 @@ class AhreCoordinator {
     required bool Function() cancelled,
     Duration? manualDeadline,
     NetworkGate? awaitNetwork,
+    bool Function()? networkUsable,
   }) async {
     await load();
     final profile = intelligence.profile(
@@ -158,6 +163,9 @@ class AhreCoordinator {
       run: run,
       cancelled: cancelled,
       awaitNetwork: awaitNetwork,
+      // M8: no prober = no preflight (the flag is the only switch).
+      preflight: AhreFlags.preflight ? prober : null,
+      networkUsable: networkUsable,
     );
     if (store.dirty) {
       store.prune();

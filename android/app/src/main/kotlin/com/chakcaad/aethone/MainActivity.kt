@@ -539,6 +539,16 @@ class MainActivity : FlutterActivity() {
                     try { NetworkContextProbe.read(this) } catch (e: Exception) { mapOf("transport" to "unknown") },
                 )
                 "processCpuMs" -> result.success(android.os.Process.getElapsedCpuTime())
+                // AHRE M8 (preflight, AhreFlags.preflight default OFF): battery
+                // saver + charging, read once per AUTO walk, never polled. An
+                // unreadable state makes Dart skip the preflight.
+                "powerState" -> result.success(
+                    try {
+                        val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                        val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                        mapOf("saver" to pm.isPowerSaveMode, "charging" to bm.isCharging)
+                    } catch (e: Exception) { emptyMap<String, Any>() },
+                )
                 // Traffic Analytics (docs/traffic-analytics.md §5): every
                 // read runs off the main thread; the store is SQLite.
                 "trafficQuery" -> analyticsIo(result) {

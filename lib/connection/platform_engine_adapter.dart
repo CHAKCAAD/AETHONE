@@ -1721,7 +1721,18 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     await ahre.load(v1: _iape.store);
     final ctx = await _iape.readContext();
     if (_stale(gen)) return;
+    // The Policy Gate keeps the power state it always had here (no
+    // battery-saver exclusion is wired); only the M8 preflight reads the
+    // real one, and only while its flag is on (unreadable = no preflight).
     const power = PowerState();
+    var walkPower = power;
+    if (AhreFlags.preflight) {
+      final p = await _iape.readPower();
+      if (_stale(gen)) return;
+      walkPower = p == null
+          ? const PowerState.unknown()
+          : PowerState(batterySaver: p.saver, charging: p.charging);
+    }
     final intent = ahre.intent(
       anchor: anchor,
       scope: _scopeOf(config),
@@ -1736,8 +1747,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     final res = await ahre.walk(
       intent: intent,
       context: ctx,
-      power: power,
+      power: walkPower,
       cancelled: () => _stale(gen),
+      // M8: a preflight sends nothing while the device has no usable network.
+      networkUsable: () => _net.usable && !_net.flapping,
       // Architecture §8: the hard deadline is the manual worst case of the
       // anchor today (listener budget + its readyBudget) — no new number.
       manualDeadline: _listenerBudget +

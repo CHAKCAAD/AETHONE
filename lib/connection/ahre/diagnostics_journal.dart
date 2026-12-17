@@ -28,6 +28,13 @@ enum JournalKind {
   failedClosed,
   userStop,
   walkNetworkDown,
+
+  /// M8: a preflight probe finished (code = ProbeVerdict, ms = duration).
+  preflightTcp,
+  preflightQuic,
+
+  /// M8: the walk ran without a preflight (code = PreflightSkip).
+  preflightSkipped,
 }
 
 class JournalEntry {

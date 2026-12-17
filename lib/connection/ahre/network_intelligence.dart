@@ -28,9 +28,22 @@ enum UdpVerdict {
 }
 
 class PowerState {
-  const PowerState({this.batterySaver = false, this.charging = false});
+  const PowerState({
+    this.batterySaver = false,
+    this.charging = false,
+    this.known = true,
+  });
+
+  /// The platform could not report the power state (M8: a preflight then
+  /// does not run — battery saver might be on).
+  const PowerState.unknown()
+    : batterySaver = false,
+      charging = false,
+      known = false;
+
   final bool batterySaver;
   final bool charging;
+  final bool known;
 }
 
 class NetworkProfile {
@@ -73,7 +86,9 @@ class NetworkIntelligence {
   static const Duration baseDeadline = Duration(seconds: 45);
   static const Duration coldDeadline = Duration(seconds: 60);
   static const Duration maxDeadline = Duration(seconds: 75);
-  static const Duration preflightMax = Duration(milliseconds: 1500);
+
+  /// Per-probe timeout of the M8 preflight (architecture §7: 2–3 s).
+  static const Duration preflightMax = Duration(milliseconds: 2500);
 
   /// Minimum decayed bootstrap attempts on each wire before a verdict.
   static const double udpMinEvidence = 3;
@@ -98,7 +113,7 @@ class NetworkIntelligence {
     }
     if (deadline > maxDeadline) deadline = maxDeadline;
     if (manualDeadline != null) deadline = manualDeadline;
-    final preflight = !ctx.metered && !power.batterySaver;
+    final preflight = !ctx.metered && !power.batterySaver && power.known;
     return NetworkProfile(
       context: ctx,
       scoreContext: sc,

@@ -199,6 +199,23 @@ class IapeHub extends ChangeNotifier {
     return lastContext;
   }
 
+  /// AHRE M8: battery saver + charging, read once per walk and only while
+  /// AhreFlags.preflight is on. null = unreadable (the preflight then does
+  /// not run).
+  Future<({bool saver, bool charging})?> readPower() async {
+    if (!_platformReads) return null;
+    try {
+      final m = await _channel
+          .invokeMethod<Map<Object?, Object?>>('powerState')
+          .timeout(const Duration(milliseconds: 500));
+      final saver = m?['saver'];
+      if (saver is! bool) return null;
+      return (saver: saver, charging: m?['charging'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The app process's CPU time in ms (Android `Process.getElapsedCpuTime`;
   /// the in-process Aether core included, the Lantern sidecar NOT).
   Future<int?> processCpuMs() async {

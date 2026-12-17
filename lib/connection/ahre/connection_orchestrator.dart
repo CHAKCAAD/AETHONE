@@ -24,6 +24,7 @@ library;
 
 import 'diagnostics_journal.dart';
 import 'network_intelligence.dart';
+import 'preflight.dart';
 import 'route_catalog.dart';
 import 'route_model.dart';
 import 'route_policy.dart';
@@ -152,12 +153,63 @@ class ConnectionOrchestrator {
   static const Duration maxWindow = Duration(seconds: 40);
   static const int maxNetworkRetries = 2;
 
+  /// The evidence the last walk's preflight produced (diagnostics/tests).
+  WireEvidence? lastPreflight;
+
+  /// Why a preflight must NOT run before this walk; null = run it.
+  /// Architecture §7: only when the result can change the walk's order.
+  PreflightSkip? preflightSkip(
+    NetworkProfile profile,
+    List<RouteCandidate> pool,
+    List<RouteCandidate> Function(WireEvidence?) orderWith,
+    int start,
+  ) {
+    if (profile.metered) return PreflightSkip.metered;
+    if (profile.batterySaver) return PreflightSkip.batterySaver;
+    if (!profile.preflightAllowed) return PreflightSkip.powerUnknown;
+    if (!profile.coldStart || profile.udp != UdpVerdict.unknown) {
+      return PreflightSkip.hasEvidence;
+    }
+    if (!Preflight.mixedWires(pool)) return PreflightSkip.singleWire;
+    // The probe budget AND a full attempt after it must fit the deadline.
+    final left = NetworkIntelligence.remaining(profile, start, _now());
+    if (profile.preflightBudget < Preflight.minTimeout ||
+        left < profile.preflightBudget + minWindow) {
+      return PreflightSkip.noBudget;
+    }
+    final base = orderWith(null);
+    bool same(List<RouteCandidate> o) {
+      if (o.length != base.length) return false;
+      for (var i = 0; i < o.length; i++) {
+        if (o[i] != base[i]) return false;
+      }
+      return true;
+    }
+
+    final udpProbe = Preflight.targetsFor(pool)
+        .any((t) => t.kind == PreflightProbeKind.quicVn);
+    final outcomes = [
+      if (udpProbe) WireEvidence.udpBlocked,
+      if (udpProbe) WireEvidence.tcpBlocked,
+      if (udpProbe) WireEvidence.bothOk,
+      // Without a QUIC probe only the TCP side can be observed, and only
+      // as «reachable» (no control for «blocked»).
+      if (!udpProbe) const WireEvidence(tcp: true),
+    ];
+    if (outcomes.every((e) => same(orderWith(e)))) {
+      return PreflightSkip.cannotChangeOrder;
+    }
+    return null;
+  }
+
   Future<WalkResult> walk({
     required RouteIntent intent,
     required NetworkProfile profile,
     required AttemptRunner run,
     required bool Function() cancelled,
     NetworkGate? awaitNetwork,
+    PreflightProber? preflight,
+    bool Function()? networkUsable,
   }) async {
     // ONE absolute instant (architecture §8): never moved or extended.
     final start = _now();
@@ -175,16 +227,62 @@ class ConnectionOrchestrator {
     if (decision.allowed.isEmpty) {
       return const WalkResult(WalkEnd.policyBlocked, null, [], 'policyBlocked');
     }
-    final ordered = scorer
+    final anchor = catalog.contains(intent.anchor) ? intent.anchor : null;
+    List<RouteCandidate> orderWith(WireEvidence? weak) => scorer
         .order(
           profile.scoreContext,
           decision.allowed,
           start,
-          anchor: catalog.contains(intent.anchor) ? intent.anchor : null,
+          anchor: anchor,
+          weak: weak,
         )
         .take(RoutePolicy.maxAttempts)
         .map((s) => s.route)
         .toList();
+    var ordered = orderWith(null);
+    if (preflight != null) {
+      final skip = preflightSkip(profile, decision.allowed, orderWith, start);
+      if (skip != null) {
+        journal.add(
+          JournalKind.preflightSkipped,
+          atMs: _now(),
+          netClass: nc,
+          code: skip,
+        );
+      } else if (networkUsable != null && !networkUsable()) {
+        // Nothing is sent while the device has no usable network.
+        journal.add(
+          JournalKind.preflightSkipped,
+          atMs: _now(),
+          netClass: nc,
+          code: PreflightSkip.networkUnavailable,
+        );
+      } else {
+        final results = await Preflight.run(
+          preflight,
+          Preflight.targetsFor(decision.allowed),
+          profile.preflightBudget,
+          cancelled,
+        );
+        if (cancelled()) {
+          return const WalkResult(WalkEnd.cancelled, null, [], null);
+        }
+        for (final r in results) {
+          journal.add(
+            r.kind == PreflightProbeKind.tcp443
+                ? JournalKind.preflightTcp
+                : JournalKind.preflightQuic,
+            atMs: _now(),
+            ms: r.ms,
+            netClass: nc,
+            code: r.verdict,
+          );
+        }
+        final ev = WireEvidence.from(results);
+        lastPreflight = ev;
+        if (!ev.isEmpty) ordered = orderWith(ev);
+      }
+    }
 
     final attempts = <WalkAttempt>[];
     String? lastCode;
