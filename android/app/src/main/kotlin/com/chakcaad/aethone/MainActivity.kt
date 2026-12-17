@@ -362,6 +362,9 @@ class MainActivity : FlutterActivity() {
                     // — older Dart sends nothing and false keeps the old
                     // behavior for every non-psiphon mode.
                     val socksStrict = call.argument<Boolean>("socksStrict") ?: false
+                    // AHRE M7 — native retarget request (AhreFlags.nativeRetarget,
+                    // default OFF; Dart never sends it for Tor). Absent = false.
+                    val nativeRetarget = call.argument<Boolean>("nativeRetarget") ?: false
                     // v4.41 (round 17, item 4) — the per-app tunneling
                     // pick: "all" | "allow" | "disallow" + the selected
                     // packages (absent = the whole-device standing rule).
@@ -384,6 +387,7 @@ class MainActivity : FlutterActivity() {
                         .putExtra(AethoneVpnService.EXTRA_SESSION, session)
                         .putExtra(AethoneVpnService.EXTRA_TCP_ONLY, tcpOnly)
                         .putExtra(AethoneVpnService.EXTRA_SOCKS_STRICT, socksStrict)
+                        .putExtra(AethoneVpnService.EXTRA_NATIVE_RETARGET, nativeRetarget)
                         .putExtra(AethoneVpnService.EXTRA_APP_MODE, appTunnelMode)
                         .putExtra(
                             AethoneVpnService.EXTRA_APPS,

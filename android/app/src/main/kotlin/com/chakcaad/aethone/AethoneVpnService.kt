@@ -102,6 +102,12 @@ class AethoneVpnService : VpnService() {
         /// sequentially from the stream — pipelining is harmless there).
         const val EXTRA_SOCKS_STRICT = "socksStrict"
 
+        /// AHRE M7 (TUN level 2, Dart's AhreFlags.nativeRetarget — default
+        /// OFF): this start may move a running zeptun to its target with
+        /// `zeptun_retarget` instead of the restart. Dart sends it only for
+        /// a non-Tor start with the flag on; absent = false = unchanged.
+        const val EXTRA_NATIVE_RETARGET = "nativeRetarget"
+
         /// v4.21 — the Dart-side tunnel-session stamp (see MainActivity's
         /// startVpn): every event THIS instance emits carries it back so the
         /// adapter can drop the stale instance's late `down/destroy` events
@@ -567,6 +573,16 @@ class AethoneVpnService : VpnService() {
     /// (psiphon family only); same restart semantics as [socksTcpOnly].
     private var socksStrictLive: Boolean = false
 
+    /// AHRE M7 — the port the running zeptun REALLY dials (set when the
+    /// engine is published and on every accepted retarget). [socksPort] is
+    /// overwritten with the incoming port before [startTunnel] compares it,
+    /// so it can not tell a port-only change; only the M7 path reads this.
+    private var livePort: Int = 0
+
+    /// AHRE M7 — the start that created the running engine asked for a
+    /// native retarget (flag on, not Tor). False = never retargeted.
+    private var liveRetargetable: Boolean = false
+
     /// v4.41 — the per-app tunneling key ("mode|sorted,packages") the TUN
     /// is CURRENTLY configured with; a change restarts the tunnel exactly
     /// like a port change (an already-established TUN cannot be re-scoped).
@@ -672,6 +688,7 @@ class AethoneVpnService : VpnService() {
         sessionId = incomingSession
         val tcpOnly = intent?.getBooleanExtra(EXTRA_TCP_ONLY, false) ?: false
         val socksStrict = intent?.getBooleanExtra(EXTRA_SOCKS_STRICT, false) ?: false
+        val nativeRetarget = intent?.getBooleanExtra(EXTRA_NATIVE_RETARGET, false) ?: false
         // v4.41 — the per-app tunneling pick (older Dart halves send
         // nothing; "all" + an empty list keeps the whole-device rule set).
         val appMode = intent?.getStringExtra(EXTRA_APP_MODE) ?: "all"
@@ -747,7 +764,7 @@ class AethoneVpnService : VpnService() {
             // Each stage now names itself: consent/establish failures stay
             // "establish-failed", a nativeStart rc≠0 is
             // "zeptun-start-failed:rc=N".
-            val failReason = startTunnel(port, tcpOnly, socksStrict, appMode, apps, routing)
+            val failReason = startTunnel(port, tcpOnly, socksStrict, appMode, apps, routing, nativeRetarget)
             if (failReason != null) {
                 Log.e(TAG, "tunnel start refused: $failReason")
                 EngineBridge.emit(downEvent(failReason))
@@ -997,6 +1014,59 @@ class AethoneVpnService : VpnService() {
     }
 
     /// v4.21 — event maps stamped with THIS instance's session id.
+    /// AHRE M7 — the start that is being reserved asked for a native
+    /// retarget (recorded on the published engine as [liveRetargetable]).
+    private var nativeRetargetRequested: Boolean = false
+
+    /// AHRE M7 — decide ([com.chakcaad.aethone.net.NativeRetarget]) and, if
+    /// granted, call zeptun_retarget. true only when zeptun answered 0; the
+    /// live target is then the new one. Never throws.
+    private fun tryNativeRetarget(
+        port: Int,
+        tcpOnly: Boolean,
+        socksStrict: Boolean,
+        appsKey: String,
+        routingKey: String,
+        shield: Boolean,
+        gateKey: String,
+    ): Boolean {
+        val abi = try { Zeptun.nativeRetargetAbi() } catch (_: Throwable) { -1 }
+        val d = com.chakcaad.aethone.net.NativeRetarget.decide(
+            live = com.chakcaad.aethone.net.NativeRetarget.Target(
+                livePort, socksTcpOnly, socksStrictLive, liveAppsKey, liveRoutingKey,
+                liveShield, liveGateKey, liveRetargetable,
+            ),
+            want = com.chakcaad.aethone.net.NativeRetarget.Target(port, tcpOnly, socksStrict, appsKey, routingKey, shield, gateKey, true),
+            engineRunning = zeptunUp &&
+                engine.state() == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING,
+            holdActive = holdState.current != null || tun.snapshot().hold,
+            abi = abi,
+        )
+        if (d !is com.chakcaad.aethone.net.NativeRetarget.Decision.Retarget) {
+            Log.i(TAG, "native retarget not used: ${(d as com.chakcaad.aethone.net.NativeRetarget.Decision.Restart).reason}")
+            return false
+        }
+        val rc = try {
+            Zeptun.nativeRetarget(d.port, d.tcpOnly, d.socksStrict)
+        } catch (t: Throwable) {
+            Log.w(TAG, "native retarget threw", t)
+            Int.MIN_VALUE
+        }
+        if (!com.chakcaad.aethone.net.NativeRetarget.accepted(rc)) {
+            Log.w(TAG, "native retarget refused rc=$rc; restarting (fail-closed)")
+            return false
+        }
+        Log.i(
+            TAG,
+            "native retarget $livePort/$socksTcpOnly/$socksStrictLive -> " +
+                "${d.port}/${d.tcpOnly}/${d.socksStrict} (open flows closed)",
+        )
+        livePort = d.port
+        socksTcpOnly = d.tcpOnly
+        socksStrictLive = d.socksStrict
+        return true
+    }
+
     private fun upEvent(port: Int): Map<String, Any?> =
         mapOf("event" to "up", "port" to port, "session" to sessionId)
 
@@ -1012,6 +1082,7 @@ class AethoneVpnService : VpnService() {
         appMode: String,
         apps: List<String>,
         routing: com.chakcaad.aethone.routing.HybridRouter.Config? = null,
+        nativeRetarget: Boolean = false,
     ): String? {
         // Battery 2.3: an old engine still stopping (or failed to stop) owns
         // the TUN and the native context: no second engine, no new descriptor.
@@ -1068,11 +1139,35 @@ class AethoneVpnService : VpnService() {
             // an established TUN cannot be re-scoped, so a changed app
             // mode/list restarts it (same semantics as a port change).
             val appsKey = "$appMode|${apps.sorted().joinToString(",")}|sys=$systemProfile"
+            // AHRE M7: with the request (flag on) a port-only change counts
+            // too — read from [livePort]; without it the condition is the
+            // unchanged one.
+            val retargetPortChange = nativeRetarget && port != livePort
             if (port != socksPort || tcpOnly != socksTcpOnly ||
                 socksStrict != socksStrictLive || appsKey != liveAppsKey ||
                 routingKey != liveRoutingKey || shieldPlan.active != liveShield ||
-                gateKey != liveGateKey
+                gateKey != liveGateKey || retargetPortChange
             ) {
+                // AHRE M7 (TUN level 2): only the SOCKS target changed and
+                // both starts asked for it -> retarget the running zeptun
+                // (new flows to the new target, old flows closed). Any
+                // refusal or non-zero code takes the unchanged road below.
+                if (nativeRetarget && tryNativeRetarget(
+                        port, tcpOnly, socksStrict, appsKey, routingKey,
+                        shieldPlan.active, gateKey,
+                    )
+                ) {
+                    // Traffic Analytics: as on the same-target re-entry, a
+                    // different protocol books under its own profile.
+                    if (meteredLive && meteredProfile != analyticsProfile) {
+                        if (com.chakcaad.aethone.analytics.TrafficMeter.begin(
+                                this, analyticsProfile, analyticsRoutes(routing), ::readCounter,
+                                liveEngine = true,
+                            )) meteredProfile = analyticsProfile
+                    }
+                    EngineBridge.emit(upEvent(port))
+                    return null
+                }
                 Log.i(
                     TAG,
                     "socks target changed $socksPort/$socksTcpOnly/$socksStrictLive/" +
@@ -1126,6 +1221,7 @@ class AethoneVpnService : VpnService() {
         // arrives meanwhile is recorded by the lifecycle and carried out by
         // THIS thread right after the native call returns — never dropped,
         // never concurrent with nativeStart. A second start is refused here.
+        nativeRetargetRequested = nativeRetarget
         val token = engine.reserveStart() ?: run {
             Log.w(TAG, "start refused: engine ${engine.state()}")
             return "engine-stopping:${engine.state()}"
@@ -1371,6 +1467,8 @@ class AethoneVpnService : VpnService() {
         zeptunUp = true
         socksTcpOnly = tcpOnly
         socksStrictLive = socksStrict
+        livePort = port
+        liveRetargetable = nativeRetargetRequested
         liveAppsKey = "$appMode|${apps.sorted().joinToString(",")}|sys=${ProtectionStore.systemExclusions(this)}"
         liveRoutingKey = routingKey
         liveShield = shieldPlan.active

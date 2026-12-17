@@ -95,6 +95,18 @@ object Zeptun {
     /// libaether.so). op 0 = aether_core_start(arg = JSON array of CLI
     /// strings), 1 = job poll, 2 = cancel, 3 = free (by [id]).
     external fun nativeAetherCall(op: Int, arg: String?, id: Long): String
+    /// AHRE M7 (scripts/zeptun-hybrid-routing.patch, retarget part):
+    /// `zeptun_retarget` on the running engine — new flows dial
+    /// 127.0.0.1:[port] with the given UDP / handshake mode, every open flow
+    /// is closed (never moved). 0 = applied by every worker; any other code
+    /// = not applied (or mixed on timeout): the caller restarts. Used only
+    /// behind Dart's AhreFlags.nativeRetarget (default OFF).
+    external fun nativeRetarget(port: Int, tcpOnly: Boolean, socksStrict: Boolean): Int
+    /// 0 generation, 1 flows closed by retargets, 2 port new flows dial;
+    /// -1 when the engine is not running.
+    external fun nativeRetargetCounter(index: Int): Long
+    /// The retarget ABI of the loaded library (ZEPTUN_RETARGET_ABI).
+    external fun nativeRetargetAbi(): Int
     external fun nativeStop()
     external fun nativeVersion(): String
     external fun nativeCounter(index: Int): Long

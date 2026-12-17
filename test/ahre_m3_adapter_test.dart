@@ -110,6 +110,7 @@ void main() {
     AhreFlags.orchestrator = false;
     AhreFlags.supervisor = false;
     AhreFlags.tunReuse = false;
+    AhreFlags.nativeRetarget = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel(engineChannelName), null);
   });
@@ -413,6 +414,80 @@ void main() {
         expect(r.last, isNot(VpnState.connected));
       } finally {
         await r.core.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+
+  group('M7 TUN level 2 — native retarget request (flag, Tor excluded)', () {
+    test('rule: only flag ON and no Tor (mode or overlay) asks', () {
+      expect(
+        PlatformEngineAdapter.ahreNativeRetargetFor(
+            nativeRetarget: true, mode: ProtocolId.masque),
+        isTrue,
+      );
+      expect(
+        PlatformEngineAdapter.ahreNativeRetargetFor(
+            nativeRetarget: false, mode: ProtocolId.masque),
+        isFalse,
+      );
+      for (final tor in [
+        ProtocolId.torChain,
+        ProtocolId.torReverse,
+        ProtocolId.torOnly,
+      ]) {
+        expect(
+          PlatformEngineAdapter.ahreNativeRetargetFor(
+              nativeRetarget: true, mode: tor),
+          isFalse,
+          reason: '$tor as the mode',
+        );
+        expect(
+          PlatformEngineAdapter.ahreNativeRetargetFor(
+              nativeRetarget: true, mode: ProtocolId.masque, overlay: tor),
+          isFalse,
+          reason: '$tor as the overlay',
+        );
+      }
+      expect(
+        PlatformEngineAdapter.ahreNativeRetargetFor(
+            nativeRetarget: true,
+            mode: ProtocolId.masque,
+            overlay: ProtocolId.psiphonChain),
+        isTrue,
+      );
+    });
+
+    Future<_Rig> up() async {
+      AhreFlags.orchestrator = true;
+      final r = _Rig(['ok'], _Config(ProtocolId.masque, AutoScope.shape, true));
+      await r.adapter.connect();
+      await r.until(() => r.last == VpnState.connected);
+      return r;
+    }
+
+    test('flag OFF (default): startVpn carries no nativeRetarget key '
+        '(arguments unchanged)', () async {
+      expect(AhreFlags.nativeRetarget, isFalse);
+      final r = await up();
+      try {
+        expect(r.vpn.startArgs, isNotEmpty);
+        for (final a in r.vpn.startArgs) {
+          expect(a.containsKey('nativeRetarget'), isFalse);
+        }
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('flag ON, non-Tor route: startVpn asks for the native retarget',
+        () async {
+      AhreFlags.nativeRetarget = true;
+      final r = await up();
+      try {
+        expect(r.vpn.startArgs, isNotEmpty);
+        expect(r.vpn.startArgs.last['nativeRetarget'], isTrue);
+      } finally {
+        await r.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
   });

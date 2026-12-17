@@ -1672,6 +1672,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     return routeWorstCase;
   }
 
+  /// AHRE M7 — TUN level 2 (architecture §11): a start asks native for a
+  /// live zeptun retarget only behind [AhreFlags.nativeRetarget] (default
+  /// OFF, stays OFF) and never for Tor (the effective mode or its overlay).
+  /// Native also refuses to retarget an engine whose own start did not ask
+  /// (a Tor start, the flag off), so Tor is excluded on both sides. With the
+  /// flag off the startVpn arguments are byte-identical to before (the key
+  /// is absent).
+  @visibleForTesting
+  static bool ahreNativeRetargetFor({
+    required bool nativeRetarget,
+    required ProtocolId mode,
+    ProtocolId? overlay,
+  }) =>
+      nativeRetarget && !mode.isTor && !(overlay?.isTor ?? false);
+
   Duration? _ahreKeepBudget(
     SupervisorAction d,
     RouteCandidate route,
@@ -2404,6 +2419,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // v1.2 — both Lantern hybrids reach 1822 on one of their routes
           // (zeptun shares one handshake setting across its route servers);
           // the sequential handshake is harmless toward Aether's 1819.
+          // AHRE M7 — absent unless AhreFlags.nativeRetarget is on and
+          // neither the mode nor its overlay is Tor.
+          if (ahreNativeRetargetFor(
+            nativeRetarget: AhreFlags.nativeRetarget,
+            mode: modeId,
+            overlay: overlay,
+          ))
+            'nativeRetarget': true,
           'socksStrict':
               overlay == ProtocolId.psiphonChain ||
               overlay == ProtocolId.psiphonOnly ||

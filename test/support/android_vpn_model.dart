@@ -50,6 +50,9 @@ class AndroidVpnModel {
   int takeoversByUs = 0; // ... that took the VPN from ANOTHER app
   int startRequests = 0;
   final List<String> calls = [];
+
+  /// Every startVpn argument map, in order (AHRE M7: the nativeRetarget key).
+  final List<Map<Object?, Object?>> startArgs = [];
   final List<String> stopReasons = [];
 
   /// Core Lifecycle Phase 1 — the session each APPLIED stop carried, the
@@ -279,6 +282,7 @@ class AndroidVpnModel {
           return null;
         case 'startVpn':
           startRequests++;
+          startArgs.add(Map<Object?, Object?>.of(args ?? const {}));
           keptSession = null; // an accepted start ends a keep
           final session = args?['session'] as int? ?? 0;
           noted = session; // AethoneVpnService.noteStart

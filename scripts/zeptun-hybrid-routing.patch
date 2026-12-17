@@ -1,5 +1,5 @@
 diff --git a/include/zeptun.h b/include/zeptun.h
-index 6383804..54bf75a 100644
+index 6383804..e76895a 100644
 --- a/include/zeptun.h
 +++ b/include/zeptun.h
 @@ -91,6 +91,47 @@ typedef struct {
@@ -50,7 +50,7 @@ index 6383804..54bf75a 100644
  typedef void (*zeptun_log_cb)(void *ctx, int level, const char *message, size_t len);
  
  typedef struct ZeptunConfig {
-@@ -200,6 +241,19 @@ int zeptun_set_read_callback(Zeptun *tun, zeptun_packets_cb callback, void *ctx)
+@@ -200,6 +241,30 @@ int zeptun_set_read_callback(Zeptun *tun, zeptun_packets_cb callback, void *ctx)
  int zeptun_set_passthrough_callback(Zeptun *tun, zeptun_packets_cb callback, void *ctx);
  int zeptun_set_protect_callback(Zeptun *tun, zeptun_protect_cb callback, void *ctx);
  int zeptun_set_flow_callback(Zeptun *tun, zeptun_flow_cb callback, void *ctx);
@@ -66,6 +66,17 @@ index 6383804..54bf75a 100644
 +/* 0 dns_blocked, 1 flow_blocked, 2 flows_killed, 3 swaps, 4 rejected, 5 generation, 6 active, 7 v6_packets
 +   (event counts, u32, wrap modulo 2^32 — take wrap-safe deltas) */
 +int64_t zeptun_shield_counter(Zeptun *tun, int index);
++/* AHRE M7 — atomic SOCKS5 retarget of a running engine. New flows dial the
++ * configured server address on `port` (tcp_only != 0: UDP refused;
++ * socks_strict != 0: sequential handshake, no optimistic data); every flow
++ * open at the call is closed, never moved. ZEPTUN_OK once every worker
++ * applied it; INVALID_ARGUMENT / NOT_SUPPORTED / NOT_RUNNING leave the old
++ * target; TIMEOUT means the caller must restart the engine. */
++#define ZEPTUN_RETARGET_ABI 1u
++uint32_t zeptun_retarget_abi(void);
++int zeptun_retarget(Zeptun *tun, int port, int tcp_only, int socks_strict);
++/* 0 generation, 1 flows closed by retargets, 2 port new flows dial; -1 bad index */
++int64_t zeptun_retarget_counter(Zeptun *tun, int index);
 +uint32_t zeptun_shield_check(Zeptun *tun, const char *name, size_t name_len, const uint8_t *dst, size_t dst_len, uint8_t proto, uint16_t port);
  int zeptun_set_device_fd(Zeptun *tun, int fd);
  int zeptun_set_adapter_guid(Zeptun *tun, const char *guid);
@@ -121,7 +132,7 @@ index 33c489b..cb025bd 100644
                  s.failed = true;
                  return null;
 diff --git a/src/engine.zig b/src/engine.zig
-index b4dd13e..cdb6b12 100644
+index b4dd13e..b7ca1fb 100644
 --- a/src/engine.zig
 +++ b/src/engine.zig
 @@ -13,6 +13,7 @@ const pool = @import("packet/pool.zig");
@@ -132,16 +143,18 @@ index b4dd13e..cdb6b12 100644
  const stack = @import("stack/stack.zig");
  const handler_mod = @import("handler/handler.zig");
  const route = @import("route/route.zig");
-@@ -121,6 +122,8 @@ pub fn Worker(comptime L: type) type {
+@@ -121,6 +122,10 @@ pub fn Worker(comptime L: type) type {
          wake_mask: u64 = 0,
          thread: ?std.Thread = null,
          network_epoch: u32 = 0,
 +        /// AETHONE Family Shield: the revalidation epoch this worker has applied.
 +        shield_epoch: u32 = 0,
++        /// AHRE M7: the retarget epoch this worker has applied.
++        retarget_epoch: u32 = 0,
          last_activity_ns: u64 = 0,
          activity_mark: u64 = 0,
          rebalance_seen: u32 = 0,
-@@ -145,6 +148,7 @@ pub fn Worker(comptime L: type) type {
+@@ -145,6 +150,7 @@ pub fn Worker(comptime L: type) type {
              w.wake_mask = 0;
              w.thread = null;
              w.network_epoch = engine.network_epoch.load(.acquire);
@@ -149,7 +162,7 @@ index b4dd13e..cdb6b12 100644
              w.last_activity_ns = 0;
              w.activity_mark = 0;
              w.rebalance_seen = if (engine.elastic) |el| el.rebalance_seq.load(.acquire) else 0;
-@@ -271,6 +275,11 @@ pub fn Worker(comptime L: type) type {
+@@ -271,6 +277,11 @@ pub fn Worker(comptime L: type) type {
              return &w.engine.judge;
          }
  
@@ -161,7 +174,17 @@ index b4dd13e..cdb6b12 100644
          pub inline fn caps(w: *const Self) device.Capabilities {
              return w.dev_caps;
          }
-@@ -596,6 +605,7 @@ pub fn Worker(comptime L: type) type {
+@@ -590,12 +601,17 @@ pub fn Worker(comptime L: type) type {
+         }
+ 
+         pub fn iterate(w: *Self, max_wait_ms: u64) void {
++            // AHRE M7: a published retarget is applied BEFORE this turn
++            // handles new packets, so no new flow dials the old target once
++            // this worker acknowledged it.
++            w.pollRetarget();
+             const wait_ms: u64 = if (w.hasImmediateWork()) 0 else w.trimWaitMs(w.elasticWaitMs(w.wheel.timeoutMs(max_wait_ms)));
+             w.loop.run(wait_ms * std.time.ns_per_ms) catch |err| {
+                 log.err("worker {d}: event loop failure: {t}", .{ w.id, err });
                  w.engine.requestStop();
              };
              w.wheel.advance(w.loop.now(), w, onTimer);
@@ -169,10 +192,11 @@ index b4dd13e..cdb6b12 100644
              _ = w.pollSources();
              w.trimPool(w.loop.now());
              if (w.engine.elastic) |el| w.elasticStep(el);
-@@ -604,6 +614,12 @@ pub fn Worker(comptime L: type) type {
+@@ -604,6 +620,13 @@ pub fn Worker(comptime L: type) type {
                  w.network_epoch = epoch;
                  w.resetNetwork();
              }
++            w.pollRetarget();
 +            const sepoch = w.engine.shield.epoch.load(.acquire);
 +            if (sepoch != w.shield_epoch) {
 +                w.shield_epoch = sepoch;
@@ -182,7 +206,48 @@ index b4dd13e..cdb6b12 100644
              w.flushOutput();
          }
  
-@@ -884,6 +900,8 @@ pub const Engine = struct {
+@@ -683,6 +706,29 @@ pub fn Worker(comptime L: type) type {
+             w.engine.finishDrain(w.id);
+         }
+ 
++        /// AHRE M7 (architecture §11 level 2): adopt the engine's newest
++        /// SOCKS5 target on THIS worker's thread, then close every live flow
++        /// it owns (TCP gets an RST, UDP sessions and the warm pool are
++        /// dropped). Old flows are never moved to the new target. The ack is
++        /// stored only after the old flows are gone.
++        fn pollRetarget(w: *Self) void {
++            const e = w.engine;
++            if (e.retarget_epoch.load(.acquire) == w.retarget_epoch) return;
++            e.retarget_data.lock();
++            const t = e.retarget_next;
++            const ep = e.retarget_epoch.load(.acquire);
++            e.retarget_data.unlock();
++            w.handler.target = t;
++            var closed: u64 = 0;
++            if (has_userspace_tcp) closed += w.tcp.abortAll(w);
++            closed += w.udp.sessions.len;
++            w.udp.shutdownAll(w);
++            w.handler.dropPool(w);
++            w.retarget_epoch = ep;
++            _ = e.retarget_closed.fetchAdd(closed, .monotonic);
++            if (w.id < e.retarget_acks.len) e.retarget_acks[w.id].store(ep, .release);
++        }
++
+         fn resetNetwork(w: *Self) void {
+             w.udp.shutdownAll(w);
+             w.ping.shutdownAll(w);
+@@ -863,6 +909,10 @@ pub const Workers = union(io.BackendKind) {
+     iocp: WorkerSlice(.iocp),
+ };
+ 
++/// AHRE M7: retarget acks are tracked for at most this many workers (the
++/// Android engine runs 1-2); more workers refuse a retarget (fail-closed).
++pub const retarget_max_workers = 64;
++
+ pub const Engine = struct {
+     allocator: std.mem.Allocator,
+     cfg: config.Config,
+@@ -884,6 +934,8 @@ pub const Engine = struct {
      passthrough_shared: ?*device.external.Shared = null,
      protect: handler_mod.direct.Protect = .{},
      judge: verdict.Judge = .{},
@@ -191,15 +256,31 @@ index b4dd13e..cdb6b12 100644
      route_state: route.State = .{},
      netns: route.netns.Handle = .{},
      workers: ?Workers = null,
-@@ -908,6 +926,7 @@ pub const Engine = struct {
+@@ -902,12 +954,23 @@ pub const Engine = struct {
+     bind_index_live: std.atomic.Value(u32) = .init(0),
+     redirect_fds4: [device.linux.max_queues]sys.fd_t = @splat(sys.invalid_fd),
+     redirect_fds6: [device.linux.max_queues]sys.fd_t = @splat(sys.invalid_fd),
++    /// AHRE M7 (zeptun retarget): callers are serialized by `retarget_call`;
++    /// `retarget_data` guards `retarget_next` + the epoch bump so a worker
++    /// always reads a matching (target, epoch) pair.
++    retarget_call: queue.SpinLock = .{},
++    retarget_data: queue.SpinLock = .{},
++    retarget_next: handler_mod.Target = .{},
++    retarget_epoch: std.atomic.Value(u32) = .init(0),
++    retarget_acks: [retarget_max_workers]std.atomic.Value(u32) = [_]std.atomic.Value(u32){.init(0)} ** retarget_max_workers,
++    retarget_closed: std.atomic.Value(u64) = .init(0),
+ 
+     pub fn create(allocator: std.mem.Allocator, cfg: config.Config) !*Engine {
+         try cfg.validate();
          const e = try allocator.create(Engine);
          errdefer allocator.destroy(e);
          e.* = .{ .allocator = allocator, .cfg = cfg, .device_kind = cfg.device.kind };
++        e.retarget_next = handler_mod.Target.fromConfig(&e.cfg);
 +        e.shield.allocator = allocator;
          if (cfg.dnsActive() and e.cfg.route.dns.len == 0) {
              if (cfg.dnsAddress4()) |a| e.cfg.route.dns.append(.{ .addr = a, .bits = 32 }) catch {};
              if (cfg.dnsAddress6()) |a| e.cfg.route.dns.append(.{ .addr = a, .bits = 128 }) catch {};
-@@ -954,7 +973,54 @@ pub const Engine = struct {
+@@ -954,7 +1017,106 @@ pub const Engine = struct {
      }
  
      pub fn setJudge(e: *Engine, f: ?verdict.Fn, ctx: ?*anyopaque) void {
@@ -247,6 +328,58 @@ index b4dd13e..cdb6b12 100644
 +        e.wakeAll();
 +    }
 +
++    /// AHRE M7 — atomic SOCKS5 retarget of a RUNNING engine (architecture
++    /// §11 level 2): from the moment every worker acknowledged, new flows
++    /// dial `127.0.0.1:port` (the configured server address, new port) with
++    /// the given UDP / handshake mode, and every flow that existed before is
++    /// closed (never moved). Refused — with the old target untouched — for a
++    /// bad port, a non-socks5 handler, a non-userspace stack, the elastic
++    /// worker pool, or an engine that is not running. A timeout means some
++    /// workers may still serve the old target: the caller must then restart
++    /// the engine (the AETHONE Kotlin path does: stop / hold, never "keep").
++    pub fn retarget(e: *Engine, port: u16, tcp_only: bool, socks_strict: bool, timeout_ms: u64) !void {
++        if (port == 0) return error.InvalidArgument;
++        if (e.cfg.handler.kind != .socks5 or !build_options.enable_socks5) return error.NotSupported;
++        if (e.cfg.stack.mode != .userspace or !build_options.enable_userspace_tcp) return error.NotSupported;
++        if (e.elastic != null or e.worker_count > retarget_max_workers) return error.NotSupported;
++        e.retarget_call.lock();
++        defer e.retarget_call.unlock();
++        if (e.state.load(.acquire) != .running or e.stop_requested.load(.acquire)) return error.NotRunning;
++        e.retarget_data.lock();
++        e.retarget_next = e.retarget_next.retargeted(port, tcp_only, socks_strict);
++        const ep = e.retarget_epoch.load(.monotonic) +% 1;
++        e.retarget_epoch.store(ep, .release);
++        e.retarget_data.unlock();
++        e.wakeAll();
++        const deadline = sys.monotonicMs() + timeout_ms;
++        var i: u16 = 0;
++        while (i < e.worker_count) {
++            if (e.retarget_acks[i].load(.acquire) == ep) {
++                i += 1;
++                continue;
++            }
++            if (e.state.load(.acquire) != .running) return error.NotRunning;
++            if (sys.monotonicMs() > deadline) return error.Timeout;
++            e.wakeWorker(i);
++            sys.sleepMs(1);
++        }
++    }
++
++    /// AHRE M7: 0 = generation (successful publishes), 1 = flows closed by
++    /// retargets, 2 = the port new flows dial.
++    pub fn retargetCounter(e: *Engine, index: u8) i64 {
++        return switch (index) {
++            0 => @intCast(e.retarget_epoch.load(.acquire)),
++            1 => @intCast(e.retarget_closed.load(.monotonic)),
++            2 => blk: {
++                e.retarget_data.lock();
++                defer e.retarget_data.unlock();
++                break :blk @intCast(e.retarget_next.server.port);
++            },
++            else => -1,
++        };
++    }
++
 +    /// AETHONE hybrid routing: the extra SOCKS5 servers (route 1..n).
 +    pub fn setRoutes(e: *Engine, routes: []const addr.Endpoint) !void {
 +        if (routes.len > config.max_routes) return error.LimitExceeded;
@@ -255,7 +388,7 @@ index b4dd13e..cdb6b12 100644
      }
  
      pub fn setProtect(e: *Engine, f: ?*const fn (ctx: ?*anyopaque, fd: c_int) callconv(.c) bool, ctx: ?*anyopaque) void {
-@@ -1486,6 +1552,7 @@ pub const Engine = struct {
+@@ -1486,6 +1648,7 @@ pub const Engine = struct {
          if (e.external) |s| s.deinit();
          if (e.passthrough_shared) |s| s.deinit();
          if (e.fake_dns) |t| t.deinit();
@@ -264,10 +397,10 @@ index b4dd13e..cdb6b12 100644
          if (e.gauges.len > 0) e.allocator.free(e.gauges);
          e.allocator.destroy(e);
 diff --git a/src/ffi/ffi.zig b/src/ffi/ffi.zig
-index 5270d31..e154102 100644
+index 5270d31..e565e18 100644
 --- a/src/ffi/ffi.zig
 +++ b/src/ffi/ffi.zig
-@@ -296,6 +296,111 @@ export fn zeptun_set_flow_callback(tun: ?*anyopaque, cb: ?zeptun.flow.verdict.Fn
+@@ -296,6 +296,143 @@ export fn zeptun_set_flow_callback(tun: ?*anyopaque, cb: ?zeptun.flow.verdict.Fn
      return code(.ok);
  }
  
@@ -349,6 +482,38 @@ index 5270d31..e154102 100644
 +    const h = handleOf(tun) orelse return code(.invalid_argument);
 +    h.engine.revalidateFlows();
 +    return code(.ok);
++}
++
++/// AHRE M7 — version of the retarget ABI below (bumped on any change of
++/// its signature or semantics; the JNI bridge and the C smoke test check it).
++pub const retarget_abi: u32 = 1;
++/// How long zeptun_retarget waits for every worker to acknowledge.
++const retarget_timeout_ms: u64 = 2000;
++
++export fn zeptun_retarget_abi() callconv(.c) u32 {
++    return retarget_abi;
++}
++
++/// AHRE M7 — atomic SOCKS5 retarget of a running engine (architecture §11
++/// level 2). New flows go to the configured server address on `port`;
++/// `tcp_only` != 0 refuses UDP (handler.socks5.udp = disabled); `socks_strict`
++/// != 0 dials sequentially without optimistic data. Every flow open at the
++/// call is closed, never moved. Returns ZEPTUN_OK once every worker applied
++/// it. On INVALID_ARGUMENT / NOT_SUPPORTED / NOT_RUNNING nothing changed;
++/// on TIMEOUT the engine may be mixed and the caller must restart it.
++export fn zeptun_retarget(tun: ?*anyopaque, port: c_int, tcp_only: c_int, socks_strict: c_int) callconv(.c) c_int {
++    const h = handleOf(tun) orelse return code(.invalid_argument);
++    if (port <= 0 or port > 65535) return code(.invalid_argument);
++    if (!h.started.load(.acquire)) return code(.not_running);
++    h.engine.retarget(@intCast(port), tcp_only != 0, socks_strict != 0, retarget_timeout_ms) catch |err| return code(errors.fromError(err));
++    return code(.ok);
++}
++
++/// AHRE M7: 0 generation, 1 flows closed by retargets, 2 port new flows dial.
++export fn zeptun_retarget_counter(tun: ?*anyopaque, index: c_int) callconv(.c) i64 {
++    const h = handleOf(tun) orelse return -1;
++    if (index < 0 or index > 2) return -1;
++    return h.engine.retargetCounter(@intCast(index));
 +}
 +
 +/// 0 dns_blocked, 1 flow_blocked, 2 flows_killed, 3 swaps, 4 rejected,
@@ -1692,10 +1857,51 @@ index 4bcf193..7420f23 100644
 +    try std.testing.expect(!j.askRevalidate(6, false, &[_]u8{ 10, 0, 0, 2 }, 1, &[_]u8{ 1, 1, 1, 1 }, 80, null, 0));
 +}
 diff --git a/src/handler/handler.zig b/src/handler/handler.zig
-index 09f5121..e73a809 100644
+index 09f5121..e3aa166 100644
 --- a/src/handler/handler.zig
 +++ b/src/handler/handler.zig
-@@ -28,6 +28,8 @@ pub fn Dial(comptime W: type) type {
+@@ -18,6 +18,40 @@ pub const Owner = enum(u8) { tcp, system, udp, redirect };
+ 
+ pub const early_iov = 8;
+ 
++/// AHRE M7 (zeptun retarget): the part of the SOCKS5 handler config that
++/// `Engine.retarget` may swap on a running engine. Each worker holds its own
++/// copy and changes it only on its own thread (Worker.applyRetarget), so the
++/// shared, immutable `Config` is never written while workers run. Route
++/// servers (hybrid routing), credentials and `udp_mode` are NOT part of it.
++pub const Target = struct {
++    server: addr.Endpoint = .{},
++    udp: config.UdpMode = .enabled,
++    pipeline: config.PipelineMode = .auto,
++    optimistic_data: bool = true,
++
++    pub fn fromConfig(cfg: *const config.Config) Target {
++        const s5 = &cfg.handler.socks5;
++        return .{ .server = s5.server, .udp = s5.udp, .pipeline = s5.pipeline, .optimistic_data = s5.optimistic_data };
++    }
++
++    /// The AETHONE start contract (AethoneVpnService TOML): tcp_only is
++    /// `udp = false`; socks_strict is `pipeline = false` +
++    /// `optimistic_data = false`, otherwise the defaults (auto / true).
++    /// The server ADDRESS is kept; only its port moves.
++    pub fn retargeted(cur: Target, port: u16, tcp_only: bool, socks_strict: bool) Target {
++        var t = cur;
++        t.server.port = port;
++        t.udp = if (tcp_only) .disabled else .enabled;
++        t.pipeline = if (socks_strict) .off else .auto;
++        t.optimistic_data = !socks_strict;
++        return t;
++    }
++
++    pub fn eql(a: Target, b: Target) bool {
++        return a.server.eql(b.server) and a.udp == b.udp and a.pipeline == b.pipeline and a.optimistic_data == b.optimistic_data;
++    }
++};
++
+ pub fn Dial(comptime W: type) type {
+     return struct {
+         const Self = @This();
+@@ -28,6 +62,8 @@ pub fn Dial(comptime W: type) type {
          fd: sys.fd_t = sys.invalid_fd,
          buf: ?*DialBuf(W) = null,
          bypass: bool = false,
@@ -1704,7 +1910,24 @@ index 09f5121..e73a809 100644
          target: addr.Endpoint = .{},
          bound: ?addr.Endpoint = null,
          owner: Owner = .tcp,
-@@ -353,6 +355,29 @@ pub fn Handler(comptime W: type) type {
+@@ -262,6 +298,8 @@ pub fn Handler(comptime W: type) type {
+ 
+         kind: config.HandlerKind,
+         cfg: *const config.Config,
++        /// AHRE M7: this worker's live SOCKS5 target (see `Target`).
++        target: Target = .{},
+         protect: direct.Protect,
+         connect_timeout_ms: u32,
+         warm: []Wc = &.{},
+@@ -295,6 +333,7 @@ pub fn Handler(comptime W: type) type {
+                 .allocator = allocator,
+                 .kind = cfg.handler.kind,
+                 .cfg = cfg,
++                .target = Target.fromConfig(cfg),
+                 .protect = p,
+                 .fake = if (socks) fake else null,
+                 .connect_timeout_ms = cfg.stack.tcp_connect_timeout_ms,
+@@ -353,6 +392,29 @@ pub fn Handler(comptime W: type) type {
              return h.kind == .socks5 and build_options.enable_socks5;
          }
  
@@ -1713,7 +1936,7 @@ index 09f5121..e73a809 100644
 +        fn serverFor(h: *const Self, d: *const D) addr.Endpoint {
 +            const s5 = &h.cfg.handler.socks5;
 +            if (d.route != 0 and d.route <= s5.route_count) return s5.routes[d.route - 1];
-+            return s5.server;
++            return h.target.server;
 +        }
 +
 +        /// The domain the fake-IP table holds for an address, for the
@@ -1734,7 +1957,7 @@ index 09f5121..e73a809 100644
          fn openSocket(h: *Self, w: *W, family: addr.Family, out: *sys.fd_t) sys.Errno {
              const fd = sys.socket(family, .tcp) catch |err| {
                  log.debug("dial socket failed: {t}", .{err});
-@@ -374,7 +399,7 @@ pub fn Handler(comptime W: type) type {
+@@ -374,7 +436,7 @@ pub fn Handler(comptime W: type) type {
  
          fn openFresh(h: *Self, w: *W, d: *D) sys.Errno {
              const b = d.buf.?;
@@ -1743,7 +1966,7 @@ index 09f5121..e73a809 100644
              const e = h.openSocket(w, server.addr.family, &d.fd);
              if (e != .success) return e;
              if (h.cfg.handler.preserve_dscp) direct.setDscp(d.fd, server.addr.family, d.tos);
-@@ -403,6 +428,7 @@ pub fn Handler(comptime W: type) type {
+@@ -403,6 +465,7 @@ pub fn Handler(comptime W: type) type {
              d.cmd = if (owner != .udp) .connect else if (h.cfg.handler.socks5.udp_mode == .tcp) .fwd_udp else .udp_associate;
              if (!h.takeBuf(d)) return h.finish(w, d, .nobufs);
              const b = d.buf.?;
@@ -1751,7 +1974,7 @@ index 09f5121..e73a809 100644
              if (owner != .udp) {
                  if (h.fake) |t| {
                      if (t.indexOf(target.addr) != null) {
-@@ -420,7 +446,7 @@ pub fn Handler(comptime W: type) type {
+@@ -420,12 +483,12 @@ pub fn Handler(comptime W: type) type {
                      }
                  }
              }
@@ -1760,7 +1983,13 @@ index 09f5121..e73a809 100644
                  h.noteDemand(.tcp, w.now());
                  if (h.takeWarm(w, .tcp)) |taken| {
                      const fd = taken.fd;
-@@ -445,7 +471,7 @@ pub fn Handler(comptime W: type) type {
+                     w.counters.inc(.socks5_pool_hits);
+-                    if (h.cfg.handler.preserve_dscp) direct.setDscp(fd, h.cfg.handler.socks5.server.addr.family, d.tos);
++                    if (h.cfg.handler.preserve_dscp) direct.setDscp(fd, h.target.server.addr.family, d.tos);
+                     d.fd = fd;
+                     d.pooled = true;
+                     d.pipelined = true;
+@@ -445,7 +508,7 @@ pub fn Handler(comptime W: type) type {
              if (e != .success) return h.finish(w, d, e);
              w.loop.submit(&b.c);
              w.wheel.schedule(&b.timer, w.now() + h.connect_timeout_ms);
@@ -1769,7 +1998,70 @@ index 09f5121..e73a809 100644
          }
  
          fn addrEql(a: ?addr.Address, b: addr.Address) bool {
-@@ -1039,11 +1065,17 @@ pub fn Handler(comptime W: type) type {
+@@ -476,7 +539,7 @@ pub fn Handler(comptime W: type) type {
+         fn sendWithEarly(h: *Self, w: *W, d: *D, c: *Loop.Completion) void {
+             d.early_len = 0;
+             d.early_sent = 0;
+-            if ((d.pipelined or d.expect == .reply) and h.cfg.handler.socks5.optimistic_data and d.cmd == .connect) {
++            if ((d.pipelined or d.expect == .reply) and h.target.optimistic_data and d.cmd == .connect) {
+                 const b = d.buf.?;
+                 const early = W.dialEarlyData(w, d, b.iov[1..]);
+                 if (early > 0) {
+@@ -508,7 +571,7 @@ pub fn Handler(comptime W: type) type {
+                 return;
+             }
+             d.phase = .receiving;
+-            d.streaming = d.cmd == .connect and h.cfg.handler.socks5.optimistic_data and (d.pipelined or d.expect == .reply);
++            d.streaming = d.cmd == .connect and h.target.optimistic_data and (d.pipelined or d.expect == .reply);
+             if (d.streaming) W.dialStream(w, d);
+             c.op = .{ .recv = .{ .fd = d.fd, .buf = b.rbuf[d.rlen..] } };
+         }
+@@ -545,7 +608,7 @@ pub fn Handler(comptime W: type) type {
+             if (h.stopping or d.last == 0 or now -% d.last > 3 * @as(u64, h.warm_idle_ms)) return 0;
+             if (h.proxyNear()) return 0;
+             if (now < h.warm_backoff) return 0;
+-            if (kind == .udp and h.cfg.handler.socks5.udp == .disabled) return 0;
++            if (kind == .udp and h.target.udp == .disabled) return 0;
+             const want = @max(@max(d.count, d.prev), 1);
+             return @intCast(@min(want, h.warm_size));
+         }
+@@ -607,7 +670,7 @@ pub fn Handler(comptime W: type) type {
+             const slot = for (h.warm) |*s| {
+                 if (s.state == .free and !s.c.isActive()) break s;
+             } else return false;
+-            const server = h.cfg.handler.socks5.server;
++            const server = h.target.server;
+             var fd: sys.fd_t = sys.invalid_fd;
+             if (h.openSocket(w, server.addr.family, &fd) != .success) {
+                 h.proxyBusy(w);
+@@ -677,7 +740,7 @@ pub fn Handler(comptime W: type) type {
+ 
+         fn warmGreeted(h: *Self, w: *W, s: *Wc, c: *Loop.Completion) io.Disposition {
+             if (s.kind == .tcp) return h.warmReady(s);
+-            const server = h.cfg.handler.socks5.server;
++            const server = h.target.server;
+             const cmd: socks5.Command = if (h.cfg.handler.socks5.udp_mode == .tcp) .fwd_udp else .udp_associate;
+             const zero: addr.Endpoint = .{ .addr = if (server.addr.family == .v4) addr.Address.v4(@splat(0)) else addr.Address.v6(@splat(0)), .port = 0 };
+             s.stage = .request;
+@@ -687,7 +750,7 @@ pub fn Handler(comptime W: type) type {
+ 
+         fn warmAssociated(h: *Self, w: *W, s: *Wc, bound: ?addr.Endpoint) io.Disposition {
+             if (h.cfg.handler.socks5.udp_mode == .tcp) return h.warmReady(s);
+-            const server = h.cfg.handler.socks5.server;
++            const server = h.target.server;
+             var relay = bound orelse server;
+             if (relay.addr.isUnspecified()) relay.addr = server.addr;
+             if (h.cfg.handler.socks5.udp_address) |ua| {
+@@ -895,7 +958,7 @@ pub fn Handler(comptime W: type) type {
+                     }
+                     h.noteProxyRtt(d.fd);
+                     const s5 = &h.cfg.handler.socks5;
+-                    d.pipelined = switch (s5.pipeline) {
++                    d.pipelined = switch (h.target.pipeline) {
+                         .on => true,
+                         .off => false,
+                         .auto => s5.username.slice().len == 0,
+@@ -1039,11 +1102,17 @@ pub fn Handler(comptime W: type) type {
          }
  
          pub fn udpOpen(h: *Self, w: *W, s: *U, family: addr.Family, tos: u8, bypass: bool) bool {
@@ -1779,7 +2071,8 @@ index 09f5121..e73a809 100644
 +        pub fn udpOpenRouted(h: *Self, w: *W, s: *U, family: addr.Family, tos: u8, bypass: bool, route: u8) bool {
              s.* = .{ .family = family, .tos = if (h.cfg.handler.preserve_dscp) tos else 0 };
              if (h.kind == .socks5 and !bypass and build_options.enable_socks5) {
-                 if (h.cfg.handler.socks5.udp == .disabled) return false;
+-                if (h.cfg.handler.socks5.udp == .disabled) return false;
++                if (h.target.udp == .disabled) return false;
 +                if (route > h.cfg.handler.socks5.route_count) return false;
                  s.ctrl.tos = s.tos;
 -                if (h.warm_size > 0) {
@@ -1788,7 +2081,7 @@ index 09f5121..e73a809 100644
                      h.noteDemand(.udp, w.now());
                      const taken = h.takeWarm(w, .udp);
                      defer h.refill(w);
-@@ -1053,7 +1085,7 @@ pub fn Handler(comptime W: type) type {
+@@ -1053,7 +1122,7 @@ pub fn Handler(comptime W: type) type {
                          return true;
                      }
                  }
@@ -1797,7 +2090,7 @@ index 09f5121..e73a809 100644
                  return true;
              }
              const fd = sys.socket(family, .udp) catch return false;
-@@ -1102,8 +1134,9 @@ pub fn Handler(comptime W: type) type {
+@@ -1102,8 +1171,9 @@ pub fn Handler(comptime W: type) type {
                  h.armRecv(w, s);
                  return;
              }
@@ -1809,6 +2102,19 @@ index 09f5121..e73a809 100644
              if (h.cfg.handler.socks5.udp_address) |ua| {
                  if (ua.family == relay.addr.family) relay.addr = ua;
              }
+@@ -1138,10 +1208,10 @@ pub fn Handler(comptime W: type) type {
+ 
+         fn adoptAssociation(h: *Self, w: *W, s: *U, t: Taken) void {
+             const s5 = &h.cfg.handler.socks5;
+-            const family = s5.server.addr.family;
++            const family = h.target.server.addr.family;
+             if (h.cfg.handler.preserve_dscp) direct.setDscp(t.fd, family, s.tos);
+             s.ctrl.phase = .done;
+-            s.ctrl.target = .{ .addr = s5.server.addr, .port = 0 };
++            s.ctrl.target = .{ .addr = h.target.server.addr, .port = 0 };
+             if (s5.udp_mode == .tcp) {
+                 s.ctrl.cmd = .fwd_udp;
+                 s.fd = t.fd;
 diff --git a/src/io/epoll.zig b/src/io/epoll.zig
 index 488d077..1060c33 100644
 --- a/src/io/epoll.zig
@@ -1873,7 +2179,7 @@ index 16a76c9..11713d1 100644
 +    try std.testing.expectEqual(@as(i32, 1), linuxResult(ppollMs(&pfd, 1, 1500)));
 +}
 diff --git a/src/jni/zeptun_jni.c b/src/jni/zeptun_jni.c
-index ee56f42..8174de0 100644
+index ee56f42..108bbdb 100644
 --- a/src/jni/zeptun_jni.c
 +++ b/src/jni/zeptun_jni.c
 @@ -1,6 +1,8 @@
@@ -2146,7 +2452,7 @@ index ee56f42..8174de0 100644
      (void)self;
      if (context.tun == NULL) return;
      zeptun_stop(context.tun);
-@@ -103,6 +331,83 @@ static void stop(JNIEnv *env, jobject self) {
+@@ -103,6 +331,115 @@ static void stop(JNIEnv *env, jobject self) {
          (*env)->DeleteGlobalRef(env, context.service);
          context.service = NULL;
      }
@@ -2227,10 +2533,42 @@ index ee56f42..8174de0 100644
 +    jlong v = context.tun != NULL ? (jlong)zeptun_shield_counter(context.tun, (int)index) : -1;
 +    pthread_mutex_unlock(&shield_lock);
 +    return v;
++}
++
++/* AHRE M7 — zeptun_retarget for AethoneVpnService (behind Dart's
++ * AhreFlags.nativeRetarget, default OFF). Same lock as start/stop, so a
++ * retarget never races the engine's destruction. The ABI is checked first:
++ * a library whose retarget ABI differs from the one this bridge was built
++ * against refuses (NOT_SUPPORTED) and the caller restarts instead. */
++static jint retarget(JNIEnv *env, jobject self, jint port, jboolean tcp_only, jboolean socks_strict) {
++    (void)env;
++    (void)self;
++    if (zeptun_retarget_abi() != ZEPTUN_RETARGET_ABI) return ZEPTUN_ERR_NOT_SUPPORTED;
++    pthread_mutex_lock(&shield_lock);
++    jint rc = context.tun != NULL
++        ? zeptun_retarget(context.tun, (int)port, tcp_only ? 1 : 0, socks_strict ? 1 : 0)
++        : ZEPTUN_ERR_NOT_RUNNING;
++    pthread_mutex_unlock(&shield_lock);
++    return rc;
++}
++
++static jlong retarget_counter(JNIEnv *env, jobject self, jint index) {
++    (void)env;
++    (void)self;
++    pthread_mutex_lock(&shield_lock);
++    jlong v = context.tun != NULL ? (jlong)zeptun_retarget_counter(context.tun, (int)index) : -1;
++    pthread_mutex_unlock(&shield_lock);
++    return v;
++}
++
++static jint retarget_abi(JNIEnv *env, jobject self) {
++    (void)env;
++    (void)self;
++    return (jint)zeptun_retarget_abi();
  }
  
  static jstring version(JNIEnv *env, jobject self) {
-@@ -122,11 +427,50 @@ static jlong counter(JNIEnv *env, jobject self, jint index) {
+@@ -122,11 +459,53 @@ static jlong counter(JNIEnv *env, jobject self, jint index) {
      return (jlong)fields[index];
  }
  
@@ -2278,11 +2616,14 @@ index ee56f42..8174de0 100644
 +    { "nativeShieldValidate", "([B)I", (void *)shield_validate },
 +    { "nativeRevalidateFlows", "()I", (void *)revalidate_flows },
 +    { "nativeShieldCounter", "(I)J", (void *)shield_counter },
++    { "nativeRetarget", "(IZZ)I", (void *)retarget },
++    { "nativeRetargetCounter", "(I)J", (void *)retarget_counter },
++    { "nativeRetargetAbi", "()I", (void *)retarget_abi },
  };
  
  JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 diff --git a/src/root.zig b/src/root.zig
-index 12defb5..b8ea29e 100644
+index 12defb5..769b106 100644
 --- a/src/root.zig
 +++ b/src/root.zig
 @@ -31,6 +31,7 @@ pub const flow = struct {
@@ -2293,7 +2634,7 @@ index 12defb5..b8ea29e 100644
      pub const nat = @import("flow/nat.zig");
      pub const slab = @import("flow/slab.zig");
  };
-@@ -82,6 +83,9 @@ test {
+@@ -82,6 +83,10 @@ test {
      _ = flow.timeouts;
      _ = flow.nat;
      _ = flow.slab;
@@ -2302,6 +2643,7 @@ index 12defb5..b8ea29e 100644
      _ = @import("tests/engine_tests.zig");
      _ = @import("tests/tcp_sim.zig");
 +    _ = @import("tests/shield_engine_tests.zig");
++    _ = @import("tests/retarget_tests.zig");
  }
 diff --git a/src/route/android.zig b/src/route/android.zig
 index ce0241a..05492e4 100644
@@ -2517,7 +2859,7 @@ index 046e15d..2b02fab 100644
          if (icmp.expired(w, b, pkt)) {
              w.counters.inc(.icmp_time_exceeded);
 diff --git a/src/stack/tcp.zig b/src/stack/tcp.zig
-index d51f759..4f7cbe1 100644
+index d51f759..98f276e 100644
 --- a/src/stack/tcp.zig
 +++ b/src/stack/tcp.zig
 @@ -1,6 +1,9 @@
@@ -2682,7 +3024,7 @@ index d51f759..4f7cbe1 100644
              t.conns.remove(t.connIndex(c));
          }
  
-@@ -1854,10 +1939,75 @@ pub fn Tcp(comptime W: type) type {
+@@ -1854,10 +1939,90 @@ pub fn Tcp(comptime W: type) type {
              w.transmitParts(hdr[0 .. ip_hlen + 20], .{}, &.{});
          }
  
@@ -2731,6 +3073,21 @@ index d51f759..4f7cbe1 100644
 +                    t.abort(w, c, true);
 +                }
 +            }
++        }
++
++        /// AHRE M7 (zeptun retarget): close every live flow of this worker
++        /// with an RST to the app — a retarget never moves a flow to the new
++        /// target. Returns how many flows were aborted.
++        pub fn abortAll(t: *Self, w: *W) u32 {
++            var n: u32 = 0;
++            var it = t.conns.iterator();
++            while (it.next()) |i| {
++                const c = t.conns.value(i);
++                if (c.moved or c.migrating or c.releasing or c.state == .closed) continue;
++                t.abort(w, c, true);
++                n += 1;
++            }
++            return n;
 +        }
 +
 +        /// AETHONE traffic analytics: a flow that went idle with unreported
@@ -2916,6 +3273,393 @@ index d78ad3d..06bad42 100644
          fn eqlOpt(a: ?addr.Address, b: addr.Address) bool {
              return if (a) |x| x.eql(b) else false;
          }
+diff --git a/src/tests/retarget_tests.zig b/src/tests/retarget_tests.zig
+new file mode 100644
+index 0000000..fb38c25
+--- /dev/null
++++ b/src/tests/retarget_tests.zig
+@@ -0,0 +1,381 @@
++//! AHRE M7 — zeptun atomic retarget (architecture §11 level 2): engine
++//! tests over the external device with two real SOCKS5 servers on loopback.
++//! New flows dial the new target, flows open at the retarget are closed (an
++//! RST to the app, never moved), refusals leave the old target untouched
++//! (fail-closed), concurrent callers serialize, and a rollback (A -> B -> A)
++//! behaves like any other retarget.
++const std = @import("std");
++const linux = std.os.linux;
++const addr = @import("../addr.zig");
++const config = @import("../config.zig");
++const engine = @import("../engine.zig");
++const handler = @import("../handler/handler.zig");
++const sys = @import("../io/sys.zig");
++const parse = @import("../packet/parse.zig");
++const external = @import("../device/external.zig");
++const h = @import("helpers.zig");
++
++/// Minimal blocking SOCKS5 server: no-auth greeting, CONNECT answered with
++/// success and then an echo; any other command is refused (0x07).
++const Socks = struct {
++    fd: i32 = -1,
++    port: u16 = 0,
++    stop: std.atomic.Value(bool) = .init(false),
++    thread: ?std.Thread = null,
++    accepted: std.atomic.Value(u32) = .init(0),
++    connects: std.atomic.Value(u32) = .init(0),
++
++    fn start(self: *Socks) !void {
++        const ep = try addr.Endpoint.parse("127.0.0.1:0");
++        self.fd = try h.blockingSocket(ep.addr.family, false);
++        _ = sys.setsockoptInt(self.fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, 1);
++        var sa = sys.Sockaddr.fromEndpoint(ep);
++        if (sys.bind(self.fd, &sa) < 0) return error.BindFailed;
++        if (sys.listen(self.fd, 64) < 0) return error.ListenFailed;
++        _ = sys.getsockname(self.fd, &sa);
++        self.port = sa.toEndpoint().?.port;
++        h.setRecvTimeout(self.fd, 50);
++        self.thread = try std.Thread.spawn(.{}, run, .{self});
++    }
++
++    fn run(self: *Socks) void {
++        while (!self.stop.load(.acquire)) {
++            const r = sys.linuxResult(linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC));
++            if (r < 0) continue;
++            _ = self.accepted.fetchAdd(1, .acq_rel);
++            const t = std.Thread.spawn(.{}, serve, .{ self, r }) catch {
++                sys.close(r);
++                continue;
++            };
++            t.detach();
++        }
++    }
++
++    fn readExact(fd: i32, buf: []u8) bool {
++        var off: usize = 0;
++        while (off < buf.len) {
++            const n = sys.linuxResult(linux.read(fd, buf[off..].ptr, buf.len - off));
++            if (n <= 0) return false;
++            off += @intCast(n);
++        }
++        return true;
++    }
++
++    fn writeAll(fd: i32, buf: []const u8) bool {
++        var off: usize = 0;
++        while (off < buf.len) {
++            const n = sys.linuxResult(linux.write(fd, buf[off..].ptr, buf.len - off));
++            if (n <= 0) return false;
++            off += @intCast(n);
++        }
++        return true;
++    }
++
++    fn serve(self: *Socks, fd: i32) void {
++        defer sys.close(fd);
++        h.setRecvTimeout(fd, 5000);
++        var b: [512]u8 = undefined;
++        if (!readExact(fd, b[0..2]) or b[0] != 5) return;
++        if (!readExact(fd, b[0..b[1]])) return;
++        if (!writeAll(fd, &.{ 5, 0 })) return;
++        if (!readExact(fd, b[0..4]) or b[0] != 5) return;
++        const cmd = b[1];
++        const rest: usize = switch (b[3]) {
++            1 => 4 + 2,
++            4 => 16 + 2,
++            3 => blk: {
++                if (!readExact(fd, b[0..1])) return;
++                break :blk @as(usize, b[0]) + 2;
++            },
++            else => return,
++        };
++        if (!readExact(fd, b[0..rest])) return;
++        if (cmd != 1) {
++            _ = writeAll(fd, &.{ 5, 7, 0, 1, 0, 0, 0, 0, 0, 0 });
++            return;
++        }
++        if (!writeAll(fd, &.{ 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 })) return;
++        _ = self.connects.fetchAdd(1, .acq_rel);
++        var buf: [4096]u8 = undefined;
++        while (true) {
++            const n = sys.linuxResult(linux.read(fd, &buf, buf.len));
++            if (n <= 0) return;
++            if (!writeAll(fd, buf[0..@intCast(n)])) return;
++        }
++    }
++
++    fn deinit(self: *Socks) void {
++        self.stop.store(true, .release);
++        if (self.thread) |t| t.join();
++        sys.close(self.fd);
++    }
++};
++
++fn socksConfig(port: u16) config.Config {
++    var cfg = config.Config.fromPreset(.mobile);
++    cfg.device.kind = .external;
++    cfg.stack.mode = .userspace;
++    cfg.handler.kind = .socks5;
++    cfg.handler.socks5.server = .{ .addr = addr.Address.v4(.{ 127, 0, 0, 1 }), .port = port };
++    cfg.handler.socks5.pool_size = 0;
++    cfg.io.workers = 1;
++    cfg.log_level = .warn;
++    cfg.stack.tcp_timestamps = false;
++    return cfg;
++}
++
++fn inject(e: *engine.Engine, pkt: []const u8) !void {
++    const pk: external.Packet = .{ .data = pkt.ptr, .len = pkt.len };
++    if (e.external.?.injectBatch(&.{pk}) != 1) return error.InjectFailed;
++}
++
++const syn_opts = [_]u8{ 2, 4, 0x05, 0xb4, 4, 2, 1, 3, 3, 7 };
++const remote = "198.51.100.7:443";
++
++/// First TCP packet for client `port` matching `want` within the timeout.
++fn waitTcp(c: *h.Collector, port: u16, timeout_ms: u64, comptime want: enum { synack, rst }) bool {
++    const deadline = sys.monotonicMs() + timeout_ms;
++    var out: [2048]u8 = undefined;
++    while (sys.monotonicMs() < deadline) {
++        const raw = c.next(20, &out) orelse continue;
++        const p = parse.parse(raw) catch continue;
++        switch (p.l4) {
++            .tcp => |t| if (t.dst_port == port) switch (want) {
++                .synack => if (t.flags.syn and t.flags.ack) return true,
++                .rst => if (t.flags.rst) return true,
++            },
++            else => {},
++        }
++    }
++    return false;
++}
++
++fn waitIcmp(c: *h.Collector, timeout_ms: u64) bool {
++    const deadline = sys.monotonicMs() + timeout_ms;
++    var out: [2048]u8 = undefined;
++    while (sys.monotonicMs() < deadline) {
++        const raw = c.next(20, &out) orelse continue;
++        const p = parse.parse(raw) catch continue;
++        if (p.l4 == .icmp) return true;
++    }
++    return false;
++}
++
++fn waitCount(v: *std.atomic.Value(u32), want: u32, timeout_ms: u64) bool {
++    const deadline = sys.monotonicMs() + timeout_ms;
++    while (sys.monotonicMs() < deadline) {
++        if (v.load(.acquire) >= want) return true;
++        sys.sleepMs(5);
++    }
++    return v.load(.acquire) >= want;
++}
++
++/// SYN from 10.0.0.2:`port`, wait for the SYN-ACK, then ACK + a few bytes
++/// (the engine dials its SOCKS5 server for the flow).
++fn openFlow(e: *engine.Engine, c: *h.Collector, port: u16) !void {
++    var buf: [512]u8 = undefined;
++    const client: addr.Endpoint = .{ .addr = addr.Address.v4(.{ 10, 0, 0, 2 }), .port = port };
++    const server = try addr.Endpoint.parse(remote);
++    try inject(e, h.buildTcp4(&buf, client, server, .{ .seq = 999, .ack = 0, .flags = 0x02, .options = &syn_opts }));
++    var out: [2048]u8 = undefined;
++    const deadline = sys.monotonicMs() + 3000;
++    var rcv: u32 = 0;
++    while (sys.monotonicMs() < deadline) {
++        const raw = c.next(20, &out) orelse continue;
++        const p = parse.parse(raw) catch continue;
++        if (p.l4 != .tcp) continue;
++        const t = p.l4.tcp;
++        if (t.dst_port != port) continue;
++        if (t.flags.syn and t.flags.ack) {
++            rcv = t.seq +% 1;
++            break;
++        }
++    } else return error.NoSynAck;
++    try inject(e, h.buildTcp4(&buf, client, server, .{ .seq = 1000, .ack = rcv, .flags = 0x10 }));
++    try inject(e, h.buildTcp4(&buf, client, server, .{ .seq = 1000, .ack = rcv, .flags = 0x18, .payload = "ping" }));
++}
++
++test "retarget: Target.retargeted keeps the address and maps the AETHONE modes" {
++    const cfg = socksConfig(1819);
++    const base = handler.Target.fromConfig(&cfg);
++    try std.testing.expectEqual(@as(u16, 1819), base.server.port);
++    const t = base.retargeted(1820, true, true);
++    try std.testing.expect(t.server.addr.eql(base.server.addr));
++    try std.testing.expectEqual(@as(u16, 1820), t.server.port);
++    try std.testing.expect(t.udp == .disabled);
++    try std.testing.expect(t.pipeline == .off);
++    try std.testing.expect(!t.optimistic_data);
++    const back = t.retargeted(1819, false, false);
++    try std.testing.expect(back.udp == .enabled and back.pipeline == .auto and back.optimistic_data);
++    try std.testing.expect(back.eql(base));
++    try std.testing.expect(!t.eql(base));
++}
++
++test "retarget: new flows dial the new server and the open flow is closed, never moved" {
++    if (!sys.is_linux) return error.SkipZigTest;
++    const alloc = std.testing.allocator;
++    var a: Socks = .{};
++    try a.start();
++    defer a.deinit();
++    var b: Socks = .{};
++    try b.start();
++    defer b.deinit();
++    var collector: h.Collector = .{};
++    const e = try engine.Engine.create(alloc, socksConfig(a.port));
++    defer e.destroy();
++    e.external.?.setOutput(h.Collector.output, &collector);
++    try e.start();
++    defer e.stop();
++
++    try openFlow(e, &collector, 40101);
++    try std.testing.expect(waitCount(&a.connects, 1, 3000));
++
++    try e.retarget(b.port, false, false, 2000);
++    try std.testing.expect(waitTcp(&collector, 40101, 3000, .rst));
++    try std.testing.expectEqual(@as(i64, 1), e.retargetCounter(0));
++    try std.testing.expectEqual(@as(i64, b.port), e.retargetCounter(2));
++    try std.testing.expect(e.retargetCounter(1) >= 1);
++
++    try openFlow(e, &collector, 40102);
++    try std.testing.expect(waitCount(&b.connects, 1, 3000));
++    sys.sleepMs(100);
++    try std.testing.expectEqual(@as(u32, 1), a.accepted.load(.acquire));
++    try std.testing.expectEqual(@as(u32, 1), b.accepted.load(.acquire));
++}
++
++test "retarget: refusals leave the old target untouched (fail-closed)" {
++    if (!sys.is_linux) return error.SkipZigTest;
++    const alloc = std.testing.allocator;
++    var a: Socks = .{};
++    try a.start();
++    defer a.deinit();
++
++    // not running yet: refused, nothing published
++    {
++        const idle = try engine.Engine.create(alloc, socksConfig(a.port));
++        defer idle.destroy();
++        try std.testing.expectError(error.NotRunning, idle.retarget(a.port +% 1, false, false, 500));
++        try std.testing.expectEqual(@as(i64, 0), idle.retargetCounter(0));
++        try std.testing.expectEqual(@as(i64, a.port), idle.retargetCounter(2));
++    }
++    // a direct handler has no SOCKS5 target to move
++    {
++        var dcfg = socksConfig(a.port);
++        dcfg.handler.kind = .direct;
++        const d = try engine.Engine.create(alloc, dcfg);
++        defer d.destroy();
++        try d.start();
++        defer d.stop();
++        try std.testing.expectError(error.NotSupported, d.retarget(a.port, false, false, 500));
++    }
++
++    var collector: h.Collector = .{};
++    const e = try engine.Engine.create(alloc, socksConfig(a.port));
++    defer e.destroy();
++    e.external.?.setOutput(h.Collector.output, &collector);
++    try e.start();
++    defer e.stop();
++    try std.testing.expectError(error.InvalidArgument, e.retarget(0, true, true, 500));
++    try std.testing.expectEqual(@as(i64, 0), e.retargetCounter(0));
++    try std.testing.expectEqual(@as(i64, a.port), e.retargetCounter(2));
++    try openFlow(e, &collector, 40111);
++    try std.testing.expect(waitCount(&a.connects, 1, 3000));
++}
++
++test "retarget: tcp_only refuses new UDP with ICMP unreachable; strict handshake still connects" {
++    if (!sys.is_linux) return error.SkipZigTest;
++    const alloc = std.testing.allocator;
++    var a: Socks = .{};
++    try a.start();
++    defer a.deinit();
++    var b: Socks = .{};
++    try b.start();
++    defer b.deinit();
++    var collector: h.Collector = .{};
++    const e = try engine.Engine.create(alloc, socksConfig(a.port));
++    defer e.destroy();
++    e.external.?.setOutput(h.Collector.output, &collector);
++    try e.start();
++    defer e.stop();
++
++    try e.retarget(b.port, true, true, 2000);
++    var buf: [256]u8 = undefined;
++    const client = try addr.Endpoint.parse("10.0.0.2:40201");
++    const server = try addr.Endpoint.parse("198.51.100.7:4433");
++    try inject(e, h.buildUdp4(&buf, client, server, "hello"));
++    try std.testing.expect(waitIcmp(&collector, 3000));
++
++    try openFlow(e, &collector, 40202);
++    try std.testing.expect(waitCount(&b.connects, 1, 3000));
++    try std.testing.expectEqual(@as(u32, 0), a.accepted.load(.acquire));
++}
++
++const Hammer = struct {
++    fn run(e: *engine.Engine, pa: u16, pb: u16, rounds: u32, ok: *std.atomic.Value(u32)) void {
++        var i: u32 = 0;
++        while (i < rounds) : (i += 1) {
++            const port = if (i % 2 == 0) pa else pb;
++            e.retarget(port, i % 3 == 0, i % 5 == 0, 2000) catch continue;
++            _ = ok.fetchAdd(1, .acq_rel);
++        }
++    }
++};
++
++test "retarget: concurrent callers serialize, every publish is acknowledged, the last one wins" {
++    if (!sys.is_linux) return error.SkipZigTest;
++    const alloc = std.testing.allocator;
++    var a: Socks = .{};
++    try a.start();
++    defer a.deinit();
++    var b: Socks = .{};
++    try b.start();
++    defer b.deinit();
++    var collector: h.Collector = .{};
++    const e = try engine.Engine.create(alloc, socksConfig(a.port));
++    defer e.destroy();
++    e.external.?.setOutput(h.Collector.output, &collector);
++    try e.start();
++    defer e.stop();
++
++    var ok: std.atomic.Value(u32) = .init(0);
++    var threads: [4]std.Thread = undefined;
++    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Hammer.run, .{ e, a.port, b.port, 25, &ok });
++    for (threads) |t| t.join();
++    try std.testing.expectEqual(@as(u32, 100), ok.load(.acquire));
++    try std.testing.expectEqual(@as(i64, 100), e.retargetCounter(0));
++
++    try e.retarget(b.port, false, false, 2000);
++    try std.testing.expectEqual(@as(i64, 101), e.retargetCounter(0));
++    try std.testing.expectEqual(@as(i64, b.port), e.retargetCounter(2));
++    const before_a = a.accepted.load(.acquire);
++    try openFlow(e, &collector, 40301);
++    try std.testing.expect(waitCount(&b.connects, 1, 3000));
++    try std.testing.expectEqual(before_a, a.accepted.load(.acquire));
++}
++
++test "retarget: rollback A -> B -> A closes the B flow and new flows return to A" {
++    if (!sys.is_linux) return error.SkipZigTest;
++    const alloc = std.testing.allocator;
++    var a: Socks = .{};
++    try a.start();
++    defer a.deinit();
++    var b: Socks = .{};
++    try b.start();
++    defer b.deinit();
++    var collector: h.Collector = .{};
++    const e = try engine.Engine.create(alloc, socksConfig(a.port));
++    defer e.destroy();
++    e.external.?.setOutput(h.Collector.output, &collector);
++    try e.start();
++    defer e.stop();
++
++    try e.retarget(b.port, false, false, 2000);
++    try openFlow(e, &collector, 40401);
++    try std.testing.expect(waitCount(&b.connects, 1, 3000));
++    try e.retarget(a.port, false, false, 2000);
++    try std.testing.expect(waitTcp(&collector, 40401, 3000, .rst));
++    try openFlow(e, &collector, 40402);
++    try std.testing.expect(waitCount(&a.connects, 1, 3000));
++    try std.testing.expectEqual(@as(u32, 1), b.accepted.load(.acquire));
++    try std.testing.expectEqual(@as(i64, 2), e.retargetCounter(0));
++}
 diff --git a/src/tests/shield_engine_tests.zig b/src/tests/shield_engine_tests.zig
 new file mode 100644
 index 0000000..e33a8d0
@@ -3213,3 +3957,34 @@ index cc6a2b7..6352f78 100644
      pub fn dialTcp(hd: *SimHandler, w: *SimWorker, d: *SimWorker.Dial, target: addr.Endpoint, owner: handler_mod.Owner) void {
          d.owner = owner;
          d.target = target;
+diff --git a/tests/ffi_smoke.c b/tests/ffi_smoke.c
+index e336463..8b981c3 100644
+--- a/tests/ffi_smoke.c
++++ b/tests/ffi_smoke.c
+@@ -143,6 +143,17 @@ int main(void) {
+     if (zeptun_write_packets(tun, &syn, 1) != 1) return 27;
+     for (int i = 0; i < 300 && atomic_load(&rst_seen) == 0; i++) nanosleep(&pause, NULL);
+     if (zeptun_network_changed(tun, 0) != ZEPTUN_OK) return 25;
++    /* AHRE M7 — retarget C ABI: version, refusals leave the old target,
++     * a valid retarget publishes generation 1 on the new port. */
++    if (zeptun_retarget_abi() != ZEPTUN_RETARGET_ABI) return 30;
++    if (zeptun_retarget_counter(tun, 2) != 1 || zeptun_retarget_counter(tun, 0) != 0) return 31;
++    if (zeptun_retarget(tun, 0, 0, 0) != ZEPTUN_ERR_INVALID_ARGUMENT) return 32;
++    if (zeptun_retarget(tun, 70000, 0, 0) != ZEPTUN_ERR_INVALID_ARGUMENT) return 33;
++    if (zeptun_retarget(NULL, 1080, 0, 0) != ZEPTUN_ERR_INVALID_ARGUMENT) return 34;
++    if (zeptun_retarget_counter(tun, 2) != 1 || zeptun_retarget_counter(tun, 0) != 0) return 35;
++    if (zeptun_retarget(tun, 2, 1, 1) != ZEPTUN_OK) return 36;
++    if (zeptun_retarget_counter(tun, 0) != 1 || zeptun_retarget_counter(tun, 2) != 2) return 37;
++    if (zeptun_retarget_counter(tun, 9) != -1) return 38;
+     ZeptunStats stats;
+     if (zeptun_stats(tun, &stats) != ZEPTUN_OK) return 18;
+     if (zeptun_stop(tun) != ZEPTUN_OK) return 19;
+@@ -164,6 +175,8 @@ int main(void) {
+         fprintf(stderr, "json create failed: %s\n", zeptun_strerror(rc));
+         return 23;
+     }
++    if (zeptun_retarget(from_json, 1081, 0, 0) != ZEPTUN_ERR_NOT_RUNNING) return 39;
++    if (zeptun_retarget_counter(from_json, 2) != 1080) return 40;
+     zeptun_destroy(from_json);
+     Zeptun *bad = NULL;
+     if (zeptun_create_from_json("{\"nope\":1}", 11, &bad) != ZEPTUN_ERR_CONFIG || bad != NULL) return 24;
