@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
+import 'connection/quick_connect.dart';
 import 'core/accent.dart';
 import 'core/app_activity.dart';
 import 'core/app_theme.dart';
@@ -119,6 +120,13 @@ class _AethoneAppState extends State<AethoneApp>
     // with the loops parked.
     final life = WidgetsBinding.instance.lifecycleState;
     if (life != null) AppActivity.onLifecycle(life);
+    // The live activity's poke (singleTop relaunch from the tile/widget)
+    // runs the SAME pull — the native test-and-clear lets one pull win.
+    _quickConnect = QuickConnectConsumer(
+      store: widget.store,
+      take: PlatformEngineAdapter.takeQuickConnect,
+    );
+    PlatformEngineAdapter.onQuickConnect = _onQuickConnectPoke;
     unawaited(_consumeQuickConnect());
     // Issue #16 item 3 — the optional start-up update prompt: Android
     // only, at most once per 24 h (UpdateService.autoCheckDue), one small
@@ -175,6 +183,9 @@ class _AethoneAppState extends State<AethoneApp>
 
   @override
   void dispose() {
+    if (PlatformEngineAdapter.onQuickConnect == _onQuickConnectPoke) {
+      PlatformEngineAdapter.onQuickConnect = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _autoThemeTick?.cancel();
     widget.store.removeListener(_onStoreChanged);
@@ -186,13 +197,14 @@ class _AethoneAppState extends State<AethoneApp>
   /// v1.0.1 — the widget/tile connect delegation. The flag is CONSUMED
   /// unconditionally (a wizard-owned first run must not leave an armed
   /// surprise for the next resume); the connect itself runs the store's
-  /// normal single-flight path — exactly the in-app button's flow.
-  Future<void> _consumeQuickConnect() async {
-    final asked = await PlatformEngineAdapter.takeQuickConnect();
-    if (!asked) return;
-    if (!widget.store.onboardingComplete) return; // consumed, not armed
-    unawaited(widget.store.connect());
-  }
+  /// normal single-flight path — exactly the in-app button's flow — and
+  /// only from disconnected/failed (never a second walk). The single
+  /// consumer of the cold start, every resume and the live poke.
+  late final QuickConnectConsumer _quickConnect;
+
+  Future<void> _consumeQuickConnect() => _quickConnect.consume();
+
+  void _onQuickConnectPoke() => unawaited(_consumeQuickConnect());
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

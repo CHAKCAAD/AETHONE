@@ -77,6 +77,7 @@ import 'lantern_platform.dart';
 import 'iape/iape_diagnostics.dart';
 import 'network_recovery.dart';
 import 'protection_channel.dart';
+import 'quick_connect.dart';
 import 'revoke_notice.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
@@ -1139,9 +1140,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// exactly like the desktop tray toggle. Wired in main().
   static void Function()? onNotificationDisconnect;
 
-  /// v2.1.0 — the quick-settings tile / home widget quick-connect (the
-  /// activity's `quickConnect` method call on a live engine): the store's
-  /// own connect() runs the walk. Wired in main().
+  /// v2.1.0 — the quick-settings tile / home widget quick-connect poke
+  /// (the activity's `quickConnect` method call on a live engine). The
+  /// poke carries no request: the app shell answers it with the same
+  /// [takeQuickConnect] pull as its start/resume path (wired by
+  /// AethoneApp — see lib/connection/quick_connect.dart).
   static void Function()? onQuickConnect;
 
   // ---- v1.0.1: the phone surfaces (QS tile + home-screen widget) -------
@@ -1152,12 +1155,19 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// handler that is not yet registered never loses the request).
   /// False on the desktop runners and test hosts (unknown method →
   /// notImplemented → the catch).
+  /// The answer is read by [QuickConnectContract.parseAnswer] only (the
+  /// untyped invoke never casts — a wrong shape is "no request", never a
+  /// TypeError).
   static Future<bool> takeQuickConnect() async {
     try {
-      final answer = await _channel
-          .invokeMethod<Map<Object?, Object?>>('takeQuickConnect');
-      return answer?['connect'] == true;
-    } catch (_) {
+      final answer = await _channel.invokeMethod<Object?>(
+        QuickConnectContract.takeMethod,
+      );
+      return QuickConnectContract.parseAnswer(answer);
+    } on MissingPluginException {
+      return false; // desktop runners / test hosts: no such method
+    } catch (e) {
+      debugPrint('quick-connect: takeQuickConnect failed ($e)');
       return false;
     }
   }
@@ -4433,7 +4443,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           if (args != null) _net.onPlatformEvent(args);
           return;
         }
-        if (call.method == 'quickConnect') {
+        if (call.method == QuickConnectContract.pokeMethod) {
           onQuickConnect?.call();
           return;
         }

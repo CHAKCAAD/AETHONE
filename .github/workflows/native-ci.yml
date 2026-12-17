@@ -1992,7 +1992,7 @@ jobs:
           # backoff / recovery, profile switching, content sources, events.
           # network/429 resolution errors only are retried (no test ran); a
           # failing test is returned at once (scripts/ci_gradle_resilience.sh)
-          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*'
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.quickconnect.*'
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
           # Flutter relocates the gradle build dir to <repo>/build/app
           for d in app/build/test-results ../build/app/test-results; do [ -d "$d" ] && cp -r "$d" "$GITHUB_WORKSPACE/test-evidence/hybrid-routing-junit" || true; done
@@ -2080,6 +2080,33 @@ jobs:
                   print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
           if bad:
               print(f"::error::Security Phase 1 unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
+      # fix/quick-connect-cold-start — the QS tile / home widget
+      # quick-connect hand-off suites (JVM + Robolectric) ran in the gradle
+      # call above; fail closed if they did not.
+      - name: Quick connect hand-off — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.quickconnect.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          floor = {'QuickConnectHandoffTest': 10, 'QuickConnectHandoffRobolectricTest': 7}
+          bad = 0
+          for name, least in floor.items():
+              got = 0
+              for f in files:
+                  if f.endswith('.' + name + '.xml'):
+                      head = open(f).read().split('<testcase', 1)[0]
+                      got = int(re.search(r'tests="(\d+)"', head).group(1))
+                      bad += sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              print(f"{name}: {got} tests")
+              if got < least:
+                  print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
+          if bad:
+              print(f"::error::quick-connect unit tests: {bad} failures/errors"); sys.exit(1)
           PY
 
       # v4.35 (owner round 11, the beta-release decree: «نسخه های مختلف cpu
