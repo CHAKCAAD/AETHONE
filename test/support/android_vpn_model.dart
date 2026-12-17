@@ -57,6 +57,13 @@ class AndroidVpnModel {
   /// native StopGate rule ignored as stale (a stop of an older session than
   /// the latest noted start never touches the newer session).
   final List<int?> stopSessions = [];
+
+  /// AHRE M6 — net/RecoveryKeep.kt: native grants a keep only for the
+  /// verified live session (noted == running, our session TUN up, no hold,
+  /// still the owner). [keepAllowed] = false models any other refusal.
+  bool keepAllowed = true;
+  final List<String> keepOutcomes = [];
+  int? keptSession;
   final List<int?> staleStops = [];
   int noted = 0;
 
@@ -272,6 +279,7 @@ class AndroidVpnModel {
           return null;
         case 'startVpn':
           startRequests++;
+          keptSession = null; // an accepted start ends a keep
           final session = args?['session'] as int? ?? 0;
           noted = session; // AethoneVpnService.noteStart
           // MainActivity.startVpn → AethoneVpnService.noteStart(session, intent)
@@ -315,6 +323,7 @@ class AndroidVpnModel {
           }
           stopSessions.add(stopSession);
           stopReasons.add(reason);
+          keptSession = null; // every applied stop ends a keep
           final delay = stopDelay[reason];
           if (delay != null) await Future<void>.delayed(delay);
           // Phase 1.2: no prepare() on any stop path. A reconnect keeps a
@@ -327,7 +336,29 @@ class AndroidVpnModel {
           sessionUp = false;
           onStop?.call(reason);
           return null;
+        case 'keepTunnelForRecovery':
+          final session = args?['session'] as int? ?? 0;
+          final ok = keepAllowed &&
+              session > 0 &&
+              session == noted &&
+              session == nativeSession &&
+              sessionUp &&
+              !holdUp &&
+              owner == me;
+          keepOutcomes.add(ok ? 'kept' : 'refused');
+          if (ok) keptSession = session;
+          return ok
+              ? <String, Object?>{'outcome': 'kept', 'session': session}
+              : <String, Object?>{'outcome': 'refused', 'reason': 'model'};
         case 'vpnTerminalFailure':
+          // AHRE M6: a failure while a keep is active is the FAILURE stop of
+          // the kept session (AethoneVpnService.terminalFailure).
+          if (keptSession != null) {
+            keptSession = null;
+            stopReasons.add('failure');
+            sessionUp = false;
+            holdUp = false; // the kill-switch hold is not modelled here
+          }
           return null;
         case 'vpnStatus':
           return status;

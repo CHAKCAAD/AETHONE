@@ -402,6 +402,15 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                // AHRE M6 (behind Dart's AhreFlags.tunReuse, default OFF):
+                // keep the live TUN through a same-route core restart.
+                // `refused` = Dart takes the unchanged reconnect stop road.
+                "keepTunnelForRecovery" -> result.success(
+                    AethoneVpnService.keepForRecovery(
+                        call.argument<Int>("session"),
+                        call.argument<Number>("budgetMs")?.toLong(),
+                    ),
+                )
                 "stopVpn" -> {
                     // v4.26 — the hardened stop: generation bump + direct
                     // instance teardown + stopService (see

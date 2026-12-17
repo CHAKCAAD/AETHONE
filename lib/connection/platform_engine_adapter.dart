@@ -1631,6 +1631,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           coreOverride: settings,
           autoSession: true,
           onCandidateFail: (_, _) {},
+          keepTunnelFor: _ahreKeepBudget(d, route, config),
         );
       } catch (_) {
         ok = false;
@@ -1652,6 +1653,43 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _emitFail('tunnelDown', 'AHRE recovery exhausted');
     return true;
   }
+
+  /// AHRE M6 — TUN level 1 (architecture §11): only a RETRY of the SAME
+  /// route (same listener port, same tcpOnly / socksStrict — the shape does
+  /// not change) may keep the live TUN, and only behind
+  /// [AhreFlags.tunReuse]. A failover to another route, or the flag off,
+  /// returns null: the unchanged reconnect stop road. The budget is the
+  /// manual worst case of that route (listener + its readyBudget, §8 — no
+  /// new number); native clamps and enforces it with its own watchdog.
+  @visibleForTesting
+  static Duration? ahreKeepBudgetFor({
+    required bool tunReuse,
+    required bool tunnelMode,
+    required bool sameRoute,
+    required Duration routeWorstCase,
+  }) {
+    if (!tunReuse || !tunnelMode || !sameRoute) return null;
+    return routeWorstCase;
+  }
+
+  Duration? _ahreKeepBudget(
+    SupervisorAction d,
+    RouteCandidate route,
+    EngineConfigSource config,
+  ) =>
+      ahreKeepBudgetFor(
+        tunReuse: AhreFlags.tunReuse,
+        tunnelMode: config.connectionMode == ConnectionMode.tunnel,
+        sameRoute: d.kind == SupervisorActionKind.retrySame &&
+            _ahreRoute != null &&
+            route.key == _ahreRoute!.key,
+        routeWorstCase: _listenerBudget +
+            readyBudget(
+              route.protocol,
+              core: config.coreSettings,
+              scanSpeed: config.scanSpeed,
+            ),
+      );
 
   AutoScope _scopeOf(EngineConfigSource c) =>
       c is AhreSettingsSource ? (c as AhreSettingsSource).ahreAutoScope : ahreScope;
@@ -2072,6 +2110,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     void Function(String code, String message)? onCandidateFail,
     void Function(int pingMs)? onProbePing,
     bool autoSession = false,
+    Duration? keepTunnelFor,
   }) async {
     final config = _config;
     if (config == null) {
@@ -2108,6 +2147,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       stopReason: config.connectionMode == ConnectionMode.tunnel
           ? 'reconnect'
           : 'user',
+      // AHRE M6: only a same-route recovery passes this (tunReuse, OFF).
+      keepTunnelFor: config.connectionMode == ConnectionMode.tunnel
+          ? keepTunnelFor
+          : null,
+      source: keepTunnelFor != null ? 'ahre-recovery' : 'cleanup',
     );
     // v4.26 — THE LOST-CANCEL FIX: a cancel that lands while this walk is
     // parked in the cleanup above (or in the permission round-trip below)
@@ -3957,6 +4001,36 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     await teardown;
   }
 
+  /// AHRE M6 — asks native to keep the live session TUN through a
+  /// same-route core restart (see android …/net/RecoveryKeep.kt). True only
+  /// on native's explicit `kept`; every other answer is a refusal.
+  Future<bool> _keepTunnelForRecovery(
+    int session,
+    Duration budget,
+    String source,
+  ) async {
+    if (!AhreFlags.tunReuse || session <= 0) return false;
+    try {
+      final out = await _channel.invokeMethod<Object?>(
+        'keepTunnelForRecovery',
+        {'session': session, 'budgetMs': budget.inMilliseconds},
+      );
+      final outcome = out is Map ? out['outcome'] : null;
+      final kept = outcome == 'kept';
+      _lifecycle(
+        'keep',
+        source: source,
+        reason: kept
+            ? 'tun kept for recovery'
+            : 'refused: ${out is Map ? out['reason'] : 'no answer'}',
+      );
+      return kept;
+    } catch (_) {
+      // no platform half (desktop / tests) or a throw: the unchanged road
+      return false;
+    }
+  }
+
   /// Full teardown: zeptun (via the service) + the core-hold service (proxy)
   /// + aether job. Safe to call in any state, twice, or when nothing is
   /// running. v4.21: the cancel grace grew from 1 s to [_cancelGrace] — the
@@ -3987,6 +4061,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     int? tunnelSession,
     void Function()? afterServiceStop,
     String source = 'cleanup',
+    Duration? keepTunnelFor,
   }) async {
     final failed = <String>[];
     Future<void> step(String name, FutureOr<void> Function() body) async {
@@ -4038,20 +4113,31 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // processes the stop, and that late event must never surface as a
       // failure after a clean disconnect.
       final ts = tunnelSession ?? _tunnelSession;
-      _tornDownTunnelSession = ts;
-      await step('service', () async {
-        try {
-          final out = await _channel.invokeMethod<Object?>(
-              'stopVpn', _stopArgs(stopReason, session: ts));
-          final outcome = out is Map ? out['outcome'] : null;
-          if (outcome == 'stale') {
-            _lifecycle('stop', source: source, stale: true,
-                reason: 'native: session $ts is older than the live one');
+      // AHRE M6 (TUN level 1, AhreFlags.tunReuse — default OFF): a
+      // same-route recovery asks native to KEEP the live TUN + zeptun while
+      // only the core restarts. Native grants it only for a verified live
+      // session (no hold, no revoke) and bounds it with its own watchdog;
+      // anything else — refused, no plugin, a throw — takes the unchanged
+      // reconnect stop below (Protection Hold / Kill Switch as before).
+      final kept = keepTunnelFor != null &&
+          stopReason == 'reconnect' &&
+          await _keepTunnelForRecovery(ts, keepTunnelFor, source);
+      if (!kept) {
+        _tornDownTunnelSession = ts;
+        await step('service', () async {
+          try {
+            final out = await _channel.invokeMethod<Object?>(
+                'stopVpn', _stopArgs(stopReason, session: ts));
+            final outcome = out is Map ? out['outcome'] : null;
+            if (outcome == 'stale') {
+              _lifecycle('stop', source: source, stale: true,
+                  reason: 'native: session $ts is older than the live one');
+            }
+          } on PlatformException {
+            // already stopped
           }
-        } on PlatformException {
-          // already stopped
-        }
-      });
+        });
+      }
     } else {
       // v4.19 (#7): proxy mode — release the process hold so an idle app
       // costs nothing in the background.

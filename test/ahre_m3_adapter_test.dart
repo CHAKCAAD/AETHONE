@@ -109,6 +109,7 @@ void main() {
   tearDown(() {
     AhreFlags.orchestrator = false;
     AhreFlags.supervisor = false;
+    AhreFlags.tunReuse = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel(engineChannelName), null);
   });
@@ -262,6 +263,158 @@ void main() {
         await r.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
+  });
+
+  group('M6 TUN level 1 — keep the live TUN on a same-route retry', () {
+    Future<_Rig> upOnAhre(List<String> outcomes) async {
+      AhreFlags.orchestrator = true;
+      final r = _Rig(
+        outcomes,
+        _Config(ProtocolId.masque, AutoScope.shape, true),
+      );
+      await r.adapter.connect();
+      await r.until(() => r.last == VpnState.connected);
+      return r;
+    }
+
+    test('budget rule: only flag ON + tunnel + same route gets a budget', () {
+      const w = Duration(seconds: 150);
+      expect(
+        PlatformEngineAdapter.ahreKeepBudgetFor(
+          tunReuse: true, tunnelMode: true, sameRoute: true, routeWorstCase: w),
+        w,
+      );
+      for (final c in [
+        [false, true, true],
+        [true, false, true],
+        [true, true, false],
+      ]) {
+        expect(
+          PlatformEngineAdapter.ahreKeepBudgetFor(
+            tunReuse: c[0], tunnelMode: c[1], sameRoute: c[2], routeWorstCase: w),
+          isNull,
+          reason: '$c',
+        );
+      }
+    });
+
+    test('flag OFF (default): never asks native to keep; the retry takes '
+        'the unchanged RECONNECT stop road', () async {
+      final r = await upOnAhre(['ok', 'ok']);
+      AhreFlags.supervisor = true;
+      expect(AhreFlags.tunReuse, isFalse);
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 2, maxMs: 60000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.vpn.calls, isNot(contains('keepTunnelForRecovery')));
+        expect(r.vpn.stopReasons, contains('reconnect'));
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('flag ON, native keeps: no stop at all during the retry, the TUN '
+        'stays the route, Connected only after the new data path', () async {
+      final r = await upOnAhre(['ok', 'ok']);
+      AhreFlags.supervisor = true;
+      AhreFlags.tunReuse = true;
+      final stopsBefore = r.vpn.stopReasons.length;
+      final startsBefore = r.vpn.startRequests;
+      var tunDownDuringGap = false;
+      r.vpn.onStop = (_) => tunDownDuringGap = true;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 2, maxMs: 60000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.vpn.keepOutcomes, contains('kept'));
+        expect(r.vpn.stopReasons.length, stopsBefore,
+            reason: 'no stop: the session TUN was never released');
+        expect(tunDownDuringGap, isFalse);
+        expect(r.vpn.sessionUp, isTrue);
+        expect(r.vpn.startRequests, startsBefore + 1,
+            reason: 'same-target start re-enters "already serving"');
+        // Connected came after the retry's own start, never from the keep
+        final lastConnecting = r.states
+            .lastIndexWhere((s) => s.state == VpnState.connecting);
+        final lastConnected = r.states
+            .lastIndexWhere((s) => s.state == VpnState.connected);
+        expect(lastConnected, greaterThan(lastConnecting));
+      } finally {
+        await r.dispose();
+      }
+      expect(r.vpn.stopReasons.last, 'user',
+          reason: 'user disconnect is still the full teardown');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('flag ON, native refuses: falls back to the RECONNECT stop '
+        '(Protection Hold road unchanged)', () async {
+      final r = await upOnAhre(['ok', 'ok']);
+      AhreFlags.supervisor = true;
+      AhreFlags.tunReuse = true;
+      r.vpn.keepAllowed = false;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 2, maxMs: 60000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.vpn.keepOutcomes, contains('refused'));
+        expect(r.vpn.stopReasons, contains('reconnect'));
+        expect(r.vpn.stopReasons, isNot(contains('user')));
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('flag ON: a failover to ANOTHER route never keeps (different '
+        'target), and exhaustion ends a keep through the failure seam',
+        () async {
+      final r = await upOnAhre(['ok', 'dead', 'dead', 'ok']);
+      final first = r.adapter.debugAhreRoute!;
+      AhreFlags.supervisor = true;
+      AhreFlags.tunReuse = true;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 4, maxMs: 90000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.adapter.debugAhreRoute!.key, isNot(first.key));
+        final keeps = r.vpn.calls
+            .where((c) => c == 'keepTunnelForRecovery')
+            .length;
+        expect(keeps, lessThanOrEqualTo(2),
+            reason: 'only the same-route retries ask for a keep');
+        expect(r.vpn.stopReasons, contains('reconnect'),
+            reason: 'the failover dial takes the reconnect road');
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('flag ON: user disconnect while the TUN is kept is the full USER '
+        'teardown, no reconnect afterwards', () async {
+      final r = await upOnAhre(['ok', 'dead', 'dead', 'dead', 'dead']);
+      AhreFlags.supervisor = true;
+      AhreFlags.tunReuse = true;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.vpn.keepOutcomes.contains('kept'), maxMs: 60000);
+        final startsAtCancel = r.core.starts;
+        await r.adapter.disconnect();
+        expect(r.vpn.stopReasons.last, 'user');
+        expect(r.vpn.keptSession, isNull);
+        expect(r.vpn.sessionUp, isFalse);
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(r.core.starts, lessThanOrEqualTo(startsAtCancel + 1),
+            reason: 'no new dial after the user stop');
+        expect(r.last, isNot(VpnState.connected));
+      } finally {
+        await r.core.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 
   test('AHRE walk waits for a usable network before dialling: no attempt '

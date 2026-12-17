@@ -234,6 +234,8 @@ class AethoneVpnService : VpnService() {
                 return mapOf("outcome" to "stale", "session" to session, "live" to liveSession)
             }
             val svc = instance
+            // AHRE M6: any applied stop ends a recovery keep first.
+            svc?.recoveryKeep?.clear()
             if (svc != null && svc.holdInsteadOfStop(kind)) {
                 return mapOf("outcome" to "hold", "session" to session, "live" to liveSession)
             }
@@ -246,6 +248,44 @@ class AethoneVpnService : VpnService() {
                 Log.w(TAG, "stopService threw", t)
             }
             return mapOf("outcome" to "applied", "session" to session, "live" to liveSession)
+        }
+
+        /// AHRE M6 (TUN level 1, behind Dart's AhreFlags.tunReuse, default
+        /// OFF) — keep the live session TUN + zeptun through a same-route
+        /// core restart instead of the reconnect stop. Same monitor as
+        /// [requestStop], so a keep and a stop never interleave. Outcome
+        /// `kept` (with the clamped budget) or `refused` (with a reason —
+        /// Dart then takes the unchanged `stopVpn('reconnect')` road). See
+        /// [com.chakcaad.aethone.net.RecoveryKeep].
+        @Synchronized
+        fun keepForRecovery(session: Int?, budgetMs: Long?): Map<String, Any?> {
+            val svc = instance
+                ?: return mapOf("outcome" to "refused", "reason" to "no-service")
+            val snap = svc.tun.snapshot()
+            val d = com.chakcaad.aethone.net.RecoveryKeep.decide(
+                session = session,
+                liveSession = liveSession,
+                stopGeneration = stopGeneration,
+                engineRunning = svc.zeptunUp &&
+                    svc.engine.state() == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING,
+                tunSession = snap.session,
+                consentLost = snap.consentLost,
+                holdActive = svc.holdState.current != null || snap.hold,
+                budgetMs = budgetMs,
+                nowMs = System.currentTimeMillis(),
+            )
+            return when (d) {
+                is com.chakcaad.aethone.net.RecoveryKeep.Decision.Refuse -> {
+                    Log.i(TAG, "recovery keep refused (${d.reason}) session=$session live=$liveSession")
+                    mapOf("outcome" to "refused", "reason" to d.reason)
+                }
+                is com.chakcaad.aethone.net.RecoveryKeep.Decision.Keep -> {
+                    val a = svc.recoveryKeep.begin(session!!, d.deadlineMs)
+                    svc.main.postDelayed({ svc.onRecoveryKeepExpired(a.generation) }, d.budgetMs)
+                    Log.i(TAG, "recovery keep: session $session TUN kept, budget ${d.budgetMs} ms")
+                    mapOf("outcome" to "kept", "budgetMs" to d.budgetMs, "session" to session)
+                }
+            }
         }
 
         /// Core Lifecycle Phase 1 — the highest tunnel-session number this
@@ -272,6 +312,9 @@ class AethoneVpnService : VpnService() {
             return base + mapOf(
                 "sessionFloor" to sessionFloor(),
                 "session" to svc?.sessionId?.takeIf { it > 0 },
+                // AHRE M6: a kept TUN with the core restarting (blocking by
+                // construction: no listener behind zeptun). Never "running".
+                "recovering" to (svc?.recoveryKeep?.current != null),
             )
         }
 
@@ -400,6 +443,15 @@ class AethoneVpnService : VpnService() {
         /// honest failure without the kill switch).
         fun terminalFailure(context: Context) {
             val svc = instance ?: return
+            // AHRE M6: a walk that failed while its TUN was KEPT for recovery
+            // (zeptun still up over a dead listener) ends through the
+            // ordinary FAILURE stop of that session — ProtectionPolicy then
+            // holds (kill switch / lockdown) or tears down, as it would have
+            // after the unchanged reconnect road. Never left "recovering".
+            svc.recoveryKeep.current?.let { keep ->
+                requestStop(context, ProtectionPolicy.StopKind.FAILURE, keep.session)
+                return
+            }
             if (svc.holdState.current == null || svc.zeptunUp) return
             val decision = ProtectionPolicy.decide(
                 ProtectionPolicy.StopKind.FAILURE,
@@ -487,7 +539,10 @@ class AethoneVpnService : VpnService() {
     /// app the user excluded stays direct during a hold, a tunneled app is
     /// blocked. null = whole-device (+ configured system exclusions).
     @Volatile private var holdScope: AppScopePlan? = null
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    internal val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /// AHRE M6 — the recovery keep (see RecoveryKeep). Cleared by every
+    /// stop, revoke, destroy and accepted start.
+    internal val recoveryKeep = com.chakcaad.aethone.net.RecoveryKeep.State()
 
     // ---- Security Phase 1 — what the running TUN really is (status) -------
     @Volatile internal var liveIpv6: Ipv6Outcome? = null
@@ -645,6 +700,9 @@ class AethoneVpnService : VpnService() {
         // Revoke lifecycle cleanup: an accepted start opens a new session —
         // its own first terminal cause is recorded fresh.
         endLatch.begin(sessionId)
+        // AHRE M6: an accepted start ends a recovery keep (the same target
+        // re-enters "already serving"; a different one takes the hold road).
+        recoveryKeep.clear()?.let { Log.i(TAG, "recovery keep ended by start of session $sessionId") }
         // v4.28 — the zeptun PRE-FLIGHT (owner round 5: «tunnel start
         // failed start-threw:NoClassDefFoundError»). NoClassDefFoundError is
         // the RETRY face of an earlier, swallowed class-init failure: the
@@ -850,6 +908,17 @@ class AethoneVpnService : VpnService() {
     private fun releaseHold() {
         synchronized(holdLock) { holdState.release() }
         tun.releaseHold()
+    }
+
+    /// AHRE M6 — the keep's own bound: no newer start arrived in time.
+    /// The keep becomes the ordinary RECONNECT stop of its session, so
+    /// ProtectionPolicy (kill switch / lockdown) decides hold or release
+    /// exactly as on the unchanged road. A stale stop (a newer start was
+    /// already noted) is a no-op by StopGate.
+    internal fun onRecoveryKeepExpired(generation: Int) {
+        val a = recoveryKeep.expire(generation) ?: return
+        Log.w(TAG, "recovery keep expired (session ${a.session}) — reconnect stop")
+        requestStop(this, ProtectionPolicy.StopKind.RECONNECT, a.session)
     }
 
     /// The service only stops itself when no hold owns the VPN network: a
@@ -1411,6 +1480,8 @@ class AethoneVpnService : VpnService() {
     }
 
     private fun stopTunnel(reason: String, terminal: Boolean = true) {
+        // AHRE M6: the tunnel is ending — a recovery keep ends with it.
+        recoveryKeep.clear()
         // Battery 2.3/2.4: EVERY stop goes through the lifecycle, whatever
         // zeptunUp says (a start in flight has zeptunUp=false but owns a TUN
         // and maybe an engine). RUNNING: quiesce counter reads -> final
