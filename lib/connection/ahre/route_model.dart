@@ -173,18 +173,17 @@ class RouteCandidate {
   /// reverse route is classed by its OUTER hop's family for circumvention
   /// too: the physical network only ever sees the family's servers.
   PrivacyClass get privacy => switch (family) {
-        RouteFamily.tor => PrivacyClass.anonymity,
-        RouteFamily.psiphon || RouteFamily.lantern => PrivacyClass.circumvention,
-        RouteFamily.warp => PrivacyClass.warp,
-      };
+    RouteFamily.tor => PrivacyClass.anonymity,
+    RouteFamily.psiphon || RouteFamily.lantern => PrivacyClass.circumvention,
+    RouteFamily.warp => PrivacyClass.warp,
+  };
 
   /// The wire class the first hop puts on the physical network.
   ///  * chain («X over WARP»): the WARP leg is outermost → its transport;
   ///  * alone/reverse: the family's own servers are dialled first — Tor,
   ///    Psiphon and Lantern are TCP-carried in AETHONE's builds.
   RouteWire get wire {
-    final warpOuter =
-        family == RouteFamily.warp || shape == RouteShape.chain;
+    final warpOuter = family == RouteFamily.warp || shape == RouteShape.chain;
     if (warpOuter) {
       return switch (transport) {
         WarpTransport.h2 => RouteWire.tcp,
@@ -197,7 +196,10 @@ class RouteCandidate {
 
   /// Parses a [key]; null for anything malformed or unknown (a corrupt or
   /// future key is dropped, never trusted).
-  static RouteCandidate? fromKey(String? key, ProtocolId Function(RouteFamily, RouteShape, WarpTransport)? tileOf) {
+  static RouteCandidate? fromKey(
+    String? key,
+    ProtocolId Function(RouteFamily, RouteShape, WarpTransport)? tileOf,
+  ) {
     if (key == null) return null;
     final p = key.split(':');
     if (p.length != 4 || p[0] != 'r1') return null;
@@ -237,7 +239,9 @@ abstract final class RouteTiles {
   static ProtocolId tileOf(RouteFamily f, RouteShape s, WarpTransport t) =>
       switch ((f, s)) {
         (RouteFamily.warp, _) =>
-          t == WarpTransport.wireguard ? ProtocolId.wireguard : ProtocolId.masque,
+          t == WarpTransport.wireguard
+              ? ProtocolId.wireguard
+              : ProtocolId.masque,
         (RouteFamily.tor, RouteShape.alone) => ProtocolId.torOnly,
         (RouteFamily.tor, RouteShape.chain) => ProtocolId.torChain,
         (RouteFamily.tor, RouteShape.reverse) => ProtocolId.torReverse,
@@ -259,27 +263,46 @@ abstract final class RouteTiles {
         RouteCandidate(family: f, shape: s, transport: w, protocol: tile);
     return switch (tile) {
       ProtocolId.masque => r(RouteFamily.warp, RouteShape.alone, t),
-      ProtocolId.wireguard =>
-        r(RouteFamily.warp, RouteShape.alone, WarpTransport.wireguard),
-      ProtocolId.torOnly => r(RouteFamily.tor, RouteShape.alone, WarpTransport.none),
+      ProtocolId.wireguard => r(
+        RouteFamily.warp,
+        RouteShape.alone,
+        WarpTransport.wireguard,
+      ),
+      ProtocolId.torOnly => r(
+        RouteFamily.tor,
+        RouteShape.alone,
+        WarpTransport.none,
+      ),
       ProtocolId.torChain => r(RouteFamily.tor, RouteShape.chain, t),
       ProtocolId.torReverse => r(RouteFamily.tor, RouteShape.reverse, t),
-      ProtocolId.psiphonOnly =>
-        r(RouteFamily.psiphon, RouteShape.alone, WarpTransport.none),
+      ProtocolId.psiphonOnly => r(
+        RouteFamily.psiphon,
+        RouteShape.alone,
+        WarpTransport.none,
+      ),
       ProtocolId.psiphonChain => r(RouteFamily.psiphon, RouteShape.chain, t),
-      ProtocolId.psiphonReverse => r(RouteFamily.psiphon, RouteShape.reverse, t),
-      ProtocolId.lantern =>
-        r(RouteFamily.lantern, RouteShape.alone, WarpTransport.none),
+      ProtocolId.psiphonReverse => r(
+        RouteFamily.psiphon,
+        RouteShape.reverse,
+        t,
+      ),
+      ProtocolId.lantern => r(
+        RouteFamily.lantern,
+        RouteShape.alone,
+        WarpTransport.none,
+      ),
       // Lantern hybrids: WOL forces MASQUE over HTTP/2 through the sidecar
       // (lantern-hybrid.md); LOW follows the user's switch.
       ProtocolId.lanternChain => r(RouteFamily.lantern, RouteShape.chain, t),
-      ProtocolId.lanternReverse =>
-        r(RouteFamily.lantern, RouteShape.reverse, WarpTransport.h2),
+      ProtocolId.lanternReverse => r(
+        RouteFamily.lantern,
+        RouteShape.reverse,
+        WarpTransport.h2,
+      ),
       ProtocolId.auto ||
       ProtocolId.gool ||
       ProtocolId.goolClassic ||
-      ProtocolId.mim =>
-        null,
+      ProtocolId.mim => null,
     };
   }
 }

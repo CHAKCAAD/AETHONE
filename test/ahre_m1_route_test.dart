@@ -30,8 +30,15 @@ void main() {
 
     test('malformed / future keys are rejected', () {
       for (final k in [
-        null, '', 'r1', 'r2:tor:alone:none', 'r1:tor:alone', 'r1:x:alone:none',
-        'r1:warp:alone:none', 'r1:tor:alone:h3', 'r1:tor:chain:none',
+        null,
+        '',
+        'r1',
+        'r2:tor:alone:none',
+        'r1:tor:alone',
+        'r1:x:alone:none',
+        'r1:warp:alone:none',
+        'r1:tor:alone:h3',
+        'r1:tor:chain:none',
         'r1:warp:chain:h3',
       ]) {
         expect(RouteCandidate.fromKey(k, null), isNull, reason: '$k');
@@ -62,11 +69,19 @@ void main() {
 
     test('WOL is always MASQUE over HTTP/2', () {
       expect(route(ProtocolId.lanternReverse).transport, WarpTransport.h2);
-      expect(route(ProtocolId.lanternReverse, h2: true).transport, WarpTransport.h2);
+      expect(
+        route(ProtocolId.lanternReverse, h2: true).transport,
+        WarpTransport.h2,
+      );
     });
 
     test('AUTO and gool/mim variants are not AHRE routes', () {
-      for (final t in [ProtocolId.auto, ProtocolId.gool, ProtocolId.mim, ProtocolId.goolClassic]) {
+      for (final t in [
+        ProtocolId.auto,
+        ProtocolId.gool,
+        ProtocolId.mim,
+        ProtocolId.goolClassic,
+      ]) {
         expect(RouteTiles.routeOf(t, h2: false), isNull);
       }
     });
@@ -76,7 +91,11 @@ void main() {
         for (final h2 in [false, true]) {
           final r = RouteTiles.routeOf(t, h2: h2);
           if (r == null) continue;
-          expect(android.contains(r), isTrue, reason: '${t.name} h2=$h2 → ${r.key}');
+          expect(
+            android.contains(r),
+            isTrue,
+            reason: '${t.name} h2=$h2 → ${r.key}',
+          );
           expect(r.protocol, t);
         }
       }
@@ -101,9 +120,11 @@ void main() {
 
     test('Lantern without hybrid support has only standalone Lantern', () {
       final c = RouteCatalog.forPlatform(
-          const PlatformCaps(os: 'windows', lantern: true));
-      expect(c.ofFamily(RouteFamily.lantern).map((r) => r.key),
-          ['r1:lantern:alone:none']);
+        const PlatformCaps(os: 'windows', lantern: true),
+      );
+      expect(c.ofFamily(RouteFamily.lantern).map((r) => r.key), [
+        'r1:lantern:alone:none',
+      ]);
     });
   });
 
@@ -118,57 +139,92 @@ void main() {
     test('shape scope: same family, user transport held', () {
       final a = route(ProtocolId.torChain); // h3
       final d = RoutePolicy.evaluate(
-          android, RouteIntent(anchor: a, scope: AutoScope.shape));
+        android,
+        RouteIntent(anchor: a, scope: AutoScope.shape),
+      );
       expect(d.allowed.first.key, a.key);
       expect(d.allowed.every((r) => r.family == RouteFamily.tor), isTrue);
       expect(d.allowed.map((r) => r.key).toSet(), {
-        'r1:tor:chain:h3', 'r1:tor:alone:none', 'r1:tor:reverse:h3',
+        'r1:tor:chain:h3',
+        'r1:tor:alone:none',
+        'r1:tor:reverse:h3',
       });
       expect(d.excluded['r1:tor:chain:h2'], ExclusionReason.transportLocked);
     });
 
     test('transport switch allowed only with explicit permission', () {
       final a = route(ProtocolId.torChain);
-      final d = RoutePolicy.evaluate(android,
-          RouteIntent(anchor: a, scope: AutoScope.shape, allowTransportSwitch: true));
+      final d = RoutePolicy.evaluate(
+        android,
+        RouteIntent(
+          anchor: a,
+          scope: AutoScope.shape,
+          allowTransportSwitch: true,
+        ),
+      );
       expect(d.allowed.map((r) => r.key), contains('r1:tor:chain:h2'));
     });
 
     test('anchor with no WARP leg still locks MASQUE to the user switch', () {
       final a = route(ProtocolId.psiphonOnly);
-      final d = RoutePolicy.evaluate(android, RouteIntent(
-          anchor: a, scope: AutoScope.shape, masqueTransport: WarpTransport.h2));
+      final d = RoutePolicy.evaluate(
+        android,
+        RouteIntent(
+          anchor: a,
+          scope: AutoScope.shape,
+          masqueTransport: WarpTransport.h2,
+        ),
+      );
       expect(d.allowed.map((r) => r.key).toSet(), {
-        'r1:psiphon:alone:none', 'r1:psiphon:chain:h2', 'r1:psiphon:reverse:h2',
+        'r1:psiphon:alone:none',
+        'r1:psiphon:chain:h2',
+        'r1:psiphon:reverse:h2',
       });
     });
 
     test('compatible: Psiphon ⇄ Lantern, never Tor/WARP', () {
       final a = route(ProtocolId.psiphonOnly);
       final d = RoutePolicy.evaluate(
-          android, RouteIntent(anchor: a, scope: AutoScope.compatible));
-      expect(d.allowed.every((r) => r.privacy == PrivacyClass.circumvention), isTrue);
+        android,
+        RouteIntent(anchor: a, scope: AutoScope.compatible),
+      );
+      expect(
+        d.allowed.every((r) => r.privacy == PrivacyClass.circumvention),
+        isTrue,
+      );
       expect(d.allowed.any((r) => r.family == RouteFamily.lantern), isTrue);
       expect(d.excluded['r1:warp:alone:h3'], ExclusionReason.privacyDowngrade);
     });
 
-    test('anti-steering: Tor anchor never admits a non-Tor route, any scope', () {
-      final a = route(ProtocolId.torOnly);
-      for (final s in AutoScope.values) {
-        final d = RoutePolicy.evaluate(android,
-            RouteIntent(anchor: a, scope: s, allowTransportSwitch: true));
-        expect(d.allowed.every((r) => r.family == RouteFamily.tor), isTrue, reason: s.name);
-      }
-    });
+    test(
+      'anti-steering: Tor anchor never admits a non-Tor route, any scope',
+      () {
+        final a = route(ProtocolId.torOnly);
+        for (final s in AutoScope.values) {
+          final d = RoutePolicy.evaluate(
+            android,
+            RouteIntent(anchor: a, scope: s, allowTransportSwitch: true),
+          );
+          expect(
+            d.allowed.every((r) => r.family == RouteFamily.tor),
+            isTrue,
+            reason: s.name,
+          );
+        }
+      },
+    );
 
     test('disabled families and battery saver', () {
       final a = route(ProtocolId.masque);
-      final d = RoutePolicy.evaluate(android, RouteIntent(
-        anchor: a,
-        scope: AutoScope.extended,
-        enabledFamilies: const {RouteFamily.warp, RouteFamily.lantern},
-        batterySaver: true,
-      ));
+      final d = RoutePolicy.evaluate(
+        android,
+        RouteIntent(
+          anchor: a,
+          scope: AutoScope.extended,
+          enabledFamilies: const {RouteFamily.warp, RouteFamily.lantern},
+          batterySaver: true,
+        ),
+      );
       expect(d.excluded['r1:tor:alone:none'], ExclusionReason.familyDisabled);
       expect(d.excluded['r1:lantern:chain:h3'], ExclusionReason.batterySaver);
       expect(d.allowed.map((r) => r.key), contains('r1:lantern:alone:none'));
@@ -188,7 +244,8 @@ void main() {
       for (var i = 0; i < 3000; i++) {
         final a = routes[rng.nextInt(routes.length)];
         final fams = {
-          for (final f in RouteFamily.values) if (rng.nextBool()) f,
+          for (final f in RouteFamily.values)
+            if (rng.nextBool()) f,
         };
         final intent = RouteIntent(
           anchor: a,
@@ -208,19 +265,25 @@ void main() {
         expect(adm.length + d.excluded.length, routes.length);
         for (final r in d.allowed.skip(1)) {
           // 3. never a privacy downgrade.
-          expect(RoutePolicy.rank(r.privacy) >= RoutePolicy.rank(a.privacy), isTrue);
+          expect(
+            RoutePolicy.rank(r.privacy) >= RoutePolicy.rank(a.privacy),
+            isTrue,
+          );
           // 4. never a disabled family.
           expect(fams.contains(r.family), isTrue);
           // 5. scope.
           if (intent.scope == AutoScope.fixed) fail('fixed admitted ${r.key}');
           if (intent.scope == AutoScope.shape) expect(r.family, a.family);
-          if (intent.scope == AutoScope.compatible) expect(r.privacy, a.privacy);
+          if (intent.scope == AutoScope.compatible) {
+            expect(r.privacy, a.privacy);
+          }
           // 6. battery saver drops two-core routes.
           if (intent.batterySaver) expect(r.cores, 1);
           // 7. transport lock.
           if (!intent.allowTransportSwitch &&
               r.hasWarp &&
-              !(r.family == RouteFamily.lantern && r.shape == RouteShape.reverse) &&
+              !(r.family == RouteFamily.lantern &&
+                  r.shape == RouteShape.reverse) &&
               a.transport != WarpTransport.wireguard &&
               r.transport != WarpTransport.wireguard) {
             final lock = a.transport == WarpTransport.none
@@ -258,74 +321,116 @@ void main() {
       expect(b.breakerUntil[RouteStage.bootstrap], 999);
     });
 
-    test('corrupt / future / hostile documents never crash or get trusted', () async {
-      for (final raw in [
-        'garbage', '[]', '{"v":1}', '{"v":3,"c":{}}',
-        jsonEncode({'v': 2, 'c': {'n:x': {'evil.host.com': {'s': {}}}}}),
-        jsonEncode({'v': 2, 'c': {'n:x': {'r1:tor:alone:none': {'s': {'core': {'r': 2, 'p': 99}}, 'n': 1}}}}),
-        jsonEncode({'v': 2, 'c': {'n:x': {'r1:tor:alone:none': {'s': {'core': {'r': -1, 'p': 'x'}}}}}}),
-      ]) {
-        final kv = MemoryIapeKv()..value = raw;
-        final s = RouteStore(kv);
-        await s.load();
-        for (final m in s.contexts.values) {
-          for (final e in m.entries) {
-            expect(RouteStore.validStatKey(e.key), isTrue);
-            for (final st in e.value.stages.values) {
-              expect(st.passed <= st.reached, isTrue);
-              expect(st.reached >= 0, isTrue);
+    test(
+      'corrupt / future / hostile documents never crash or get trusted',
+      () async {
+        for (final raw in [
+          'garbage',
+          '[]',
+          '{"v":1}',
+          '{"v":3,"c":{}}',
+          jsonEncode({
+            'v': 2,
+            'c': {
+              'n:x': {
+                'evil.host.com': {'s': {}},
+              },
+            },
+          }),
+          jsonEncode({
+            'v': 2,
+            'c': {
+              'n:x': {
+                'r1:tor:alone:none': {
+                  's': {
+                    'core': {'r': 2, 'p': 99},
+                  },
+                  'n': 1,
+                },
+              },
+            },
+          }),
+          jsonEncode({
+            'v': 2,
+            'c': {
+              'n:x': {
+                'r1:tor:alone:none': {
+                  's': {
+                    'core': {'r': -1, 'p': 'x'},
+                  },
+                },
+              },
+            },
+          }),
+        ]) {
+          final kv = MemoryIapeKv()..value = raw;
+          final s = RouteStore(kv);
+          await s.load();
+          for (final m in s.contexts.values) {
+            for (final e in m.entries) {
+              expect(RouteStore.validStatKey(e.key), isTrue);
+              for (final st in e.value.stages.values) {
+                expect(st.passed <= st.reached, isTrue);
+                expect(st.reached >= 0, isTrue);
+              }
             }
           }
         }
-      }
-    });
+      },
+    );
 
-    test('v1 migration seeds dataPath only, at half weight, v1 untouched', () async {
-      final v1kv = MemoryIapeKv();
-      final v1 = IapeStore(v1kv);
-      final ps = ProtocolStats()
-        ..successes = 6
-        ..failures = 2
-        ..connectMs = 4000
-        ..samples = 8
-        ..updatedAt = 1000;
-      v1.bucket('n:home').protocols['masque-h3'] = ps;
-      v1.bucket('n:home').protocols['torChain'] = ProtocolStats()
-        ..successes = 2
-        ..failures = 2
-        ..samples = 4;
-      v1.bucket('n:home').protocols['gool'] = ProtocolStats()
-        ..successes = 9
-        ..samples = 9;
-      v1.dirty = true;
-      await v1.flush();
-      final v1Before = v1kv.value;
+    test(
+      'v1 migration seeds dataPath only, at half weight, v1 untouched',
+      () async {
+        final v1kv = MemoryIapeKv();
+        final v1 = IapeStore(v1kv);
+        final ps = ProtocolStats()
+          ..successes = 6
+          ..failures = 2
+          ..connectMs = 4000
+          ..samples = 8
+          ..updatedAt = 1000;
+        v1.bucket('n:home').protocols['masque-h3'] = ps;
+        v1.bucket('n:home').protocols['torChain'] = ProtocolStats()
+          ..successes = 2
+          ..failures = 2
+          ..samples = 4;
+        v1.bucket('n:home').protocols['gool'] = ProtocolStats()
+          ..successes = 9
+          ..samples = 9;
+        v1.dirty = true;
+        await v1.flush();
+        final v1Before = v1kv.value;
 
-      final kv = MemoryIapeKv();
-      final s = RouteStore(kv);
-      await s.load(v1: v1);
-      expect(s.loadState, 'migrated');
-      final w = s.peek('n:home', 'r1:warp:alone:h3')!;
-      expect(w.migrated, isTrue);
-      expect(w.stages.keys, [RouteStage.dataPath]);
-      expect(w.stage(RouteStage.dataPath).reached, 4);
-      expect(w.stage(RouteStage.dataPath).passed, 3);
-      expect(w.stage(RouteStage.dataPath).ms, 4000);
-      // family-mode tiles seed the prior bucket, never an invented transport.
-      expect(s.peek('n:home', 'p1:tor:chain'), isNotNull);
-      expect(s.peek('n:home', 'r1:tor:chain:h3'), isNull);
-      expect(s.peek('n:home', 'r1:tor:chain:h2'), isNull);
-      // gool stays IAPE-only.
-      expect(s.contexts['n:home']!.keys.any((k) => k.contains('gool')), isFalse);
-      expect(v1kv.value, v1Before);
-      expect(v1kv.writes, 1);
+        final kv = MemoryIapeKv();
+        final s = RouteStore(kv);
+        await s.load(v1: v1);
+        expect(s.loadState, 'migrated');
+        final w = s.peek('n:home', 'r1:warp:alone:h3')!;
+        expect(w.migrated, isTrue);
+        expect(w.stages.keys, [RouteStage.dataPath]);
+        expect(w.stage(RouteStage.dataPath).reached, 4);
+        expect(w.stage(RouteStage.dataPath).passed, 3);
+        expect(w.stage(RouteStage.dataPath).ms, 4000);
+        // family-mode tiles seed the prior bucket, never an invented transport.
+        expect(s.peek('n:home', 'p1:tor:chain'), isNotNull);
+        expect(s.peek('n:home', 'r1:tor:chain:h3'), isNull);
+        expect(s.peek('n:home', 'r1:tor:chain:h2'), isNull);
+        // gool stays IAPE-only.
+        expect(
+          s.contexts['n:home']!.keys.any((k) => k.contains('gool')),
+          isFalse,
+        );
+        expect(v1kv.value, v1Before);
+        expect(v1kv.writes, 1);
 
-      await s.flush();
-      final s2 = RouteStore(kv);
-      await s2.load(v1: v1);
-      expect(s2.loadState, 'ok');
-      expect(s2.migratedFromV1, isTrue);
-    });
+        await s.flush();
+        final s2 = RouteStore(kv);
+        await s2.load(v1: v1);
+        expect(s2.loadState, 'ok');
+        expect(s2.migratedFromV1, isTrue);
+      },
+    );
 
     test('prune keeps the newest networks and bounded keys', () {
       final s = RouteStore(MemoryIapeKv());
@@ -344,7 +449,11 @@ void main() {
     test('store holds no free text: only opaque keys and numbers', () async {
       final kv = MemoryIapeKv();
       final s = RouteStore(kv);
-      s.stats('n:deadbeef', 'r1:psiphon:chain:h2').stage(RouteStage.socks).reached = 1;
+      s
+              .stats('n:deadbeef', 'r1:psiphon:chain:h2')
+              .stage(RouteStage.socks)
+              .reached =
+          1;
       s.dirty = true;
       await s.flush();
       final doc = jsonDecode(kv.value!) as Map;

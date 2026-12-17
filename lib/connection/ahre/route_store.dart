@@ -39,10 +39,10 @@ class StageStats {
   }
 
   Map<String, dynamic> toJson() => {
-        'r': _r(reached),
-        'p': _r(passed),
-        if (ms != null) 'm': _r(ms!),
-      };
+    'r': _r(reached),
+    'p': _r(passed),
+    if (ms != null) 'm': _r(ms!),
+  };
 
   static StageStats? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -93,14 +93,14 @@ class RouteStats {
   }
 
   Map<String, dynamic> toJson() => {
-        's': {for (final e in stages.entries) e.key.name: e.value.toJson()},
-        if (breakerUntil.isNotEmpty)
-          'b': {for (final e in breakerUntil.entries) e.key.name: e.value},
-        if (breakerLevel > 0) 'bl': breakerLevel,
-        'u': updatedAt,
-        'n': samples,
-        if (migrated) 'mg': 1,
-      };
+    's': {for (final e in stages.entries) e.key.name: e.value.toJson()},
+    if (breakerUntil.isNotEmpty)
+      'b': {for (final e in breakerUntil.entries) e.key.name: e.value},
+    if (breakerLevel > 0) 'bl': breakerLevel,
+    'u': updatedAt,
+    'n': samples,
+    if (migrated) 'mg': 1,
+  };
 
   static RouteStats? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -108,7 +108,9 @@ class RouteStats {
     final s = raw['s'];
     if (s is Map) {
       for (final e in s.entries) {
-        final st = RouteStage.fromName(e.key is String ? e.key as String : null);
+        final st = RouteStage.fromName(
+          e.key is String ? e.key as String : null,
+        );
         final v = StageStats.fromJson(e.value);
         if (st != null && v != null) rs.stages[st] = v;
       }
@@ -116,7 +118,9 @@ class RouteStats {
     final b = raw['b'];
     if (b is Map) {
       for (final e in b.entries) {
-        final st = RouteStage.fromName(e.key is String ? e.key as String : null);
+        final st = RouteStage.fromName(
+          e.key is String ? e.key as String : null,
+        );
         if (st != null && e.value is int && (e.value as int) > 0) {
           rs.breakerUntil[st] = e.value as int;
         }
@@ -213,7 +217,9 @@ class RouteStore {
       final s = m['seen'];
       if (s is Map) {
         for (final e in s.entries) {
-          if (e.key is String && e.value is int) lastSeen[e.key as String] = e.value as int;
+          if (e.key is String && e.value is int) {
+            lastSeen[e.key as String] = e.value as int;
+          }
         }
       }
       migratedFromV1 = m['mg'] == 1;
@@ -229,20 +235,20 @@ class RouteStore {
   /// by TILE name with no transport; those seed the family-shape prior
   /// bucket, never a concrete H2/H3 route (that would invent a transport).
   static String? v1KeyToStatKey(String k) => switch (k) {
-        'masque-h3' => 'r1:warp:alone:h3',
-        'masque-h2' => 'r1:warp:alone:h2',
-        'wireguard' => 'r1:warp:alone:wireguard',
-        'lantern' => 'r1:lantern:alone:none',
-        'torOnly' => 'r1:tor:alone:none',
-        'psiphonOnly' => 'r1:psiphon:alone:none',
-        'torChain' => priorKey(RouteFamily.tor, RouteShape.chain),
-        'torReverse' => priorKey(RouteFamily.tor, RouteShape.reverse),
-        'psiphonChain' => priorKey(RouteFamily.psiphon, RouteShape.chain),
-        'psiphonReverse' => priorKey(RouteFamily.psiphon, RouteShape.reverse),
-        'lanternChain' => priorKey(RouteFamily.lantern, RouteShape.chain),
-        'lanternReverse' => priorKey(RouteFamily.lantern, RouteShape.reverse),
-        _ => null, // gool / mim / gool-classic stay IAPE-only
-      };
+    'masque-h3' => 'r1:warp:alone:h3',
+    'masque-h2' => 'r1:warp:alone:h2',
+    'wireguard' => 'r1:warp:alone:wireguard',
+    'lantern' => 'r1:lantern:alone:none',
+    'torOnly' => 'r1:tor:alone:none',
+    'psiphonOnly' => 'r1:psiphon:alone:none',
+    'torChain' => priorKey(RouteFamily.tor, RouteShape.chain),
+    'torReverse' => priorKey(RouteFamily.tor, RouteShape.reverse),
+    'psiphonChain' => priorKey(RouteFamily.psiphon, RouteShape.chain),
+    'psiphonReverse' => priorKey(RouteFamily.psiphon, RouteShape.reverse),
+    'lanternChain' => priorKey(RouteFamily.lantern, RouteShape.chain),
+    'lanternReverse' => priorKey(RouteFamily.lantern, RouteShape.reverse),
+    _ => null, // gool / mim / gool-classic stay IAPE-only
+  };
 
   void _migrate(IapeStore v1) {
     var any = false;
@@ -296,14 +302,14 @@ class RouteStore {
   }
 
   String encode() => jsonEncode({
-        'v': schemaVersion,
-        'c': {
-          for (final e in contexts.entries)
-            e.key: {for (final k in e.value.entries) k.key: k.value.toJson()},
-        },
-        if (lastSeen.isNotEmpty) 'seen': lastSeen,
-        if (migratedFromV1) 'mg': 1,
-      });
+    'v': schemaVersion,
+    'c': {
+      for (final e in contexts.entries)
+        e.key: {for (final k in e.value.entries) k.key: k.value.toJson()},
+    },
+    if (lastSeen.isNotEmpty) 'seen': lastSeen,
+    if (migratedFromV1) 'mg': 1,
+  });
 
   Future<void> flush() async {
     if (!dirty) return;

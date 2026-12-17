@@ -33,7 +33,10 @@ class PlatformCaps {
   final bool wireguard;
 
   static const android = PlatformCaps(
-      os: 'android', lantern: true, lanternHybrid: true);
+    os: 'android',
+    lantern: true,
+    lanternHybrid: true,
+  );
 }
 
 class RouteCatalog {
@@ -47,7 +50,11 @@ class RouteCatalog {
     final out = <RouteCandidate>[];
     void add(RouteFamily f, RouteShape s, WarpTransport t) {
       final c = RouteCandidate(
-          family: f, shape: s, transport: t, protocol: RouteTiles.tileOf(f, s, t));
+        family: f,
+        shape: s,
+        transport: t,
+        protocol: RouteTiles.tileOf(f, s, t),
+      );
       if (c.isWellFormed) out.add(c);
     }
 

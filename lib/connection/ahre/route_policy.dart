@@ -94,10 +94,10 @@ abstract final class RoutePolicy {
   static const maxAttempts = 3;
 
   static int rank(PrivacyClass c) => switch (c) {
-        PrivacyClass.anonymity => 2,
-        PrivacyClass.circumvention => 1,
-        PrivacyClass.warp => 0,
-      };
+    PrivacyClass.anonymity => 2,
+    PrivacyClass.circumvention => 1,
+    PrivacyClass.warp => 0,
+  };
 
   static RouteDecision evaluate(RouteCatalog catalog, RouteIntent intent) {
     final allowed = <RouteCandidate>[];
@@ -122,10 +122,13 @@ abstract final class RoutePolicy {
         case AutoScope.extended:
           break;
       }
-      if (!intent.allowTransportSwitch && _transportConflict(a, r, intent.masqueTransport)) {
+      if (!intent.allowTransportSwitch &&
+          _transportConflict(a, r, intent.masqueTransport)) {
         return ExclusionReason.transportLocked;
       }
-      if (intent.batterySaver && r.cores > 1) return ExclusionReason.batterySaver;
+      if (intent.batterySaver && r.cores > 1) {
+        return ExclusionReason.batterySaver;
+      }
       return null;
     }
 
@@ -143,7 +146,10 @@ abstract final class RoutePolicy {
         excluded[r.key] = w;
       }
     }
-    return RouteDecision(List.unmodifiable(allowed), Map.unmodifiable(excluded));
+    return RouteDecision(
+      List.unmodifiable(allowed),
+      Map.unmodifiable(excluded),
+    );
   }
 
   /// The user's MASQUE transport is held: a route whose WARP leg is MASQUE
@@ -151,16 +157,22 @@ abstract final class RoutePolicy {
   /// WOL (whose transport is fixed to H2 by construction) are not subject
   /// to the lock; a WireGuard anchor locks WARP-alone routes to WireGuard.
   static bool _transportConflict(
-      RouteCandidate anchor, RouteCandidate r, WarpTransport masque) {
+    RouteCandidate anchor,
+    RouteCandidate r,
+    WarpTransport masque,
+  ) {
     if (!r.hasWarp) return false;
     if (r.family == RouteFamily.lantern && r.shape == RouteShape.reverse) {
       return false;
     }
-    final at = anchor.transport == WarpTransport.none ? masque : anchor.transport;
+    final at = anchor.transport == WarpTransport.none
+        ? masque
+        : anchor.transport;
     if (at == WarpTransport.wireguard) {
       // Hybrids ride MASQUE only: a WireGuard user keeps WireGuard for
       // WARP-alone, and hybrids are judged on their own MASQUE leg.
-      return r.family == RouteFamily.warp && r.transport != WarpTransport.wireguard;
+      return r.family == RouteFamily.warp &&
+          r.transport != WarpTransport.wireguard;
     }
     if (r.transport == WarpTransport.wireguard) return true;
     return r.transport != at;
