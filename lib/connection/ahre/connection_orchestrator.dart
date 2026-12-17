@@ -37,8 +37,6 @@ class AttemptOutcome {
     this.stageMs = const {},
     this.networkChanged = false,
     this.cancelled = false,
-    this.networkUnavailable = false,
-    this.pausedMs = 0,
   });
 
   /// The tunnel reports itself up.
@@ -51,16 +49,16 @@ class AttemptOutcome {
   final Map<RouteStage, int> stageMs;
   final bool networkChanged;
   final bool cancelled;
-
-  /// No usable network appeared within the wait budget: the walk ends
-  /// (no route can cure it) and nothing is learned.
-  final bool networkUnavailable;
-
-  /// Time the runner spent waiting for a usable network before dialing.
-  /// It does not count against the walk deadline (the deadline measures
-  /// connection attempts, not time without a network — as IAPE's walk).
-  final int pausedMs;
 }
+
+/// Result of waiting for a usable device network before an attempt.
+enum NetGate { usable, unavailable, cancelled }
+
+/// Waits (bounded by [budget], cancellable) until the device network is
+/// usable. Called by the orchestrator before every attempt, with the time
+/// left until the walk's ONE absolute deadline: a network wait consumes
+/// the deadline like every other stage (architecture §8).
+typedef NetworkGate = Future<NetGate> Function(Duration budget);
 
 typedef AttemptRunner = Future<AttemptOutcome> Function(
   RouteCandidate route,
@@ -159,8 +157,10 @@ class ConnectionOrchestrator {
     required NetworkProfile profile,
     required AttemptRunner run,
     required bool Function() cancelled,
+    NetworkGate? awaitNetwork,
   }) async {
-    var start = _now();
+    // ONE absolute instant (architecture §8): never moved or extended.
+    final start = _now();
     final nc = profile.context.classKey;
     journal.add(JournalKind.walkStart, atMs: start, netClass: nc);
     final decision = RoutePolicy.evaluate(catalog, intent);
@@ -194,6 +194,24 @@ class ConnectionOrchestrator {
         return WalkResult(WalkEnd.cancelled, null, attempts, lastCode);
       }
       final r = ordered[i];
+      // Outcome precedence: user cancel > no usable network > deadline.
+      if (awaitNetwork != null) {
+        final g = await awaitNetwork(
+          NetworkIntelligence.remaining(profile, start, _now()),
+        );
+        if (g == NetGate.cancelled || cancelled()) {
+          return WalkResult(WalkEnd.cancelled, null, attempts, lastCode);
+        }
+        if (g == NetGate.unavailable) {
+          journal.add(JournalKind.walkNetworkDown, atMs: _now(), netClass: nc);
+          return WalkResult(
+            WalkEnd.networkUnavailable,
+            null,
+            attempts,
+            'networkUnavailable',
+          );
+        }
+      }
       final now = _now();
       final left = NetworkIntelligence.remaining(profile, start, now);
       if (left < minWindow) {
@@ -209,18 +227,9 @@ class ConnectionOrchestrator {
       journal.add(JournalKind.attempt, atMs: now, route: r.key, netClass: nc);
       final out = await run(r, window);
       final end = _now();
-      start += out.pausedMs.clamp(0, end - now);
-      final ms = end - now - out.pausedMs.clamp(0, end - now);
+      final ms = end - now;
       if (out.cancelled || cancelled()) {
         return WalkResult(WalkEnd.cancelled, null, attempts, lastCode);
-      }
-      if (out.networkUnavailable) {
-        return WalkResult(
-          WalkEnd.networkUnavailable,
-          null,
-          attempts,
-          out.failCode ?? 'networkUnavailable',
-        );
       }
       if (out.ok && out.dataPathProven) {
         scorer.record(profile.scoreContext, r, end, stageMs: out.stageMs);

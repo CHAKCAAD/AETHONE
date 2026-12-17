@@ -50,10 +50,12 @@ class Harness {
     AttemptOutcome Function(RouteCandidate r, int n) behave, {
     int costMs = 3000,
     bool Function()? cancelled,
+    NetworkGate? awaitNetwork,
   }) {
     return orch.walk(
       intent: intent,
       profile: profile,
+      awaitNetwork: awaitNetwork,
       cancelled: cancelled ?? () => false,
       run: (r, w) async {
         tried.add(r);
@@ -167,40 +169,112 @@ void main() {
     expect(st.stages[RouteStage.dataPath]!.failed, 0);
   });
 
-  test(
-    'no usable network: walk ends, nothing learned, wait not billed',
-    () async {
+  group('deadline contract (architecture §8): one absolute instant', () {
+    final a = route(ProtocolId.torOnly);
+    final intent = RouteIntent(anchor: a, scope: AutoScope.shape);
+
+    test('no usable network → networkUnavailable, nothing dialled or '
+        'learned; the wait got exactly the time left', () async {
       final h = Harness();
-      final a = route(ProtocolId.torOnly);
+      final budgets = <Duration>[];
       final res = await h.walk(
-        RouteIntent(anchor: a, scope: AutoScope.shape),
-        (_, _) => const AttemptOutcome(
-          ok: false,
-          networkUnavailable: true,
-          failCode: 'networkUnavailable',
-        ),
+        intent,
+        (_, _) => ok,
+        awaitNetwork: (left) async {
+          budgets.add(left);
+          h.now += left.inMilliseconds; // waited it all
+          return NetGate.unavailable;
+        },
       );
       expect(res.end, WalkEnd.networkUnavailable);
-      expect(h.tried.length, 1);
+      expect(h.tried, isEmpty);
       expect(h.store.contexts, isEmpty);
+      expect(budgets.single, h.profile.walkDeadline);
+    });
 
-      // A long network wait inside an attempt does not eat the deadline.
-      final h2 = Harness();
-      final res2 = await h2.walk(
-        RouteIntent(anchor: a, scope: AutoScope.shape),
-        (_, n) => n < 3
-            ? const AttemptOutcome(
-                ok: false,
-                failCode: 'torBootstrapFailed',
-                pausedMs: 55000,
-              )
-            : ok,
-        costMs: 58000, // 55 s waiting + 3 s dialling
+    test('a network wait CONSUMES the deadline: window shrinks, and a wait '
+        'that leaves < minWindow ends as deadline, not unavailable', () async {
+      final h = Harness();
+      final d = h.profile.walkDeadline.inMilliseconds;
+      var call = 0;
+      final res = await h.walk(
+        intent,
+        (_, _) =>
+            const AttemptOutcome(ok: false, failCode: 'torBootstrapFailed'),
+        costMs: 1000,
+        awaitNetwork: (left) async {
+          call++;
+          if (call == 1) {
+            // network came back after most of the deadline
+            h.now += d - 20000;
+          }
+          if (call == 2) {
+            h.now += 15000; // a second outage eats the rest
+          }
+          return NetGate.usable;
+        },
       );
-      expect(res2.end, WalkEnd.connected);
-      expect(h2.tried.length, 3);
-    },
-  );
+      expect(
+        h.windows.first,
+        const Duration(seconds: 20),
+        reason: 'route window = what is left after the wait',
+      );
+      expect(res.end, WalkEnd.deadline);
+      expect(h.tried.length, 1);
+    });
+
+    test('precedence: user cancel during the network wait is cancel, never '
+        'networkUnavailable or deadline', () async {
+      final h = Harness();
+      var cancelled = false;
+      final res = await h.walk(
+        intent,
+        (_, _) => ok,
+        cancelled: () => cancelled,
+        awaitNetwork: (left) async {
+          h.now += left.inMilliseconds;
+          cancelled = true;
+          return NetGate.cancelled;
+        },
+      );
+      expect(res.end, WalkEnd.cancelled);
+      expect(h.tried, isEmpty);
+    });
+
+    test('the deadline never moves: total wall time ≤ walkDeadline whatever '
+        'the waits and attempts do', () async {
+      for (final seed in [1, 2, 3, 4, 5, 6, 7, 8]) {
+        final h = Harness();
+        final t0 = h.now;
+        final rnd = seed * 7919;
+        await h.walk(
+          intent,
+          (_, n) => const AttemptOutcome(ok: false, failCode: 'unknown'),
+          costMs: 5000 + (rnd % 9000),
+          awaitNetwork: (left) async {
+            h.now += ((rnd % 13) * 1000).clamp(0, left.inMilliseconds);
+            return NetGate.usable;
+          },
+        );
+        // the last attempt may run its own window to the end, never past it
+        expect(
+          h.starts.every((s) => s - t0 < h.profile.walkDeadline.inMilliseconds),
+          isTrue,
+          reason: 'seed $seed',
+        );
+      }
+    });
+  });
+
+  test('profile: the app\'s manual worst case is the deadline (no new '
+      'number)', () {
+    final p = NetworkIntelligence(RouteStore(MemoryIapeKv())).profile(
+      const NetworkContext(transport: 'cellular', id: 'x'),
+      const PowerState(),
+      manualDeadline: const Duration(seconds: 480),
+    );
+    expect(p.walkDeadline, const Duration(seconds: 480));
+  });
 
   test('cancel: silent, nothing learned', () async {
     final h = Harness();

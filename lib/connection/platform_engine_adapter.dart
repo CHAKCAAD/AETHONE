@@ -1685,33 +1685,34 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       context: ctx,
       power: power,
       cancelled: () => _stale(gen),
+      // Architecture §8: the hard deadline is the manual worst case of the
+      // anchor today (listener budget + its readyBudget) — no new number.
+      manualDeadline: _listenerBudget +
+          readyBudget(
+            anchor.protocol,
+            core: config.coreSettings,
+            scanSpeed: config.scanSpeed,
+          ),
+      // Same rule as the IAPE walk: no usable network / a captive portal is
+      // not a route failure. The wait is bounded by the base 120 s budget
+      // AND by what is left of the walk's one absolute deadline.
+      awaitNetwork: (left) async {
+        if (_net.usable && !_net.flapping) return NetGate.usable;
+        final w = await _net.waitUsable(
+          budget: left < _networkWaitBudget ? left : _networkWaitBudget,
+          cancelled: () => _stale(gen),
+        );
+        if (w == NetWaitOutcome.cancelled || _stale(gen)) {
+          return NetGate.cancelled;
+        }
+        return w == NetWaitOutcome.timedOut
+            ? NetGate.unavailable
+            : NetGate.usable;
+      },
       run: (r, window) async {
         if (attemptNo > 0) await _waitForPortFree(gen, _activePort);
         if (_stale(gen)) {
           return const AttemptOutcome(ok: false, cancelled: true);
-        }
-        // Same rule as the IAPE walk: no usable network / a captive portal
-        // is not a route failure — wait (bounded, cancellable) and keep that
-        // time out of the walk deadline.
-        var pausedMs = 0;
-        if (!_net.usable || _net.flapping) {
-          final sw = Stopwatch()..start();
-          final w = await _net.waitUsable(
-            budget: _networkWaitBudget,
-            cancelled: () => _stale(gen),
-          );
-          pausedMs = sw.elapsedMilliseconds;
-          if (w == NetWaitOutcome.cancelled || _stale(gen)) {
-            return const AttemptOutcome(ok: false, cancelled: true);
-          }
-          if (w == NetWaitOutcome.timedOut) {
-            return AttemptOutcome(
-              ok: false,
-              networkUnavailable: true,
-              failCode: _net.unusableReason ?? 'networkUnavailable',
-              pausedMs: pausedMs,
-            );
-          }
         }
         attemptNo++;
         _controller.add(
@@ -1750,7 +1751,6 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           failCode: code ?? _lastFailCode,
           networkChanged: _net.disruptions != netEpoch,
           cancelled: _stale(gen),
-          pausedMs: pausedMs,
         );
       },
     );
@@ -1776,7 +1776,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (res.lastCode == 'vpnPermissionDenied') return; // already emitted
         _emitFail(res.lastCode!, lastMsg);
       case WalkEnd.networkUnavailable:
-        _emitFail(res.lastCode!, 'no usable network');
+        _emitFail(
+          _net.unusableReason ?? 'networkUnavailable',
+          'no usable network',
+        );
       case WalkEnd.exhausted:
       case WalkEnd.deadline:
       case WalkEnd.policyBlocked:

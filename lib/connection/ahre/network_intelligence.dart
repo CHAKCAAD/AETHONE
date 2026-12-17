@@ -78,7 +78,16 @@ class NetworkIntelligence {
   /// Minimum decayed bootstrap attempts on each wire before a verdict.
   static const double udpMinEvidence = 3;
 
-  NetworkProfile profile(NetworkContext ctx, PowerState power) {
+  /// [manualDeadline] — architecture §8: the walk's hard deadline is the
+  /// worst case of a MANUAL connect of the anchor today (listener budget +
+  /// its readyBudget); no new number. The app always passes it. The
+  /// learned 45/60/75 s values below are only a fallback for callers with
+  /// no manual budget (pure unit use) and are never used by the app.
+  NetworkProfile profile(
+    NetworkContext ctx,
+    PowerState power, {
+    Duration? manualDeadline,
+  }) {
     final sc = ScoreContext(network: ctx.key, cls: ctx.classKey);
     final cold = !_hasEvidence(ctx.key) && !_hasEvidence(ctx.classKey);
     var deadline = cold ? coldDeadline : baseDeadline;
@@ -88,6 +97,7 @@ class NetworkIntelligence {
       );
     }
     if (deadline > maxDeadline) deadline = maxDeadline;
+    if (manualDeadline != null) deadline = manualDeadline;
     final preflight = !ctx.metered && !power.batterySaver;
     return NetworkProfile(
       context: ctx,

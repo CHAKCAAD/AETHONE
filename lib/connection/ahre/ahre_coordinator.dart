@@ -143,14 +143,21 @@ class AhreCoordinator {
     required PowerState power,
     required AttemptRunner run,
     required bool Function() cancelled,
+    Duration? manualDeadline,
+    NetworkGate? awaitNetwork,
   }) async {
     await load();
-    final profile = intelligence.profile(context, power);
+    final profile = intelligence.profile(
+      context,
+      power,
+      manualDeadline: manualDeadline,
+    );
     final res = await orchestrator.walk(
       intent: intent,
       profile: profile,
       run: run,
       cancelled: cancelled,
+      awaitNetwork: awaitNetwork,
     );
     if (store.dirty) {
       store.prune();

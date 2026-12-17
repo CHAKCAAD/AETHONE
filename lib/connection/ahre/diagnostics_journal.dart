@@ -27,6 +27,7 @@ enum JournalKind {
   recoveryDone,
   failedClosed,
   userStop,
+  walkNetworkDown,
 }
 
 class JournalEntry {
