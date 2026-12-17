@@ -61,6 +61,11 @@ import 'package:flutter/services.dart';
 
 import '../core/app_activity.dart';
 import '../core/app_assets.dart';
+import 'ahre/ahre_coordinator.dart';
+import 'ahre/connection_orchestrator.dart';
+import 'ahre/network_intelligence.dart';
+import 'ahre/route_model.dart';
+import 'ahre/route_policy.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
 import 'aether_process_gate.dart';
@@ -1320,6 +1325,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (_stale(gen)) return;
       final config = _config;
       if (config != null &&
+          AhreCoordinator.handles(config.selectedProtocol, ahreScope)) {
+        // AHRE M3 — behind AhreFlags.orchestrator (default OFF) and only
+        // for a non-Fixed scope: Fixed is the plain manual walk below.
+        await _ahreConnect(gen, config);
+      } else if (config != null &&
           config.protocolModeSmart &&
           config.selectedProtocol == ProtocolId.auto) {
         await _smartConnect(gen, config);
@@ -1543,6 +1553,102 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       'Auto tried ${entries.length} candidates; the last failure was '
       '$lastCode — $lastMsg',
     );
+  }
+
+  /// AHRE — how far AUTO may move from the user's tile (M4 binds it to
+  /// settings). Fixed = the existing manual behaviour, untouched.
+  AutoScope ahreScope = AutoScope.fixed;
+
+  /// AHRE M3 — a family AUTO walk through the orchestrator. Each attempt
+  /// is the existing [_connectInner] (generation/cancel, Protection Hold,
+  /// Kill Switch, the end-to-end probe as the only path to Connected);
+  /// the orchestrator only decides which admitted route runs next, under
+  /// one hard deadline, and learns per stage.
+  Future<void> _ahreConnect(int gen, EngineConfigSource config) async {
+    final h2 = config.coreSettings.h2Transport;
+    final anchor = AhreCoordinator.anchorOf(config.selectedProtocol, h2: h2)!;
+    final ahre = AhreCoordinator.instance;
+    await ahre.load(v1: _iape.store);
+    final ctx = await _iape.readContext();
+    if (_stale(gen)) return;
+    const power = PowerState();
+    final intent = ahre.intent(
+      anchor: anchor,
+      scope: ahreScope,
+      h2: h2,
+      power: power,
+      metered: ctx.metered,
+    );
+    var attemptNo = 0;
+    var lastMsg = '';
+    final res = await ahre.walk(
+      intent: intent,
+      context: ctx,
+      power: power,
+      cancelled: () => _stale(gen),
+      run: (r, window) async {
+        if (attemptNo > 0) await _waitForPortFree(gen, _activePort);
+        if (_stale(gen)) {
+          return const AttemptOutcome(ok: false, cancelled: true);
+        }
+        attemptNo++;
+        _controller.add(
+          EngineSmartAttempt(r.protocol, attemptNo, RoutePolicy.maxAttempts),
+        );
+        final wantH2 = switch (r.transport) {
+          WarpTransport.h2 => true,
+          WarpTransport.h3 => false,
+          _ => null,
+        };
+        final settings = wantH2 == null || wantH2 == h2
+            ? null
+            : (CoreSettings.fromJson(
+                (jsonDecode(jsonEncode(config.coreSettings.toJson())) as Map)
+                    .cast<String, dynamic>(),
+              )..h2Transport = wantH2);
+        String? code;
+        _lastFailCode = null;
+        final netEpoch = _net.disruptions;
+        final ok = await _connectInner(
+          gen,
+          legOverride: r.protocol,
+          coreOverride: settings,
+          attemptWindow: window,
+          autoSession: true,
+          onCandidateFail: (c, m) {
+            code = c;
+            lastMsg = m;
+          },
+        );
+        return AttemptOutcome(
+          ok: ok,
+          // _connectInner returns true only after its end-to-end probe.
+          dataPathProven: ok,
+          // A permission denial bypasses onCandidateFail (it emits itself).
+          failCode: code ?? _lastFailCode,
+          networkChanged: _net.disruptions != netEpoch,
+          cancelled: _stale(gen),
+        );
+      },
+    );
+    if (_stale(gen)) return;
+    switch (res.end) {
+      case WalkEnd.connected:
+        _controller.add(EngineSmartResolved(res.connected!.protocol));
+      case WalkEnd.cancelled:
+        return;
+      case WalkEnd.terminal:
+        if (res.lastCode == 'vpnPermissionDenied') return; // already emitted
+        _emitFail(res.lastCode!, lastMsg);
+      case WalkEnd.exhausted:
+      case WalkEnd.deadline:
+      case WalkEnd.policyBlocked:
+        _emitFail(
+          'smartExhausted',
+          'AHRE ${res.end.name} after ${res.attempts.length} attempt(s); '
+          'last: ${res.lastCode}',
+        );
+    }
   }
 
   /// A MANUAL connect, recorded: the engine learns from the user's own

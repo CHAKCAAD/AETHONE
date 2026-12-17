@@ -6,6 +6,10 @@
 /// never in the catalog — it is not «excluded», it does not exist here.
 library;
 
+import 'dart:io' show Platform;
+
+import '../lantern_platform.dart';
+
 import 'route_model.dart';
 
 /// What the running build/platform can do. Read once per walk by the app
@@ -36,6 +40,14 @@ class PlatformCaps {
     os: 'android',
     lantern: true,
     lanternHybrid: true,
+  );
+
+  /// The running platform, with Lantern support from the existing
+  /// [LanternPlatform] gate (no second source of truth).
+  static PlatformCaps current() => PlatformCaps(
+    os: Platform.operatingSystem,
+    lantern: LanternPlatform.supported,
+    lanternHybrid: LanternPlatform.hybridSupported,
   );
 }
 

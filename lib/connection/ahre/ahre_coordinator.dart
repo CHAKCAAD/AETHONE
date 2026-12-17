@@ -1,0 +1,156 @@
+/// AHRE — Coordinator (M3): the single entry point the engine adapter
+/// calls. Owns the AHRE singletons (store v2, scorer, journal, network
+/// intelligence) and turns the user's settings into a [RouteIntent].
+///
+/// Everything here is OFF unless [AhreFlags.orchestrator] is on. With the
+/// flag off the adapter never calls [walk], so manual connect, base AUTO
+/// (IAPE's MASQUE/WireGuard/gool/mim/Lantern ladder) and every existing
+/// lifecycle path behave exactly as on the base branch.
+library;
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/app_assets.dart';
+import '../iape/iape_store.dart';
+import 'connection_orchestrator.dart';
+import 'diagnostics_journal.dart';
+import 'network_intelligence.dart';
+import 'route_catalog.dart';
+import 'route_model.dart';
+import 'route_policy.dart';
+import 'route_scorer.dart';
+import 'route_store.dart';
+
+/// Feature flags. Compile-time defaults; each flips only after its gate
+/// (docs: unit + CI for M3/M4/M5; device security gate for M6/M7).
+abstract final class AhreFlags {
+  /// M3: family AUTO walks through the orchestrator.
+  static bool orchestrator = false;
+
+  /// M5: Session Supervisor drives recovery/failover.
+  static bool supervisor = false;
+
+  /// M6: reuse the live TUN for same-target recovery.
+  static bool tunReuse = false;
+
+  /// M7: zeptun native retarget / make-before-break. Device gate only.
+  static bool nativeRetarget = false;
+
+  /// M8: bounded preflight before a cold walk.
+  static bool preflight = false;
+
+  static Map<String, bool> snapshot() => {
+    'orchestrator': orchestrator,
+    'supervisor': supervisor,
+    'tunReuse': tunReuse,
+    'nativeRetarget': nativeRetarget,
+    'preflight': preflight,
+  };
+}
+
+class PrefsRouteKv implements IapeKv {
+  @override
+  Future<String?> read() async =>
+      (await SharedPreferences.getInstance()).getString(RouteStore.prefsKey);
+  @override
+  Future<void> write(String value) async =>
+      (await SharedPreferences.getInstance()).setString(
+        RouteStore.prefsKey,
+        value,
+      );
+  @override
+  Future<void> clear() async =>
+      (await SharedPreferences.getInstance()).remove(RouteStore.prefsKey);
+}
+
+class AhreCoordinator {
+  AhreCoordinator({
+    required this.catalog,
+    required IapeKv kv,
+    int Function()? clock,
+  }) : store = RouteStore(kv),
+       _clock = clock {
+    scorer = RouteScorer(store);
+    intelligence = NetworkIntelligence(store);
+    orchestrator = ConnectionOrchestrator(
+      catalog: catalog,
+      scorer: scorer,
+      journal: journal,
+      clock: clock,
+    );
+  }
+
+  static AhreCoordinator? _instance;
+  static AhreCoordinator get instance => _instance ??= AhreCoordinator(
+    catalog: RouteCatalog.forPlatform(PlatformCaps.current()),
+    kv: PrefsRouteKv(),
+  );
+
+  final RouteCatalog catalog;
+  final RouteStore store;
+  final DiagnosticsJournal journal = DiagnosticsJournal();
+  late final RouteScorer scorer;
+  late final NetworkIntelligence intelligence;
+  late final ConnectionOrchestrator orchestrator;
+  final int Function()? _clock;
+  bool _loaded = false;
+
+  Future<void> load({IapeStore? v1}) async {
+    if (_loaded) return;
+    _loaded = true;
+    await store.load(v1: v1);
+  }
+
+  /// The route the user's tile + MASQUE switch denote; null for AUTO and
+  /// tiles that are not AHRE routes (gool/mim): those keep the base path.
+  static RouteCandidate? anchorOf(ProtocolId tile, {required bool h2}) =>
+      tile == ProtocolId.auto ? null : RouteTiles.routeOf(tile, h2: h2);
+
+  /// Whether a connect should go through AHRE at all.
+  static bool handles(ProtocolId tile, AutoScope scope) =>
+      AhreFlags.orchestrator &&
+      scope != AutoScope.fixed &&
+      anchorOf(tile, h2: false) != null;
+
+  RouteIntent intent({
+    required RouteCandidate anchor,
+    required AutoScope scope,
+    required bool h2,
+    Set<RouteFamily>? enabledFamilies,
+    bool allowTransportSwitch = false,
+    PowerState power = const PowerState(),
+    bool metered = false,
+  }) => RouteIntent(
+    anchor: anchor,
+    scope: scope,
+    enabledFamilies: enabledFamilies ?? RouteFamily.values.toSet(),
+    allowTransportSwitch: allowTransportSwitch,
+    masqueTransport: h2 ? WarpTransport.h2 : WarpTransport.h3,
+    batterySaver: power.batterySaver,
+    metered: metered,
+  );
+
+  Future<WalkResult> walk({
+    required RouteIntent intent,
+    required NetworkContext context,
+    required PowerState power,
+    required AttemptRunner run,
+    required bool Function() cancelled,
+  }) async {
+    await load();
+    final profile = intelligence.profile(context, power);
+    final res = await orchestrator.walk(
+      intent: intent,
+      profile: profile,
+      run: run,
+      cancelled: cancelled,
+    );
+    if (store.dirty) {
+      store.prune();
+      await store.flush();
+    }
+    return res;
+  }
+
+  int now() => (_clock ?? () => DateTime.now().millisecondsSinceEpoch)();
+}
