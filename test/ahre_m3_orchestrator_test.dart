@@ -167,6 +167,41 @@ void main() {
     expect(st.stages[RouteStage.dataPath]!.failed, 0);
   });
 
+  test(
+    'no usable network: walk ends, nothing learned, wait not billed',
+    () async {
+      final h = Harness();
+      final a = route(ProtocolId.torOnly);
+      final res = await h.walk(
+        RouteIntent(anchor: a, scope: AutoScope.shape),
+        (_, _) => const AttemptOutcome(
+          ok: false,
+          networkUnavailable: true,
+          failCode: 'networkUnavailable',
+        ),
+      );
+      expect(res.end, WalkEnd.networkUnavailable);
+      expect(h.tried.length, 1);
+      expect(h.store.contexts, isEmpty);
+
+      // A long network wait inside an attempt does not eat the deadline.
+      final h2 = Harness();
+      final res2 = await h2.walk(
+        RouteIntent(anchor: a, scope: AutoScope.shape),
+        (_, n) => n < 3
+            ? const AttemptOutcome(
+                ok: false,
+                failCode: 'torBootstrapFailed',
+                pausedMs: 55000,
+              )
+            : ok,
+        costMs: 58000, // 55 s waiting + 3 s dialling
+      );
+      expect(res2.end, WalkEnd.connected);
+      expect(h2.tried.length, 3);
+    },
+  );
+
   test('cancel: silent, nothing learned', () async {
     final h = Harness();
     var c = false;

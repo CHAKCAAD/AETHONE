@@ -150,20 +150,62 @@ class RouteScorer {
     r.key,
   ];
 
-  /// Posterior mean of one stage through both hierarchies.
+  /// Posterior mean of one stage through both hierarchies, counting every
+  /// recorded event EXACTLY ONCE.
+  ///
+  /// [record] writes one attempt into every level (global/class/network ×
+  /// family/shape/route), so a coarser level CONTAINS its finer levels.
+  /// Chaining the raw counts counted each event up to nine times and made
+  /// the posterior overconfident. Each level now contributes only its
+  /// EXCLUSIVE evidence (its counts minus the next finer level on this
+  /// route's path), weighted by its relevance (≤ 1), and its posterior
+  /// mean becomes the next level's prior with a fixed strength
+  /// (empirical-Bayes shrinkage):
+  ///
+  ///   base → family@global ∖ shape@global → shape@global ∖ route@global
+  ///        → route@global ∖ route@class → route@class ∖ route@network
+  ///        → route@network
+  ///
+  /// All levels are decayed to the same instant first, so the
+  /// subtraction is exact (clamped at 0 against rounding).
   double _stageP(ScoreContext ctx, RouteCandidate r, RouteStage s, int nowMs) {
+    ({double p, double f}) counts(String c, String k) {
+      final rs = store.peek(c, k);
+      if (rs == null) return (p: 0, f: 0);
+      rs.decayTo(nowMs, tuning.halfLife);
+      final st = rs.stages[s];
+      if (st == null) return (p: 0, f: 0);
+      return (p: st.passed, f: st.failed);
+    }
+
+    const g = ScoreContext.global;
+    final keys = _statKeys(r); // family, shape, route
+    final chain = ctx.chain; // global, [class], [network]
+    final path = <({double p, double f})>[
+      counts(g, keys[0]),
+      counts(g, keys[1]),
+      for (final c in chain) counts(c, keys[2]),
+    ];
+    // Relevance of each level's exclusive evidence to THIS route here:
+    // siblings and other networks inform, but less than the route's own
+    // history on this network (weight 1). Weights ≤ 1, each event once.
+    final w = <double>[
+      0.25, // other shapes of the family
+      0.5, // other routes of the shape
+      if (chain.length == 1) 1.0 else 0.5, // this route, other classes
+      if (chain.length == 3) 0.75 else if (chain.length == 2) 1.0, // class
+      if (chain.length == 3) 1.0, // this network
+    ];
     var mean = basePrior(s);
-    for (final c in ctx.chain) {
-      for (final k in _statKeys(r)) {
-        final rs = store.peek(c, k);
-        if (rs == null) continue;
-        rs.decayTo(nowMs, tuning.halfLife);
-        final st = rs.stages[s];
-        if (st == null || st.reached <= 0) continue;
-        final a = tuning.priorStrength * mean + st.passed;
-        final b = tuning.priorStrength * (1 - mean) + st.failed;
-        mean = a / (a + b);
-      }
+    for (var i = 0; i < path.length; i++) {
+      final cur = path[i];
+      final next = i + 1 < path.length ? path[i + 1] : (p: 0.0, f: 0.0);
+      final p = w[i] * math.max(0.0, cur.p - next.p);
+      final f = w[i] * math.max(0.0, cur.f - next.f);
+      if (p + f <= 1e-9) continue;
+      final a = tuning.priorStrength * mean + p;
+      final b = tuning.priorStrength * (1 - mean) + f;
+      mean = a / (a + b);
     }
     return mean.clamp(0.001, 0.999);
   }

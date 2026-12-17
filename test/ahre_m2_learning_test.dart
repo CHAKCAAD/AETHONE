@@ -36,6 +36,27 @@ void main() {
       }
     });
 
+    test('each event counts once: n failures equal one Beta update', () {
+      // A single route on one network, nothing else recorded: the path
+      // family→shape→route@global→@class all have ZERO exclusive evidence,
+      // so the posterior is exactly basePrior shrunk by the n events once.
+      for (final n in [1, 3, 10]) {
+        final s = RouteScorer(fresh());
+        final r = route(ProtocolId.psiphonOnly);
+        for (var i = 0; i < n; i++) {
+          s.record(ctx, r, t0, failedAt: RouteStage.bootstrap);
+        }
+        final m = RouteScorer.basePrior(RouteStage.bootstrap);
+        const k = 2.0;
+        final expected = (k * m) / (k + n);
+        expect(
+          s.score(ctx, r, t0).stageP[RouteStage.bootstrap],
+          closeTo(expected, 1e-9),
+          reason: 'n=$n',
+        );
+      }
+    });
+
     test('success raises P, failure lowers it, at the failing stage', () {
       final s = RouteScorer(fresh());
       final tor = route(ProtocolId.torOnly);

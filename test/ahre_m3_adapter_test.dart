@@ -1,6 +1,7 @@
 // AHRE M3/M5 — the adapter hook, end to end against the scripted core and
 // the Android VPN model (the same rig the Phase 1.2 × IAPE tests use).
 import 'package:aethone/connection/ahre/ahre_coordinator.dart';
+import 'package:aethone/connection/ahre/network_intelligence.dart';
 import 'package:aethone/connection/ahre/route_policy.dart';
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/connection_state.dart';
@@ -8,6 +9,7 @@ import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/iape/iape_hub.dart';
+import 'package:aethone/connection/network_recovery.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/core/app_assets.dart';
@@ -171,6 +173,120 @@ void main() {
       await r.until(() => r.last == VpnState.failed);
       expect(r.tried, [ProtocolId.masque]);
       expect(r.states.last.errorCode, 'smartExhausted');
+    } finally {
+      await r.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  group('M5 recovery at the adapter level (scripted core)', () {
+    Future<_Rig> upOnAhre(
+      List<String> outcomes, {
+      bool transportSwitch = true,
+    }) async {
+      AhreFlags.orchestrator = true;
+      final r = _Rig(
+        outcomes,
+        _Config(ProtocolId.masque, AutoScope.shape, transportSwitch),
+      );
+      await r.adapter.connect();
+      await r.until(() => r.last == VpnState.connected);
+      return r;
+    }
+
+    test('supervisor OFF: a dead AHRE session is never re-dialled behind '
+        'the user (manual-pick semantics)', () async {
+      final r = await upOnAhre(['ok', 'ok']);
+      try {
+        r.core.kill(); // listener gone: the recovery probes fail
+        r.adapter.debugHealthFailed();
+        await Future<void>.delayed(const Duration(seconds: 24));
+        // Identical to the base MANUAL-pick policy (giveUp: the drop is
+        // recorded, nothing is re-dialled; the core-death / ticker paths own
+        // the end state, as for any manual session).
+        expect(r.core.starts, 1, reason: 'no retry, no failover');
+        expect(r.vpn.startRequests, 1, reason: 'no new tunnel either');
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('supervisor ON: same route retried first and reconnects; every '
+        're-dial stops the old session as RECONNECT (native hold)', () async {
+      final r = await upOnAhre(['ok', 'ok']);
+      AhreFlags.supervisor = true;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 2, maxMs: 60000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        final resolved = r.events.whereType<EngineSmartResolved>().toList();
+        expect(resolved.last.protocol, ProtocolId.masque, reason: 'same route');
+        expect(r.vpn.stopReasons, contains('reconnect'));
+        expect(
+          r.vpn.stopReasons,
+          isNot(contains('user')),
+          reason: 'never a full stop (no gap outside the hold)',
+        );
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('supervisor ON: retries exhausted → fails over to a gate-admitted '
+        'route, never outside the admitted set', () async {
+      final r = await upOnAhre(['ok', 'dead', 'dead', 'ok']);
+      final first = r.adapter.debugAhreRoute!;
+      AhreFlags.supervisor = true;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 4, maxMs: 90000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        final resolved = r.events.whereType<EngineSmartResolved>().toList();
+        final now = r.adapter.debugAhreRoute!;
+        expect(now.key, isNot(first.key), reason: 'failover moved route');
+        final admitted = RoutePolicy.evaluate(
+          AhreCoordinator.instance.catalog,
+          AhreCoordinator.instance.intent(
+            anchor: first,
+            scope: AutoScope.shape,
+            h2: false,
+            allowTransportSwitch: true,
+            power: const PowerState(),
+            metered: false,
+          ),
+        ).allowed.map((x) => x.key);
+        expect(admitted, contains(now.key), reason: 'gate-admitted only');
+        expect(resolved.last.protocol, now.protocol);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  });
+
+  test('AHRE walk waits for a usable network before dialling: no attempt '
+      'burns on a dead network, connects once it returns', () async {
+    AhreFlags.orchestrator = true;
+    final r = _Rig(['ok'], _Config(ProtocolId.masque, AutoScope.shape, true));
+    try {
+      r.adapter.networkPolicy.onEvent(
+        NetChange.lost,
+        present: false,
+        captive: false,
+      );
+      final connecting = r.adapter.connect();
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(r.core.starts, 0, reason: 'parked in the network wait');
+      r.adapter.networkPolicy.onEvent(
+        NetChange.available,
+        present: true,
+        captive: false,
+        validated: true,
+      );
+      await connecting;
+      await r.until(() => r.last == VpnState.connected);
+      expect(r.core.starts, 1);
+      expect(r.tried, [ProtocolId.masque], reason: 'the anchor, once');
     } finally {
       await r.dispose();
     }

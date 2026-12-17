@@ -1690,6 +1690,29 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (_stale(gen)) {
           return const AttemptOutcome(ok: false, cancelled: true);
         }
+        // Same rule as the IAPE walk: no usable network / a captive portal
+        // is not a route failure — wait (bounded, cancellable) and keep that
+        // time out of the walk deadline.
+        var pausedMs = 0;
+        if (!_net.usable || _net.flapping) {
+          final sw = Stopwatch()..start();
+          final w = await _net.waitUsable(
+            budget: _networkWaitBudget,
+            cancelled: () => _stale(gen),
+          );
+          pausedMs = sw.elapsedMilliseconds;
+          if (w == NetWaitOutcome.cancelled || _stale(gen)) {
+            return const AttemptOutcome(ok: false, cancelled: true);
+          }
+          if (w == NetWaitOutcome.timedOut) {
+            return AttemptOutcome(
+              ok: false,
+              networkUnavailable: true,
+              failCode: _net.unusableReason ?? 'networkUnavailable',
+              pausedMs: pausedMs,
+            );
+          }
+        }
         attemptNo++;
         _controller.add(
           EngineSmartAttempt(r.protocol, attemptNo, RoutePolicy.maxAttempts),
@@ -1727,6 +1750,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           failCode: code ?? _lastFailCode,
           networkChanged: _net.disruptions != netEpoch,
           cancelled: _stale(gen),
+          pausedMs: pausedMs,
         );
       },
     );
@@ -1751,6 +1775,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       case WalkEnd.terminal:
         if (res.lastCode == 'vpnPermissionDenied') return; // already emitted
         _emitFail(res.lastCode!, lastMsg);
+      case WalkEnd.networkUnavailable:
+        _emitFail(res.lastCode!, 'no usable network');
       case WalkEnd.exhausted:
       case WalkEnd.deadline:
       case WalkEnd.policyBlocked:
@@ -5472,6 +5498,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// session unhealthy (starts the IAPE recovery / failover path).
   @visibleForTesting
   void debugHealthFailed() => _onHealthFailed();
+
+  /// AHRE — the route the current AHRE session runs on (tests only).
+  @visibleForTesting
+  RouteCandidate? get debugAhreRoute => _ahreRoute;
 }
 
 class _PlatformPaths {

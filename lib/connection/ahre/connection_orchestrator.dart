@@ -37,6 +37,8 @@ class AttemptOutcome {
     this.stageMs = const {},
     this.networkChanged = false,
     this.cancelled = false,
+    this.networkUnavailable = false,
+    this.pausedMs = 0,
   });
 
   /// The tunnel reports itself up.
@@ -49,6 +51,15 @@ class AttemptOutcome {
   final Map<RouteStage, int> stageMs;
   final bool networkChanged;
   final bool cancelled;
+
+  /// No usable network appeared within the wait budget: the walk ends
+  /// (no route can cure it) and nothing is learned.
+  final bool networkUnavailable;
+
+  /// Time the runner spent waiting for a usable network before dialing.
+  /// It does not count against the walk deadline (the deadline measures
+  /// connection attempts, not time without a network — as IAPE's walk).
+  final int pausedMs;
 }
 
 typedef AttemptRunner = Future<AttemptOutcome> Function(
@@ -67,6 +78,9 @@ enum WalkEnd {
 
   /// The gate admitted nothing runnable (anchor not on this platform).
   policyBlocked,
+
+  /// No usable network within the wait budget.
+  networkUnavailable,
 }
 
 class WalkAttempt {
@@ -146,7 +160,7 @@ class ConnectionOrchestrator {
     required AttemptRunner run,
     required bool Function() cancelled,
   }) async {
-    final start = _now();
+    var start = _now();
     final nc = profile.context.classKey;
     journal.add(JournalKind.walkStart, atMs: start, netClass: nc);
     final decision = RoutePolicy.evaluate(catalog, intent);
@@ -195,9 +209,18 @@ class ConnectionOrchestrator {
       journal.add(JournalKind.attempt, atMs: now, route: r.key, netClass: nc);
       final out = await run(r, window);
       final end = _now();
-      final ms = end - now;
+      start += out.pausedMs.clamp(0, end - now);
+      final ms = end - now - out.pausedMs.clamp(0, end - now);
       if (out.cancelled || cancelled()) {
         return WalkResult(WalkEnd.cancelled, null, attempts, lastCode);
+      }
+      if (out.networkUnavailable) {
+        return WalkResult(
+          WalkEnd.networkUnavailable,
+          null,
+          attempts,
+          out.failCode ?? 'networkUnavailable',
+        );
       }
       if (out.ok && out.dataPathProven) {
         scorer.record(profile.scoreContext, r, end, stageMs: out.stageMs);
