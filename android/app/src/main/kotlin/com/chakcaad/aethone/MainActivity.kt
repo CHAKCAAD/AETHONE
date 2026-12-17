@@ -411,13 +411,18 @@ class MainActivity : FlutterActivity() {
                     // Security Phase 1 (B): Dart names WHO stops the tunnel
                     // ("user" | "reconnect" | "failure"); a reconnect keeps a
                     // blocking TUN up (no gap) — see ProtectionPolicy.
-                    AethoneVpnService.requestStop(
+                    // Core Lifecycle Phase 1: the stop names the tunnel
+                    // session it belongs to; a stale stop of an older
+                    // session never touches a newer one (StopGate). The
+                    // structured outcome goes back to Dart's lifecycle log.
+                    val outcome = AethoneVpnService.requestStop(
                         this,
                         com.chakcaad.aethone.net.ProtectionPolicy.StopKind.parse(
                             call.argument<String>("reason"),
                         ),
+                        call.argument<Int>("session"),
                     )
-                    result.success(null)
+                    result.success(outcome)
                 }
                 // Security Phase 1 — the protection status / settings.
                 "protectionStatus" -> result.success(AethoneVpnService.protection(this))

@@ -1644,7 +1644,8 @@ jobs:
           for f in test/security_phase1_2_iape_revocation_test.dart \
                    test/iape_revoked_learning_test.dart \
                    test/vpn_consent_lost_l10n_test.dart \
-                   test/security_phase1_2_revoke_notice_test.dart; do
+                   test/security_phase1_2_revoke_notice_test.dart \
+                   test/core_lifecycle_phase1_test.dart; do
             [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
             flutter test --reporter json "$f" > "/tmp/$(basename "$f" .dart).json" || true
           done
@@ -1657,6 +1658,9 @@ jobs:
               # decision 4 (2026-12-15): the revoke-notice suite; v2
               # (decision 3 channel + decision 4 matrix) raised 12 -> 24
               'security_phase1_2_revoke_notice_test': 24,
+              # Core Lifecycle Phase 1 (2026-12-16): session identity /
+              # concurrency / cleanup / recovery / security suite
+              'core_lifecycle_phase1_test': 19,
           }
           failed = False
           for name, least in need.items():
@@ -2061,7 +2065,7 @@ jobs:
               total += n; bad += e
               print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
           print(f"Security Phase 1 net suites: {len(files)} files, {total} tests")
-          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest']
+          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest', 'StopGateTest', 'CoreLifecycleRobolectricTest']
           missing = [n for n in need if not any(n in f for f in files)]
           if missing:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
@@ -2070,7 +2074,9 @@ jobs:
           # Revoke lifecycle cleanup (2026-12-16): SessionEndLatchTest (JVM) and
           # RevokeLifecycleRobolectricTest (service + NotificationManager) are
           # pinned the same way — they live in the allowlisted net package.
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15}
+          # Core lifecycle Phase 1 (2026-12-16): StopGateTest (JVM) and
+          # CoreLifecycleRobolectricTest are pinned the same way.
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15, 'StopGateTest': 15, 'CoreLifecycleRobolectricTest': 8}
           for name, least in floor.items():
               got = 0
               for f in files:

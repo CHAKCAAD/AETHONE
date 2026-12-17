@@ -992,6 +992,21 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// device-test round 4).
   int? _tornDownTunnelSession;
 
+  /// Core Lifecycle Phase 1 — the highest tunnel-session number the NATIVE
+  /// side of this process has seen (vpnStatus `sessionFloor`). A recreated
+  /// isolate restarts [_tunnelSession] at 0 while the process-wide native
+  /// bookkeeping keeps its numbers: its next start used to be refused as a
+  /// straggler («stale tunnel start») after a disconnect of the adopted
+  /// session. Every new start is stamped above this floor.
+  int _nativeSessionFloor = 0;
+
+  /// Core Lifecycle Phase 1 — the last few structured lifecycle lines
+  /// (bounded; test + diagnostics seam). No addresses, no config values.
+  final List<String> _lifecycleLog = <String>[];
+
+  /// The last state this adapter emitted (the `from` of the next line).
+  VpnState? _lastEmittedState;
+
   /// v4.26 — monotonic WALK generation. Every user action (connect or
   /// disconnect) bumps it; a walk captures the value at its start and is
   /// STALE the moment the field moves. This replaces the old boolean
@@ -1896,7 +1911,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _tunnelUp = tunnelUp;
       _tunnelDownReason = null;
       _tunnelAlive = false;
-      _tunnelSession++; // v4.21 — events from older sessions are dropped
+      // v4.21 — events from older sessions are dropped. Core Lifecycle
+      // Phase 1: the stamp is also the native ownership key of every stop
+      // of this session, and it stays above the process-wide floor.
+      _tunnelSession =
+          (_tunnelSession > _nativeSessionFloor
+              ? _tunnelSession
+              : _nativeSessionFloor) +
+          1;
       _tornDownTunnelSession = null; // v4.26 — this session is live
       // r32 (item 13) — Windows: the routing area reaches the native side
       // (TUN excludes for the [direct] ranges, PAC/bypass for its names).
@@ -2768,7 +2790,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     }
     // Security Phase 1 (B): the user's own disconnect is the one stop that
     // always tears the tunnel (and any protection hold) down completely.
-    await _hardCleanup(stopReason: 'user');
+    _lifecycle('terminal', source: 'user-disconnect');
+    await _hardCleanup(stopReason: 'user', source: 'user-disconnect');
     if (!_controller.isClosed) {
       _emitState(VpnState.disconnected);
     }
@@ -2792,8 +2815,79 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }
 
   void _emit(EngineEvent event) {
+    if (event is EngineStateChanged) {
+      _lifecycle('state',
+          from: _lastEmittedState?.name,
+          to: event.state.name,
+          reason: event.errorCode);
+      _lastEmittedState = event.state;
+    }
     if (!_controller.isClosed) _controller.add(event);
   }
+
+  /// Core Lifecycle Phase 1 — one structured, session-aware lifecycle line:
+  /// tunnel session, walk generation, event, source, state transition,
+  /// cleanup result, stale-ignore flag and terminal reason. Never carries
+  /// addresses, config values or user data.
+  void _lifecycle(
+    String event, {
+    String? source,
+    String? from,
+    String? to,
+    String? result,
+    bool stale = false,
+    String? reason,
+  }) {
+    final b = StringBuffer('session=$_tunnelSession gen=$_walkGeneration '
+        'event=$event');
+    if (source != null) b.write(' source=$source');
+    if (from != null || to != null) b.write(' state=${from ?? '-'}->${to ?? '-'}');
+    if (result != null) b.write(' cleanup=$result');
+    if (stale) b.write(' ignored=stale');
+    if (reason != null) b.write(' reason=$reason');
+    final line = b.toString();
+    _lifecycleLog.add(line);
+    if (_lifecycleLog.length > 200) _lifecycleLog.removeAt(0);
+    debugPrint('aethone/lifecycle: $line');
+  }
+
+  /// Test seam: the structured lifecycle lines (newest last).
+  @visibleForTesting
+  List<String> get debugLifecycleLog => List.unmodifiable(_lifecycleLog);
+
+  /// Core Lifecycle Phase 1 — process recreation: adopts the native side's
+  /// session numbering (see [_nativeSessionFloor]). A live service's own
+  /// stamp becomes the current one (its events match, its stop is owned);
+  /// every later start is stamped above the floor. Older native halves
+  /// send neither key: nothing changes.
+  void _seedSessionFrom(Map<Object?, Object?> status) {
+    final floor = (status['sessionFloor'] as num?)?.toInt();
+    final live = (status['session'] as num?)?.toInt();
+    if (floor != null && floor > _nativeSessionFloor) {
+      _nativeSessionFloor = floor;
+    }
+    if (status['running'] == true && live != null && live > _tunnelSession) {
+      _tunnelSession = live;
+    }
+    if (floor != null || live != null) {
+      _lifecycle('resync', source: 'vpnStatus',
+          reason: 'floor=${floor ?? '-'} live=${live ?? '-'}');
+    }
+  }
+
+  /// Test seam: the live walk generation.
+  @visibleForTesting
+  int get debugWalkGeneration => _walkGeneration;
+
+  /// Test seam: an engine-death report observed by generation [gen] (a late
+  /// callback of an older session when [gen] is stale).
+  @visibleForTesting
+  Future<void> debugEngineDied(String code, {int? gen}) =>
+      _onEngineDied(code, 'test: engine died', gen: gen);
+
+  /// Test seam: the current tunnel-session stamp.
+  @visibleForTesting
+  int get debugTunnelSession => _tunnelSession;
 
   void _emitState(VpnState state) {
     _emit(EngineStateChanged(state));
@@ -2834,8 +2928,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }
 
   /// `stopVpn` arguments (the desktop runners ignore them).
-  static Map<String, Object?> _stopArgs(String reason) =>
-      <String, Object?>{'reason': reason};
+  /// Core Lifecycle Phase 1: [session] is the tunnel session the stop
+  /// belongs to — native ignores a stop of an older session than its
+  /// latest noted start (StopGate), so a late cleanup can never stop a
+  /// newer session. Older native halves ignore the extra key.
+  static Map<String, Object?> _stopArgs(String reason, {int? session}) =>
+      <String, Object?>{'reason': reason, 'session': ?session};
 
   Future<void> _notifyTerminalFailure() async {
     if (!ProtectionChannel.supported) return;
@@ -3088,6 +3186,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<void> _tickInner() async {
     final core = _core;
     final jobId = _jobId;
+    // Core Lifecycle Phase 1: every death this tick reports belongs to the
+    // ticker's own generation — a late answer can never end a newer session.
+    final tickGen = _tickerGeneration;
 
     // 1. Core liveness (when a job id is known — spawned this lifetime OR
     //    adopted from the process-durable store after an isolate restart,
@@ -3105,15 +3206,17 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             normal
                 ? 'the core exited on its own (state: $inner)'
                 : describeJobOutcome(poll.body),
+            gen: tickGen,
           );
           return;
         }
         if (!poll.ok) {
-          await _onEngineDied('engineFailed', poll.error);
+          await _onEngineDied('engineFailed', poll.error, gen: tickGen);
           return;
         }
       } on AetherFfiException {
-        await _onEngineDied('enginePollFailed', 'job poll threw');
+        await _onEngineDied('enginePollFailed', 'job poll threw',
+            gen: tickGen);
         return;
       }
     }
@@ -3121,7 +3224,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // 1T. Windows «Tor over WARP» — tor.exe liveness.
     final torFailure = _torExe?.exitFailure;
     if (torFailure != null) {
-      await _onEngineDied('engineClosed', torFailure);
+      await _onEngineDied('engineClosed', torFailure, gen: tickGen);
       return;
     }
 
@@ -3129,7 +3232,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (_lanternActive) {
       final failure = _lanternFailure ?? await _lanternExitReason();
       if (failure != null) {
-        await _onEngineDied('engineClosed', failure);
+        await _onEngineDied('engineClosed', failure, gen: tickGen);
         return;
       }
     }
@@ -3301,11 +3404,35 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// The core died while we believed we were connected: stop faking, tear
   /// everything down, report failed (any → failed is legal, §8).
-  Future<void> _onEngineDied(String code, String? message) async {
+  ///
+  /// Core Lifecycle Phase 1 — the death belongs to the generation that
+  /// observed it ([gen], the ticker's): a late death report of an older
+  /// session is ignored as stale (it used to null the NEW session's job id,
+  /// stop its service and fail its walk). A terminal death now runs the
+  /// SAME single teardown as every other terminal road (generation bump,
+  /// IAPE session closed, `_hardCleanup('failure')` = core cancel + poll +
+  /// free, Lantern sidecar stop, env lease, durable job, tor.exe / relay /
+  /// child-core reap, service stop) registered as [_terminalTeardown] so a
+  /// new connect waits for it. Before, this road only nulled `_jobId`: the
+  /// registry entry leaked, a job whose POLL threw (still alive, listeners
+  /// bound) was orphaned, the Lantern sidecar kept running and a manual
+  /// IAPE session stayed open. The failure is surfaced right after the
+  /// service stop (the kill-switch hold decision happens first, exactly as
+  /// before), never twice, and never after a user action superseded it.
+  Future<void> _onEngineDied(String code, String? message, {int? gen}) async {
+    final observed = gen ?? _tickerGeneration ?? _walkGeneration;
     // v4.26 — a disconnect already in flight owns the terminal state (and
     // its own cleanup); a concurrent death probe must not flip the UI to
     // `failed` right after the user asked to disconnect.
-    if (_disconnecting) return;
+    if (_disconnecting) {
+      _lifecycle('engine-died', source: code, stale: true,
+          reason: 'disconnect-owns-terminal');
+      return;
+    }
+    if (_stale(observed)) {
+      _lifecycle('engine-died', source: code, stale: true);
+      return;
+    }
     // IAPE — a live session whose core died gets the failover policy (no
     // transient grace: the core is gone) before it fails honestly.
     final session = _iapeSession;
@@ -3323,38 +3450,71 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (!_net.usable) {
         final w = await _net.waitUsable(
           budget: _networkWaitBudget,
-          cancelled: () => _disconnecting || !identical(_iapeSession, session),
+          cancelled: () =>
+              _disconnecting ||
+              _stale(observed) ||
+              !identical(_iapeSession, session),
         );
+        // The canceller (disconnect / new connect / ownership loss) owns
+        // the terminal state; its own cleanup (or the new walk's) reaps
+        // this core — never two terminal outcomes.
         if (w == NetWaitOutcome.cancelled) return;
       }
+      if (_disconnecting || _stale(observed)) return;
       if (await _iapeFailover(session, coreDied: true)) return;
+      if (_disconnecting || _stale(observed)) return;
     } else if (session != null) {
       session.drops += 1; // learned; the honest failure below stands
     }
+    await _terminate(code, message, source: 'engine-died');
+  }
+
+  /// Core Lifecycle Phase 1 — the ONE terminal teardown of the live session
+  /// for an engine death: captures the session it ends (tunnel stamp) at
+  /// the decision point, supersedes every await of it (generation bump),
+  /// closes the IAPE session, runs the full failure cleanup and emits ONE
+  /// `failed` — right after the service stop, unless a user action
+  /// superseded it. Registered as [_terminalTeardown]; a new connect waits.
+  Future<void> _terminate(
+    String code,
+    String? message, {
+    required String source,
+  }) async {
+    final ts = _tunnelSession;
+    final g = ++_walkGeneration;
+    _connecting = false;
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;
-    _jobId = null;
-    await _clearCoreJob();
-    if (_activeMode == ConnectionMode.tunnel) {
-      _tornDownTunnelSession = _tunnelSession;
-      try {
-        // Security Phase 1 (B): a terminal failure — the kill switch /
-        // lockdown keeps tunneled traffic blocked; otherwise a teardown.
-        await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
-      } on PlatformException {
-        // already down — nothing else to do
-      }
-    } else {
-      // v4.19 (#7): release the proxy hold too — a dead core must not keep
-      // the process pinned.
-      try {
-        await _channel.invokeMethod<void>('stopCoreHold');
-      } on PlatformException {
-        // already down
+    _lifecycle('terminal', source: source, reason: code);
+    var reported = false;
+    void report() {
+      if (reported) return;
+      reported = true;
+      if (!_stale(g)) {
+        _emitFail(code, message);
+      } else {
+        _lifecycle('terminal-report', source: source, stale: true, reason: code);
       }
     }
-    _emitFail(code, message);
+
+    late final Future<void> teardown;
+    teardown = () async {
+      try {
+        await _iapeEndSession(unexpected: true);
+        await _hardCleanup(
+          stopReason: 'failure',
+          tunnelSession: ts,
+          afterServiceStop: report,
+          source: source,
+        );
+      } finally {
+        if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
+        report();
+      }
+    }();
+    _terminalTeardown = teardown;
+    await teardown;
   }
 
   /// Full teardown: zeptun (via the service) + the core-hold service (proxy)
@@ -3369,25 +3529,57 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// replacing the session, so the service keeps a blocking TUN up and
   /// there is no direct-traffic gap; bounded without the kill switch) or
   /// 'failure'. See android …/net/ProtectionPolicy.kt.
-  Future<void> _hardCleanup({String stopReason = 'reconnect'}) async {
+  ///
+  /// Core Lifecycle Phase 1:
+  ///  * [tunnelSession] — the tunnel session this cleanup ends, captured by
+  ///    the terminal road at its decision point (default: the current
+  ///    stamp). It rides on `stopVpn`, so a late cleanup can never stop a
+  ///    NEWER session at the native boundary (StopGate);
+  ///  * every release step runs even when an earlier one throws (before, a
+  ///    throwing `jobPoll` during the cancel grace SKIPPED `jobFree` — a
+  ///    native registry leak — and a throwing step skipped the sidecar
+  ///    stop); the failed steps are logged as the cleanup result;
+  ///  * [afterServiceStop] runs right after the service / hold stop (the
+  ///    terminal roads report `failed` there, after the kill-switch hold
+  ///    decision, before the slow core cancel grace).
+  Future<void> _hardCleanup({
+    String stopReason = 'reconnect',
+    int? tunnelSession,
+    void Function()? afterServiceStop,
+    String source = 'cleanup',
+  }) async {
+    final failed = <String>[];
+    Future<void> step(String name, FutureOr<void> Function() body) async {
+      try {
+        await body();
+      } on MissingPluginException {
+        // no platform (tests) — nothing to release there
+      } catch (e) {
+        failed.add(name);
+        _debugLog('cleanup step $name failed: ${e.runtimeType}');
+      }
+    }
+
     // Windows «Tor over WARP» — tor.exe goes down first (it rides the WARP
     // leg the job cancel below tears down).
     final tor = _torExe;
     _torExe = null;
     if (tor != null) {
-      await tor.stop();
-      _coreLogLine('[tor.exe] stopped');
+      await step('tor', () async {
+        await tor.stop();
+        _coreLogLine('[tor.exe] stopped');
+      });
     }
     // r31 — the Windows bypass relay dies with the session it served.
     if (_bypassRelayActive) {
       _bypassRelayActive = false;
-      try {
-        await _channel.invokeMethod<void>('stopBypassRelay');
-      } on PlatformException {
-        // already stopped
-      } on MissingPluginException {
-        // no platform (tests)
-      }
+      await step('bypass-relay', () async {
+        try {
+          await _channel.invokeMethod<void>('stopBypassRelay');
+        } on PlatformException {
+          // already stopped
+        }
+      });
     }
     _ticker?.cancel();
     _ticker = null;
@@ -3405,67 +3597,94 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // asynchronous onDestroy emits `down: destroy` whenever the system
       // processes the stop, and that late event must never surface as a
       // failure after a clean disconnect.
-      _tornDownTunnelSession = _tunnelSession;
-      try {
-        await _channel.invokeMethod<void>('stopVpn', _stopArgs(stopReason));
-      } on PlatformException {
-        // already stopped
-      } on MissingPluginException {
-        // no platform (tests) — nothing to stop
-      }
+      final ts = tunnelSession ?? _tunnelSession;
+      _tornDownTunnelSession = ts;
+      await step('service', () async {
+        try {
+          final out = await _channel.invokeMethod<Object?>(
+              'stopVpn', _stopArgs(stopReason, session: ts));
+          final outcome = out is Map ? out['outcome'] : null;
+          if (outcome == 'stale') {
+            _lifecycle('stop', source: source, stale: true,
+                reason: 'native: session $ts is older than the live one');
+          }
+        } on PlatformException {
+          // already stopped
+        }
+      });
     } else {
       // v4.19 (#7): proxy mode — release the process hold so an idle app
       // costs nothing in the background.
-      try {
-        await _channel.invokeMethod<void>('stopCoreHold');
-      } on PlatformException {
-        // already stopped
-      } on MissingPluginException {
-        // no platform (tests)
-      }
+      await step('core-hold', () async {
+        try {
+          await _channel.invokeMethod<void>('stopCoreHold');
+        } on PlatformException {
+          // already stopped
+        }
+      });
+    }
+    if (afterServiceStop != null) {
+      await step('report', afterServiceStop);
     }
     final jobId = _jobId;
     final core = _core;
     _jobId = null;
     if (jobId != null && core != null) {
-      try {
-        core.jobCancel(jobId);
+      await step('job-cancel', () async {
+        try {
+          core.jobCancel(jobId);
+        } on AetherFfiException {
+          // job already gone
+        }
         // Cooperative cancel: give the runtime the grace to run the abort
         // cascade (TaskGuard drops → chain children killed → listeners
         // released), then free the registry entry either way (free cancels
-        // again by contract).
+        // again by contract). A poll that throws ends the wait — it never
+        // skips the free below.
         final deadline = DateTime.now().add(_cancelGrace);
         while (DateTime.now().isBefore(deadline)) {
-          final poll = core.jobPoll(jobId);
-          if (poll.body['state'] == 'done') break;
+          try {
+            final poll = core.jobPoll(jobId);
+            if (poll.body['state'] == 'done') break;
+          } on AetherFfiException {
+            break;
+          }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
-        core.jobFree(jobId);
-      } on AetherFfiException {
-        // job already gone
-      }
+      });
+      await step('job-free', () {
+        try {
+          core.jobFree(jobId);
+        } on AetherFfiException {
+          // job already gone
+        }
+      });
     }
     // SNI Scanner 2.1: the job is cancelled/freed (or there was none), so
     // its environment reads are over; give the gate back.
-    _releaseEnvLeaseIfIdle();
+    await step('env-lease', _releaseEnvLeaseIfIdle);
     // v4.26 — the durable job id dies with the session (a later isolate
     // must not adopt a cancelled core).
-    await _clearCoreJob();
+    await step('durable-job', _clearCoreJob);
     // Lantern: the sidecar is a separate process — stop it on every
     // cleanup road (idempotent on the platform side).
-    await _stopLantern();
+    await step('lantern', _stopLantern);
     // r32 (item 15) — Windows: a child core (psiphon.exe / lyrebird.exe)
     // that outlived the cancel grace keeps its ports and data dir locked;
     // reap it so the NEXT connect — any protocol — starts clean.
     if (_windowsRouting) {
-      try {
-        await _channel.invokeMethod<Object?>('reapChildCores');
-      } on PlatformException {
-        // best effort
-      } on MissingPluginException {
-        // no platform (tests)
-      }
+      await step('reap-child-cores', () async {
+        try {
+          await _channel.invokeMethod<Object?>('reapChildCores');
+        } on PlatformException {
+          // best effort
+        }
+      });
     }
+    _lifecycle('cleanup',
+        source: source,
+        reason: stopReason,
+        result: failed.isEmpty ? 'ok' : 'partial(${failed.join(',')})');
   }
 
   /// r32 — the Windows-only native extras (routing text, child reaper).
@@ -4263,8 +4482,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _iape
       ..livePick = null
       ..liveReason = null;
-    if (_disconnecting || !live) return;
+    if (_disconnecting || !live) {
+      _lifecycle('ownership-lost', source: reason, stale: true,
+          reason: _disconnecting ? 'disconnect-owns-terminal' : 'no-live-session');
+      return;
+    }
+    // Core Lifecycle Phase 1: the session this teardown ends, captured now.
+    final ts = _tunnelSession;
     final gen = ++_walkGeneration;
+    _lifecycle('terminal', source: 'ownership-lost', reason: code);
     _connecting = false;
     _ticker?.cancel();
     _ticker = null;
@@ -4277,7 +4503,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         await _iapeEndSession(unexpected: true, revoked: true);
         // A full stop: a hold is impossible (and pointless) once another
         // VPN owns the network; native stop paths never call prepare().
-        await _hardCleanup(stopReason: 'user');
+        await _hardCleanup(
+            stopReason: 'user', tunnelSession: ts, source: 'ownership-lost');
       } finally {
         if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
         if (!_stale(gen)) {
@@ -4325,7 +4552,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _ticker?.cancel();
     _ticker = null;
     _tickerGeneration = null;
+    // Core Lifecycle Phase 1: the session this teardown ends, captured now.
+    final ts = _tunnelSession;
     ++_walkGeneration;
+    _lifecycle('terminal', source: 'tunnel-lost', reason: reason);
     final session = _iapeSession;
     if (session != null) session.recovering = true; // no transient grace
     _emitFail('tunnelDown', reason);
@@ -4335,7 +4565,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     teardown = () async {
       try {
         await _iapeEndSession(unexpected: true);
-        await _hardCleanup(stopReason: 'failure');
+        await _hardCleanup(
+            stopReason: 'failure', tunnelSession: ts, source: 'tunnel-lost');
       } finally {
         if (identical(_terminalTeardown, teardown)) _terminalTeardown = null;
       }
@@ -4494,6 +4725,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           await _channel.invokeMethod<Map<Object?, Object?>>('vpnStatus') ??
           const {};
       if (_stale(gen)) return; // a user action superseded the resync
+      _seedSessionFrom(status);
       // Security Phase 1 (B): a protection hold (kill switch / Always-on
       // start) is NOT a session — no engine serves it. Say so: tunneled
       // traffic is blocked; Connect replaces the hold, Disconnect ends it.
@@ -4518,7 +4750,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // user reconnects through the normal flow. Security Phase 1: a
           // FAILURE stop (the kill switch keeps traffic blocked and the
           // failed state says so).
-          await _channel.invokeMethod<void>('stopVpn', _stopArgs('failure'));
+          _tornDownTunnelSession = _tunnelSession;
+          await _channel.invokeMethod<Object?>(
+              'stopVpn', _stopArgs('failure', session: _tunnelSession));
           await _clearCoreJob();
           final after = await _channel
                   .invokeMethod<Map<Object?, Object?>>('vpnStatus') ??

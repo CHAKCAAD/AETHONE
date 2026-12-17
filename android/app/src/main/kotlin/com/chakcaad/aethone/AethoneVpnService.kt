@@ -210,13 +210,33 @@ class AethoneVpnService : VpnService() {
         /// RECONNECT (and, with the kill switch / lockdown, a FAILURE) keeps
         /// a blocking TUN up instead of opening a direct-traffic gap — see
         /// [ProtectionPolicy]. A USER stop is always the full teardown.
+        ///
+        /// Core Lifecycle Phase 1: [session] is the tunnel session the stop
+        /// belongs to (Dart's `stopVpn` `session` key). A stop of an OLDER
+        /// session than the latest noted start is STALE and never touches
+        /// the newer session (see [com.chakcaad.aethone.net.StopGate]);
+        /// null / 0 keeps the legacy behavior. Returns the structured
+        /// outcome (`applied` / `stale` / `hold`) — Dart logs it.
+        @Synchronized
         fun requestStop(
             context: Context,
             kind: ProtectionPolicy.StopKind = ProtectionPolicy.StopKind.USER,
-        ) {
-            if (liveSession > stopGeneration) stopGeneration = liveSession
+            session: Int? = null,
+        ): Map<String, Any?> {
+            val d = com.chakcaad.aethone.net.StopGate.decide(session, liveSession, stopGeneration)
+            stopGeneration = d.stopGeneration
+            if (!d.apply) {
+                Log.i(
+                    TAG,
+                    "lifecycle: stop ignored as stale (session=$session kind=${kind.wire} " +
+                        "live=$liveSession stopGen=$stopGeneration)",
+                )
+                return mapOf("outcome" to "stale", "session" to session, "live" to liveSession)
+            }
             val svc = instance
-            if (svc != null && svc.holdInsteadOfStop(kind)) return
+            if (svc != null && svc.holdInsteadOfStop(kind)) {
+                return mapOf("outcome" to "hold", "session" to session, "live" to liveSession)
+            }
             svc?.stopFromUser()
             try {
                 context.stopService(
@@ -225,9 +245,37 @@ class AethoneVpnService : VpnService() {
             } catch (t: Throwable) {
                 Log.w(TAG, "stopService threw", t)
             }
+            return mapOf("outcome" to "applied", "session" to session, "live" to liveSession)
+        }
+
+        /// Core Lifecycle Phase 1 — the highest tunnel-session number this
+        /// PROCESS has seen (noted starts and stops). A recreated Dart
+        /// isolate restarts its session counter at 0; it seeds the counter
+        /// from this floor (vpnStatus `sessionFloor`) so its next start is
+        /// never refused as a straggler and its stops are never stale.
+        fun sessionFloor(): Int = maxOf(liveSession, stopGeneration)
+
+        /// Test seam: the stop generation.
+        internal fun debugStopGeneration(): Int = stopGeneration
+
+        /// Test seam: resets the process-wide session bookkeeping.
+        internal fun debugResetSessions() {
+            liveSession = 0
+            stopGeneration = 0
         }
 
         fun status(): Map<String, Any?> {
+            val base = statusOf()
+            // Core Lifecycle Phase 1: the session floor (see sessionFloor)
+            // and the live instance's own session stamp ride along.
+            val svc = instance
+            return base + mapOf(
+                "sessionFloor" to sessionFloor(),
+                "session" to svc?.sessionId?.takeIf { it > 0 },
+            )
+        }
+
+        private fun statusOf(): Map<String, Any?> {
             val svc = instance ?: return mapOf("running" to false, "port" to null)
             // Security Phase 1 (B): a protection hold is NOT a running
             // tunnel (no engine serves it) — never adopted as Connected.
@@ -1414,30 +1462,45 @@ class AethoneVpnService : VpnService() {
         val verdict = endLatch.end(reason, terminal)
         val leftovers = meteredLive || liveShield || liveScope != null || liveRoutingKey.isNotEmpty()
         if (!endLatch.runsTeardown(verdict) && !leftovers) {
-            tun.onEngineStopped(fdAtStop)
+            // integration phase 1.3: the duplicate road's descriptor close
+            // also runs through the Core Lifecycle runner (a throw is
+            // logged, never propagated) — both behaviors kept.
+            com.chakcaad.aethone.net.CleanupRunner { Log.e(TAG, it) }
+                .step("tun") { tun.onEngineStopped(fdAtStop) }
             Log.i(TAG, "teardown ($reason) after tunnel down (${endLatch.endedBy}): session already ended — not re-run")
             return
         }
         // after nativeStop: its shutdown delivered the open flows' last
         // meter reports; now the final flush + session end.
-        if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.end()
+        // Core Lifecycle Phase 1: every release step runs even when an
+        // earlier one throws (before, a throwing shield/analytics release
+        // skipped the TUN descriptor close below it — an orphaned fd).
+        val c = com.chakcaad.aethone.net.CleanupRunner { Log.e(TAG, it) }
+        val wasMetered = meteredLive
         meteredLive = false
+        c.step("traffic-meter") {
+            if (wasMetered) com.chakcaad.aethone.analytics.TrafficMeter.end()
+        }
         liveRoutingKey = ""
         liveScope = null
-        runCatching { com.chakcaad.aethone.datamanager.QuotaGuard.onTunnelDown() }
-        com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = false
-        com.chakcaad.aethone.shield.ShieldLists.onTunnelDown()
-        if (liveShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
+        c.step("quota-guard") { com.chakcaad.aethone.datamanager.QuotaGuard.onTunnelDown() }
+        c.step("family-shield-flag") { com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = false }
+        c.step("shield-lists") { com.chakcaad.aethone.shield.ShieldLists.onTunnelDown() }
+        val wasShield = liveShield
         liveShield = false
-        com.chakcaad.aethone.routing.HybridRouter.markLive(false)
+        c.step("family-shield") {
+            if (wasShield) com.chakcaad.aethone.shield.FamilyShield.onTunnelDown(reason)
+        }
+        c.step("hybrid-router") { com.chakcaad.aethone.routing.HybridRouter.markLive(false) }
         // the engine is gone: its descriptor (and anything that waited for
         // it) closes now; a session adopted as the hold is never closed here
-        tun.onEngineStopped(fdAtStop)
+        c.step("tun") { tun.onEngineStopped(fdAtStop) }
         Log.i(TAG, "tunnel down ($reason)")
+        Log.i(TAG, "lifecycle: session=$sessionId event=teardown reason=$reason cleanup=${c.result}")
         // v1.0.1 — every teardown road (user stop, revoke, destroy, refused
         // straggler start) runs through here: the surfaces say IDLE. A
         // mode-switch restart overwrites this with CONNECTED at its own up.
-        AethoneHomeWidget.pushNamed(this, AethoneHomeWidget.STATE_IDLE)
+        c.step("widget") { AethoneHomeWidget.pushNamed(this, AethoneHomeWidget.STATE_IDLE) }
     }
 
     /// The user (or the system) revoked the VPN — never keep zeptun running
