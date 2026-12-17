@@ -110,6 +110,44 @@ object RevokeNotice {
             .build()
     }
 
+    const val CLEARED = "cleared"
+    const val KEPT = "kept"
+
+    /// Revoke lifecycle cleanup (2026-12-16) — pure gate (JVM-tested): may
+    /// the stale notice of an EARLIER session be cleared now? Only when a
+    /// NEW tunnel session really succeeded: the VPN service is alive, its
+    /// engine RUNNING on an installed TUN session (Builder.establish()
+    /// returned an interface), and no revoke was seen since (consentLost
+    /// latched by onRevoke / a refused establish). Never on a connect
+    /// request, Starting / Connecting / waiting for permission, a failed or
+    /// cancelled attempt, or a session that was itself revoked.
+    fun mayClear(
+        serviceAlive: Boolean,
+        engineRunning: Boolean,
+        tunSession: Boolean,
+        consentLost: Boolean,
+    ): Boolean = serviceAlive && engineRunning && tunSession && !consentLost
+
+    /// Cancels ONLY the revoke notice ([NOTIFICATION_ID] = 3) — never the
+    /// VPN service's foreground notification (id 1) or the core hold's
+    /// (id 2) — when [newSessionOwnsVpn] (see [mayClear]). Cancelling needs
+    /// no notification permission; with notifications off it is a no-op.
+    /// Never throws into the channel.
+    fun clearStale(ctx: Context, newSessionOwnsVpn: Boolean): String = try {
+        if (!newSessionOwnsVpn) {
+            Log.i(TAG, "stale revoke notice kept: no new VPN session owns the tunnel")
+            KEPT
+        } else {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIFICATION_ID)
+            Log.i(TAG, "stale revoke notice cleared: a new VPN session is up")
+            CLEARED
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "clearing the stale revoke notice failed", t)
+        FAILED
+    }
+
     fun post(
         ctx: Context,
         title: String,

@@ -331,6 +331,12 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("channelDescription"),
                     ),
                 )
+                // Revoke lifecycle cleanup (2026-12-16) — a NEW session
+                // connected: the earlier session's revoke notice (id 3) is
+                // stale; cleared only while that session really owns the VPN.
+                "clearStaleRevokeNotice" -> result.success(
+                    RevokeNotice.clearStale(this, AethoneVpnService.ownsLiveTunnel()),
+                )
                 "startVpn" -> {
                     val port = call.argument<Int>("port") ?: 1819
                     // v4.21 — the session stamp: every event this service

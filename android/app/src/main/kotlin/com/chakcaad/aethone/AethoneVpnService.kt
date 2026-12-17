@@ -28,6 +28,7 @@ import com.chakcaad.aethone.net.ProtectionLevel
 import com.chakcaad.aethone.net.ProtectionPolicy
 import com.chakcaad.aethone.net.ProtectionState
 import com.chakcaad.aethone.net.ProtectionStore
+import com.chakcaad.aethone.net.SessionEndLatch
 import com.chakcaad.aethone.net.SystemExclusions
 import com.chakcaad.aethone.net.TunGuard
 import com.chakcaad.aethone.net.TunPlan
@@ -276,6 +277,23 @@ class AethoneVpnService : VpnService() {
             return mapOf("running" to true, "port" to svc.socksPort, "engine" to st.name)
         }
 
+        /// Revoke lifecycle cleanup (2026-12-16) — whether a NEW session
+        /// really owns the VPN right now (RevokeNotice.mayClear): the
+        /// service alive, its engine RUNNING over an installed TUN session,
+        /// no revoke latched since. Read by MainActivity's
+        /// `clearStaleRevokeNotice`.
+        fun ownsLiveTunnel(): Boolean {
+            val svc = instance ?: return false
+            val snap = svc.tun.snapshot()
+            return RevokeNotice.mayClear(
+                serviceAlive = true,
+                engineRunning = svc.zeptunUp &&
+                    svc.engine.state() == com.chakcaad.aethone.analytics.EngineLifecycle.State.RUNNING,
+                tunSession = snap.session,
+                consentLost = snap.consentLost,
+            )
+        }
+
         /// Security Phase 1 — the honest protection picture for the UI:
         /// what is enforced now, by whom, and what is merely configured.
         /// `alwaysOn` / `lockdown` are only knowable from a RUNNING service
@@ -481,6 +499,13 @@ class AethoneVpnService : VpnService() {
     /// e.g. an external start); echoed on EVERY event this instance emits.
     private var sessionId: Int = 0
 
+    /// Revoke lifecycle cleanup (2026-12-16) — the first terminal cause of
+    /// the current tunnel session wins (net/SessionEndLatch.kt): a revoke
+    /// followed by Dart's cleanup stop / onDestroy is ONE session end
+    /// (`tunnel down (revoked)`), never a second `user-stop` / `destroy`
+    /// end that re-runs the per-session teardown.
+    internal val endLatch = SessionEndLatch()
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -569,6 +594,9 @@ class AethoneVpnService : VpnService() {
             stopSelfUnlessHolding()
             return START_NOT_STICKY
         }
+        // Revoke lifecycle cleanup: an accepted start opens a new session —
+        // its own first terminal cause is recorded fresh.
+        endLatch.begin(sessionId)
         // v4.28 — the zeptun PRE-FLIGHT (owner round 5: «tunnel start
         // failed start-threw:NoClassDefFoundError»). NoClassDefFoundError is
         // the RETRY face of an earlier, swallowed class-init failure: the
@@ -754,7 +782,9 @@ class AethoneVpnService : VpnService() {
             return false
         }
         Log.i(TAG, "protection hold ($reason) deadline=${deadlineMs?.let { it - nowMs() } ?: "none"}")
-        stopTunnel(reason)
+        // a hold keeps the session open (reconnect / failure cover): its
+        // real end is recorded later by the stop that ends it
+        stopTunnel(reason, terminal = false)
         h.deadlineMs?.let { deadline ->
             main.postDelayed({ onHoldExpired(h.generation) }, (deadline - nowMs()).coerceAtLeast(0))
         }
@@ -939,7 +969,8 @@ class AethoneVpnService : VpnService() {
                     System.currentTimeMillis(),
                 )
                 if (d !is ProtectionPolicy.Decision.Hold || !enterHold("port-change", d.deadlineMs)) {
-                    stopTunnel("port-change")
+                    // a restart inside one start, not the session's end
+                    stopTunnel("port-change", terminal = false)
                 }
             } else {
                 // Same tunnel: only the rules may differ — apply them live.
@@ -1327,7 +1358,7 @@ class AethoneVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnel(reason: String) {
+    private fun stopTunnel(reason: String, terminal: Boolean = true) {
         // Battery 2.3/2.4: EVERY stop goes through the lifecycle, whatever
         // zeptunUp says (a start in flight has zeptunUp=false but owns a TUN
         // and maybe an engine). RUNNING: quiesce counter reads -> final
@@ -1351,7 +1382,7 @@ class AethoneVpnService : VpnService() {
             nativeStop = { nativeStopReporting(reason) },
             teardown = {
                 zeptunUp = false
-                teardown(reason, descriptor)
+                teardown(reason, descriptor, terminal)
             },
         )
         when (r) {
@@ -1361,7 +1392,7 @@ class AethoneVpnService : VpnService() {
             com.chakcaad.aethone.analytics.EngineLifecycle.StopResult.NOT_RUNNING -> {
                 // no engine and no start in flight: plain cleanup
                 zeptunUp = false
-                teardown(reason, descriptor)
+                teardown(reason, descriptor, terminal)
             }
             com.chakcaad.aethone.analytics.EngineLifecycle.StopResult.AFTER_START ->
                 Log.i(TAG, "stop ($reason) during start: runs once the native start resolves")
@@ -1372,7 +1403,21 @@ class AethoneVpnService : VpnService() {
     }
 
     /// Everything after the engine is gone; runs once per stop.
-    private fun teardown(reason: String, fdAtStop: ParcelFileDescriptor?) {
+    ///
+    /// Revoke lifecycle cleanup: the per-session body runs once per session
+    /// end. A later road for the SAME ended session (Dart's cleanup
+    /// `stopVpn` after a revoke → stopFromUser, onDestroy) only closes a
+    /// descriptor that would still be around (idempotent) — it neither logs
+    /// a second `tunnel down (…)` nor re-runs the meter / quota / shield /
+    /// widget teardown, so the first cause (e.g. `revoked`) stays the end.
+    private fun teardown(reason: String, fdAtStop: ParcelFileDescriptor?, terminal: Boolean = true) {
+        val verdict = endLatch.end(reason, terminal)
+        val leftovers = meteredLive || liveShield || liveScope != null || liveRoutingKey.isNotEmpty()
+        if (!endLatch.runsTeardown(verdict) && !leftovers) {
+            tun.onEngineStopped(fdAtStop)
+            Log.i(TAG, "teardown ($reason) after tunnel down (${endLatch.endedBy}): session already ended — not re-run")
+            return
+        }
         // after nativeStop: its shutdown delivered the open flows' last
         // meter reports; now the final flush + session end.
         if (meteredLive) com.chakcaad.aethone.analytics.TrafficMeter.end()
