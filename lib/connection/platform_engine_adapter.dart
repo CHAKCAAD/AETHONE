@@ -1661,14 +1661,27 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// returns null: the unchanged reconnect stop road. The budget is the
   /// manual worst case of that route (listener + its readyBudget, §8 — no
   /// new number); native clamps and enforces it with its own watchdog.
+  ///
+  /// Audit fix (M7 integration): TUN level 2 needs the live engine to
+  /// SURVIVE until the next start — a retarget only happens when zeptun is
+  /// still up and the start names another port. Before this, every failover
+  /// stopped the tunnel first, so `zeptun_retarget` was unreachable from
+  /// Dart. With [nativeRetarget] a failover between two non-Tor routes keeps
+  /// the TUN too; native then retargets, or — on any refusal — takes the
+  /// unchanged hold-then-restart road (port change), so fail-closed holds.
   @visibleForTesting
   static Duration? ahreKeepBudgetFor({
     required bool tunReuse,
     required bool tunnelMode,
     required bool sameRoute,
     required Duration routeWorstCase,
+    bool nativeRetarget = false,
+    bool torInvolved = true,
   }) {
-    if (!tunReuse || !tunnelMode || !sameRoute) return null;
+    if (!tunnelMode) return null;
+    final level1 = tunReuse && sameRoute;
+    final level2 = nativeRetarget && !sameRoute && !torInvolved;
+    if (!level1 && !level2) return null;
     return routeWorstCase;
   }
 
@@ -1698,6 +1711,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         sameRoute: d.kind == SupervisorActionKind.retrySame &&
             _ahreRoute != null &&
             route.key == _ahreRoute!.key,
+        nativeRetarget: AhreFlags.nativeRetarget,
+        torInvolved: route.protocol.isTor ||
+            (_ahreRoute?.protocol.isTor ?? true) ||
+            config.selectedProtocol.isTor,
         routeWorstCase: _listenerBudget +
             readyBudget(
               route.protocol,

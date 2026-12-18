@@ -299,6 +299,37 @@ void main() {
       }
     });
 
+    test('budget rule, level 2 (audit fix): nativeRetarget keeps the TUN '
+        'for a failover between non-Tor routes only', () {
+      const w = Duration(seconds: 150);
+      Duration? f({
+        bool tunReuse = false,
+        bool tunnel = true,
+        bool same = false,
+        bool retarget = true,
+        bool tor = false,
+      }) => PlatformEngineAdapter.ahreKeepBudgetFor(
+        tunReuse: tunReuse,
+        tunnelMode: tunnel,
+        sameRoute: same,
+        routeWorstCase: w,
+        nativeRetarget: retarget,
+        torInvolved: tor,
+      );
+      expect(f(), w, reason: 'failover, retarget on, no Tor');
+      expect(f(tor: true), isNull, reason: 'Tor never retargets');
+      expect(f(retarget: false), isNull, reason: 'flag off');
+      expect(f(tunnel: false), isNull, reason: 'proxy mode');
+      expect(f(same: true), isNull, reason: 'same route is level 1 only');
+      expect(f(same: true, tunReuse: true), w);
+      // defaults: no level 2 unless explicitly asked, Tor assumed
+      expect(
+        PlatformEngineAdapter.ahreKeepBudgetFor(
+          tunReuse: false, tunnelMode: true, sameRoute: false, routeWorstCase: w),
+        isNull,
+      );
+    });
+
     test('flag OFF (default): never asks native to keep; the retry takes '
         'the unchanged RECONNECT stop road', () async {
       final r = await upOnAhre(['ok', 'ok']);
