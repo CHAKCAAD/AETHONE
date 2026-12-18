@@ -105,4 +105,36 @@ class RecoveryKeepTest {
         val g = (1..10).map { s.begin(1, 0).generation }
         assertTrue(g.zipWithNext().all { (x, y) -> y > x })
     }
+
+    // ---- ending a keep (watchdog / terminal failure) ---------------------
+
+    @Test fun end_liveSession_isTheGatedStop() {
+        assertEquals(
+            RecoveryKeep.EndAction.GATED_STOP,
+            RecoveryKeep.endAction(keepSession = 5, serviceSession = 5, liveSession = 5, stopGeneration = 4),
+        )
+    }
+
+    @Test fun end_newerStartNotedButNeverDelivered_isForced_notLeftRunning() {
+        // the audit case: StopGate calls session 5's stop stale (6 noted),
+        // but the service still serves 5 — it must still end.
+        assertEquals(
+            RecoveryKeep.EndAction.FORCE_STOP,
+            RecoveryKeep.endAction(keepSession = 5, serviceSession = 5, liveSession = 6, stopGeneration = 4),
+        )
+    }
+
+    @Test fun end_serviceAlreadyOnANewerAcceptedSession_isNothing() {
+        assertEquals(
+            RecoveryKeep.EndAction.NONE,
+            RecoveryKeep.endAction(keepSession = 5, serviceSession = 6, liveSession = 6, stopGeneration = 4),
+        )
+    }
+
+    @Test fun end_neverForcesAStopOfASessionTheServiceDoesNotServe() {
+        for (svc in listOf(0, 4, 6, 7)) {
+            val a = RecoveryKeep.endAction(keepSession = 5, serviceSession = svc, liveSession = 7, stopGeneration = 4)
+            assertEquals("svc=$svc", RecoveryKeep.EndAction.NONE, a)
+        }
+    }
 }

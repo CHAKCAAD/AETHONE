@@ -31,6 +31,9 @@ package com.chakcaad.aethone.net
  * in time (a hung or killed Dart walk), native converts the keep into the
  * ordinary RECONNECT stop of that session — ProtectionPolicy then decides
  * hold or release exactly as it does today. Native never extends a keep.
+ * When a newer start was noted but never delivered, that stop would be
+ * stale by StopGate; [endAction] then ends the still-served kept session
+ * directly (FORCE_STOP), so a keep can never outlive its budget.
  *
  * A user stop, any other stop, a revoke, a destroy or an accepted start ends
  * the keep at once (the service clears it in stopTunnel / onStartCommand).
@@ -67,6 +70,29 @@ object RecoveryKeep {
         if (budgetMs == null || budgetMs <= 0) return Decision.Refuse("bad-budget")
         val b = budgetMs.coerceIn(MIN_BUDGET_MS, MAX_BUDGET_MS)
         return Decision.Keep(deadlineMs = nowMs + b, budgetMs = b)
+    }
+
+    /** How an ending keep (watchdog / terminal failure) is carried out. */
+    enum class EndAction {
+        /** The ordinary session stop through StopGate (ProtectionPolicy). */
+        GATED_STOP,
+
+        /**
+         * A newer start was NOTED but never accepted, so StopGate would call
+         * the kept session's stop stale and leave zeptun serving a dead
+         * listener with no owner. The service still serves the kept session:
+         * end it through ProtectionPolicy WITHOUT advancing the stop
+         * generation (the noted start, if it ever lands, stays valid).
+         */
+        FORCE_STOP,
+
+        /** The service already moved on (a newer start was accepted). */
+        NONE,
+    }
+
+    fun endAction(keepSession: Int, serviceSession: Int, liveSession: Int, stopGeneration: Int): EndAction {
+        if (StopGate.decide(keepSession, liveSession, stopGeneration).apply) return EndAction.GATED_STOP
+        return if (serviceSession == keepSession) EndAction.FORCE_STOP else EndAction.NONE
     }
 
     /**

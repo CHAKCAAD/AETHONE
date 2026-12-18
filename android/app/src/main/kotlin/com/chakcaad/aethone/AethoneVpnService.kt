@@ -294,6 +294,39 @@ class AethoneVpnService : VpnService() {
             }
         }
 
+        /// AHRE M6 — ends a keep that expired or failed (see
+        /// [com.chakcaad.aethone.net.RecoveryKeep.endAction]). Same monitor
+        /// as [requestStop]; never leaves a kept zeptun without an owner.
+        @Synchronized
+        internal fun endRecoveryKeep(
+            context: Context,
+            kind: ProtectionPolicy.StopKind,
+            keepSession: Int,
+        ): String {
+            val svc = instance
+            val action = com.chakcaad.aethone.net.RecoveryKeep.endAction(
+                keepSession, svc?.sessionId ?: 0, liveSession, stopGeneration,
+            )
+            Log.w(TAG, "recovery keep end (session $keepSession, ${kind.wire}): $action")
+            when (action) {
+                com.chakcaad.aethone.net.RecoveryKeep.EndAction.GATED_STOP ->
+                    requestStop(context, kind, keepSession)
+                com.chakcaad.aethone.net.RecoveryKeep.EndAction.FORCE_STOP -> if (svc != null) {
+                    svc.recoveryKeep.clear()
+                    if (!svc.holdInsteadOfStop(kind)) {
+                        svc.stopFromUser()
+                        try {
+                            context.stopService(Intent(context, AethoneVpnService::class.java))
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "stopService threw", t)
+                        }
+                    }
+                }
+                com.chakcaad.aethone.net.RecoveryKeep.EndAction.NONE -> Unit
+            }
+            return action.name
+        }
+
         /// Core Lifecycle Phase 1 — the highest tunnel-session number this
         /// PROCESS has seen (noted starts and stops). A recreated Dart
         /// isolate restarts its session counter at 0; it seeds the counter
@@ -319,7 +352,9 @@ class AethoneVpnService : VpnService() {
                 "sessionFloor" to sessionFloor(),
                 "session" to svc?.sessionId?.takeIf { it > 0 },
                 // AHRE M6: a kept TUN with the core restarting (blocking by
-                // construction: no listener behind zeptun). Never "running".
+                // construction: no listener behind zeptun). `running` stays
+                // true on purpose: a recreated Dart isolate's resync then
+                // probes the listener and FAILURE-stops a dead one.
                 "recovering" to (svc?.recoveryKeep?.current != null),
             )
         }
@@ -454,8 +489,8 @@ class AethoneVpnService : VpnService() {
             // ordinary FAILURE stop of that session — ProtectionPolicy then
             // holds (kill switch / lockdown) or tears down, as it would have
             // after the unchanged reconnect road. Never left "recovering".
-            svc.recoveryKeep.current?.let { keep ->
-                requestStop(context, ProtectionPolicy.StopKind.FAILURE, keep.session)
+            svc.recoveryKeep.clear()?.let { keep ->
+                endRecoveryKeep(context, ProtectionPolicy.StopKind.FAILURE, keep.session)
                 return
             }
             if (svc.holdState.current == null || svc.zeptunUp) return
@@ -935,7 +970,7 @@ class AethoneVpnService : VpnService() {
     internal fun onRecoveryKeepExpired(generation: Int) {
         val a = recoveryKeep.expire(generation) ?: return
         Log.w(TAG, "recovery keep expired (session ${a.session}) — reconnect stop")
-        requestStop(this, ProtectionPolicy.StopKind.RECONNECT, a.session)
+        endRecoveryKeep(this, ProtectionPolicy.StopKind.RECONNECT, a.session)
     }
 
     /// The service only stops itself when no hold owns the VPN network: a
