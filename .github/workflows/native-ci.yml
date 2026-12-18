@@ -1824,7 +1824,7 @@ jobs:
     name: "Android APK (release + preview-debug — M2: engines embedded)"
     needs: [flutter-ui, native-build, lantern-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 75  # AHRE Build B matrix adds ~20 min on feature/ahre
+    timeout-minutes: 75  # AHRE Build B (one APK) adds a few min on feature/ahre
     env:
       # Same exact Flutter pin as flutter-ui (single source: the env var).
       FLUTTER_VERSION: "3.47.9"
@@ -2285,12 +2285,11 @@ jobs:
             [ -n "$cert" ] && [ "$cert" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::bad signer on $apk"; exit 1; }
             echo "$tag | flags=$* | package=$pkg | signer=$cert (debug key) | debuggable=$("$BT/aapt2" dump badging "$apk" | grep -c application-debuggable)" >> "$OUT/MATRIX.txt"
           }
-          build B1-M3M4-orchestrator  ORCHESTRATOR
-          build B2-M5-supervisor      ORCHESTRATOR SUPERVISOR
-          build B3-M6-tunreuse        ORCHESTRATOR SUPERVISOR TUN_REUSE
-          build B4-M7-retarget        ORCHESTRATOR SUPERVISOR NATIVE_RETARGET
-          build B5-M8-preflight       ORCHESTRATOR PREFLIGHT
-          build B6-ALL                ORCHESTRATOR SUPERVISOR TUN_REUSE NATIVE_RETARGET PREFLIGHT
+          # Connection-model redesign (owner 2026-12-18: «از ساخت چند APK
+          # آزمایشی غیرضروری خودداری کن»): ONE complete test APK with every
+          # AHRE capability; the per-milestone B1–B5 matrix is retired.
+          build B-ALL                 ORCHESTRATOR SUPERVISOR TUN_REUSE NATIVE_RETARGET PREFLIGHT
+          ( cd "$OUT" && sha256sum *.apk >> MATRIX.txt )
           # Guard 1: -P ahreTest refuses a release build outright.
           if flutter build apk --release --target-platform android-arm64 -P ahreTest=true > ahre-guard1.log 2>&1; then
             echo "::error::a release build with -P ahreTest=true SUCCEEDED"; exit 1
