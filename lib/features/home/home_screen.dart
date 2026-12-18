@@ -659,7 +659,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   store.smartAttempt!.attempt,
                   store.smartAttempt!.total,
                 ))
-        : strings.protocolName(store.smartDisplayProtocol);
+        : _withBase(strings, strings.protocolName(store.smartDisplayProtocol));
+  }
+
+  /// AHRE — a combined-mode session whose base AHRE chose shows the leg it
+  /// really runs («… · Base gool»); every other session is unchanged.
+  String _withBase(AppStrings strings, String label) {
+    final leg = store.smartResolvedLeg;
+    if (leg == null) return label;
+    return '$label · ${strings.ahreBaseRunning} ${strings.protocolName(leg)}';
   }
 
   /// v4.20 — the failure details sheet: the engine's own error code + full

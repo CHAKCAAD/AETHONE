@@ -44,6 +44,7 @@ import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
+import 'family_base_mode.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -160,6 +161,13 @@ class LanternSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ...FamilyBaseMode.rows(
+                strings: strings,
+                keyId: 'lantern-base',
+                mode: core.lanternLegMode,
+                onSelect: (v) => store.updateCore((c) => c.lanternLegMode = v),
+              ),
+              if (FamilyBaseMode.showManualPicker(core.lanternLegMode)) ...[
               SettingLabel(strings.lanternLegLabel),
               const SizedBox(height: 10),
               SettingPills<AetherLegProtocol>(
@@ -178,6 +186,7 @@ class LanternSettingsPage extends StatelessWidget {
                 onSelect: (v) =>
                     store.updateCore((c) => c.lanternLegProtocol = v),
               ),
+              ],
               const SubSectionDivider(),
               SettingInfoText(strings.lanternLegDesc),
               const SubSectionDivider(),

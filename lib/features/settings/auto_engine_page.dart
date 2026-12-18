@@ -192,6 +192,8 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
                 ),
                 const SubSectionDivider(),
                 SettingInfoText(t.ahrePrivacyGuard),
+                const SubSectionDivider(),
+                SettingInfoText(t.ahreScopeAutoTileNote),
               ],
             ),
           ),

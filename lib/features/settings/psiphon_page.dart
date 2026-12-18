@@ -18,6 +18,7 @@ import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
+import 'family_base_mode.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 import 'telegram_proxy_row.dart';
@@ -87,6 +88,13 @@ class PsiphonSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ...FamilyBaseMode.rows(
+                strings: strings,
+                keyId: 'psiphon-base',
+                mode: core.psiphonLegMode,
+                onSelect: (v) => store.updateCore((c) => c.psiphonLegMode = v),
+              ),
+              if (FamilyBaseMode.showManualPicker(core.psiphonLegMode)) ...[
               SettingLabel(strings.aetherLegLabel),
               const SizedBox(height: 10),
               SettingPills<AetherLegProtocol>(
@@ -109,6 +117,7 @@ class PsiphonSettingsPage extends StatelessWidget {
                 onSelect: (v) =>
                     store.updateCore((c) => c.psiphonLegProtocol = v),
               ),
+              ],
               const SubSectionDivider(),
               SettingInfoText(strings.psiphonLegDesc),
             ],

@@ -53,6 +53,12 @@ void main() {
         t.ahreTransportSwitch,
         t.ahreTransportSwitchDesc,
         t.ahrePrivacyGuard,
+        t.ahreBaseMode,
+        t.ahreBaseAuto,
+        t.ahreBaseManual,
+        t.ahreBaseAutoDesc,
+        t.ahreBaseRunning,
+        t.ahreScopeAutoTileNote,
       ];
       expect(all.length, ahreStringKeys.length);
       for (final v in all) {

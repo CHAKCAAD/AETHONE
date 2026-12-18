@@ -16,6 +16,12 @@ extension AhreStrings on AppStrings {
   String get ahreTransportSwitch => _v['ahreTransportSwitch']!;
   String get ahreTransportSwitchDesc => _v['ahreTransportSwitchDesc']!;
   String get ahrePrivacyGuard => _v['ahrePrivacyGuard']!;
+  String get ahreBaseMode => _v['ahreBaseMode']!;
+  String get ahreBaseAuto => _v['ahreBaseAuto']!;
+  String get ahreBaseManual => _v['ahreBaseManual']!;
+  String get ahreBaseAutoDesc => _v['ahreBaseAutoDesc']!;
+  String get ahreBaseRunning => _v['ahreBaseRunning']!;
+  String get ahreScopeAutoTileNote => _v['ahreScopeAutoTileNote']!;
 }
 
 const List<String> ahreStringKeys = [
@@ -31,6 +37,12 @@ const List<String> ahreStringKeys = [
   'ahreTransportSwitch',
   'ahreTransportSwitchDesc',
   'ahrePrivacyGuard',
+  'ahreBaseMode',
+  'ahreBaseAuto',
+  'ahreBaseManual',
+  'ahreBaseAutoDesc',
+  'ahreBaseRunning',
+  'ahreScopeAutoTileNote',
 ];
 
 const Map<String, String> _ahreFa = {
@@ -49,6 +61,12 @@ const Map<String, String> _ahreFa = {
   'ahreTransportSwitchDesc':
       'خاموش (پیشنهادی): Auto حالت MASQUE شما را تغییر نمی‌دهد',
   'ahrePrivacyGuard': 'Auto هرگز مسیری با حریم خصوصی کمتر از انتخاب شما انتخاب نمی‌کند و «متصل» فقط پس از عبور واقعی داده نمایش داده می‌شود.',
+  'ahreBaseMode': 'انتخاب پایه',
+  'ahreBaseAuto': 'Auto — انتخاب خودکار توسط AHRE',
+  'ahreBaseManual': 'دستی',
+  'ahreBaseAutoDesc': 'AHRE پروتکل پایهٔ WARP را بر اساس شبکه و تجربه انتخاب می‌کند؛ نوع ترکیب و جهت آن تغییر نمی‌کند. انتخاب دستی شما برای بازگشت حفظ می‌شود.',
+  'ahreBaseRunning': 'پایه',
+  'ahreScopeAutoTileNote': 'این دامنه فقط روی پروتکلی که دستی انتخاب کرده‌اید اثر دارد؛ کاشی AUTO با موتور IAPE انتخاب می‌شود.',
 };
 
 const Map<String, String> _ahreEn = {
@@ -67,6 +85,12 @@ const Map<String, String> _ahreEn = {
   'ahreTransportSwitchDesc':
       'Off (recommended): Auto keeps your MASQUE transport',
   'ahrePrivacyGuard': 'Auto never picks a route with less privacy than yours, and «Connected» shows only after real data has crossed the tunnel.',
+  'ahreBaseMode': 'Base selection',
+  'ahreBaseAuto': 'Auto — chosen by AHRE',
+  'ahreBaseManual': 'Manual',
+  'ahreBaseAutoDesc': 'AHRE picks the WARP base protocol for the network from evidence; the combination and its direction never change. Your manual pick is kept for when you switch back.',
+  'ahreBaseRunning': 'Base',
+  'ahreScopeAutoTileNote': 'This scope applies to a protocol you picked manually; the AUTO tile is chosen by the IAPE engine.',
 };
 
 const Map<String, String> _ahreRu = {
@@ -84,6 +108,12 @@ const Map<String, String> _ahreRu = {
   'ahreTransportSwitchDesc':
       'Выкл. (рекомендуется): Auto сохраняет ваш транспорт MASQUE',
   'ahrePrivacyGuard': 'Auto никогда не выбирает маршрут с меньшей приватностью, чем ваш, а «Подключено» появляется только после реальной передачи данных.',
+  'ahreBaseMode': 'Выбор базы',
+  'ahreBaseAuto': 'Auto — выбирает AHRE',
+  'ahreBaseManual': 'Вручную',
+  'ahreBaseAutoDesc': 'AHRE выбирает базовый протокол WARP для сети по накопленным данным; комбинация и её направление не меняются. Ваш ручной выбор сохраняется.',
+  'ahreBaseRunning': 'База',
+  'ahreScopeAutoTileNote': 'Эта область действует для протокола, выбранного вручную; плитку AUTO выбирает движок IAPE.',
 };
 
 const Map<String, String> _ahreZh = {
@@ -99,6 +129,12 @@ const Map<String, String> _ahreZh = {
   'ahreTransportSwitch': '允许切换 HTTP/2 与 HTTP/3',
   'ahreTransportSwitchDesc': '关闭（推荐）：自动模式保留您的 MASQUE 传输方式',
   'ahrePrivacyGuard': '自动模式绝不会选择隐私低于您所选的线路，且仅在数据真实通过隧道后才显示“已连接”。',
+  'ahreBaseMode': '基础选择',
+  'ahreBaseAuto': '自动 — 由 AHRE 选择',
+  'ahreBaseManual': '手动',
+  'ahreBaseAutoDesc': 'AHRE 根据网络和已有数据选择 WARP 基础协议；组合方式及其方向不会改变。您的手动选择会保留，便于切换回来。',
+  'ahreBaseRunning': '基础',
+  'ahreScopeAutoTileNote': '此范围仅适用于您手动选择的协议；AUTO 磁贴由 IAPE 引擎选择。',
 };
 
 const Map<String, String> _ahreTk = {
@@ -116,4 +152,10 @@ const Map<String, String> _ahreTk = {
   'ahreTransportSwitchDesc':
       'Öçük (maslahat berilýär): Awtomatiki MASQUE ulagyňyzy saklaýar',
   'ahrePrivacyGuard': 'Awtomatiki hiç haçan siziňkiden pes gizlinlikli ugry saýlamaýar we «Birikdi» diňe hakyky maglumat tunelden geçenden soň görkezilýär.',
+  'ahreBaseMode': 'Esasy saýlamak',
+  'ahreBaseAuto': 'Awtomatiki — AHRE saýlaýar',
+  'ahreBaseManual': 'El bilen',
+  'ahreBaseAutoDesc': 'AHRE tora we tejribä görä WARP esasy protokolyny saýlaýar; birleşmäniň görnüşi we ugry üýtgemeýär. El bilen saýlawyňyz yzyna geçmek üçin saklanýar.',
+  'ahreBaseRunning': 'Esas',
+  'ahreScopeAutoTileNote': 'Bu çäk diňe el bilen saýlan protokolyňyza degişli; AUTO kafelini IAPE hereketlendirijisi saýlaýar.',
 };

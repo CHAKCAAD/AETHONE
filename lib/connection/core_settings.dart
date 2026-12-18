@@ -213,6 +213,16 @@ enum TorBridgePolicy { auto, off, custom }
 
 enum AetherLegProtocol { wireguard, masque, gool, goolClassic, mim }
 
+/// AHRE — how a combined-mode family's base (its WARP leg) is chosen:
+/// [manual] = the family's [AetherLegProtocol] pick, exactly as before;
+/// [auto] = AHRE picks the leg per network (the structure — family and
+/// direction — never changes). The manual pick is KEPT while Auto is on,
+/// so switching back restores it. Every existing blob (no key) is manual:
+/// nothing is ever turned to Auto by a migration. Auto is honored only
+/// where the AHRE orchestrator is compiled in (AhreFlags.orchestrator —
+/// test builds); elsewhere the manual pick runs and the UI shows no Auto.
+enum LegMode { manual, auto }
+
 /// v4.31 — the IP version the core dials with (`-4` default / `-6` /
 /// `--dual`, CLI_REFERENCE #11-13). Some Iranian mobile carriers carry
 /// broken IPv6 — an explicit v4 pin is a real fix there.
@@ -308,6 +318,9 @@ class CoreSettings {
     // combined families (owner brief: «default consistent with current
     // hybrid families (MASQUE)»).
     this.lanternLegProtocol = AetherLegProtocol.masque,
+    this.torLegMode = LegMode.manual,
+    this.psiphonLegMode = LegMode.manual,
+    this.lanternLegMode = LegMode.manual,
     this.ipVersion = IpVersion.v4,
     this.upstreamProxy = '',
     this.echMode = EchMode.off,
@@ -494,12 +507,12 @@ class CoreSettings {
 
   /// v4.31c — the Aether protocol under the TOR family's combined modes
   /// (chain + reverse; the owner's deferred «انتخاب پروتکل هسته ایتر»
-  /// option, per family since round 8). Default = the v4.19 fixed
-  /// WireGuard leg.
+  /// option, per family since round 8). Default MASQUE (v1.0.1 decree;
+  /// the v4.19 WireGuard default is retired).
   AetherLegProtocol torLegProtocol;
 
   /// v4.31c — the Aether protocol under the PSIPHON family's combined
-  /// modes. Default = the v4.19 fixed WireGuard leg.
+  /// modes. Default MASQUE (v1.0.1).
   AetherLegProtocol psiphonLegProtocol;
 
   /// v1.2 — the Aether protocol under BOTH Lantern combined modes («Lantern
@@ -512,6 +525,12 @@ class CoreSettings {
   /// (WireGuard, GOOL Classic) map to MASQUE and MASQUE runs over HTTP/2
   /// (AetherArguments.protocolArgs / lanternHybridCore).
   AetherLegProtocol lanternLegProtocol;
+
+  /// AHRE — Manual/Auto per family for the combined-mode base (see
+  /// [LegMode]); default manual.
+  LegMode torLegMode;
+  LegMode psiphonLegMode;
+  LegMode lanternLegMode;
 
   /// The IP version of the dial (`-4`/`-6`/`--dual`); default = the
   /// core's own v4.
@@ -649,6 +668,9 @@ class CoreSettings {
         'torLegProtocol': torLegProtocol.name,
         'psiphonLegProtocol': psiphonLegProtocol.name,
         'lanternLegProtocol': lanternLegProtocol.name,
+        'torLegMode': torLegMode.name,
+        'psiphonLegMode': psiphonLegMode.name,
+        'lanternLegMode': lanternLegMode.name,
         'ipVersion': ipVersion.name,
         'upstreamProxy': upstreamProxy,
         'echMode': echMode.name,
@@ -812,6 +834,12 @@ class CoreSettings {
     s.lanternLegProtocol =
         pickEnum(AetherLegProtocol.values, m['lanternLegProtocol']) ??
         s.lanternLegProtocol;
+    // AHRE — absent / unknown = manual (never Auto by migration).
+    s.torLegMode = pickEnum(LegMode.values, m['torLegMode']) ?? s.torLegMode;
+    s.psiphonLegMode =
+        pickEnum(LegMode.values, m['psiphonLegMode']) ?? s.psiphonLegMode;
+    s.lanternLegMode =
+        pickEnum(LegMode.values, m['lanternLegMode']) ?? s.lanternLegMode;
     s.ipVersion = pickEnum(IpVersion.values, m['ipVersion']) ?? s.ipVersion;
     if (m['upstreamProxy'] is String) s.upstreamProxy = m['upstreamProxy'];
     s.echMode = pickEnum(EchMode.values, m['echMode']) ?? s.echMode;
