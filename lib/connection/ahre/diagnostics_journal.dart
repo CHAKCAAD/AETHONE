@@ -12,6 +12,9 @@ library;
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import 'ahre_build_config.dart';
 import 'route_model.dart';
 
 enum JournalKind {
@@ -107,6 +110,13 @@ class DiagnosticsJournal {
         code?.name,
       ),
     );
+    // Build B only (compile-time false in release and in every build
+    // without AHRE_TEST_BUILD): mirror the already-redacted entry to logcat
+    // (tag «flutter») — the journal has no UI, so device acceptance could
+    // not observe it otherwise.
+    if (AhreBuildConfig.testBuild) {
+      debugPrint('ahre-journal: ${jsonEncode(_q.last.toJson())}');
+    }
     while (_q.length > capacity) {
       _q.removeFirst();
     }
