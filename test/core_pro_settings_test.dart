@@ -624,6 +624,77 @@ void main() {
       expect(c.pro.tlsPreset, TlsPreset.chromeDefault);
     });
 
+    test('Tor / Psiphon gaps: only on their family, stripped for tor.exe',
+        () {
+      final c = _withPro((p) => p
+        ..torRelays = TorRelayMode.only
+        ..torRelayCount = 80
+        ..torRelayPortsAny = true
+        ..torBridgesFirst = true
+        ..torHttp = true
+        ..psiphonHttp = true);
+      final tor = _pro(c, ProtocolId.masque, ProtocolId.torReverse);
+      expect(_has(tor, '--tor-relays', 'only:80'), isTrue);
+      expect(_has(tor, '--tor-relay-ports', 'any'), isTrue);
+      expect(tor, contains('--tor-bridges'));
+      expect(_has(tor, '--tor-http', '127.0.0.1:1824'), isTrue);
+      expect(_has(tor, '--psiphon-http'), isFalse);
+      final psi = _pro(c, ProtocolId.wireguard, ProtocolId.psiphonOnly);
+      expect(_has(psi, '--psiphon-http', '127.0.0.1:1825'), isTrue);
+      expect(_has(psi, '--tor-relays'), isFalse);
+      expect(_has(_pro(c, ProtocolId.masque), '--tor-relays'), isFalse);
+      // Bridges-first only with the automatic policy.
+      c.torBridges = TorBridgePolicy.off;
+      expect(_pro(c, ProtocolId.masque, ProtocolId.torOnly),
+          isNot(contains('--tor-bridges')));
+      // Windows «Tor over WARP» runs tor.exe: none of tor's own options.
+      final ext = AetherArguments.build(
+        protocol: ProtocolId.masque,
+        chain: ProtocolId.torChain,
+        core: c,
+        filesDir: '/f',
+        nativeLibraryDir: '/l',
+        externalTor: true,
+      );
+      for (final f in ['--tor-relays', '--tor-relay-ports', '--tor-http', '--tor-bridges']) {
+        expect(ext, isNot(contains(f)), reason: f);
+      }
+      // A port that equals the main HTTP proxy port is never passed.
+      c.pro
+        ..httpProxy = true
+        ..httpProxyPort = 1824;
+      expect(_has(_pro(c, ProtocolId.masque, ProtocolId.torChain), '--tor-http'),
+          isFalse);
+      // The relay value forms (bridges.rs relay_policy).
+      final p = CoreProSettings();
+      expect(p.torRelaysValue, isNull);
+      p.torRelayCount = 40;
+      expect(p.torRelaysValue, '40');
+      p.torRelays = TorRelayMode.off;
+      expect(p.torRelaysValue, 'off');
+      p
+        ..torRelays = TorRelayMode.only
+        ..torRelayCount = 0;
+      expect(p.torRelaysValue, 'only');
+      // Env-only tor tunables.
+      p
+        ..torStallSecs = 120
+        ..torCountry = 'IR'
+        ..torCheck = 'example.com:443';
+      expect(p.torEnv, {
+        'AETHER_TOR_STALL_SECS': '120',
+        'AETHER_TOR_COUNTRY': 'ir',
+        'AETHER_TOR_CHECK': 'example.com:443',
+      });
+      p
+        ..torCountry = 'irn'
+        ..torCheck = 'nope';
+      expect(p.torEnv.keys, ['AETHER_TOR_STALL_SECS']);
+      for (final k in ['AETHER_TOR_STALL_SECS', 'AETHER_TOR_COUNTRY', 'AETHER_TOR_CHECK']) {
+        expect(aetherEnvVars, contains(k));
+      }
+    });
+
     test('env tunables: only what differs, with the core names', () {
       final c = _withPro((p) => p
         ..routeSniff = false

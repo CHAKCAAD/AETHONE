@@ -13,7 +13,7 @@ import '../../core/app_assets.dart';
 import '../../l10n/app_strings.dart';
 
 /// The hub's categories, in their order.
-enum ProCat { net, hops, masque, tls, tlsLab, zt, api, perf, diag }
+enum ProCat { net, hops, masque, tls, tlsLab, zt, api, perf, diag, tor, psiphon }
 
 /// How careful a user should be (shown as a small tag).
 enum ProRisk { safe, advanced, risky }
@@ -31,6 +31,8 @@ enum ProScope {
   h2,
   echAuto,
   team,
+  tor,
+  psiphon,
 }
 
 class ProSpec {
@@ -302,10 +304,44 @@ final List<ProSpec> kProSpecs = <ProSpec>[
       title: _t('stats.t'), desc: _t('stats.d')),
 ];
 
-ProSpec proSpec(String id) => kProSpecs.firstWhere((p) => p.id == id);
+/// The Tor / Psiphon options the pinned core offers beyond what those pages
+/// had (shown ON the Tor / Psiphon pages, found by the Pro search, but not
+/// counted or reset by the Pro hub, which owns the core page only).
+final List<ProSpec> kFamilySpecs = <ProSpec>[
+  ProSpec('tor-relays', ProCat.tor, '--tor-relays',
+      const ['pro.torRelays', 'pro.torRelayCount'],
+      title: _t('torRelays.t'), desc: _t('torRelays.d'),
+      risk: ProRisk.advanced, scope: ProScope.tor),
+  ProSpec('tor-relay-ports', ProCat.tor, '--tor-relay-ports',
+      const ['pro.torRelayPortsAny'],
+      title: _t('relayPorts.t'), desc: _t('relayPorts.d'), scope: ProScope.tor),
+  ProSpec('tor-bridges-first', ProCat.tor, '--tor-bridges',
+      const ['pro.torBridgesFirst'],
+      title: _t('bridgesFirst.t'), desc: _t('bridgesFirst.d'),
+      scope: ProScope.tor),
+  ProSpec('tor-stall', ProCat.tor, 'AETHER_TOR_STALL_SECS',
+      const ['pro.torStallSecs'],
+      title: _t('torStall.t'), desc: _t('torStall.d'), scope: ProScope.tor),
+  ProSpec('tor-country', ProCat.tor, 'AETHER_TOR_COUNTRY',
+      const ['pro.torCountry'],
+      title: _t('torCountry.t'), desc: _t('torCountry.d'), scope: ProScope.tor),
+  ProSpec('tor-check', ProCat.tor, 'AETHER_TOR_CHECK', const ['pro.torCheck'],
+      title: _t('torCheck.t'), desc: _t('torCheck.d'),
+      risk: ProRisk.advanced, scope: ProScope.tor),
+  ProSpec('tor-http', ProCat.tor, '--tor-http',
+      const ['pro.torHttp', 'pro.torHttpPort'],
+      title: _t('torHttp.t'), desc: _t('torHttp.d'), scope: ProScope.tor),
+  ProSpec('psiphon-http', ProCat.psiphon, '--psiphon-http',
+      const ['pro.psiphonHttp', 'pro.psiphonHttpPort'],
+      title: _t('psiphonHttp.t'), desc: _t('psiphonHttp.d'),
+      scope: ProScope.psiphon),
+];
+
+ProSpec proSpec(String id) =>
+    [...kProSpecs, ...kFamilySpecs].firstWhere((p) => p.id == id);
 
 Iterable<ProSpec> proSpecsOf(ProCat cat) =>
-    kProSpecs.where((p) => p.cat == cat);
+    [...kProSpecs, ...kFamilySpecs].where((p) => p.cat == cat);
 
 // ---------------------------------------------------------------------------
 // changed / reset (JSON-path based, against a fresh CoreSettings)
@@ -371,7 +407,7 @@ List<ProSpec> proSearch(AppStrings s, String query) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
   return [
-    for (final p in kProSpecs)
+    for (final p in [...kProSpecs, ...kFamilySpecs])
       if (p.title(s).toLowerCase().contains(q) ||
           (p.desc?.call(s).toLowerCase().contains(q) ?? false) ||
           p.flag.toLowerCase().contains(q))
@@ -384,7 +420,7 @@ List<ProSpec> proSearch(AppStrings s, String query) {
 // ---------------------------------------------------------------------------
 
 class ProContext {
-  ProContext._(this.aether, this.run, this.h2, this.core);
+  ProContext._(this.aether, this.run, this.h2, this.core, [this.overlay]);
 
   factory ProContext.of(ConnectionStore store) {
     final sel = store.selectedProtocol;
@@ -403,6 +439,7 @@ class ProContext {
       AetherArguments.runningLeg(leg, overlay),
       AetherArguments.runsHttp2(core, overlay),
       core,
+      overlay,
     );
   }
 
@@ -413,6 +450,9 @@ class ProContext {
   final ProtocolId? run;
   final bool h2;
   final CoreSettings core;
+
+  /// The Tor / Psiphon family member, when one is selected.
+  final ProtocolId? overlay;
 
   bool get _masque =>
       run == ProtocolId.masque || run == ProtocolId.gool || run == ProtocolId.mim;
@@ -432,6 +472,8 @@ class ProContext {
       ProScope.h2 => _masque && h2,
       ProScope.echAuto => core.echMode == EchMode.auto,
       ProScope.team => run != null && core.pro.ztTeamName != null,
+      ProScope.tor => overlay?.isTor ?? false,
+      ProScope.psiphon => overlay?.isPsiphon ?? false,
     };
   }
 }
@@ -449,6 +491,8 @@ String? proScopeLabel(AppStrings s, ProScope scope) => switch (scope) {
   ProScope.h2 => s.pro('scopeH2'),
   ProScope.echAuto => s.pro('scopeEchAuto'),
   ProScope.team => s.pro('scopeTeam'),
+  ProScope.tor => s.pro('scopeTor'),
+  ProScope.psiphon => s.pro('scopePsiphon'),
 };
 
 // ---------------------------------------------------------------------------

@@ -48,6 +48,25 @@ String? tlsAlpsValue(TlsAlps a) => switch (a) {
   TlsAlps.legacy => 'old',
 };
 
+/// `--tor-relays` (bridges.rs relay_policy): auto (default, alongside
+/// bridgedb), only, off; a count rides on auto / only.
+enum TorRelayMode { auto, only, off }
+
+/// Default loopback ports the Tor / Psiphon HTTP CONNECT fronts propose.
+const int kDefaultTorHttpPort = 1824;
+const int kDefaultPsiphonHttpPort = 1825;
+
+/// `host:port` for AETHER_TOR_CHECK (tor.rs proof_target).
+bool isValidHostPort(String raw) {
+  final v = raw.trim();
+  final colon = v.lastIndexOf(':');
+  if (colon <= 0) return false;
+  final host = v.substring(0, colon);
+  final port = int.tryParse(v.substring(colon + 1));
+  if (port == null || port < 1 || port > 65535) return false;
+  return isValidSni(host) || InternetAddress.tryParse(host) != null;
+}
+
 /// `--perf` (sysprofile.rs detect_tier): auto = not passed.
 enum PerfProfile { auto, low, medium, high }
 
@@ -524,6 +543,34 @@ class CoreProSettings {
   bool stats = false;
   int statsSecs = 60;
 
+  // ---- Tor / Psiphon gaps (shown on those pages) ----
+  TorRelayMode torRelays = TorRelayMode.auto; // --tor-relays
+  int torRelayCount = 0; // 0 = the core's own count
+  bool torRelayPortsAny = false; // --tor-relay-ports any
+  bool torBridgesFirst = false; // --tor-bridges (policy auto only)
+  int torStallSecs = 75; // env AETHER_TOR_STALL_SECS
+  String torCountry = ''; // env AETHER_TOR_COUNTRY
+  String torCheck = ''; // env AETHER_TOR_CHECK
+  bool torHttp = false; // --tor-http 127.0.0.1:<port>
+  int torHttpPort = kDefaultTorHttpPort;
+  bool psiphonHttp = false; // --psiphon-http 127.0.0.1:<port>
+  int psiphonHttpPort = kDefaultPsiphonHttpPort;
+
+  /// `--tor-relays` value (null = not passed).
+  String? get torRelaysValue => switch (torRelays) {
+    TorRelayMode.off => 'off',
+    TorRelayMode.only => torRelayCount > 0 ? 'only:$torRelayCount' : 'only',
+    TorRelayMode.auto => torRelayCount > 0 ? '$torRelayCount' : null,
+  };
+
+  /// The tor family's env-only tunables that differ from the defaults.
+  Map<String, String> get torEnv => <String, String>{
+    if (torStallSecs != 75) 'AETHER_TOR_STALL_SECS': '$torStallSecs',
+    if (RegExp(r'^[a-z]{2}$').hasMatch(torCountry.trim().toLowerCase()))
+      'AETHER_TOR_COUNTRY': torCountry.trim().toLowerCase(),
+    if (isValidHostPort(torCheck)) 'AETHER_TOR_CHECK': torCheck.trim(),
+  };
+
   // ---- TLS preset helpers ----
 
   /// The preset the current lab values equal (custom when none does).
@@ -669,6 +716,17 @@ class CoreProSettings {
     'reprovision': reprovision,
     'stats': stats,
     'statsSecs': statsSecs,
+    'torRelays': torRelays.name,
+    'torRelayCount': torRelayCount,
+    'torRelayPortsAny': torRelayPortsAny,
+    'torBridgesFirst': torBridgesFirst,
+    'torStallSecs': torStallSecs,
+    'torCountry': torCountry,
+    'torCheck': torCheck,
+    'torHttp': torHttp,
+    'torHttpPort': torHttpPort,
+    'psiphonHttp': psiphonHttp,
+    'psiphonHttpPort': psiphonHttpPort,
   };
 
   /// Forward-compatible: unknown keys ignored, missing/mistyped keys keep
@@ -762,6 +820,17 @@ class CoreProSettings {
     p.reprovision = b('reprovision', true);
     p.stats = b('stats', false);
     p.statsSecs = n('statsSecs', 60);
+    p.torRelays = en(TorRelayMode.values, m['torRelays']) ?? p.torRelays;
+    p.torRelayCount = n('torRelayCount', 0);
+    p.torRelayPortsAny = b('torRelayPortsAny', false);
+    p.torBridgesFirst = b('torBridgesFirst', false);
+    p.torStallSecs = n('torStallSecs', 75);
+    p.torCountry = str('torCountry');
+    p.torCheck = str('torCheck');
+    p.torHttp = b('torHttp', false);
+    p.torHttpPort = n('torHttpPort', kDefaultTorHttpPort);
+    p.psiphonHttp = b('psiphonHttp', false);
+    p.psiphonHttpPort = n('psiphonHttpPort', kDefaultPsiphonHttpPort);
     return p;
   }
 
@@ -904,6 +973,10 @@ const Map<String, ProRange> kProRanges = <String, ProRange>{
   'routeSniffMs': (min: 50, max: 5000, step: 50),
   'ironcladPort': (min: 1, max: 65535, step: 1),
   'statsSecs': (min: 5, max: 3600, step: 5),
+  'torRelayCount': (min: 0, max: 400, step: 10),
+  'torStallSecs': (min: 15, max: 900, step: 15),
+  'torHttpPort': (min: 1024, max: 65535, step: 1),
+  'psiphonHttpPort': (min: 1024, max: 65535, step: 1),
 };
 
 /// The normalized SNI form, re-exported for the API name fields.

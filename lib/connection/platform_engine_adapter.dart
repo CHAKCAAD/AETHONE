@@ -164,11 +164,18 @@ class AetherArguments {
   static List<String> withoutTorBridgeArgs(List<String> args) {
     final out = <String>[];
     for (var i = 0; i < args.length; i++) {
-      if (args[i] == '--tor-bridge') {
+      // Pro mode — tor's own relay / HTTP options belong to the in-process
+      // arti too, never to the external tor.exe.
+      if (args[i] == '--tor-bridge' ||
+          args[i] == '--tor-relays' ||
+          args[i] == '--tor-relay-ports' ||
+          args[i] == '--tor-http') {
         i++; // skip its value too
         continue;
       }
-      if (args[i] == '--no-tor-bridges') continue;
+      if (args[i] == '--no-tor-bridges' || args[i] == '--tor-bridges') {
+        continue;
+      }
       out.add(args[i]);
     }
     return out;
@@ -750,6 +757,29 @@ class AetherArguments {
 
     // -- Advanced.
     if (p.perf != PerfProfile.auto) a.addAll(['--perf', p.perf.name]);
+
+    // -- Tor family gaps (tor.rs / bridges.rs; shown on the Tor page). The
+    // external tor.exe path strips these with the bridges
+    // ([withoutTorBridgeArgs]).
+    if (overlay != null && overlay.isTor) {
+      final relays = p.torRelaysValue;
+      if (relays != null) a.addAll(['--tor-relays', relays]);
+      if (p.torRelayPortsAny) a.addAll(['--tor-relay-ports', 'any']);
+      if (p.torBridgesFirst && core.torBridges == TorBridgePolicy.auto) {
+        a.add('--tor-bridges');
+      }
+      if (p.torHttp && isValidHttpProxyPort(p.torHttpPort) &&
+          p.torHttpPort != p.httpProxyPort) {
+        a.addAll(['--tor-http', '127.0.0.1:${p.torHttpPort}']);
+      }
+    }
+    // -- Psiphon family gap (psiphon.rs http_listen_address).
+    if (overlay != null && overlay.isPsiphon) {
+      if (p.psiphonHttp && isValidHttpProxyPort(p.psiphonHttpPort) &&
+          p.psiphonHttpPort != p.httpProxyPort) {
+        a.addAll(['--psiphon-http', '127.0.0.1:${p.psiphonHttpPort}']);
+      }
+    }
     return a;
   }
 
@@ -2081,6 +2111,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             'AETHER_TOR_BRIDGE_SECS',
             '${config.coreSettings.torBridgeSecs}',
           );
+        }
+        // Pro mode — the tor family's other env-only tunables.
+        for (final e in config.coreSettings.pro.torEnv.entries) {
+          setAetherEnvVar(e.key, e.value);
         }
       }
       if (overlay != null && overlay.isPsiphon) {

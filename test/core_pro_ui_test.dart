@@ -18,6 +18,8 @@ import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/features/settings/core_page.dart';
 import 'package:aethone/features/settings/core_pro_pages.dart';
 import 'package:aethone/features/settings/core_pro_registry.dart';
+import 'package:aethone/features/settings/psiphon_page.dart';
+import 'package:aethone/features/settings/tor_page.dart';
 import 'package:aethone/features/settings/hybrid_route_widgets.dart'
     show hxGlyphsMissingFromFont;
 import 'package:aethone/l10n/app_strings.dart';
@@ -362,7 +364,7 @@ void main() {
       });
 
       for (final width in [402.0, 320.0]) {
-        for (final cat in ProCat.values) {
+        for (final cat in kProCats.keys) {
           testWidgets('${cat.name} page renders at ${width.toInt()} dp, '
               '${rtl ? 'rtl' : 'ltr'}, no missing glyph', (t) async {
             await _surface(t, width: width, height: 4200);
@@ -533,6 +535,53 @@ void main() {
         await _tap(t, 'step-plus-stats-secs');
         expect(store.coreSettings.pro.statsSecs, 65);
       });
+    });
+  }
+
+  for (final locale in ['fa', 'en']) {
+    testWidgets('$locale: Tor + Psiphon pages carry the core options they '
+        'lacked', (t) async {
+      await _surface(t, width: 320, height: 4200);
+      final store = _store()..selectedProtocol = ProtocolId.torChain;
+      await t.pumpWidget(_booth(TorSettingsPage(store: store), locale));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      for (final id in const [
+        'tor-relays', 'tor-relay-ports', 'tor-bridges-first', 'tor-stall',
+        'tor-country', 'tor-check', 'tor-http',
+      ]) {
+        expect(find.byKey(ValueKey('pro-item-$id'), skipOffstage: false),
+            findsOneWidget, reason: id);
+      }
+      final s = AppStrings.forLocale(locale);
+      await _tap(t, 'pill-tor-relays-${s.pro('relaysOnly')}');
+      await _tap(t, 'step-plus-tor-relay-count');
+      expect(store.coreSettings.pro.torRelaysValue, 'only:10');
+      await _tap(t, 'toggle-tor-http');
+      expect(store.coreSettings.pro.torHttp, isTrue);
+      final country = find.byKey(const ValueKey('field-tor-country'));
+      await t.ensureVisible(country);
+      await t.enterText(country, 'irn');
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pro-error-tor-country')), findsOneWidget);
+      expect(_missingGlyphs(t, font, within: find.byKey(const ValueKey('pro-item-tor-relays'))), isEmpty);
+      final args = AetherArguments.build(
+        protocol: ProtocolId.masque,
+        chain: ProtocolId.torChain,
+        core: store.coreSettings,
+        filesDir: '/f',
+        nativeLibraryDir: '/l',
+      );
+      expect(args, containsAllInOrder(['--tor-relays', 'only:10']));
+      expect(args, containsAllInOrder(['--tor-http', '127.0.0.1:1824']));
+
+      store.selectedProtocol = ProtocolId.psiphonOnly;
+      await t.pumpWidget(_booth(PsiphonSettingsPage(store: store), locale));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await _tap(t, 'toggle-psiphon-http');
+      expect(store.coreSettings.pro.psiphonHttp, isTrue);
+      expect(find.byKey(const ValueKey('field-psiphon-http-port')), findsOneWidget);
     });
   }
 

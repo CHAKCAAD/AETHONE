@@ -73,9 +73,12 @@ void openProCategory(BuildContext context, ConnectionStore store, ProCat cat) {
   _push(
     context,
     store,
-    cat == ProCat.tlsLab
-        ? ProTlsLabPage(store: store)
-        : ProCategoryPage(store: store, cat: cat),
+    switch (cat) {
+      ProCat.tlsLab => ProTlsLabPage(store: store),
+      ProCat.tor => TorSettingsPage(store: store),
+      ProCat.psiphon => PsiphonSettingsPage(store: store),
+      _ => ProCategoryPage(store: store, cat: cat),
+    },
   );
 }
 
@@ -224,7 +227,7 @@ class _CoreProHubState extends State<CoreProHub> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final cat in ProCat.values.where((c) => c != ProCat.tlsLab))
+                for (final cat in kProCats.keys.where((c) => c != ProCat.tlsLab))
                   ...[
                     if (cat != ProCat.net) const SubSectionDivider(),
                     _CategoryRow(
@@ -490,7 +493,11 @@ class _SpecResultRow extends StatelessWidget {
                     children: [
                       ProFlagChip(spec.flag),
                       Text(
-                        strings.pro(kProCats[spec.cat]!.titleKey),
+                        switch (spec.cat) {
+                          ProCat.tor => strings.settingsTor,
+                          ProCat.psiphon => strings.settingsPsiphon,
+                          _ => strings.pro(kProCats[spec.cat]!.titleKey),
+                        },
                         style: settingsDescStyle(s).copyWith(fontSize: 10 * s),
                       ),
                     ],
@@ -887,7 +894,7 @@ class ProCategoryPage extends StatelessWidget {
             ProCat.api => _api(b),
             ProCat.perf => _perf(b),
             ProCat.diag => _diag(b),
-            ProCat.tlsLab => const <Widget>[],
+            ProCat.tlsLab || ProCat.tor || ProCat.psiphon => const <Widget>[],
           },
           SizedBox(height: 24 * b.s),
           ProQuietButton(
@@ -1780,7 +1787,7 @@ const List<(String, String)> kProManaged = <(String, String)>[
   ('--masque  --wg  --gool  --gool-classic  --mim  --protocol', 'm.protocol'),
   ('--tor  --tor-reverse  --tor-only  --psiphon  --psiphon-reverse  --psiphon-only', 'm.protocol'),
   ('--ip  --turbo  --balanced  --thorough  --verified  --ironclad  --verbose  --wiw-peers  --mim-peers', 'm.aliases'),
-  ('--tor-relays  --tor-http  --psiphon-config  --psiphon-http', 'm.tor'),
+  ('--tor-bridge-file  --psiphon-config', 'm.files'),
   ('--mark', 'm.mark'),
   ('--register', 'm.register'),
   ('--routes', 'm.routes'),
@@ -1840,6 +1847,163 @@ class ProManagedPage extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// ===========================================================================
+// TOR / PSIPHON PAGES — the core options those pages lacked
+// ===========================================================================
+
+/// The extra Tor options (bridges.rs / tor.rs), rendered on the Tor page.
+List<Widget> proTorSection(BuildContext context, ConnectionStore store) {
+  final b = _B(context, store);
+  final st = b.strings;
+  final p = b.pro;
+  final country = p.torCountry.trim();
+  return [
+    b.section(AppAssets.iconShieldPlus, st.pro('torMore'), [
+      b.pills<TorRelayMode>(
+        'tor-relays',
+        [
+          (TorRelayMode.auto, st.pro('relaysAuto')),
+          (TorRelayMode.only, st.pro('relaysOnly')),
+          (TorRelayMode.off, st.pro('off')),
+        ],
+        p.torRelays,
+        (v) => b.set((c) => c.pro.torRelays = v),
+        defaultText: st.pro('relaysAuto'),
+        extra: [
+          if (p.torRelays != TorRelayMode.off)
+            Row(
+              children: [
+                Expanded(child: SettingLabel(st.pro('relayCount.t'))),
+                ProStepper(
+                  keyId: 'tor-relay-count',
+                  value: p.torRelayCount,
+                  min: 0,
+                  max: kProRanges['torRelayCount']!.max,
+                  step: kProRanges['torRelayCount']!.step,
+                  label: p.torRelayCount == 0
+                      ? st.pro('auto')
+                      : '${p.torRelayCount}',
+                  onChanged: (v) => b.set((c) => c.pro.torRelayCount = v),
+                ),
+              ],
+            ),
+        ],
+      ),
+      b.toggle('tor-relay-ports', p.torRelayPortsAny,
+          (v) => b.set((c) => c.pro.torRelayPortsAny = v)),
+      b.toggle('tor-bridges-first', p.torBridgesFirst,
+          (v) => b.set((c) => c.pro.torBridgesFirst = v)),
+      b.stepper('tor-stall', 'torStallSecs', p.torStallSecs, 75,
+          (v) => b.set((c) => c.pro.torStallSecs = v)),
+      ProItem(
+        spec: proSpec('tor-country'),
+        ctx: b.ctx,
+        defaultText: st.pro('auto'),
+        error: country.isEmpty ||
+                RegExp(r'^[a-zA-Z]{2}$').hasMatch(country)
+            ? null
+            : st.pro('errCountry'),
+        below: ProTextField(
+          keyId: 'tor-country',
+          value: p.torCountry,
+          hint: 'ir',
+          onChanged: (v) => b.set((c) => c.pro.torCountry = v.trim()),
+        ),
+      ),
+      b.field(
+        'tor-check',
+        p.torCheck,
+        (v) => b.set((c) => c.pro.torCheck = v.trim()),
+        hint: 'check.torproject.org:443',
+        valid: isValidHostPort,
+        error: st.pro('errHostPort'),
+        defaultText: 'check.torproject.org:443',
+      ),
+      b.toggle('tor-http', p.torHttp, (v) => b.set((c) => c.pro.torHttp = v)),
+      if (p.torHttp)
+        _HttpPortRow(
+          keyId: 'tor-http-port',
+          value: p.torHttpPort,
+          clash: p.torHttpPort == p.httpProxyPort && p.httpProxy,
+          onChanged: (v) => b.set((c) => c.pro.torHttpPort = v),
+        ),
+    ]),
+  ];
+}
+
+/// The extra Psiphon option (psiphon.rs), rendered on the Psiphon page.
+List<Widget> proPsiphonSection(BuildContext context, ConnectionStore store) {
+  final b = _B(context, store);
+  final st = b.strings;
+  final p = b.pro;
+  return [
+    b.section(AppAssets.iconDiscovery1, st.pro('psiphonMore'), [
+      b.toggle('psiphon-http', p.psiphonHttp,
+          (v) => b.set((c) => c.pro.psiphonHttp = v)),
+      if (p.psiphonHttp)
+        _HttpPortRow(
+          keyId: 'psiphon-http-port',
+          value: p.psiphonHttpPort,
+          clash: p.psiphonHttpPort == p.httpProxyPort && p.httpProxy,
+          onChanged: (v) => b.set((c) => c.pro.psiphonHttpPort = v),
+        ),
+    ]),
+  ];
+}
+
+class _HttpPortRow extends StatelessWidget {
+  const _HttpPortRow({
+    required this.keyId,
+    required this.value,
+    required this.clash,
+    required this.onChanged,
+  });
+
+  final String keyId;
+  final int value;
+  final bool clash;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _sc(context);
+    final st = AppStrings.of(context);
+    final bad = clash || !isValidHttpProxyPort(value);
+    return Directionality(
+      textDirection: appContentDirection(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: SettingLabel('${st.pro('portLabel')} 127.0.0.1:$value')),
+              SizedBox(
+                width: 96 * s,
+                child: ProTextField(
+                  keyId: keyId,
+                  value: '$value',
+                  invalid: bad,
+                  onChanged: (v) {
+                    final n = int.tryParse(v.trim());
+                    if (n != null && n >= 1 && n <= 65535) onChanged(n);
+                  },
+                ),
+              ),
+            ],
+          ),
+          if (bad) ...[
+            SizedBox(height: 6 * s),
+            Text(
+              '${st.pro('errPort')} • ${st.pro('notSent')}',
+              style: settingsDescStyle(s).copyWith(color: AethColors.semanticError),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

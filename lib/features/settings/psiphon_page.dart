@@ -18,6 +18,7 @@ import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
+import 'core_pro_pages.dart' show proPsiphonSection;
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 import 'telegram_proxy_row.dart';
@@ -228,6 +229,9 @@ class PsiphonSettingsPage extends StatelessWidget {
             ],
           ),
         ),
+        // ---- Pro mode — the core options this page lacked (Aether 2.5.0
+        // cli.rs; core_pro_pages.dart renders them with flags + scopes) ----
+        ...proPsiphonSection(context, store),
         // ---- Section: Telegram (v1.0.2) — the listener of the psiphon mode
         // the user runs (the selected psiphon tile, else psiphon-only) ----
         SizedBox(height: 24 * s),

@@ -16,6 +16,7 @@ import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/features/settings/core_page.dart';
 import 'package:aethone/features/settings/core_pro_pages.dart';
 import 'package:aethone/features/settings/core_pro_registry.dart';
+import 'package:aethone/features/settings/tor_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -119,6 +120,12 @@ void main() {
           t.view.physicalSize = Size(width, 1900);
           await t.pumpWidget(_booth(ProManagedPage(store: store), loc));
           await _save(t, 'managed_$sfx');
+          store.updateCore((c) => c.pro
+            ..torRelays = TorRelayMode.only
+            ..torHttp = true);
+          t.view.physicalSize = Size(width, 4300);
+          await t.pumpWidget(_booth(TorSettingsPage(store: store), loc));
+          await _save(t, 'tor_$sfx');
         }
       }
     }
