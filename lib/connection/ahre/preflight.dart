@@ -205,9 +205,12 @@ abstract final class Preflight {
             .probe(t, timeout, cancelled)
             .timeout(
               guard,
+              // Audit fix: a prober that overran its own timeout failed as
+              // a PROBE — that says nothing about the wire (was «unreachable»,
+              // which could judge a wire blocked from a local stall).
               onTimeout: () => PreflightProbeResult(
                 t.kind,
-                ProbeVerdict.unreachable,
+                ProbeVerdict.inconclusive,
                 guard.inMilliseconds,
               ),
             )
@@ -240,10 +243,19 @@ class SocketPreflightProber implements PreflightProber {
     PreflightProbeKind.quicVn => _quic(target, timeout, cancelled),
   };
 
-  static bool _localNetworkError(SocketException e) {
+  /// (public for tests)
+  static bool localNetworkError(SocketException e) {
     final c = e.osError?.errorCode;
-    // ENETUNREACH / ENETDOWN (Linux/Android), WSAENETUNREACH/WSAENETDOWN.
-    return c == 101 || c == 100 || c == 10051 || c == 10050;
+    // ENETUNREACH / ENETDOWN (Linux/Android), WSAENETUNREACH/WSAENETDOWN,
+    // and (audit fix) EPERM / EACCES / WSAEACCES: a local policy refused the
+    // socket (Always-on lockdown, a firewall) — nothing reached the wire.
+    return c == 101 ||
+        c == 100 ||
+        c == 10051 ||
+        c == 10050 ||
+        c == 1 ||
+        c == 13 ||
+        c == 10013;
   }
 
   Future<PreflightProbeResult> _tcp(
@@ -276,7 +288,7 @@ class SocketPreflightProber implements PreflightProber {
       );
     } on SocketException catch (e) {
       watch?.cancel();
-      final v = aborted || _localNetworkError(e)
+      final v = aborted || localNetworkError(e)
           ? ProbeVerdict.inconclusive
           : ProbeVerdict.unreachable;
       return PreflightProbeResult(t.kind, v, sw.elapsedMilliseconds);
@@ -310,14 +322,45 @@ class SocketPreflightProber implements PreflightProber {
     return b;
   }
 
-  /// A Version Negotiation packet: long header, version 0.
-  static bool isVersionNegotiation(Uint8List d) =>
-      d.length >= 7 &&
-      (d[0] & 0x80) != 0 &&
-      d[1] == 0 &&
-      d[2] == 0 &&
-      d[3] == 0 &&
-      d[4] == 0;
+  /// Audit fix — a Version Negotiation packet ANSWERING [probe] (RFC 9000
+  /// §17.2.1): long header, version 0, the DCID echoing the probe's SCID
+  /// and the SCID echoing the probe's DCID (so a blind off-path or
+  /// injected datagram cannot pass: 128 random bits), followed by a
+  /// non-empty list of 32-bit versions that does not offer the reserved
+  /// probe version. Anything else is not a VN for this probe.
+  static bool isVersionNegotiationFor(Uint8List d, Uint8List probe) {
+    if (d.length < 7 || (d[0] & 0x80) == 0) return false;
+    if (d[1] != 0 || d[2] != 0 || d[3] != 0 || d[4] != 0) return false;
+    final pDcidLen = probe[5];
+    final pDcid = probe.sublist(6, 6 + pDcidLen);
+    final pScidLen = probe[6 + pDcidLen];
+    final pScid = probe.sublist(7 + pDcidLen, 7 + pDcidLen + pScidLen);
+    var i = 5;
+    final dcidLen = d[i++];
+    if (d.length < i + dcidLen + 1) return false;
+    final dcid = d.sublist(i, i + dcidLen);
+    i += dcidLen;
+    final scidLen = d[i++];
+    if (d.length < i + scidLen) return false;
+    final scid = d.sublist(i, i + scidLen);
+    i += scidLen;
+    if (!_eq(dcid, pScid) || !_eq(scid, pDcid)) return false;
+    final rest = d.length - i;
+    if (rest < 4 || rest % 4 != 0) return false;
+    for (; i < d.length; i += 4) {
+      final v = (d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3];
+      if (v == quicVersionProbe) return false;
+    }
+    return true;
+  }
+
+  static bool _eq(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   Future<PreflightProbeResult> _quic(
     PreflightTarget t,
@@ -331,6 +374,11 @@ class SocketPreflightProber implements PreflightProber {
     RawDatagramSocket? sock;
     Timer? watch;
     final done = Completer<ProbeVerdict>();
+    final packet = quicProbePacket();
+    // A datagram from the edge that is NOT a valid VN for this probe: UDP
+    // came back, but the answer cannot be trusted as the edge's — it only
+    // turns a timeout into «inconclusive», never into «reachable».
+    var foreign = false;
     try {
       final addr = InternetAddress(t.address);
       sock = await RawDatagramSocket.bind(
@@ -344,14 +392,17 @@ class SocketPreflightProber implements PreflightProber {
           if (ev != RawSocketEvent.read || done.isCompleted) return;
           final dg = sock?.receive();
           if (dg == null || dg.address != addr || dg.port != t.port) return;
-          // Any datagram back from the edge proves UDP passes both ways.
-          done.complete(ProbeVerdict.reachable);
+          if (isVersionNegotiationFor(dg.data, packet)) {
+            done.complete(ProbeVerdict.reachable);
+          } else {
+            foreign = true;
+          }
         },
         onError: (Object _) {
           if (!done.isCompleted) done.complete(ProbeVerdict.inconclusive);
         },
       );
-      final sent = sock.send(quicProbePacket(), addr, t.port);
+      final sent = sock.send(packet, addr, t.port);
       if (sent <= 0) {
         if (!done.isCompleted) done.complete(ProbeVerdict.inconclusive);
       }
@@ -360,7 +411,9 @@ class SocketPreflightProber implements PreflightProber {
         if (cancelled()) {
           done.complete(ProbeVerdict.inconclusive);
         } else if (sw.elapsed >= timeout) {
-          done.complete(ProbeVerdict.unreachable);
+          done.complete(
+            foreign ? ProbeVerdict.inconclusive : ProbeVerdict.unreachable,
+          );
         }
       });
       final v = await done.future;

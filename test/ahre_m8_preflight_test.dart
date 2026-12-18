@@ -405,16 +405,81 @@ void main() {
       expect(b.sublist(23).every((x) => x == 0), isTrue);
     });
 
-    test('Version Negotiation parse (reply captured from 162.159.198.1)', () {
+    test('Version Negotiation parse (reply captured from 162.159.198.1) '
+        'is accepted only for the probe whose CIDs it echoes', () {
       final vn = Uint8List.fromList([
         0xfe, 0, 0, 0, 0, 8, 0xcb, 0xdf, 0x9e, 0x16, 0x7f, 0x28, 0x96, 0xc8, //
         8, 0x19, 0x88, 0xb9, 0xf2, 0xef, 0xfc, 0x11, 0xb2, 0, 0, 0, 1,
       ]);
-      expect(SocketPreflightProber.isVersionNegotiation(vn), isTrue);
+      // the probe that reply answered: DCID = reply SCID, SCID = reply DCID
+      final probe = Uint8List(1200)
+        ..setAll(0, [0xc3, 0x1a, 0x2a, 0x3a, 0x4a, 8])
+        ..setAll(6, [0x19, 0x88, 0xb9, 0xf2, 0xef, 0xfc, 0x11, 0xb2])
+        ..[14] = 8
+        ..setAll(15, [0xcb, 0xdf, 0x9e, 0x16, 0x7f, 0x28, 0x96, 0xc8]);
+      expect(SocketPreflightProber.isVersionNegotiationFor(vn, probe), isTrue);
+      // another probe (random CIDs): the same bytes are NOT its answer
       expect(
-        SocketPreflightProber.isVersionNegotiation(prober.quicProbePacket()),
+        SocketPreflightProber.isVersionNegotiationFor(
+          vn,
+          prober.quicProbePacket(),
+        ),
         isFalse,
       );
+      // the probe itself is not a VN; neither is a truncated / odd list
+      expect(SocketPreflightProber.isVersionNegotiationFor(probe, probe), isFalse);
+      expect(
+        SocketPreflightProber.isVersionNegotiationFor(
+          vn.sublist(0, vn.length - 1),
+          probe,
+        ),
+        isFalse,
+      );
+      expect(
+        SocketPreflightProber.isVersionNegotiationFor(
+          vn.sublist(0, vn.length - 4),
+          probe,
+        ),
+        isFalse,
+        reason: 'empty version list',
+      );
+      // a VN that offers the reserved probe version back is not genuine
+      final echo = Uint8List.fromList([...vn.sublist(0, 23), 0x1a, 0x2a, 0x3a, 0x4a]);
+      expect(SocketPreflightProber.isVersionNegotiationFor(echo, probe), isFalse);
+    });
+
+    test('local policy errors (EPERM/EACCES, net down) are not a wire '
+        'verdict', () {
+      for (final c in [1, 13, 100, 101, 10013, 10050, 10051]) {
+        expect(
+          SocketPreflightProber.localNetworkError(
+            SocketException('x', osError: OSError('x', c)),
+          ),
+          isTrue,
+          reason: '$c',
+        );
+      }
+      for (final c in [104, 110, 111, 113]) {
+        expect(
+          SocketPreflightProber.localNetworkError(
+            SocketException('x', osError: OSError('x', c)),
+          ),
+          isFalse,
+          reason: '$c',
+        );
+      }
+    });
+
+    test('a prober that overruns its timeout is inconclusive, never '
+        '«unreachable»', () async {
+      final r = await Preflight.run(
+        _HangingProber(),
+        Preflight.targets,
+        const Duration(milliseconds: 200),
+        () => false,
+      );
+      expect(r.map((x) => x.verdict).toSet(), {ProbeVerdict.inconclusive});
+      expect(WireEvidence.from(r).isEmpty, isTrue);
     });
 
     test('TCP: listener reachable, closed port unreachable', () async {
@@ -444,7 +509,17 @@ void main() {
       edge.listen((ev) {
         final d = edge.receive();
         if (d == null) return;
-        edge.send([0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], d.address, d.port);
+        // a genuine VN: echo the probe's CIDs swapped, offer version 1
+        final p = d.data;
+        final dl = p[5];
+        final dcid = p.sublist(6, 6 + dl);
+        final sl = p[6 + dl];
+        final scid = p.sublist(7 + dl, 7 + dl + sl);
+        edge.send(
+          [0x80, 0, 0, 0, 0, sl, ...scid, dl, ...dcid, 0, 0, 0, 1],
+          d.address,
+          d.port,
+        );
       });
       final silent = await RawDatagramSocket.bind(
         InternetAddress.loopbackIPv4,
@@ -469,6 +544,28 @@ void main() {
       expect(sw.elapsed, lessThan(const Duration(seconds: 3)));
     });
 
+    test('UDP: a datagram that is not a VN for this probe is never '
+        '«reachable» (inconclusive)', () async {
+      final liar = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      liar.listen((ev) {
+        final d = liar.receive();
+        if (d == null) return;
+        // version 0 but CIDs that do not echo the probe (an injected reply)
+        liar.send(
+          [0x80, 0, 0, 0, 0, 8, ...List.filled(8, 7), 8, ...List.filled(8, 9), 0, 0, 0, 1],
+          d.address,
+          d.port,
+        );
+      });
+      final r = await prober.probe(
+        PreflightTarget(PreflightProbeKind.quicVn, '127.0.0.1', liar.port),
+        t,
+        () => false,
+      );
+      liar.close();
+      expect(r.verdict, ProbeVerdict.inconclusive);
+    });
+
     test('cancel stops a probe early and says nothing', () async {
       final silent = await RawDatagramSocket.bind(
         InternetAddress.loopbackIPv4,
@@ -488,4 +585,13 @@ void main() {
       expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
     });
   });
+}
+
+class _HangingProber implements PreflightProber {
+  @override
+  Future<PreflightProbeResult> probe(
+    PreflightTarget target,
+    Duration timeout,
+    bool Function() cancelled,
+  ) => Completer<PreflightProbeResult>().future;
 }
