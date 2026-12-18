@@ -173,7 +173,15 @@ void main() {
     try {
       await r.adapter.connect();
       await r.until(() => r.last == VpnState.failed);
-      expect(r.tried, [ProtocolId.masque]);
+      // Connection-model redesign: WARP's MASQUE-carried legs (gool, mim)
+      // are WARP routes too, so Shape on MASQUE is no longer a disguised
+      // Fixed (audit D16). Still never a WireGuard-carried leg and never H2.
+      expect(r.tried, [ProtocolId.masque, ProtocolId.gool, ProtocolId.mim]);
+      for (final a in r.core.startArgs) {
+        expect(a.contains('--gool-classic'), isFalse, reason: '$a');
+        expect(a.contains('wg'), isFalse, reason: '$a');
+        expect(a.contains('--h2'), isFalse, reason: '$a');
+      }
       expect(r.states.last.errorCode, 'smartExhausted');
     } finally {
       await r.dispose();

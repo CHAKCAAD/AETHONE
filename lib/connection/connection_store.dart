@@ -320,6 +320,11 @@ class ConnectionStore extends ChangeNotifier
   /// transition alongside the other session data.
   ProtocolId? smartResolvedProtocol;
 
+  /// AHRE — the base (WARP leg) the live combined-mode session really runs
+  /// (null = not reported / not a combined session). Cleared with
+  /// [smartResolvedProtocol].
+  ProtocolId? smartResolvedLeg;
+
   /// v4.32 — the in-flight SMART candidate (attempt i of n), surfaced by
   /// the connecting status card as the explicit fallback chain (spec
   /// §7.2). Null when the walk is not in a SMART attempt. v4.34 adds
@@ -1288,13 +1293,14 @@ class ConnectionStore extends ChangeNotifier
           total: total,
           measuring: measuring,
         );
-      case EngineSmartResolved(:final protocol):
+      case EngineSmartResolved(:final protocol, :final leg):
         // v4.32 — a candidate's walk reached Connected: the session runs
         // THIS protocol (the status card shows it instead of the generic
         // AUTO). Applies only while connected — a late event from a
         // superseded walk never parks a stale resolution.
         if (_machine.current == VpnState.connected) {
           smartResolvedProtocol = protocol;
+          smartResolvedLeg = leg;
           smartAttempt = null;
         }
       case EngineLogLine():
@@ -1327,6 +1333,7 @@ class ConnectionStore extends ChangeNotifier
       upBytes = 0;
       // v4.32 — the SMART session residue clears with everything else.
       smartResolvedProtocol = null;
+      smartResolvedLeg = null;
       if (next == VpnState.disconnected) smartAttempt = null;
     }
     final from = _machine.current;

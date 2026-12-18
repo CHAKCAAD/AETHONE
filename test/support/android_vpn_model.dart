@@ -419,9 +419,14 @@ class ScriptedCore implements AetherCoreApi {
   String get _outcome =>
       outcomes.isEmpty ? 'ok' : outcomes[(starts - 1).clamp(0, outcomes.length - 1)];
 
+  /// Every coreStart's argv, in order (connection-model tests read what
+  /// REALLY ran: the overlay flag and the `--protocol` leg).
+  final List<List<String>> startArgs = [];
+
   @override
   int coreStart(List<String> args) {
     starts++;
+    startArgs.add(List<String>.of(args));
     final o = _outcome;
     _done = o == 'dead';
     if (!_done) {

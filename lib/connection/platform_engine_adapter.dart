@@ -1302,6 +1302,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _probeStrikes = 0;
     _coreFailureDuringStart = null;
     _ahreEnd();
+    _lastResolved = null;
     // Security Phase 1.2 × IAPE — an explicit connect is a NEW intent: it
     // may ask for (and, with consent already given, take) the VPN even
     // after an earlier revoke. Its native token is minted by its first
@@ -1327,7 +1328,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (_stale(gen)) return;
       final config = _config;
       if (config != null &&
-          AhreCoordinator.handles(config.selectedProtocol, _scopeOf(config))) {
+          AhreCoordinator.handles(
+            config.selectedProtocol,
+            _scopeOf(config),
+            baseAuto: _baseAutoFor(config, config.selectedProtocol),
+          )) {
         // AHRE M3 — behind AhreFlags.orchestrator (default OFF) and only
         // for a non-Fixed scope: Fixed is the plain manual walk below.
         await _ahreConnect(gen, config);
@@ -1528,7 +1533,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         );
         unawaited(hub.flushNow());
         diag.finish(success: true);
-        _controller.add(EngineSmartResolved(tile.tile));
+        _lastResolved = EngineSmartResolved(tile.tile);
+        _controller.add(_lastResolved!);
         return;
       }
       hub.touch();
@@ -1640,6 +1646,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         ok = await _connectInner(
           gen,
           legOverride: route.protocol,
+          baseLeg: route.isHybrid ? route.leg!.tile : null,
           coreOverride: settings,
           autoSession: true,
           onCandidateFail: (_, _) {},
@@ -1657,7 +1664,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         sup.on(
           SupervisorEvent(SupervisorEventKind.recoveryOk, now(), route: route),
         );
-        _controller.add(EngineSmartResolved(route.protocol));
+        _emitResolved(route);
         return true;
       }
       acts = sup.on(SupervisorEvent(SupervisorEventKind.recoveryFailed, now()));
@@ -1740,6 +1747,43 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             ),
       );
 
+  /// The last «this session runs …» event, re-sent after a transient
+  /// recovery (audit D5). Cleared by every new connect.
+  EngineSmartResolved? _lastResolved;
+
+  void _emitResolved(RouteCandidate r) {
+    final e = EngineSmartResolved(
+      r.protocol,
+      leg: r.isHybrid ? r.leg!.tile : null,
+    );
+    _lastResolved = e;
+    _controller.add(e);
+  }
+
+  /// The per-family base choice (Manual leg / Auto) the AHRE gate reads.
+  /// Auto is honored only where the orchestrator is compiled in; anywhere
+  /// else the manual leg runs (the UI shows no Auto there either).
+  @visibleForTesting
+  static Map<RouteFamily, BaseChoice> baseChoicesOf(CoreSettings c) {
+    BaseChoice of(LegMode mode, AetherLegProtocol leg) {
+      final l = WarpLeg.ofTile(AetherArguments.legProtocolId(leg))!;
+      return mode == LegMode.auto && AhreFlags.orchestrator
+          ? BaseChoice.auto(leg: l)
+          : BaseChoice.manual(l);
+    }
+
+    return {
+      RouteFamily.tor: of(c.torLegMode, c.torLegProtocol),
+      RouteFamily.psiphon: of(c.psiphonLegMode, c.psiphonLegProtocol),
+      RouteFamily.lantern: of(c.lanternLegMode, c.lanternLegProtocol),
+    };
+  }
+
+  static bool _baseAutoFor(EngineConfigSource c, ProtocolId tile) {
+    final f = RouteTiles.legFamilyOf(tile);
+    return f != null && baseChoicesOf(c.coreSettings)[f]!.auto;
+  }
+
   AutoScope _scopeOf(EngineConfigSource c) =>
       c is AhreSettingsSource ? (c as AhreSettingsSource).ahreAutoScope : ahreScope;
 
@@ -1750,7 +1794,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// one hard deadline, and learns per stage.
   Future<void> _ahreConnect(int gen, EngineConfigSource config) async {
     final h2 = config.coreSettings.h2Transport;
-    final anchor = AhreCoordinator.anchorOf(config.selectedProtocol, h2: h2)!;
+    final bases = baseChoicesOf(config.coreSettings);
+    final tileFamily = RouteTiles.legFamilyOf(config.selectedProtocol);
+    final anchor = AhreCoordinator.anchorOf(
+      config.selectedProtocol,
+      h2: h2,
+      leg: tileFamily == null ? null : bases[tileFamily]!.leg,
+    )!;
     final ahre = AhreCoordinator.instance;
     await ahre.load(v1: _iape.store);
     final ctx = await _iape.readContext();
@@ -1775,6 +1825,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           (config as AhreSettingsSource).ahreAllowTransportSwitch,
       power: power,
       metered: ctx.metered,
+      bases: bases,
     );
     var attemptNo = 0;
     var lastMsg = '';
@@ -1785,6 +1836,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       cancelled: () => _stale(gen),
       // M8: a preflight sends nothing while the device has no usable network.
       networkUsable: () => _net.usable && !_net.flapping,
+      // Audit D3: each attempt gets its OWN manual worst case (Tor's
+      // bootstrap budget is minutes), bounded by the one walk deadline.
+      windowFor: (r) =>
+          _listenerBudget +
+          readyBudget(
+            r.protocol,
+            core: config.coreSettings,
+            scanSpeed: config.scanSpeed,
+          ),
       // Architecture §8: the hard deadline is the manual worst case of the
       // anchor today (listener budget + its readyBudget) — no new number.
       manualDeadline: _listenerBudget +
@@ -1835,6 +1895,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         final ok = await _connectInner(
           gen,
           legOverride: r.protocol,
+          baseLeg: r.isHybrid ? r.leg!.tile : null,
           coreOverride: settings,
           attemptWindow: window,
           autoSession: true,
@@ -1860,8 +1921,19 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _ahreRoute = res.connected;
         _ahreSup = SessionSupervisor(
           // Failover targets: exactly what the Policy Gate admitted for
-          // this intent (never anything else), anchor first.
-          failoverRoutes: RoutePolicy.evaluate(ahre.catalog, intent).allowed,
+          // this intent (never anything else) — the SAME structure lock and
+          // base choice as the walk, so recovery can never turn a combined
+          // mode into another structure. Audit D13: in the scorer's
+          // evidence order (breaker-open routes last), not catalog order.
+          failoverRoutes: ahre.scorer
+              .order(
+                ahre.intelligence.profile(ctx, power).scoreContext,
+                RoutePolicy.evaluate(ahre.catalog, intent).allowed,
+                ahre.now(),
+                anchor: intent.preferAnchor ? anchor : null,
+              )
+              .map((s) => s.route)
+              .toList(),
         )..on(
             SupervisorEvent(
               SupervisorEventKind.connected,
@@ -1869,7 +1941,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
               route: res.connected,
             ),
           );
-        _controller.add(EngineSmartResolved(res.connected!.protocol));
+        _emitResolved(res.connected!);
       case WalkEnd.cancelled:
         return;
       case WalkEnd.terminal:
@@ -2068,6 +2140,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
               'in ${s.recoveryMs} ms (transient)');
           _emitState(VpnState.connecting);
           _emitState(VpnState.connected);
+          // Audit D5: connecting→connected cleared the store's resolved
+          // route; the session still runs it — say so again.
+          final resolved = _lastResolved;
+          if (resolved != null) _controller.add(resolved);
           return;
         }
       } catch (_) {
@@ -2166,6 +2242,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<bool> _connectInner(
     int gen, {
     ProtocolId? legOverride,
+    ProtocolId? baseLeg,
     CoreSettings? coreOverride,
     Duration? attemptWindow,
     bool smartMeasure = false,
@@ -2226,36 +2303,38 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // selection (owner decree). The adapter still builds the core args in
     // leg+overlay form; the dedicated family-leg option the v4.21 decree
     // promised LANDED in v4.31 (see the leg line below).
-    final selection = config.selectedProtocol;
+    // Audit D1/D2 (connection-model redesign): the tile that RUNS is the
+    // pinned one ([legOverride] — a SMART/IAPE candidate or an AHRE route)
+    // or else the user's selection, and EVERY mode decision below (overlay,
+    // Lantern two-process bring-up, leg, port, policy, args) derives from
+    // that one value. Before, overlay and the Lantern hybrid were read from
+    // the selection while the leg came from the override, so an AHRE route
+    // never ran as itself (a family route from a WARP tile ran plain WARP;
+    // every route under a combined tile ran that tile).
+    final selection = legOverride ?? config.selectedProtocol;
     final overlay = selection.isTor || selection.isPsiphon ? selection : null;
     // v1.2 — the Lantern ⇄ WARP hybrids: two processes (the Aether core
     // and the Lantern sidecar) in a fixed order, see [_bringUpWarpForLantern]
-    // and [_bringUpLanternCarrier]. Never a SMART candidate.
-    final lanternHybrid =
-        selection.isLanternHybrid && legOverride == null ? selection : null;
-    // v4.32 — a SMART candidate PINNS the plain tile (legOverride); the
-    // walk's every mode/port/arg decision then reads the candidate.
-    final overridden = legOverride != null && overlay == null;
-    // v4.31 — the WARP leg under a family mode is the OWNER'S choice now
-    // (round 7: «انتخاب پروتکل هسته ایتر برای حالت های ترکیبی اور وارپ»;
-    // v4.21 deferred exactly this). Default stays the v4.19 fixed
-    // WireGuard leg; protocolArgs still forces MASQUE where the core
-    // refuses UDP-to-WARP legs on the TCP-only reverse modes.
-    // v4.31c — the leg is PER FAMILY (owner round 8: «قسمت پایه حالت های
-    // ترکیبی باید توی زیرمجموعه تنطیمات تور و سایفون قرار بگیره»): the
-    // tor family reads torLegProtocol, the psiphon family its own.
-    final leg = overridden
-        ? legOverride
-        : lanternHybrid != null
-        // v1.2 — the Lantern family's own Aether leg (Lantern settings).
-        ? AetherArguments.legProtocolId(config.coreSettings.lanternLegProtocol)
+    // and [_bringUpLanternCarrier].
+    final lanternHybrid = selection.isLanternHybrid ? selection : null;
+    // The WARP leg: a combined mode runs [baseLeg] when the caller pinned
+    // one (AHRE base Auto / an AHRE combined route), else the family's own
+    // manual pick (v4.31c tor/psiphon, v1.2 Lantern settings); a plain tile
+    // is its own leg. protocolArgs still maps the UDP legs to MASQUE on the
+    // TCP-only reverse modes.
+    final leg = lanternHybrid != null
+        ? (baseLeg ??
+              AetherArguments.legProtocolId(
+                config.coreSettings.lanternLegProtocol,
+              ))
         : overlay == null
         ? selection
-        : AetherArguments.legProtocolId(
-            overlay.isTor
-                ? config.coreSettings.torLegProtocol
-                : config.coreSettings.psiphonLegProtocol,
-          );
+        : (baseLeg ??
+              AetherArguments.legProtocolId(
+                overlay.isTor
+                    ? config.coreSettings.torLegProtocol
+                    : config.coreSettings.psiphonLegProtocol,
+              ));
     final modeId = lanternHybrid ?? AetherArguments.effectiveMode(leg, overlay);
     final mode = TransportModes.byId(modeId);
     final tunnel = config.connectionMode == ConnectionMode.tunnel;
@@ -5248,6 +5327,17 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }) {
     if (intent.revoked) return;
     intent.revoked = true;
+    // Audit D12: a revoke ends the AHRE session too — the supervisor must
+    // never re-dial behind a VPN the user gave to another app.
+    if (_ahreSup != null) {
+      _ahreSup!.on(
+        SupervisorEvent(
+          SupervisorEventKind.revoked,
+          DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }
+    _ahreEnd();
     if (identical(_consentIntent, intent)) {
       // Decision 1: our consent dialog is up — the revoke ends the intent
       // now; the dialog is dismissed so a later tap on it cannot take the
