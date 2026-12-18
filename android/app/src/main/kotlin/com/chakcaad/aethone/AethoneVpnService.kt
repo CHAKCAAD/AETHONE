@@ -611,7 +611,7 @@ class AethoneVpnService : VpnService() {
     /// AHRE M7 — the port the running zeptun REALLY dials (set when the
     /// engine is published and on every accepted retarget). [socksPort] is
     /// overwritten with the incoming port before [startTunnel] compares it,
-    /// so it can not tell a port-only change; only the M7 path reads this.
+    /// so the target comparison reads this one (SocksTarget.differs).
     private var livePort: Int = 0
 
     /// AHRE M7 — the start that created the running engine asked for a
@@ -1177,11 +1177,19 @@ class AethoneVpnService : VpnService() {
             // AHRE M7: with the request (flag on) a port-only change counts
             // too — read from [livePort]; without it the condition is the
             // unchanged one.
-            val retargetPortChange = nativeRetarget && port != livePort
-            if (port != socksPort || tcpOnly != socksTcpOnly ||
-                socksStrict != socksStrictLive || appsKey != liveAppsKey ||
-                routingKey != liveRoutingKey || shieldPlan.active != liveShield ||
-                gateKey != liveGateKey || retargetPortChange
+            // Audit fix: the port is compared with [livePort] (what zeptun
+            // really dials) for EVERY start. [socksPort] was overwritten
+            // with the incoming port in onStartCommand before this ran, so a
+            // port-only change was answered «already serving» while zeptun
+            // relayed into the old (dead) listener. Hidden while every port
+            // change was preceded by a stop; an M6 keep removes that stop.
+            if (com.chakcaad.aethone.net.SocksTarget.differs(
+                    livePort = livePort, liveTcpOnly = socksTcpOnly, liveStrict = socksStrictLive,
+                    liveApps = liveAppsKey, liveRouting = liveRoutingKey, liveShield = liveShield,
+                    liveGate = liveGateKey,
+                    port = port, tcpOnly = tcpOnly, strict = socksStrict, apps = appsKey,
+                    routing = routingKey, shield = shieldPlan.active, gate = gateKey,
+                )
             ) {
                 // AHRE M7 (TUN level 2): only the SOCKS target changed and
                 // both starts asked for it -> retarget the running zeptun
@@ -1205,7 +1213,7 @@ class AethoneVpnService : VpnService() {
                 }
                 Log.i(
                     TAG,
-                    "socks target changed $socksPort/$socksTcpOnly/$socksStrictLive/" +
+                    "socks target changed $livePort/$socksTcpOnly/$socksStrictLive/" +
                         "$liveAppsKey -> $port/$tcpOnly/$socksStrict/$appsKey; " +
                         "restarting zeptun",
                 )
