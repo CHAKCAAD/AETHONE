@@ -320,7 +320,8 @@ void main() {
       expect(f(tor: true), isNull, reason: 'Tor never retargets');
       expect(f(retarget: false), isNull, reason: 'flag off');
       expect(f(tunnel: false), isNull, reason: 'proxy mode');
-      expect(f(same: true), isNull, reason: 'same route is level 1 only');
+      expect(f(same: true), w, reason: 'level 2 keeps across retries too');
+      expect(f(same: true, retarget: false), isNull, reason: 'no flag');
       expect(f(same: true, tunReuse: true), w);
       // defaults: no level 2 unless explicitly asked, Tor assumed
       expect(
@@ -381,6 +382,52 @@ void main() {
           reason: 'user disconnect is still the full teardown');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('flag ON: a FAILED same-route retry keeps the TUN too (its own '
+        'cleanup asks for a keep), no reconnect stop during the recovery',
+        () async {
+      final r = await upOnAhre(['ok', 'dead', 'ok']);
+      AhreFlags.supervisor = true;
+      AhreFlags.tunReuse = true;
+      final stopsBefore = r.vpn.stopReasons.length;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 3, maxMs: 90000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.vpn.keepOutcomes.where((o) => o == 'kept').length,
+            greaterThanOrEqualTo(2));
+        expect(r.vpn.stopReasons.length, stopsBefore,
+            reason: 'the failed retry did not drop the TUN into a hold');
+        expect(r.vpn.sessionUp, isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('nativeRetarget ON (tunReuse OFF): retries AND the failover keep '
+        'the TUN; the failover start asks native to retarget', () async {
+      final r = await upOnAhre(['ok', 'dead', 'dead', 'ok']);
+      final first = r.adapter.debugAhreRoute!;
+      AhreFlags.supervisor = true;
+      AhreFlags.nativeRetarget = true;
+      final stopsBefore = r.vpn.stopReasons.length;
+      final startsBefore = r.vpn.startArgs.length;
+      try {
+        r.core.kill();
+        r.adapter.debugHealthFailed();
+        await r.until(() => r.core.starts == 4, maxMs: 90000);
+        await r.until(() => r.last == VpnState.connected, maxMs: 60000);
+        expect(r.adapter.debugAhreRoute!.key, isNot(first.key));
+        expect(r.vpn.stopReasons.length, stopsBefore,
+            reason: 'engine never stopped: a retarget stays possible');
+        final starts = r.vpn.startArgs.sublist(startsBefore);
+        expect(starts, isNotEmpty);
+        expect(starts.last['nativeRetarget'], isTrue);
+      } finally {
+        await r.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('flag ON, native refuses: falls back to the RECONNECT stop '
         '(Protection Hold road unchanged)', () async {
       final r = await upOnAhre(['ok', 'ok']);
@@ -413,11 +460,9 @@ void main() {
         await r.until(() => r.core.starts == 4, maxMs: 90000);
         await r.until(() => r.last == VpnState.connected, maxMs: 60000);
         expect(r.adapter.debugAhreRoute!.key, isNot(first.key));
-        final keeps = r.vpn.calls
-            .where((c) => c == 'keepTunnelForRecovery')
-            .length;
-        expect(keeps, lessThanOrEqualTo(2),
-            reason: 'only the same-route retries ask for a keep');
+        // tunReuse alone is level 1: the same-route retries (and their own
+        // failure cleanups) keep; the failover to another route does not.
+        expect(r.vpn.keepOutcomes, contains('kept'));
         expect(r.vpn.stopReasons, contains('reconnect'),
             reason: 'the failover dial takes the reconnect road');
       } finally {

@@ -1563,6 +1563,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// AHRE M5 — the live AHRE route and its supervisor (null otherwise).
   RouteCandidate? _ahreRoute;
+
+  /// The keep budget of the AHRE supervised attempt in flight (M6/M7 behind
+  /// their flags); a `reconnect` cleanup inside that attempt asks native to
+  /// keep the TUN instead of stopping it. Null outside such an attempt.
+  Duration? _ahreAttemptKeep;
   SessionSupervisor? _ahreSup;
 
   void _ahreEnd({bool userStop = false}) {
@@ -1624,6 +1629,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _probeStrikes = 0;
       _emitState(VpnState.connecting);
       var ok = false;
+      final keep = _ahreKeepBudget(d, route, config);
+      // Review closure (M6/M7): the attempt's OWN failure cleanups (inside
+      // _connectInner) keep the TUN too, so a failed retry no longer drops
+      // the live engine into a Protection Hold before the next dial — the
+      // only way a later failover can still be a native retarget. Scoped to
+      // this supervised attempt; null (flags off) = the unchanged road.
+      _ahreAttemptKeep = keep;
       try {
         ok = await _connectInner(
           gen,
@@ -1631,11 +1643,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           coreOverride: settings,
           autoSession: true,
           onCandidateFail: (_, _) {},
-          keepTunnelFor: _ahreKeepBudget(d, route, config),
+          keepTunnelFor: keep,
         );
       } catch (_) {
         ok = false;
       } finally {
+        _ahreAttemptKeep = null;
         if (!_stale(gen)) _connecting = false;
       }
       if (_stale(gen)) return true;
@@ -1666,9 +1679,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// SURVIVE until the next start — a retarget only happens when zeptun is
   /// still up and the start names another port. Before this, every failover
   /// stopped the tunnel first, so `zeptun_retarget` was unreachable from
-  /// Dart. With [nativeRetarget] a failover between two non-Tor routes keeps
-  /// the TUN too; native then retargets, or — on any refusal — takes the
-  /// unchanged hold-then-restart road (port change), so fail-closed holds.
+  /// Dart. With [nativeRetarget] every dial of a non-Tor recovery (the
+  /// retries before a failover too) keeps the TUN; native then reuses it
+  /// (same target), retargets (other port), or — on any refusal — takes the
+  /// unchanged hold-then-restart road, so fail-closed holds.
   @visibleForTesting
   static Duration? ahreKeepBudgetFor({
     required bool tunReuse,
@@ -1680,7 +1694,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }) {
     if (!tunnelMode) return null;
     final level1 = tunReuse && sameRoute;
-    final level2 = nativeRetarget && !sameRoute && !torInvolved;
+    // Level 2 preserves the TUN across any non-Tor dial of the recovery —
+    // the retries before a failover too, or the failover would find the
+    // engine already stopped under a hold (review closure).
+    final level2 = nativeRetarget && !torInvolved;
     if (!level1 && !level2) return null;
     return routeWorstCase;
   }
@@ -4062,7 +4079,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     Duration budget,
     String source,
   ) async {
-    if (!AhreFlags.tunReuse || session <= 0) return false;
+    // Either TUN-preservation flag (level 1 / level 2); both default OFF.
+    if ((!AhreFlags.tunReuse && !AhreFlags.nativeRetarget) || session <= 0) {
+      return false;
+    }
     try {
       final out = await _channel.invokeMethod<Object?>(
         'keepTunnelForRecovery',
@@ -4172,9 +4192,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // session (no hold, no revoke) and bounds it with its own watchdog;
       // anything else — refused, no plugin, a throw — takes the unchanged
       // reconnect stop below (Protection Hold / Kill Switch as before).
-      final kept = keepTunnelFor != null &&
+      final keepFor = keepTunnelFor ?? _ahreAttemptKeep;
+      final kept = keepFor != null &&
           stopReason == 'reconnect' &&
-          await _keepTunnelForRecovery(ts, keepTunnelFor, source);
+          await _keepTunnelForRecovery(ts, keepFor, source);
       if (!kept) {
         _tornDownTunnelSession = ts;
         await step('service', () async {
