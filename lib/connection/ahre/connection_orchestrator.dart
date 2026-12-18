@@ -149,7 +149,8 @@ class ConnectionOrchestrator {
   /// Below this, a new attempt is not started (it could not finish).
   static const Duration minWindow = Duration(seconds: 8);
 
-  /// One attempt never takes longer than this, whatever is left.
+  /// One attempt never takes longer than this when the caller gives no
+  /// per-route budget ([ConnectionOrchestrator.walk]'s `windowFor`).
   static const Duration maxWindow = Duration(seconds: 40);
   static const int maxNetworkRetries = 2;
 
@@ -210,6 +211,7 @@ class ConnectionOrchestrator {
     NetworkGate? awaitNetwork,
     PreflightProber? preflight,
     bool Function()? networkUsable,
+    Duration Function(RouteCandidate route)? windowFor,
   }) async {
     // ONE absolute instant (architecture §8): never moved or extended.
     final start = _now();
@@ -227,7 +229,11 @@ class ConnectionOrchestrator {
     if (decision.allowed.isEmpty) {
       return const WalkResult(WalkEnd.policyBlocked, null, [], 'policyBlocked');
     }
-    final anchor = catalog.contains(intent.anchor) ? intent.anchor : null;
+    // A combined mode with base Auto has no preferred leg: its anchor only
+    // names the structure, so evidence alone orders the legs.
+    final anchor = intent.preferAnchor && catalog.contains(intent.anchor)
+        ? intent.anchor
+        : null;
     List<RouteCandidate> orderWith(WireEvidence? weak) => scorer
         .order(
           profile.scoreContext,
@@ -321,7 +327,12 @@ class ConnectionOrchestrator {
           lastCode ?? _Code.deadline.name,
         );
       }
-      final window = left < maxWindow ? left : maxWindow;
+      // Audit D3: an attempt may take what the SAME route gets as a manual
+      // connect (its listener + ready budget — Tor bootstraps for minutes),
+      // never more than the walk's one deadline leaves. Without a per-route
+      // budget the old 40 s cap stands.
+      final cap = windowFor?.call(r) ?? maxWindow;
+      final window = left < cap ? left : cap;
       journal.add(JournalKind.attempt, atMs: now, route: r.key, netClass: nc);
       final out = await run(r, window);
       final end = _now();

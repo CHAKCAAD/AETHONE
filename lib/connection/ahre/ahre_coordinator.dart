@@ -59,6 +59,19 @@ abstract interface class AhreSettingsSource {
   bool get ahreAllowTransportSwitch;
 }
 
+/// The user's base (WARP leg) choice for one combined-mode family: Auto, or
+/// a manual leg. Explicit — never a null standing in for Auto.
+class BaseChoice {
+  const BaseChoice.manual(WarpLeg this.leg) : auto = false;
+  const BaseChoice.auto({this.leg}) : auto = true;
+
+  final bool auto;
+
+  /// The manual leg (also kept while Auto is on, so switching back to
+  /// Manual restores it).
+  final WarpLeg? leg;
+}
+
 class PrefsRouteKv implements IapeKv {
   @override
   Future<String?> read() async =>
@@ -115,16 +128,29 @@ class AhreCoordinator {
     await store.load(v1: v1);
   }
 
-  /// The route the user's tile + MASQUE switch denote; null for AUTO and
-  /// tiles that are not AHRE routes (gool/mim): those keep the base path.
-  static RouteCandidate? anchorOf(ProtocolId tile, {required bool h2}) =>
-      tile == ProtocolId.auto ? null : RouteTiles.routeOf(tile, h2: h2);
+  /// The route the user's tile + MASQUE switch + base leg denote; null for
+  /// the AUTO tile (IAPE owns it — docs/connection-model.md).
+  static RouteCandidate? anchorOf(
+    ProtocolId tile, {
+    required bool h2,
+    WarpLeg? leg,
+  }) => tile == ProtocolId.auto
+      ? null
+      : RouteTiles.routeOf(tile, h2: h2, leg: leg);
 
-  /// Whether a connect should go through AHRE at all.
-  static bool handles(ProtocolId tile, AutoScope scope) =>
-      AhreFlags.orchestrator &&
-      scope != AutoScope.fixed &&
-      anchorOf(tile, h2: false) != null;
+  /// Whether a connect should go through AHRE at all: the orchestrator flag
+  /// AND an explicit permission to move — a non-Fixed scope (route AUTO),
+  /// or a combined tile whose base is Auto ([baseAuto]).
+  static bool handles(
+    ProtocolId tile,
+    AutoScope scope, {
+    bool baseAuto = false,
+  }) {
+    if (!AhreFlags.orchestrator) return false;
+    if (anchorOf(tile, h2: false) == null) return false;
+    if (scope != AutoScope.fixed) return true;
+    return baseAuto && RouteTiles.legFamilyOf(tile) != null;
+  }
 
   RouteIntent intent({
     required RouteCandidate anchor,
@@ -134,15 +160,28 @@ class AhreCoordinator {
     bool allowTransportSwitch = false,
     PowerState power = const PowerState(),
     bool metered = false,
-  }) => RouteIntent(
-    anchor: anchor,
-    scope: scope,
-    enabledFamilies: enabledFamilies ?? RouteFamily.values.toSet(),
-    allowTransportSwitch: allowTransportSwitch,
-    masqueTransport: h2 ? WarpTransport.h2 : WarpTransport.h3,
-    batterySaver: power.batterySaver,
-    metered: metered,
-  );
+    Map<RouteFamily, BaseChoice> bases = const {},
+  }) {
+    final legs = <RouteFamily, WarpLeg>{};
+    final auto = <RouteFamily>{};
+    for (final e in bases.entries) {
+      if (e.value.leg != null) legs[e.key] = e.value.leg!;
+      if (e.value.auto) auto.add(e.key);
+    }
+    final anchorFamilyAuto = anchor.isHybrid && auto.contains(anchor.family);
+    return RouteIntent(
+      anchor: anchor,
+      scope: scope,
+      enabledFamilies: enabledFamilies ?? RouteFamily.values.toSet(),
+      allowTransportSwitch: allowTransportSwitch,
+      masqueTransport: h2 ? WarpTransport.h2 : WarpTransport.h3,
+      batterySaver: power.batterySaver,
+      metered: metered,
+      legs: legs,
+      baseAuto: auto,
+      preferAnchor: !anchorFamilyAuto,
+    );
+  }
 
   Future<WalkResult> walk({
     required RouteIntent intent,
@@ -153,6 +192,7 @@ class AhreCoordinator {
     Duration? manualDeadline,
     NetworkGate? awaitNetwork,
     bool Function()? networkUsable,
+    Duration Function(RouteCandidate route)? windowFor,
   }) async {
     await load();
     final profile = intelligence.profile(
@@ -169,6 +209,7 @@ class AhreCoordinator {
       // M8: no prober = no preflight (the flag is the only switch).
       preflight: AhreFlags.preflight ? prober : null,
       networkUsable: networkUsable,
+      windowFor: windowFor,
     );
     if (store.dirty) {
       store.prune();

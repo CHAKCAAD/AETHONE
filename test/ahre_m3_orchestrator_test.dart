@@ -411,7 +411,8 @@ void main() {
       }
     });
 
-    test('flag on: base AUTO, gool/mim and Fixed scope still bypass AHRE', () {
+    test('flag on: the AUTO tile and Fixed scope (manual base) bypass AHRE; '
+        'gool/mim are routes now', () {
       AhreFlags.orchestrator = true;
       for (final t in ProtocolId.values) {
         final isRoute = AhreCoordinator.anchorOf(t, h2: false) != null;
