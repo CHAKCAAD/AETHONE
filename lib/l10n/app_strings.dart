@@ -24,6 +24,7 @@ part 'app_strings_iape.dart';
 part 'app_strings_updater.dart';
 part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
+part 'app_strings_corepro.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -653,6 +654,7 @@ class AppStrings {
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
+      ..._proFa,
       ..._sni2Fa,
       ..._sni3Fa,
       ..._iapeFa,
@@ -1083,6 +1085,7 @@ class AppStrings {
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
+      ..._proEn,
       ..._sni2En,
       ..._sni3En,
       ..._iapeEn,
@@ -1500,6 +1503,7 @@ class AppStrings {
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
+      ..._proRu,
       ..._sni2Ru,
       ..._sni3Ru,
       ..._iapeRu,
@@ -1913,6 +1917,7 @@ class AppStrings {
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
+      ..._proZh,
       ..._sni2Zh,
       ..._sni3Zh,
       ..._iapeZh,
@@ -2332,6 +2337,7 @@ class AppStrings {
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,
+      ..._proTk,
       ..._sni2Tk,
       ..._sni3Tk,
       ..._iapeTk,
