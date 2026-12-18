@@ -60,51 +60,57 @@ class RouteCatalog {
   /// breaks exact ties.
   factory RouteCatalog.forPlatform(PlatformCaps caps) {
     final out = <RouteCandidate>[];
-    void add(RouteFamily f, RouteShape s, WarpTransport t) {
+    void add(RouteFamily f, RouteShape s, WarpTransport t, [WarpLeg? leg]) {
       final c = RouteCandidate(
         family: f,
         shape: s,
         transport: t,
-        protocol: RouteTiles.tileOf(f, s, t),
+        protocol: RouteTiles.tileOf(f, s, t, leg: leg),
+        leg: leg,
       );
       if (c.isWellFormed) out.add(c);
     }
 
-    // WARP alone.
-    add(RouteFamily.warp, RouteShape.alone, WarpTransport.h3);
-    add(RouteFamily.warp, RouteShape.alone, WarpTransport.h2);
-    if (caps.wireguard) {
-      add(RouteFamily.warp, RouteShape.alone, WarpTransport.wireguard);
+    // The WARP legs, MASQUE first (the core default), then the rest in the
+    // protocol sheet's order. MASQUE-carried legs come in H3 and H2; the
+    // UDP legs ride WireGuard. A leg the platform cannot run is absent.
+    void legs(RouteFamily f, RouteShape s) {
+      if (s == RouteShape.reverse) {
+        // «WARP over X»: TCP-only carrier, HTTP/2 forced by the core.
+        for (final l in const [WarpLeg.masque, WarpLeg.gool, WarpLeg.mim]) {
+          add(f, s, WarpTransport.h2, l);
+        }
+        return;
+      }
+      add(f, s, WarpTransport.h3, WarpLeg.masque);
+      add(f, s, WarpTransport.h2, WarpLeg.masque);
+      if (caps.wireguard) add(f, s, WarpTransport.wireguard, WarpLeg.wireguard);
+      for (final l in const [WarpLeg.gool, WarpLeg.mim]) {
+        add(f, s, WarpTransport.h3, l);
+        add(f, s, WarpTransport.h2, l);
+      }
+      if (caps.wireguard) {
+        add(f, s, WarpTransport.wireguard, WarpLeg.goolClassic);
+      }
     }
-    // Families. Chains/reverses ride MASQUE (H3 or H2); the WireGuard
-    // transport is not a hybrid leg in AETHONE.
-    const masque = [WarpTransport.h3, WarpTransport.h2];
+
+    // WARP alone.
+    legs(RouteFamily.warp, RouteShape.alone);
     if (caps.psiphon) {
       add(RouteFamily.psiphon, RouteShape.alone, WarpTransport.none);
-      for (final t in masque) {
-        add(RouteFamily.psiphon, RouteShape.chain, t);
-      }
-      for (final t in masque) {
-        add(RouteFamily.psiphon, RouteShape.reverse, t);
-      }
+      legs(RouteFamily.psiphon, RouteShape.chain);
+      legs(RouteFamily.psiphon, RouteShape.reverse);
     }
     if (caps.tor) {
       add(RouteFamily.tor, RouteShape.alone, WarpTransport.none);
-      for (final t in masque) {
-        add(RouteFamily.tor, RouteShape.chain, t);
-      }
-      for (final t in masque) {
-        add(RouteFamily.tor, RouteShape.reverse, t);
-      }
+      legs(RouteFamily.tor, RouteShape.chain);
+      legs(RouteFamily.tor, RouteShape.reverse);
     }
     if (caps.lantern) {
       add(RouteFamily.lantern, RouteShape.alone, WarpTransport.none);
       if (caps.lanternHybrid) {
-        for (final t in masque) {
-          add(RouteFamily.lantern, RouteShape.chain, t);
-        }
-        // WOL dials the WARP leg as MASQUE over HTTP/2 through Lantern.
-        add(RouteFamily.lantern, RouteShape.reverse, WarpTransport.h2);
+        legs(RouteFamily.lantern, RouteShape.chain);
+        legs(RouteFamily.lantern, RouteShape.reverse);
       }
     }
     return RouteCatalog._(List.unmodifiable(out));

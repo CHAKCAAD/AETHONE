@@ -42,6 +42,9 @@ enum ExclusionReason {
   transportLocked,
   batterySaver,
   notInCatalog,
+
+  /// A combined mode's base leg is the user's manual pick: only that leg.
+  legLocked,
 }
 
 /// The user's choices the gate enforces. Built from settings by the app
@@ -60,6 +63,9 @@ class RouteIntent {
     this.masqueTransport = WarpTransport.h3,
     this.batterySaver = false,
     this.metered = false,
+    this.legs = const {},
+    this.baseAuto = const {},
+    this.preferAnchor = true,
   });
 
   /// The route the user picked (their manual tile + transport switch).
@@ -79,6 +85,28 @@ class RouteIntent {
   /// Recorded for the scorer / preflight budget (M8); the gate itself does
   /// not drop routes for a metered network.
   final bool metered;
+
+  /// The MANUAL base (WARP leg) pick of each combined-mode family: only
+  /// that leg (after the reverse TCP-only mapping) may run for the
+  /// family's combined routes. A family with no entry is MASQUE — the
+  /// conservative default: nothing here is ever Auto by omission.
+  final Map<RouteFamily, WarpLeg> legs;
+
+  /// The families whose combined-mode base the user set to Auto: AHRE may
+  /// run any admitted leg for them (an explicit state, never inferred).
+  final Set<RouteFamily> baseAuto;
+
+  /// False when the anchor is only the structure's representative (a
+  /// combined mode whose base is Auto): the scorer then ranks every
+  /// admitted leg on evidence alone, with no first-place bias for the
+  /// user's last manual leg.
+  final bool preferAnchor;
+
+  /// True when [f]'s combined routes may run any leg (base = Auto).
+  bool legAuto(RouteFamily f) => baseAuto.contains(f);
+
+  /// The manual leg of [f] (MASQUE when none was given).
+  WarpLeg manualLeg(RouteFamily f) => legs[f] ?? WarpLeg.masque;
 }
 
 class RouteDecision {
@@ -112,15 +140,28 @@ abstract final class RoutePolicy {
       if (rank(r.privacy) < rank(a.privacy)) {
         return ExclusionReason.privacyDowngrade;
       }
+      // Base Auto keeps the STRUCTURE (family + direction) the user picked
+      // and frees only the combined mode's WARP leg: under Fixed scope the
+      // only other routes are the same family + shape on another leg.
+      final sameStructure = r.family == a.family && r.shape == a.shape;
       switch (intent.scope) {
         case AutoScope.fixed:
-          return ExclusionReason.scope;
+          if (!(sameStructure && r.isHybrid && intent.legAuto(r.family))) {
+            return ExclusionReason.scope;
+          }
         case AutoScope.shape:
           if (r.family != a.family) return ExclusionReason.scope;
         case AutoScope.compatible:
           if (r.privacy != a.privacy) return ExclusionReason.scope;
         case AutoScope.extended:
           break;
+      }
+      if (r.isHybrid && !intent.legAuto(r.family)) {
+        final want = RouteTiles.effectiveLeg(
+          r.protocol,
+          intent.manualLeg(r.family),
+        );
+        if (r.leg != want) return ExclusionReason.legLocked;
       }
       if (!intent.allowTransportSwitch &&
           _transportConflict(a, r, intent.masqueTransport)) {
@@ -152,29 +193,26 @@ abstract final class RoutePolicy {
     );
   }
 
-  /// The user's MASQUE transport is held: a route whose WARP leg is MASQUE
-  /// must use the anchor's MASQUE transport. Routes with no WARP leg and
-  /// WOL (whose transport is fixed to H2 by construction) are not subject
-  /// to the lock; a WireGuard anchor locks WARP-alone routes to WireGuard.
+  /// The user's MASQUE transport is held:
+  ///  * a REVERSE route is H2 by construction (the core forces it) — never
+  ///    subject to the lock;
+  ///  * a combined route's MASQUE-carried leg must ride the user's switch
+  ///    (H3/H2); a UDP leg there is a LEG choice (governed by the base
+  ///    setting), not a transport switch;
+  ///  * WARP alone keeps the anchor's own transport class: a WireGuard
+  ///    user keeps WireGuard-carried legs, a MASQUE user keeps their H3/H2.
   static bool _transportConflict(
     RouteCandidate anchor,
     RouteCandidate r,
     WarpTransport masque,
   ) {
     if (!r.hasWarp) return false;
-    if (r.family == RouteFamily.lantern && r.shape == RouteShape.reverse) {
-      return false;
+    if (r.shape == RouteShape.reverse) return false;
+    if (r.family == RouteFamily.warp) {
+      final at = anchor.family == RouteFamily.warp ? anchor.transport : masque;
+      return r.transport != at;
     }
-    final at = anchor.transport == WarpTransport.none
-        ? masque
-        : anchor.transport;
-    if (at == WarpTransport.wireguard) {
-      // Hybrids ride MASQUE only: a WireGuard user keeps WireGuard for
-      // WARP-alone, and hybrids are judged on their own MASQUE leg.
-      return r.family == RouteFamily.warp &&
-          r.transport != WarpTransport.wireguard;
-    }
-    if (r.transport == WarpTransport.wireguard) return true;
-    return r.transport != at;
+    if (r.transport == WarpTransport.wireguard) return false;
+    return r.transport != masque;
   }
 }

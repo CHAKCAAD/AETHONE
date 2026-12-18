@@ -70,6 +70,49 @@ enum WarpTransport {
   }
 }
 
+/// The Aether protocol of the WARP leg (the «base» of a combined mode, or
+/// the WARP tile itself for a WARP-alone route). Mirrors the core's own
+/// `--protocol` values (cli.rs): MASQUE, WireGuard, gool (WARP-in-WARP over
+/// MASQUE), gool classic (WARP-in-WARP over WireGuard, UDP) and mim
+/// (MASQUE-in-MASQUE). [isUdp] legs need UDP to Cloudflare and can never be
+/// dialled through a TCP-only carrier (lib.rs `needs_udp_to_warp`).
+enum WarpLeg {
+  masque,
+  wireguard,
+  gool,
+  goolClassic,
+  mim;
+
+  /// WireGuard-carried legs (the `WarpTransport.wireguard` transport).
+  bool get isUdp => this == wireguard || this == goolClassic;
+
+  static WarpLeg? fromName(String? n) {
+    for (final l in values) {
+      if (l.name == n) return l;
+    }
+    return null;
+  }
+
+  /// The ProtocolId tile that runs this leg as WARP alone (and the value
+  /// the engine adapter's leg seam speaks).
+  ProtocolId get tile => switch (this) {
+    WarpLeg.masque => ProtocolId.masque,
+    WarpLeg.wireguard => ProtocolId.wireguard,
+    WarpLeg.gool => ProtocolId.gool,
+    WarpLeg.goolClassic => ProtocolId.goolClassic,
+    WarpLeg.mim => ProtocolId.mim,
+  };
+
+  static WarpLeg? ofTile(ProtocolId t) => switch (t) {
+    ProtocolId.masque => WarpLeg.masque,
+    ProtocolId.wireguard => WarpLeg.wireguard,
+    ProtocolId.gool => WarpLeg.gool,
+    ProtocolId.goolClassic => WarpLeg.goolClassic,
+    ProtocolId.mim => WarpLeg.mim,
+    _ => null,
+  };
+}
+
 /// The wire class the FIRST hop rides on the physical network — what a
 /// UDP- or TCP-restricted network sees.
 enum RouteWire { udp, tcp }
@@ -141,17 +184,49 @@ class RouteCandidate {
     required this.shape,
     required this.transport,
     required this.protocol,
-  });
+    WarpLeg? leg,
+    // A named parameter cannot be private; the getter below derives the
+    // default leg, so the stored field stays nullable.
+    // ignore: prefer_initializing_formals
+  }) : _leg = leg;
 
   final RouteFamily family;
   final RouteShape shape;
   final WarpTransport transport;
+  final WarpLeg? _leg;
+
+  /// The WARP leg's Aether protocol; null for routes with no WARP hop.
+  /// Defaults from the transport (MASQUE for H3/H2, WireGuard for the UDP
+  /// transport) so every pre-leg call site keeps its meaning.
+  WarpLeg? get leg {
+    if (transport == WarpTransport.none) return null;
+    return _leg ??
+        (transport == WarpTransport.wireguard
+            ? WarpLeg.wireguard
+            : WarpLeg.masque);
+  }
+
+  /// True when the leg is not the transport's default one (gool, gool
+  /// classic, mim): those carry their leg in the key.
+  bool get _legInKey {
+    final l = leg;
+    return l == WarpLeg.gool || l == WarpLeg.goolClassic || l == WarpLeg.mim;
+  }
+
+  /// True for a combined mode (a family with a WARP hop).
+  bool get isHybrid => family != RouteFamily.warp && hasWarp;
 
   /// The tile that really runs this route (what the engine is started on).
   final ProtocolId protocol;
 
   /// Stable persistence key, e.g. `r1:tor:chain:h3`, `r1:warp:alone:wireguard`.
-  String get key => 'r1:${family.name}:${shape.name}:${transport.name}';
+  /// A gool / gool-classic / mim leg adds a fifth part
+  /// (`r1:tor:chain:h3:gool`): the four-part keys of the MASQUE and
+  /// WireGuard legs are unchanged, so learned history survives.
+  String get key {
+    final k = 'r1:${family.name}:${shape.name}:${transport.name}';
+    return _legInKey ? '$k:${leg!.name}' : k;
+  }
 
   /// True when the path contains a WARP hop.
   bool get hasWarp => transport != WarpTransport.none;
@@ -202,25 +277,79 @@ class RouteCandidate {
   ) {
     if (key == null) return null;
     final p = key.split(':');
-    if (p.length != 4 || p[0] != 'r1') return null;
+    if ((p.length != 4 && p.length != 5) || p[0] != 'r1') return null;
     final f = RouteFamily.fromName(p[1]);
     final s = RouteShape.fromName(p[2]);
     final t = WarpTransport.fromName(p[3]);
     if (f == null || s == null || t == null) return null;
-    final tile = (tileOf ?? RouteTiles.tileOf)(f, s, t);
-    final c = RouteCandidate(family: f, shape: s, transport: t, protocol: tile);
-    return c.isWellFormed ? c : null;
+    WarpLeg? leg;
+    if (p.length == 5) {
+      leg = WarpLeg.fromName(p[4]);
+      // Only the non-default legs are spelled out; anything else is not a
+      // key this build writes.
+      if (leg == null || leg == WarpLeg.masque || leg == WarpLeg.wireguard) {
+        return null;
+      }
+    }
+    final tile = tileOf != null
+        ? tileOf(f, s, t)
+        : RouteTiles.tileOf(f, s, t, leg: leg);
+    final c = RouteCandidate(
+      family: f,
+      shape: s,
+      transport: t,
+      protocol: tile,
+      leg: leg,
+    );
+    return c.isWellFormed && c.key == key ? c : null;
   }
 
   /// Structural validity: WARP routes are always `alone` with a WARP
   /// transport; non-WARP `alone` routes carry no WARP transport; chain and
   /// reverse always carry one.
+  ///
+  /// Leg rules (what the core really runs): a UDP leg (WireGuard, gool
+  /// classic) rides the WireGuard transport and a MASQUE-carried leg
+  /// (MASQUE, gool, mim) rides H3/H2. A REVERSE route («WARP over X») is
+  /// dialled through X's TCP: the core refuses the UDP legs there and
+  /// forces HTTP/2 itself (lib.rs L203-218, L229-243, `needs_udp_to_warp`),
+  /// so the only well-formed reverse routes are H2 with a MASQUE-carried
+  /// leg — an «H3 reverse» route would be a label for something that never
+  /// runs.
   bool get isWellFormed {
     if (family == RouteFamily.warp) {
-      return shape == RouteShape.alone && transport != WarpTransport.none;
+      if (shape != RouteShape.alone || transport == WarpTransport.none) {
+        return false;
+      }
+    } else if (shape == RouteShape.alone) {
+      return transport == WarpTransport.none && _leg == null;
+    } else if (transport == WarpTransport.none) {
+      return false;
     }
-    if (shape == RouteShape.alone) return transport == WarpTransport.none;
-    return transport != WarpTransport.none;
+    final l = leg!;
+    if (l.isUdp != (transport == WarpTransport.wireguard)) return false;
+    if (shape == RouteShape.reverse) {
+      return transport == WarpTransport.h2 && !l.isUdp;
+    }
+    return true;
+  }
+
+  /// The same route on another leg (a combined mode's base, or a WARP
+  /// tile): transport follows the leg (UDP legs → WireGuard; MASQUE-carried
+  /// legs keep this route's H3/H2, or [masque] when it had none).
+  RouteCandidate withLeg(WarpLeg l, {WarpTransport masque = WarpTransport.h3}) {
+    final t = l.isUdp
+        ? WarpTransport.wireguard
+        : (transport == WarpTransport.h2 || transport == WarpTransport.h3
+              ? transport
+              : masque);
+    return RouteCandidate(
+      family: family,
+      shape: shape,
+      transport: t,
+      protocol: RouteTiles.tileOf(family, shape, t, leg: l),
+      leg: l,
+    );
   }
 
   @override
@@ -236,73 +365,106 @@ class RouteCandidate {
 
 /// The RouteCandidate ⇄ ProtocolId tile mapping.
 abstract final class RouteTiles {
-  static ProtocolId tileOf(RouteFamily f, RouteShape s, WarpTransport t) =>
-      switch ((f, s)) {
-        (RouteFamily.warp, _) =>
-          t == WarpTransport.wireguard
-              ? ProtocolId.wireguard
-              : ProtocolId.masque,
-        (RouteFamily.tor, RouteShape.alone) => ProtocolId.torOnly,
-        (RouteFamily.tor, RouteShape.chain) => ProtocolId.torChain,
-        (RouteFamily.tor, RouteShape.reverse) => ProtocolId.torReverse,
-        (RouteFamily.psiphon, RouteShape.alone) => ProtocolId.psiphonOnly,
-        (RouteFamily.psiphon, RouteShape.chain) => ProtocolId.psiphonChain,
-        (RouteFamily.psiphon, RouteShape.reverse) => ProtocolId.psiphonReverse,
-        (RouteFamily.lantern, RouteShape.alone) => ProtocolId.lantern,
-        (RouteFamily.lantern, RouteShape.chain) => ProtocolId.lanternChain,
-        (RouteFamily.lantern, RouteShape.reverse) => ProtocolId.lanternReverse,
-      };
+  static ProtocolId tileOf(
+    RouteFamily f,
+    RouteShape s,
+    WarpTransport t, {
+    WarpLeg? leg,
+  }) => switch ((f, s)) {
+    (RouteFamily.warp, _) =>
+      (leg ??
+              (t == WarpTransport.wireguard
+                  ? WarpLeg.wireguard
+                  : WarpLeg.masque))
+          .tile,
+    (RouteFamily.tor, RouteShape.alone) => ProtocolId.torOnly,
+    (RouteFamily.tor, RouteShape.chain) => ProtocolId.torChain,
+    (RouteFamily.tor, RouteShape.reverse) => ProtocolId.torReverse,
+    (RouteFamily.psiphon, RouteShape.alone) => ProtocolId.psiphonOnly,
+    (RouteFamily.psiphon, RouteShape.chain) => ProtocolId.psiphonChain,
+    (RouteFamily.psiphon, RouteShape.reverse) => ProtocolId.psiphonReverse,
+    (RouteFamily.lantern, RouteShape.alone) => ProtocolId.lantern,
+    (RouteFamily.lantern, RouteShape.chain) => ProtocolId.lanternChain,
+    (RouteFamily.lantern, RouteShape.reverse) => ProtocolId.lanternReverse,
+  };
+
+  /// The family a combined tile's base leg setting belongs to (tor /
+  /// psiphon / lantern), null for every tile that has no selectable base.
+  static RouteFamily? legFamilyOf(ProtocolId tile) => switch (tile) {
+    ProtocolId.torChain || ProtocolId.torReverse => RouteFamily.tor,
+    ProtocolId.psiphonChain || ProtocolId.psiphonReverse => RouteFamily.psiphon,
+    ProtocolId.lanternChain || ProtocolId.lanternReverse => RouteFamily.lantern,
+    _ => null,
+  };
+
+  /// The leg a combined tile REALLY runs for the user's pick [l]: a reverse
+  /// is dialled through a TCP-only carrier, so the UDP legs run as MASQUE
+  /// there (AetherArguments.protocolArgs / lanternEffectiveLeg — the same
+  /// mapping, one rule).
+  static WarpLeg effectiveLeg(ProtocolId tile, WarpLeg l) {
+    final reverse =
+        tile == ProtocolId.torReverse ||
+        tile == ProtocolId.psiphonReverse ||
+        tile == ProtocolId.lanternReverse;
+    return reverse && l.isUdp ? WarpLeg.masque : l;
+  }
 
   /// The route a session on [tile] counts as. [h2] is the user's MASQUE
-  /// transport switch. Returns null for tiles that are not a single route
-  /// (AUTO itself, and the gool/mim/gool-classic WARP variants, which stay
-  /// IAPE protocol candidates rather than AHRE routes in M1).
-  static RouteCandidate? routeOf(ProtocolId tile, {required bool h2}) {
-    final t = h2 ? WarpTransport.h2 : WarpTransport.h3;
-    RouteCandidate r(RouteFamily f, RouteShape s, WarpTransport w) =>
-        RouteCandidate(family: f, shape: s, transport: w, protocol: tile);
+  /// transport switch; [leg] the combined mode's base leg (the family's
+  /// setting; MASQUE when absent). Returns null only for AUTO itself.
+  static RouteCandidate? routeOf(
+    ProtocolId tile, {
+    required bool h2,
+    WarpLeg? leg,
+  }) {
+    final m = h2 ? WarpTransport.h2 : WarpTransport.h3;
+    RouteCandidate alone(RouteFamily f) => RouteCandidate(
+      family: f,
+      shape: RouteShape.alone,
+      transport: WarpTransport.none,
+      protocol: tile,
+    );
+    RouteCandidate hybrid(RouteFamily f, RouteShape s) {
+      final l = effectiveLeg(tile, leg ?? WarpLeg.masque);
+      final t = l.isUdp
+          ? WarpTransport.wireguard
+          : (s == RouteShape.reverse ? WarpTransport.h2 : m);
+      return RouteCandidate(
+        family: f,
+        shape: s,
+        transport: t,
+        protocol: tile,
+        leg: l,
+      );
+    }
+
+    final warpLeg = WarpLeg.ofTile(tile);
+    if (warpLeg != null) {
+      return RouteCandidate(
+        family: RouteFamily.warp,
+        shape: RouteShape.alone,
+        transport: warpLeg.isUdp ? WarpTransport.wireguard : m,
+        protocol: tile,
+        leg: warpLeg,
+      );
+    }
     return switch (tile) {
-      ProtocolId.masque => r(RouteFamily.warp, RouteShape.alone, t),
-      ProtocolId.wireguard => r(
-        RouteFamily.warp,
-        RouteShape.alone,
-        WarpTransport.wireguard,
-      ),
-      ProtocolId.torOnly => r(
-        RouteFamily.tor,
-        RouteShape.alone,
-        WarpTransport.none,
-      ),
-      ProtocolId.torChain => r(RouteFamily.tor, RouteShape.chain, t),
-      ProtocolId.torReverse => r(RouteFamily.tor, RouteShape.reverse, t),
-      ProtocolId.psiphonOnly => r(
-        RouteFamily.psiphon,
-        RouteShape.alone,
-        WarpTransport.none,
-      ),
-      ProtocolId.psiphonChain => r(RouteFamily.psiphon, RouteShape.chain, t),
-      ProtocolId.psiphonReverse => r(
+      ProtocolId.torOnly => alone(RouteFamily.tor),
+      ProtocolId.torChain => hybrid(RouteFamily.tor, RouteShape.chain),
+      ProtocolId.torReverse => hybrid(RouteFamily.tor, RouteShape.reverse),
+      ProtocolId.psiphonOnly => alone(RouteFamily.psiphon),
+      ProtocolId.psiphonChain => hybrid(RouteFamily.psiphon, RouteShape.chain),
+      ProtocolId.psiphonReverse => hybrid(
         RouteFamily.psiphon,
         RouteShape.reverse,
-        t,
       ),
-      ProtocolId.lantern => r(
-        RouteFamily.lantern,
-        RouteShape.alone,
-        WarpTransport.none,
-      ),
-      // Lantern hybrids: WOL forces MASQUE over HTTP/2 through the sidecar
-      // (lantern-hybrid.md); LOW follows the user's switch.
-      ProtocolId.lanternChain => r(RouteFamily.lantern, RouteShape.chain, t),
-      ProtocolId.lanternReverse => r(
+      ProtocolId.lantern => alone(RouteFamily.lantern),
+      ProtocolId.lanternChain => hybrid(RouteFamily.lantern, RouteShape.chain),
+      ProtocolId.lanternReverse => hybrid(
         RouteFamily.lantern,
         RouteShape.reverse,
-        WarpTransport.h2,
       ),
-      ProtocolId.auto ||
-      ProtocolId.gool ||
-      ProtocolId.goolClassic ||
-      ProtocolId.mim => null,
+      _ => null,
     };
   }
 }

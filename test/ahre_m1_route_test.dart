@@ -75,15 +75,20 @@ void main() {
       );
     });
 
-    test('AUTO and gool/mim variants are not AHRE routes', () {
-      for (final t in [
-        ProtocolId.auto,
-        ProtocolId.gool,
-        ProtocolId.mim,
-        ProtocolId.goolClassic,
-      ]) {
-        expect(RouteTiles.routeOf(t, h2: false), isNull);
-      }
+    test('AUTO is not an AHRE route; gool/mim/gool classic are WARP-alone '
+        'routes carrying their leg (connection-model redesign)', () {
+      expect(RouteTiles.routeOf(ProtocolId.auto, h2: false), isNull);
+      expect(RouteTiles.routeOf(ProtocolId.gool, h2: false)!.key,
+          'r1:warp:alone:h3:gool');
+      expect(RouteTiles.routeOf(ProtocolId.mim, h2: true)!.key,
+          'r1:warp:alone:h2:mim');
+      expect(RouteTiles.routeOf(ProtocolId.goolClassic, h2: false)!.key,
+          'r1:warp:alone:wireguard:goolClassic');
+      // The pre-leg keys are unchanged (learned history survives).
+      expect(RouteTiles.routeOf(ProtocolId.masque, h2: false)!.key,
+          'r1:warp:alone:h3');
+      expect(RouteTiles.routeOf(ProtocolId.wireguard, h2: false)!.key,
+          'r1:warp:alone:wireguard');
     });
 
     test('every non-null tile mapping is in the Android catalog', () {
@@ -110,7 +115,10 @@ void main() {
       for (final f in RouteFamily.values) {
         expect(android.ofFamily(f), isNotEmpty, reason: f.name);
       }
-      expect(android.routes.length, 3 + 5 + 5 + 4);
+      // WARP alone: masque×2, wg, gool×2, mim×2, gool classic = 8.
+      // Each family: alone 1 + chain 8 (same legs) + reverse 3 (masque,
+      // gool, mim — H2 only, no UDP leg through a TCP carrier) = 12.
+      expect(android.routes.length, 8 + 12 + 12 + 12);
     });
 
     test('platform without Lantern has no Lantern routes', () {
@@ -144,11 +152,14 @@ void main() {
       );
       expect(d.allowed.first.key, a.key);
       expect(d.allowed.every((r) => r.family == RouteFamily.tor), isTrue);
+      // Reverse is H2 by construction (the core forces it); the manual
+      // base (MASQUE by default) locks the leg of every tor combined route.
       expect(d.allowed.map((r) => r.key).toSet(), {
         'r1:tor:chain:h3',
         'r1:tor:alone:none',
-        'r1:tor:reverse:h3',
+        'r1:tor:reverse:h2',
       });
+      expect(d.excluded['r1:tor:chain:h3:gool'], ExclusionReason.legLocked);
       expect(d.excluded['r1:tor:chain:h2'], ExclusionReason.transportLocked);
     });
 
@@ -279,17 +290,29 @@ void main() {
           }
           // 6. battery saver drops two-core routes.
           if (intent.batterySaver) expect(r.cores, 1);
-          // 7. transport lock.
+          // 7. transport lock: a reverse is H2 by construction; a combined
+          // route's MASQUE-carried leg rides the user's switch; WARP alone
+          // keeps the anchor's own transport.
           if (!intent.allowTransportSwitch &&
               r.hasWarp &&
-              !(r.family == RouteFamily.lantern &&
-                  r.shape == RouteShape.reverse) &&
-              a.transport != WarpTransport.wireguard &&
-              r.transport != WarpTransport.wireguard) {
-            final lock = a.transport == WarpTransport.none
-                ? intent.masqueTransport
-                : a.transport;
-            expect(r.transport, lock, reason: '${a.key} → ${r.key}');
+              r.shape != RouteShape.reverse) {
+            if (r.family == RouteFamily.warp) {
+              final at = a.family == RouteFamily.warp
+                  ? a.transport
+                  : intent.masqueTransport;
+              expect(r.transport, at, reason: '${a.key} → ${r.key}');
+            } else if (r.transport != WarpTransport.wireguard) {
+              expect(r.transport, intent.masqueTransport,
+                  reason: '${a.key} → ${r.key}');
+            }
+          }
+          // 8. a manual base: every combined route runs that leg.
+          if (r.isHybrid) {
+            expect(
+              r.leg,
+              RouteTiles.effectiveLeg(r.protocol, WarpLeg.masque),
+              reason: 'manual MASQUE base: ${r.key}',
+            );
           }
         }
       }
