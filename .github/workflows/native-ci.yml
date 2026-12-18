@@ -1824,7 +1824,7 @@ jobs:
     name: "Android APK (release + preview-debug — M2: engines embedded)"
     needs: [flutter-ui, native-build, lantern-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75  # AHRE Build B matrix adds ~20 min on feature/ahre
     env:
       # Same exact Flutter pin as flutter-ui (single source: the env var).
       FLUTTER_VERSION: "3.47.9"
@@ -2252,6 +2252,82 @@ jobs:
           path: devtest/
           if-no-files-found: error
           retention-days: 7
+
+      # AHRE Device Acceptance «Build B» (owner decision 2026-12-18) —
+      # TEST-ONLY debug APKs, arm64-only, one per acceptance stage, each a
+      # separate package (com.chakcaad.aethone.ahretest, «AETHONE AHRE
+      # TEST», -ahre-NOT-A-RELEASE) so it installs beside the stable app.
+      # Flags come only from AHRE_* dart-defines and are honoured only in
+      # non-release mode with AHRE_TEST_BUILD=true (AhreBuildConfig). Built
+      # AFTER every release/DA/preview artifact above was copied and
+      # uploaded; never signed by release-signing, never published.
+      - name: AHRE Build B — test-only APK matrix (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
+          OUT=ahre-test
+          mkdir -p "$OUT"
+          R="${{ github.run_number }}"
+          build() {
+            local tag="$1"; shift
+            local defs=(--dart-define=AHRE_TEST_BUILD=true)
+            for f in "$@"; do defs+=("--dart-define=AHRE_${f}=true"); done
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+              flutter build apk --debug --target-platform android-arm64 -P ahreTest=true "${defs[@]}"
+            local apk="$OUT/aethone-AHRE-TEST-${tag}-arm64-r${R}-NOT-A-RELEASE.apk"
+            cp build/app/outputs/flutter-apk/app-debug.apk "$apk"
+            local pkg
+            pkg="$("$BT/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            [ "$pkg" = "com.chakcaad.aethone.ahretest" ] || { echo "::error::$apk package is '$pkg'"; exit 1; }
+            local cert
+            cert="$("$BT/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')"
+            [ -n "$cert" ] && [ "$cert" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::bad signer on $apk"; exit 1; }
+            echo "$tag | flags=$* | package=$pkg | signer=$cert (debug key) | debuggable=$("$BT/aapt2" dump badging "$apk" | grep -c application-debuggable)" >> "$OUT/MATRIX.txt"
+          }
+          build B1-M3M4-orchestrator  ORCHESTRATOR
+          build B2-M5-supervisor      ORCHESTRATOR SUPERVISOR
+          build B3-M6-tunreuse        ORCHESTRATOR SUPERVISOR TUN_REUSE
+          build B4-M7-retarget        ORCHESTRATOR SUPERVISOR NATIVE_RETARGET
+          build B5-M8-preflight       ORCHESTRATOR PREFLIGHT
+          build B6-ALL                ORCHESTRATOR SUPERVISOR TUN_REUSE NATIVE_RETARGET PREFLIGHT
+          # Guard 1: -P ahreTest refuses a release build outright.
+          if flutter build apk --release --target-platform android-arm64 -P ahreTest=true > ahre-guard1.log 2>&1; then
+            echo "::error::a release build with -P ahreTest=true SUCCEEDED"; exit 1
+          fi
+          grep -q "ahreTest=true is debug-only" ahre-guard1.log || { echo "::error::guard 1 failed for another reason"; tail -40 ahre-guard1.log; exit 1; }
+          echo "guard 1 PASS: release + -P ahreTest refused" | tee -a "$OUT/MATRIX.txt"
+          # Guard 2: a release build WITH every AHRE define keeps every flag
+          # OFF (kReleaseMode folds AhreBuildConfig to false): the Build B
+          # label string must not exist in the AOT snapshot.
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+            flutter build apk --release --target-platform android-arm64 \
+              --dart-define=AHRE_TEST_BUILD=true --dart-define=AHRE_ORCHESTRATOR=true \
+              --dart-define=AHRE_SUPERVISOR=true --dart-define=AHRE_TUN_REUSE=true \
+              --dart-define=AHRE_NATIVE_RETARGET=true --dart-define=AHRE_PREFLIGHT=true
+          REL=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          [ -f "$REL" ] || REL=build/app/outputs/flutter-apk/app-release.apk
+          n="$(unzip -p "$REL" lib/arm64-v8a/libapp.so | grep -a -c 'AHRE TEST' || true)"
+          [ "$n" = "0" ] || { echo "::error::release AOT snapshot carries the Build B label ($n hits)"; exit 1; }
+          rpkg="$("$BT/aapt2" dump badging "$REL" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [ "$rpkg" = "com.chakcaad.aethone" ] || { echo "::error::release package is '$rpkg'"; exit 1; }
+          echo "guard 2 PASS: release with every AHRE define — label absent from libapp.so, package $rpkg" | tee -a "$OUT/MATRIX.txt"
+          rm -f "$REL" build/app/outputs/flutter-apk/app-*release*.apk
+          {
+            echo "AHRE Device Acceptance Build B — run ${{ github.run_id }} commit ${{ github.sha }}"
+            echo "TEST-ONLY. NOT A RELEASE. Debug-signed. Not device-tested by CI."
+          } > "$OUT/README.txt"
+          (cd "$OUT" && sha256sum *.apk | tee SHA256SUMS.txt)
+          cat "$OUT/MATRIX.txt"
+
+      - name: Upload AHRE Build B (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aethone-ahre-test-arm64-r${{ github.run_number }}-NOT-A-RELEASE
+          path: ahre-test/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record packaging status (real result, uploaded even on failure)
         if: always()
