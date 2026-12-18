@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart' show CupertinoLocalizations;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'connection/ahre/ahre_build_config.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
@@ -35,6 +36,47 @@ import 'updater/update_controller.dart';
 /// surface — Flutter widgets and CustomPaint canvases alike — cross-fades
 /// together («تغیر بین دوحالت باید با انیمیشن و به نرمی اتفاق بیفته»).
 /// The master animation kill-switch collapses the tween to a jump.
+/// AHRE Device Acceptance «Build B» — a test build can never be mistaken
+/// for the stable app: a permanent NOT-A-RELEASE ribbon with its flag set.
+/// [AhreBuildConfig.testBuild] is a compile-time false in release mode and
+/// in every build without AHRE_TEST_BUILD, so this is the identity there.
+Widget _ahreTestBanner(Widget child) {
+  if (!AhreBuildConfig.testBuild) return child;
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: Stack(
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: Material(
+              color: const Color(0xCCB00020),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    AhreBuildConfig.label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFFFFFFF),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class AethoneApp extends StatefulWidget {
   AethoneApp({super.key, ConnectionStore? store})
       : store = store ?? ConnectionStore();
@@ -367,7 +409,7 @@ class _AethoneAppState extends State<AethoneApp>
           // r31 — the desktop phone frame: any window size the user drags
           // to is letterboxed to the design aspect (no page overflows);
           // inert on Android, on the test hosts and at the default window.
-          builder: (context, child) => DesktopFrame(
+          builder: (context, child) => _ahreTestBanner(DesktopFrame(
             // r32 — the Windows title bar's hover washes follow the
             // animations-off switch (and the platform reduce-motion).
             motionStyleOf: () => widget.store.effectiveMotionStyle(context),
@@ -377,7 +419,7 @@ class _AethoneAppState extends State<AethoneApp>
                 child: child ?? const SizedBox.shrink(),
               ),
             ),
-          ),
+          )),
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,

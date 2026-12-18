@@ -6,6 +6,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// AHRE Device Acceptance «Build B» switch (debug build type only).
+val ahreTest: Boolean = (project.findProperty("ahreTest") as String?) == "true"
+
 android {
     namespace = "com.chakcaad.aethone"
     compileSdk = flutter.compileSdkVersion
@@ -101,9 +104,23 @@ android {
             // not exported; the DISCONNECT action string is app-internal
             // (never cross-app). Nothing else resolves the package id at
             // build time.
-            applicationIdSuffix = ".da"
-            versionNameSuffix = "-da"
-            resValue("string", "app_name", "AETHONE DA")
+            //
+            // AHRE Device Acceptance «Build B» (owner decision 2026-12-18):
+            // `flutter build apk --debug -P ahreTest=true` (with the
+            // AHRE_* dart-defines) installs as its OWN package beside both
+            // the main app and DA — com.chakcaad.aethone.ahretest, label
+            // «AETHONE AHRE TEST», version suffix -ahre-NOT-A-RELEASE. Same
+            // suffix-safety review as DA above; debug-signed; release builds
+            // never read the property (and refuse it, see below).
+            if (ahreTest) {
+                applicationIdSuffix = ".ahretest"
+                versionNameSuffix = "-ahre-NOT-A-RELEASE"
+                resValue("string", "app_name", "AETHONE AHRE TEST")
+            } else {
+                applicationIdSuffix = ".da"
+                versionNameSuffix = "-da"
+                resValue("string", "app_name", "AETHONE DA")
+            }
         }
     }
 
@@ -115,6 +132,15 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+}
+
+// AHRE Build B guard: a release task with -P ahreTest is a mistake — fail
+// the build instead of producing anything (the Dart side is release-proof
+// on its own; this keeps the package id / label separation honest too).
+gradle.taskGraph.whenReady {
+    if (ahreTest && allTasks.any { it.project == project && Regex("^(assemble|bundle|package)Release$").matches(it.name) }) {
+        throw GradleException("ahreTest=true is debug-only: refusing a release build (AHRE Build B is NOT-A-RELEASE)")
     }
 }
 

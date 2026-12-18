@@ -18,27 +18,29 @@ import 'network_intelligence.dart';
 import 'preflight.dart';
 import 'route_catalog.dart';
 import 'route_model.dart';
+import 'ahre_build_config.dart';
 import 'route_policy.dart';
 import 'route_scorer.dart';
 import 'route_store.dart';
 
-/// Feature flags. Compile-time defaults; each flips only after its gate
-/// (docs: unit + CI for M3/M4/M5; device security gate for M6/M7).
+/// Feature flags. Compile-time defaults from [AhreBuildConfig] — always
+/// false in release mode and in every build without `AHRE_TEST_BUILD`;
+/// each flips for users only after its gate (device acceptance + approval).
 abstract final class AhreFlags {
   /// M3: family AUTO walks through the orchestrator.
-  static bool orchestrator = false;
+  static bool orchestrator = AhreBuildConfig.orchestrator;
 
   /// M5: Session Supervisor drives recovery/failover.
-  static bool supervisor = false;
+  static bool supervisor = AhreBuildConfig.supervisor;
 
   /// M6: reuse the live TUN for same-target recovery.
-  static bool tunReuse = false;
+  static bool tunReuse = AhreBuildConfig.tunReuse;
 
   /// M7: zeptun native retarget / make-before-break. Device gate only.
-  static bool nativeRetarget = false;
+  static bool nativeRetarget = AhreBuildConfig.nativeRetarget;
 
   /// M8: bounded preflight before a cold walk.
-  static bool preflight = false;
+  static bool preflight = AhreBuildConfig.preflight;
 
   static Map<String, bool> snapshot() => {
     'orchestrator': orchestrator,
@@ -46,6 +48,7 @@ abstract final class AhreFlags {
     'tunReuse': tunReuse,
     'nativeRetarget': nativeRetarget,
     'preflight': preflight,
+    'testBuild': AhreBuildConfig.testBuild,
   };
 }
 
