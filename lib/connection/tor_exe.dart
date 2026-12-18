@@ -145,7 +145,12 @@ abstract final class TorExe {
     required TorLogLevel tor,
   }) {
     if (tor == TorLogLevel.trace) return 'debug';
-    if (tor == TorLogLevel.debug || core != CoreLogLevel.info) return 'info';
+    if (tor == TorLogLevel.debug ||
+        core == CoreLogLevel.debug ||
+        core == CoreLogLevel.trace) {
+      return 'info';
+    }
+    // Pro mode's quieter core levels (warn / error) keep tor at notice.
     return 'notice';
   }
 

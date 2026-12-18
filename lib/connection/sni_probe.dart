@@ -470,10 +470,9 @@ class PlatformSniProbe extends SniProbe {
           wanted['AETHER_MASQUE_H2_FRAGMENT_DELAY'] = f.delay;
         }
       }
-      if (settings.chromeFingerprint) {
-        wanted['AETHER_TLS_CERT_COMPRESSION'] = 'brotli';
-        wanted['AETHER_TLS_ALPS'] = 'new';
-      }
+      // Pro mode — the whole TLS fingerprint lab (the v1.1 «fuller
+      // Chrome» switch is its brotli + ALPS «new» subset, same two vars).
+      wanted.addAll(settings.pro.tlsEnv);
       for (final e in wanted.entries) {
         planted[e.key] = env.get(e.key);
         if (!env.set(e.key, e.value)) {
