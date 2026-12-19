@@ -409,7 +409,8 @@ suspect lifecycle and makes the next device run decide it.
   holds a different core answers `E_RESTART_REQUIRED`; `FoxCoreClient.load()`
   retires it and loads once more (one restart, never a loop). Memory: an idle
   Go runtime stays mapped in a cached process until reclaimed; no listener, no
-  network, frozen by the cached-apps freezer where the platform has one.
+  network; whether the platform freezes it, and its PSS/RSS, are NOT
+  measured (see the device result below).
 * `shutdown()` waits (bounded, 5 s) until the retired pid is gone instead of a
   fixed 400 ms sleep, so a rebind never races a dying process.
 * Diagnostics: a REFUSED bind now also names the last `:fox` exits from
@@ -424,6 +425,23 @@ suspect lifecycle and makes the next device run decide it.
   kill; A10 split into A10a (after retire) and A10b (after kill); A7b/A8/A11/
   A12/A12b BLOCKED without their preconditions; fixed-order summary with
   PASS/FAIL/BLOCKED/NOT TESTED/SKIP counts (exit 0 / 1 / 3).
+
+**P1.5 device result (2026-12-19, one device).** Redmi Note 13 4G, SDK 35,
+arm64-v8a, debug APK sha256 `1c664da9…76f2` built by CI run 50517265257 from
+`e0f2c8aa`: `fox-acceptance.sh` PASS=19 FAIL=0 BLOCKED=0 NOT_TESTED=0 SKIP=2
+(A13 one version published, A16 targetSdk 36 on SDK 35). Lifecycle observed:
+health and the following load ran in the same `:fox` (pid 26024,
+`fresh_load=false`, warm reuse); after SHUTDOWN the retired pid was gone and the
+rebind started a new `:fox` (26335, A10a); after a proven kill of that live,
+bound pid the link reported DEAD and the rebind started 26519 with the main
+process unchanged (25581, A9/A10b); a tampered core was refused with
+`E_INTEGRITY: sha256 mismatch` and repaired by re-download (A12/A12b).
+No bind was refused, so the P1.4 symptom did not reproduce with the P1.5
+lifecycle on this device. The exact system_server/ROM reason behind the P1.4
+refusals is still NOT proven (P1.4 evidence was wiped by `logcat -c`, and P1.5
+produced no refusal to capture). NOT measured: warm `:fox` PSS/RSS (after
+health, idle warm, running, after stop), freezer state, battery/CPU cost. No
+other device or Android version is covered by this result.
 
 ## 14. NDK toolchain build (P1.1)
 
