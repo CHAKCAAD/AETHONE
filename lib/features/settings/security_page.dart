@@ -71,6 +71,7 @@ class SecuritySettingsPage extends StatelessWidget {
                 style: store.effectiveMotionStyle(context),
                 builder: (_) => CoreLogPage(
                   style: store.effectiveMotionStyle(context),
+                  store: store,
                 ),
               ),
             ),

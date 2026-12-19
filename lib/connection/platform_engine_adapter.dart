@@ -3743,8 +3743,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _egressHarvestBusy = true;
     try {
       final snapshot = await _coreLog.read(tailBytes: 96 * 1024);
+      // The native reader keeps the last egress line in memory, so the
+      // regions are found with core-log capture off as well.
       final regions = EgressLocations.parsePsiphonEgressRegions(
-        snapshot.text,
+        '${snapshot.text}\n${snapshot.egress ?? ''}',
       );
       if (regions == null || regions.isEmpty) return;
       await EgressLocations.savePsiphonEgress(regions);

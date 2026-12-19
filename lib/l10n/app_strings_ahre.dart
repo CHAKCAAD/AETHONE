@@ -21,6 +21,9 @@ extension AhreStrings on AppStrings {
   String get ahreBaseManual => _v['ahreBaseManual']!;
   String get ahreBaseAutoDesc => _v['ahreBaseAutoDesc']!;
   String get ahreScopeAutoTileNote => _v['ahreScopeAutoTileNote']!;
+  String get coreLogCapture => _v['coreLogCapture']!;
+  String get coreLogCaptureDesc => _v['coreLogCaptureDesc']!;
+  String get coreLogCaptureOff => _v['coreLogCaptureOff']!;
   String get connPendingNext => _v['connPendingNext']!;
   String get connReconnectNow => _v['connReconnectNow']!;
   String get capLanternUnavailable => _v['capLanternUnavailable']!;
@@ -49,6 +52,9 @@ const List<String> ahreStringKeys = [
   'ahreBaseManual',
   'ahreBaseAutoDesc',
   'ahreScopeAutoTileNote',
+  'coreLogCapture',
+  'coreLogCaptureDesc',
+  'coreLogCaptureOff',
   'connPendingNext',
   'connReconnectNow',
   'capLanternUnavailable',
@@ -88,6 +94,9 @@ const Map<String, String> _ahreFa = {
   'upstreamGapRelay': 'در تونل ویندوز، این حالت از رله داخلی استفاده می‌کند و پروکسی Upstream شما اعمال نمی‌شود',
   'upstreamGapTorSocks': 'Tor فقط از پروکسی socks5 عبور می‌کند؛ با این پروکسی اتصال Tor برقرار نمی‌شود',
   'handshakeViaNotInMode': 'پروتکل فعلی از Handshake-via استفاده نمی‌کند؛ فقط MASQUE، gool و mim روی HTTP/3 (و AUTO) آن را اجرا می‌کنند',
+  'coreLogCapture': 'ثبت لاگ هسته‌ها',
+  'coreLogCaptureDesc': 'خاموش (پیش‌فرض): هیچ لاگی روی دستگاه ذخیره نمی‌شود. روشن: حداکثر ۲ مگابایت برای جلسهٔ فعلی برنامه، با حذف رمزها و توکن‌ها؛ با بستن برنامه پاک می‌شود. تغییر آن اتصال را قطع نمی‌کند.',
+  'coreLogCaptureOff': 'ثبت لاگ خاموش است',
 };
 
 const Map<String, String> _ahreEn = {
@@ -119,6 +128,9 @@ const Map<String, String> _ahreEn = {
   'upstreamGapRelay': 'In a Windows tunnel this mode uses the built-in relay; your upstream proxy is not applied',
   'upstreamGapTorSocks': 'Tor dials only through a socks5 proxy; with this proxy Tor will not connect',
   'handshakeViaNotInMode': 'The current protocol does not use handshake-via; only MASQUE, gool and mim on HTTP/3 (and AUTO) run it',
+  'coreLogCapture': 'Record core logs',
+  'coreLogCaptureDesc': 'Off (default): no log is stored on the device. On: at most 2 MB for this app session, with passwords and tokens removed; deleted when the app closes. Changing it never disconnects.',
+  'coreLogCaptureOff': 'Core-log recording is off',
 };
 
 const Map<String, String> _ahreRu = {
@@ -149,6 +161,9 @@ const Map<String, String> _ahreRu = {
   'upstreamGapRelay': 'В туннеле Windows этот режим использует встроенный ретранслятор; ваш upstream-прокси не применяется',
   'upstreamGapTorSocks': 'Tor подключается только через socks5-прокси; с этим прокси Tor не подключится',
   'handshakeViaNotInMode': 'Текущий протокол не использует handshake-via; его применяют только MASQUE, gool и mim на HTTP/3 (и AUTO)',
+  'coreLogCapture': 'Запись журналов ядер',
+  'coreLogCaptureDesc': 'Выкл. (по умолчанию): журнал не сохраняется. Вкл.: не более 2 МБ за текущий сеанс приложения, без паролей и токенов; удаляется при закрытии приложения. Переключение не разрывает соединение.',
+  'coreLogCaptureOff': 'Запись журналов выключена',
 };
 
 const Map<String, String> _ahreZh = {
@@ -178,6 +193,9 @@ const Map<String, String> _ahreZh = {
   'upstreamGapRelay': '在 Windows 隧道中，此模式使用内置中继，您的上游代理不会生效',
   'upstreamGapTorSocks': 'Tor 只能通过 socks5 代理连接；使用此代理 Tor 将无法连接',
   'handshakeViaNotInMode': '当前协议不使用 handshake-via；只有基于 HTTP/3 的 MASQUE、gool、mim（以及 AUTO）会使用它',
+  'coreLogCapture': '记录内核日志',
+  'coreLogCaptureDesc': '关闭（默认）：设备上不保存任何日志。开启：本次应用会话最多 2 MB，已去除密码和令牌；关闭应用时删除。切换不会断开连接。',
+  'coreLogCaptureOff': '内核日志记录已关闭',
 };
 
 const Map<String, String> _ahreTk = {
@@ -208,4 +226,7 @@ const Map<String, String> _ahreTk = {
   'upstreamGapRelay': 'Windows tunelinde bu tertip içki releni ulanýar; upstream proksiňiz ulanylmaýar',
   'upstreamGapTorSocks': 'Tor diňe socks5 proksi arkaly birigýär; bu proksi bilen Tor birikmez',
   'handshakeViaNotInMode': 'Häzirki protokol handshake-via ulanmaýar; ony diňe HTTP/3-däki MASQUE, gool we mim (we AUTO) işledýär',
+  'coreLogCapture': 'Ýadro žurnallaryny ýazmak',
+  'coreLogCaptureDesc': 'Öçük (deslapky): enjamda hiç hili žurnal saklanmaýar. Açyk: programmanyň şu sessiýasy üçin iň köp 2 MB, açar sözler we tokenler aýrylýar; programma ýapylanda pozulýar. Üýtgetmek birikmäni kesmeýär.',
+  'coreLogCaptureOff': 'Žurnal ýazmak öçük',
 };

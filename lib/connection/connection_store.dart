@@ -19,6 +19,7 @@ import '../core/accent.dart';
 import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
+import 'core_log.dart';
 import 'core_settings.dart';
 import 'lantern_platform.dart';
 import 'session_clock.dart';
@@ -430,6 +431,21 @@ class ConnectionStore extends ChangeNotifier
 
   /// Whether [ahreAllowTransportSwitch] is the user's own choice.
   bool ahreTransportSwitchExplicit = false;
+
+  /// Core-log capture (owner decision 2026-12-19): default OFF. The native
+  /// reader keeps draining the core output either way; ON writes the
+  /// bounded, redacted capture (CoreLogPolicy). Never touches the session.
+  bool coreLogCapture = false;
+
+  /// The platform half of the switch (replaceable in tests).
+  static CoreLogReader coreLogBridge = CoreLogReader();
+
+  void setCoreLogCapture(bool v) {
+    if (coreLogCapture == v) return;
+    coreLogCapture = v;
+    unawaited(coreLogBridge.setCapture(v));
+    notifyListeners();
+  }
 
   void setAhreAutoScope(AutoScope v) {
     if (ahreAutoScope == v) return;

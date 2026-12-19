@@ -66,6 +66,7 @@ abstract final class SettingsKeys {
   /// AHRE (M4) — Auto scope + MASQUE transport-switch permission.
   static const ahreScope = 'aethone.settings.ahreScope';
   static const ahreTransportSwitch = 'aethone.settings.ahreTransportSwitch';
+  static const coreLogCapture = 'aethone.settings.coreLogCapture';
   static const ahreTransportSwitchExplicit =
       'aethone.settings.ahreTransportSwitch.explicit';
 
@@ -214,6 +215,13 @@ class SettingsPersistence {
       // AHRE (M4): an unknown / corrupt value falls back to Fixed.
       store.ahreAutoScope = AutoScope.fromName(
         prefs.getString(SettingsKeys.ahreScope),
+      );
+      // Core-log capture: default OFF; the native marker is re-aligned with
+      // the saved choice at every start (idempotent, no restart).
+      store.coreLogCapture =
+          prefs.getBool(SettingsKeys.coreLogCapture) ?? false;
+      unawaited(
+        ConnectionStore.coreLogBridge.setCapture(store.coreLogCapture),
       );
       // Smart Auto H2/H3 switching: default ON; a saved value counts only
       // when the user set it explicitly (the marker) — every earlier save
@@ -571,6 +579,7 @@ class SettingsPersistence {
         SettingsKeys.ahreTransportSwitchExplicit,
         store.ahreTransportSwitchExplicit,
       );
+      await prefs.setBool(SettingsKeys.coreLogCapture, store.coreLogCapture);
       await prefs.setString(
         SettingsKeys.routingRegion,
         store.routingRegion ?? SettingsKeys.routingNone,
