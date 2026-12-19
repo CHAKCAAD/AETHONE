@@ -66,6 +66,8 @@ abstract final class SettingsKeys {
   /// AHRE (M4) — Auto scope + MASQUE transport-switch permission.
   static const ahreScope = 'aethone.settings.ahreScope';
   static const ahreTransportSwitch = 'aethone.settings.ahreTransportSwitch';
+  static const ahreTransportSwitchExplicit =
+      'aethone.settings.ahreTransportSwitch.explicit';
 
   /// IAPE one-time migration marker (protocolModeSmart → true).
   static const iapeMigrated = 'aethone.iape.migrated';
@@ -213,8 +215,14 @@ class SettingsPersistence {
       store.ahreAutoScope = AutoScope.fromName(
         prefs.getString(SettingsKeys.ahreScope),
       );
-      store.ahreAllowTransportSwitch =
-          prefs.getBool(SettingsKeys.ahreTransportSwitch) ?? false;
+      // Smart Auto H2/H3 switching: default ON; a saved value counts only
+      // when the user set it explicitly (the marker) — every earlier save
+      // wrote the old implicit false.
+      store.ahreTransportSwitchExplicit =
+          prefs.getBool(SettingsKeys.ahreTransportSwitchExplicit) ?? false;
+      store.ahreAllowTransportSwitch = store.ahreTransportSwitchExplicit
+          ? (prefs.getBool(SettingsKeys.ahreTransportSwitch) ?? true)
+          : true;
       // IAPE (docs/iape.md) — the intelligent Auto replaces the core's
       // fixed default for EVERY install, once: the v4.40 decree removed the
       // AUTO/SMART picker, so a persisted `false` was never a choice the
@@ -558,6 +566,10 @@ class SettingsPersistence {
       await prefs.setBool(
         SettingsKeys.ahreTransportSwitch,
         store.ahreAllowTransportSwitch,
+      );
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitchExplicit,
+        store.ahreTransportSwitchExplicit,
       );
       await prefs.setString(
         SettingsKeys.routingRegion,

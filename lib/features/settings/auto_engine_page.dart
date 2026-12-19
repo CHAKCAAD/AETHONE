@@ -89,6 +89,7 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
     // view of the candidates; the walk sets its own the same way).
     engine.candidates = IapeCandidates.ladder(
       h2First: widget.store.coreSettings.h2Transport,
+      allowTransportSwitch: widget.store.ahreAllowTransportSwitch,
     );
 
     String policyDesc(AutoPolicy p) => switch (p) {

@@ -421,9 +421,15 @@ class ConnectionStore extends ChangeNotifier
   @override
   AutoScope ahreAutoScope = AutoScope.fixed;
 
-  /// AHRE (M4) — explicit permission to change MASQUE HTTP/2 ⇄ HTTP/3.
+  /// Smart Auto — permission to change MASQUE HTTP/2 ⇄ HTTP/3 (IAPE's
+  /// AUTO ladder and AHRE's Policy Gate both honor it). Default ON (owner
+  /// decision 2026-12-19); only a value the user explicitly set
+  /// ([ahreTransportSwitchExplicit]) is restored as saved.
   @override
-  bool ahreAllowTransportSwitch = false;
+  bool ahreAllowTransportSwitch = true;
+
+  /// Whether [ahreAllowTransportSwitch] is the user's own choice.
+  bool ahreTransportSwitchExplicit = false;
 
   void setAhreAutoScope(AutoScope v) {
     if (ahreAutoScope == v) return;
@@ -432,6 +438,7 @@ class ConnectionStore extends ChangeNotifier
   }
 
   void setAhreAllowTransportSwitch(bool v) {
+    ahreTransportSwitchExplicit = true;
     if (ahreAllowTransportSwitch == v) return;
     ahreAllowTransportSwitch = v;
     notifyListeners();
@@ -1105,6 +1112,8 @@ class ConnectionStore extends ChangeNotifier
     connectionMode = ConnectionMode.tunnel;
     selectedCountryCode = null;
     coreSettings = CoreSettings();
+    ahreAllowTransportSwitch = true;
+    ahreTransportSwitchExplicit = false;
     notifyListeners();
   }
 

@@ -57,7 +57,6 @@ void main() {
         t.ahreBaseAuto,
         t.ahreBaseManual,
         t.ahreBaseAutoDesc,
-        t.ahreBaseRunning,
         t.ahreScopeAutoTileNote,
         t.connPendingNext,
         t.connReconnectNow,
@@ -128,10 +127,11 @@ void main() {
 
       final tg = find.byKey(const ValueKey('toggle-ahre-transport-switch'));
       await tester.ensureVisible(tg);
-      expect(store.ahreAllowTransportSwitch, isFalse);
+      expect(store.ahreAllowTransportSwitch, isTrue, reason: 'default on');
       await tester.tap(tg);
       await tester.pumpAndSettle();
-      expect(store.ahreAllowTransportSwitch, isTrue);
+      expect(store.ahreAllowTransportSwitch, isFalse);
+      expect(store.ahreTransportSwitchExplicit, isTrue);
       // The bare test booth has no Material delegate for tk (the app ships
       // its own fallback); that warning is the only exception tolerated.
       final e = tester.takeException();
@@ -145,20 +145,30 @@ void main() {
 
   test('persistence: round-trip, defaults, corrupt value → Fixed', () async {
     SharedPreferences.setMockInitialValues({});
-    final a = _store()
-      ..ahreAutoScope = AutoScope.compatible
-      ..ahreAllowTransportSwitch = true;
+    final a = _store()..ahreAutoScope = AutoScope.compatible;
+    a.setAhreAllowTransportSwitch(false); // the user's explicit choice
     await SettingsPersistence().save(a);
     final b = _store();
     await SettingsPersistence().restore(b);
     expect(b.ahreAutoScope, AutoScope.compatible);
-    expect(b.ahreAllowTransportSwitch, isTrue);
+    expect(b.ahreAllowTransportSwitch, isFalse, reason: 'explicit, kept');
+    expect(b.ahreTransportSwitchExplicit, isTrue);
 
     SharedPreferences.setMockInitialValues({});
     final c = _store();
     await SettingsPersistence().restore(c);
     expect(c.ahreAutoScope, AutoScope.fixed);
-    expect(c.ahreAllowTransportSwitch, isFalse);
+    expect(c.ahreAllowTransportSwitch, isTrue, reason: 'default on');
+
+    // An install whose earlier saves wrote the old implicit `false` (no
+    // explicit marker) migrates to the new default.
+    SharedPreferences.setMockInitialValues({
+      SettingsKeys.ahreTransportSwitch: false,
+    });
+    final m = _store();
+    await SettingsPersistence().restore(m);
+    expect(m.ahreAllowTransportSwitch, isTrue);
+    expect(m.ahreTransportSwitchExplicit, isFalse);
 
     SharedPreferences.setMockInitialValues({
       SettingsKeys.ahreScope: 'everything',

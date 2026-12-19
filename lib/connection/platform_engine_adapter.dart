@@ -1463,7 +1463,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }) async {
     final hub = _iape;
     final h2 = config.coreSettings.h2Transport;
-    hub.engine.candidates = IapeCandidates.ladder(h2First: h2);
+    hub.engine.candidates = IapeCandidates.ladder(
+      h2First: h2,
+      allowTransportSwitch: config is! AhreSettingsSource ||
+          (config as AhreSettingsSource).ahreAllowTransportSwitch,
+    );
     final diag = hub.diagnostics..begin(auto: true, networkClass: 'unknown');
     _liveDiag = diag.current;
     final ctx = await hub.readContext();
