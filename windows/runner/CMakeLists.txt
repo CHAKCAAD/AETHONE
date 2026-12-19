@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME} WIN32
   "engine_channel_windows.cpp"
   "tray_icon_windows.cpp"
   "../../desktop_shared/desktop_engine.cpp"
+  "../../desktop_shared/core_log_text.cpp"
   "../../desktop_shared/windows_net.cpp"
   "../../desktop_shared/proxy_text.cpp"
   "../../desktop_shared/lantern_text.cpp"

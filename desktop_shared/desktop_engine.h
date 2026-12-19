@@ -72,6 +72,12 @@ std::string ReadCoreLogTail(int tailBytes, int64_t* totalBytesOut);
 // Instant deletion + the single-writer reader reopens a fresh file on its
 // next chunk (same discipline as the Kotlin side).
 void ClearCoreLog();
+// 2026-12-19 — the capture switch (default OFF, persisted as a marker file;
+// never touches the tunnel or the cores) and the in-memory Psiphon egress
+// line kept even with capture off.
+bool SetCoreLogCapture(bool enabled);
+bool CoreLogCaptureEnabled();
+std::string CoreLogEgressLine();
 
 // ---- process-durable aether job id (the Kotlin companion twin) ----
 void SetCoreJob(int64_t job);

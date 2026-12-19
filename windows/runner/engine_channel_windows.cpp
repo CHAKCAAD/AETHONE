@@ -395,7 +395,15 @@ void HandleMethodCall(
     flutter::EncodableMap out;
     SetStr(out, "text", text);
     SetInt(out, "totalBytes", total);
+    SetBool(out, "capture", aethone::CoreLogCaptureEnabled());
+    SetStr(out, "egress", aethone::CoreLogEgressLine());
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // 2026-12-19 — the core-log capture switch (default off; no restart).
+  if (name == "setCoreLogCapture") {
+    const bool on = aethone::SetCoreLogCapture(ArgBool(args, "enabled", false));
+    result->Success(flutter::EncodableValue(on));
     return;
   }
   // «Tor over WARP» — a line from the Dart-supervised tor.exe into the core
