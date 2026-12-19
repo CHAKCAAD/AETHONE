@@ -12,7 +12,6 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,7 +61,6 @@ class MainActivity : FlutterActivity() {
         /// process alive for hours grew the file unbounded (~80 MB per hour
         /// of use with the chatty child cores; owner round 4:
         /// «حدود ۸۰ مگ داده تو ۱ ساعت»).
-        private const val CORE_LOG_MAX_BYTES = 1L * 1024 * 1024
 
         /// v4.26 — the pipe+reader redirect installs exactly ONCE per
         /// process (every activity recreation used to open ANOTHER
@@ -70,10 +68,15 @@ class MainActivity : FlutterActivity() {
         @Volatile
         private var logRedirectInstalled = false
 
-        /// v4.26 — the reader thread is the single writer: a clear request
-        /// is consumed on its next chunk (no sparse append offsets).
+        /// The process-wide capture sink (one per process, like the pipe).
         @Volatile
-        private var clearCoreLogRequested = false
+        private var sinkInstance: com.chakcaad.aethone.net.CoreLogSink? = null
+
+        @Synchronized
+        fun coreLogSink(ctx: android.content.Context): com.chakcaad.aethone.net.CoreLogSink =
+            sinkInstance ?: com.chakcaad.aethone.net.CoreLogSink(
+                File(ctx.applicationContext.filesDir, CORE_LOG_DIR),
+            ).also { sinkInstance = it }
 
         /// v4.26 — the PROCESS-DURABLE aether job id (owner round 4:
         /// «توی حالت متصل هم وقتی اتصال رو قطع میکنی همچنان تونل فعاله…
@@ -168,57 +171,37 @@ class MainActivity : FlutterActivity() {
     private fun installCoreLogRedirect() {
         if (logRedirectInstalled) return
         try {
-            val dir = File(filesDir, CORE_LOG_DIR)
-            if (!dir.exists()) dir.mkdirs()
-            val current = File(dir, CORE_LOG)
-            // v4.34 — EVERY process starts with an empty capture (owner:
-            // the log must not survive the closed app). The old code kept
-            // a sub-ceiling current file across launches.
-            current.delete()
-            File(dir, CORE_LOG_PREV).delete()
+            val sink = coreLogSink(this)
+            sink.boot()
+            // Stale side logs (the Lantern sidecar's Radiance dir): bounded
+            // by age and size at every start; all of it when capture is off.
+            com.chakcaad.aethone.net.CoreLogSink.sweep(
+                File(filesDir, "lantern/logs"),
+                if (sink.enabled) com.chakcaad.aethone.net.CoreLogSink.SIDE_LOG_MAX_BYTES else 0L,
+                com.chakcaad.aethone.net.CoreLogSink.MAX_AGE_MS,
+                System.currentTimeMillis(),
+            )
+            capCrashLog()
 
             val pipe = Os.pipe()
             val reader = Thread({
                 val buf = ByteArray(64 * 1024)
                 val input = FileInputStream(pipe[0])
-                var out: FileOutputStream? = null
-                var written = 0L
-
-                fun reopen(truncate: Boolean) {
-                    try {
-                        out?.close()
+                // The pipe is drained for the life of the process whatever
+                // the capture switch says (a full pipe blocks the cores);
+                // a write error inside the sink never ends this loop.
+                while (true) {
+                    val n = try {
+                        input.read(buf)
                     } catch (_: Throwable) {
+                        -1
                     }
-                    out = null
-                    if (!truncate && current.length() >= CORE_LOG_MAX_BYTES) {
-                        val prev = File(dir, CORE_LOG_PREV)
-                        prev.delete()
-                        current.renameTo(prev)
+                    if (n <= 0) break
+                    try {
+                        sink.feed(buf, n)
+                    } catch (_: Throwable) {
+                        // diagnostics only
                     }
-                    out = FileOutputStream(current, !truncate)
-                    written = 0L
-                }
-
-                try {
-                    reopen(false)
-                    val stamp = SimpleDateFormat(
-                        "yyyy-MM-dd HH:mm:ss", Locale.US,
-                    ).format(Date())
-                    out!!.write("\n=== AETHONE session $stamp ===\n".toByteArray())
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        if (clearCoreLogRequested) {
-                            clearCoreLogRequested = false
-                            reopen(true)
-                        } else if (written >= CORE_LOG_MAX_BYTES) {
-                            reopen(false)
-                        }
-                        out!!.write(buf, 0, n)
-                        written += n
-                    }
-                } catch (_: Throwable) {
-                    // Diagnostics only — never take the app down with it.
                 }
             }, "aethone-core-log")
             reader.isDaemon = true
@@ -233,59 +216,23 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /// The tail of the captured core log (bounded read from the end —
-    /// v4.26: across the current file and its one previous rotation, so a
-    /// tail request right after a rotation still shows recent lines).
-    private fun readCoreLog(tailBytes: Int): Map<String, Any?> {
-        return try {
-            val dir = File(filesDir, CORE_LOG_DIR)
-            val current = File(dir, CORE_LOG)
-            val prev = File(dir, CORE_LOG_PREV)
-            if (!current.exists()) {
-                return mapOf("text" to "", "totalBytes" to 0L)
-            }
-            val tail = tailBytes.coerceIn(1024, 1024 * 1024).toLong()
-            val total = current.length() + prev.length()
-            val fromPrev = (tail - current.length())
-                .coerceAtLeast(0)
-                .coerceAtMost(prev.length())
-            val builder = StringBuilder()
-            if (fromPrev > 0) {
-                RandomAccessFile(prev, "r").use { raf ->
-                    raf.seek(prev.length() - fromPrev)
-                    val bytes = ByteArray(fromPrev.toInt())
-                    raf.readFully(bytes)
-                    builder.append(String(bytes, Charsets.UTF_8))
-                }
-            }
-            RandomAccessFile(current, "r").use { raf ->
-                val start = (current.length() - (tail - fromPrev))
-                    .coerceAtLeast(0)
-                raf.seek(start)
-                val bytes = ByteArray((current.length() - start).toInt())
-                raf.readFully(bytes)
-                builder.append(String(bytes, Charsets.UTF_8))
-            }
-            mapOf(
-                "text" to builder.toString(),
-                "totalBytes" to total,
-            )
-        } catch (t: Throwable) {
-            mapOf("text" to "read failed: ${t.message}", "totalBytes" to 0L)
+    /// The crash breadcrumb only appends; keep it small (64 KiB).
+    private fun capCrashLog() {
+        try {
+            val f = File(filesDir, CRASH_LOG)
+            if (f.length() > 64 * 1024) f.delete()
+        } catch (_: Throwable) {
         }
     }
 
+    /// The tail of the captured core log (plus the capture switch and the
+    /// in-memory markers).
+    private fun readCoreLog(tailBytes: Int): Map<String, Any?> =
+        coreLogSink(this).read(tailBytes)
+
     private fun clearCoreLog() {
-        // The reader thread performs the truncation on its next chunk
-        // (single-writer discipline). The immediate deletions give the UI
-        // an instant effect; the reader reopens cleanly right after —
-        // writes that went to the unlinked inode in between are simply
-        // gone, which is exactly what "clear" promises.
-        clearCoreLogRequested = true
         try {
-            val dir = File(filesDir, CORE_LOG_DIR)
-            File(dir, CORE_LOG).delete()
-            File(dir, CORE_LOG_PREV).delete()
+            coreLogSink(this).requestClear()
         } catch (t: Throwable) {
             Log.w(TAG, "core-log clear failed", t)
         }
@@ -682,6 +629,25 @@ class MainActivity : FlutterActivity() {
                 "clearCoreLog" -> {
                     clearCoreLog()
                     result.success(null)
+                }
+                // Owner decision 2026-12-19 — the capture switch (default
+                // off). Never touches the tunnel or the cores.
+                "setCoreLogCapture" -> {
+                    val on = call.argument<Boolean>("enabled") == true
+                    try {
+                        coreLogSink(this).setEnabled(on)
+                        if (!on) {
+                            com.chakcaad.aethone.net.CoreLogSink.sweep(
+                                File(filesDir, "lantern/logs"),
+                                0L,
+                                com.chakcaad.aethone.net.CoreLogSink.MAX_AGE_MS,
+                                System.currentTimeMillis(),
+                            )
+                        }
+                        result.success(coreLogSink(this).enabled)
+                    } catch (t: Throwable) {
+                        result.error("coreLogCaptureFailed", t.message, null)
+                    }
                 }
                 // Smart Data Manager (docs/data-manager.md §7): the two
                 // system-settings intents on the main thread, every other
