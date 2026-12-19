@@ -59,6 +59,14 @@ void main() {
         t.ahreBaseAutoDesc,
         t.ahreBaseRunning,
         t.ahreScopeAutoTileNote,
+        t.connPendingNext,
+        t.connReconnectNow,
+        t.capLanternUnavailable,
+        t.capLanternHybridUnavailable,
+        t.upstreamGapLantern,
+        t.upstreamGapRelay,
+        t.upstreamGapTorSocks,
+        t.handshakeViaNotInMode,
       ];
       expect(all.length, ahreStringKeys.length);
       for (final v in all) {

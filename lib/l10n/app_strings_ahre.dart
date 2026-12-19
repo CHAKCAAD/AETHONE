@@ -22,6 +22,14 @@ extension AhreStrings on AppStrings {
   String get ahreBaseAutoDesc => _v['ahreBaseAutoDesc']!;
   String get ahreBaseRunning => _v['ahreBaseRunning']!;
   String get ahreScopeAutoTileNote => _v['ahreScopeAutoTileNote']!;
+  String get connPendingNext => _v['connPendingNext']!;
+  String get connReconnectNow => _v['connReconnectNow']!;
+  String get capLanternUnavailable => _v['capLanternUnavailable']!;
+  String get capLanternHybridUnavailable => _v['capLanternHybridUnavailable']!;
+  String get upstreamGapLantern => _v['upstreamGapLantern']!;
+  String get upstreamGapRelay => _v['upstreamGapRelay']!;
+  String get upstreamGapTorSocks => _v['upstreamGapTorSocks']!;
+  String get handshakeViaNotInMode => _v['handshakeViaNotInMode']!;
 }
 
 const List<String> ahreStringKeys = [
@@ -43,6 +51,14 @@ const List<String> ahreStringKeys = [
   'ahreBaseAutoDesc',
   'ahreBaseRunning',
   'ahreScopeAutoTileNote',
+  'connPendingNext',
+  'connReconnectNow',
+  'capLanternUnavailable',
+  'capLanternHybridUnavailable',
+  'upstreamGapLantern',
+  'upstreamGapRelay',
+  'upstreamGapTorSocks',
+  'handshakeViaNotInMode',
 ];
 
 const Map<String, String> _ahreFa = {
@@ -59,7 +75,7 @@ const Map<String, String> _ahreFa = {
       'همهٔ خانواده‌های فعال، اما هرگز با حریم خصوصی کمتر از انتخاب شما',
   'ahreTransportSwitch': 'اجازهٔ تغییر HTTP/2 و HTTP/3',
   'ahreTransportSwitchDesc':
-      'خاموش (پیشنهادی): Auto حالت MASQUE شما را تغییر نمی‌دهد',
+      'برای پروتکلی که دستی انتخاب کرده‌اید، AHRE حالت MASQUE شما را تغییر نمی‌دهد (خاموش، پیشنهادی). کاشی AUTO انتقال را هم بخشی از انتخاب پروتکل می‌داند.',
   'ahrePrivacyGuard': 'Auto هرگز مسیری با حریم خصوصی کمتر از انتخاب شما انتخاب نمی‌کند و «متصل» فقط پس از عبور واقعی داده نمایش داده می‌شود.',
   'ahreBaseMode': 'انتخاب پایه',
   'ahreBaseAuto': 'Auto — انتخاب خودکار توسط AHRE',
@@ -67,6 +83,14 @@ const Map<String, String> _ahreFa = {
   'ahreBaseAutoDesc': 'AHRE پروتکل پایهٔ WARP را بر اساس شبکه و تجربه انتخاب می‌کند؛ نوع ترکیب و جهت آن تغییر نمی‌کند. انتخاب دستی شما برای بازگشت حفظ می‌شود.',
   'ahreBaseRunning': 'پایه',
   'ahreScopeAutoTileNote': 'این دامنه فقط روی پروتکلی که دستی انتخاب کرده‌اید اثر دارد؛ کاشی AUTO با موتور IAPE انتخاب می‌شود.',
+  'connPendingNext': 'تغییر شما در اتصال بعدی اعمال می‌شود',
+  'connReconnectNow': 'اتصال مجدد',
+  'capLanternUnavailable': 'Lantern روی این پلتفرم در دسترس نیست',
+  'capLanternHybridUnavailable': 'حالت‌های ترکیبی Lantern فقط روی Android اجرا می‌شوند',
+  'upstreamGapLantern': 'Lantern و حالت‌های ترکیبی آن از پروکسی Upstream استفاده نمی‌کنند',
+  'upstreamGapRelay': 'در تونل ویندوز، این حالت از رله داخلی استفاده می‌کند و پروکسی Upstream شما اعمال نمی‌شود',
+  'upstreamGapTorSocks': 'Tor فقط از پروکسی socks5 عبور می‌کند؛ با این پروکسی اتصال Tor برقرار نمی‌شود',
+  'handshakeViaNotInMode': 'پروتکل فعلی از Handshake-via استفاده نمی‌کند؛ فقط MASQUE، gool و mim روی HTTP/3 (و AUTO) آن را اجرا می‌کنند',
 };
 
 const Map<String, String> _ahreEn = {
@@ -83,7 +107,7 @@ const Map<String, String> _ahreEn = {
       'Every enabled family, but never a lower privacy level than your pick',
   'ahreTransportSwitch': 'Allow switching HTTP/2 and HTTP/3',
   'ahreTransportSwitchDesc':
-      'Off (recommended): Auto keeps your MASQUE transport',
+      'Off (recommended): for a protocol you picked manually, AHRE keeps your MASQUE transport. The AUTO tile chooses the transport as part of the protocol.',
   'ahrePrivacyGuard': 'Auto never picks a route with less privacy than yours, and «Connected» shows only after real data has crossed the tunnel.',
   'ahreBaseMode': 'Base selection',
   'ahreBaseAuto': 'Auto — chosen by AHRE',
@@ -91,6 +115,14 @@ const Map<String, String> _ahreEn = {
   'ahreBaseAutoDesc': 'AHRE picks the WARP base protocol for the network from evidence; the combination and its direction never change. Your manual pick is kept for when you switch back.',
   'ahreBaseRunning': 'Base',
   'ahreScopeAutoTileNote': 'This scope applies to a protocol you picked manually; the AUTO tile is chosen by the IAPE engine.',
+  'connPendingNext': 'Your change applies on the next connection',
+  'connReconnectNow': 'Reconnect',
+  'capLanternUnavailable': 'Lantern is not available on this platform',
+  'capLanternHybridUnavailable': 'Lantern combined modes run on Android only',
+  'upstreamGapLantern': 'Lantern and its combined modes do not use the upstream proxy',
+  'upstreamGapRelay': 'In a Windows tunnel this mode uses the built-in relay; your upstream proxy is not applied',
+  'upstreamGapTorSocks': 'Tor dials only through a socks5 proxy; with this proxy Tor will not connect',
+  'handshakeViaNotInMode': 'The current protocol does not use handshake-via; only MASQUE, gool and mim on HTTP/3 (and AUTO) run it',
 };
 
 const Map<String, String> _ahreRu = {
@@ -106,7 +138,7 @@ const Map<String, String> _ahreRu = {
   'ahreScopeExtendedDesc': 'Все включённые семейства, но никогда с меньшей приватностью, чем ваш выбор',
   'ahreTransportSwitch': 'Разрешить смену HTTP/2 и HTTP/3',
   'ahreTransportSwitchDesc':
-      'Выкл. (рекомендуется): Auto сохраняет ваш транспорт MASQUE',
+      'Выкл. (рекомендуется): для протокола, выбранного вручную, AHRE сохраняет ваш транспорт MASQUE. Плитка AUTO выбирает транспорт вместе с протоколом.',
   'ahrePrivacyGuard': 'Auto никогда не выбирает маршрут с меньшей приватностью, чем ваш, а «Подключено» появляется только после реальной передачи данных.',
   'ahreBaseMode': 'Выбор базы',
   'ahreBaseAuto': 'Auto — выбирает AHRE',
@@ -114,6 +146,14 @@ const Map<String, String> _ahreRu = {
   'ahreBaseAutoDesc': 'AHRE выбирает базовый протокол WARP для сети по накопленным данным; комбинация и её направление не меняются. Ваш ручной выбор сохраняется.',
   'ahreBaseRunning': 'База',
   'ahreScopeAutoTileNote': 'Эта область действует для протокола, выбранного вручную; плитку AUTO выбирает движок IAPE.',
+  'connPendingNext': 'Изменение вступит в силу при следующем подключении',
+  'connReconnectNow': 'Переподключить',
+  'capLanternUnavailable': 'Lantern недоступен на этой платформе',
+  'capLanternHybridUnavailable': 'Комбинированные режимы Lantern работают только на Android',
+  'upstreamGapLantern': 'Lantern и его комбинированные режимы не используют upstream-прокси',
+  'upstreamGapRelay': 'В туннеле Windows этот режим использует встроенный ретранслятор; ваш upstream-прокси не применяется',
+  'upstreamGapTorSocks': 'Tor подключается только через socks5-прокси; с этим прокси Tor не подключится',
+  'handshakeViaNotInMode': 'Текущий протокол не использует handshake-via; его применяют только MASQUE, gool и mim на HTTP/3 (и AUTO)',
 };
 
 const Map<String, String> _ahreZh = {
@@ -127,7 +167,8 @@ const Map<String, String> _ahreZh = {
   'ahreScopeCompatibleDesc': '隐私级别相同的其他协议族——例如 Psiphon 与 Lantern 互为替代',
   'ahreScopeExtendedDesc': '所有已启用的协议族，但绝不低于您所选的隐私级别',
   'ahreTransportSwitch': '允许切换 HTTP/2 与 HTTP/3',
-  'ahreTransportSwitchDesc': '关闭（推荐）：自动模式保留您的 MASQUE 传输方式',
+  'ahreTransportSwitchDesc':
+      '关闭（推荐）：对于您手动选择的协议，AHRE 保留您的 MASQUE 传输方式。AUTO 磁贴会将传输方式作为协议的一部分一并选择。',
   'ahrePrivacyGuard': '自动模式绝不会选择隐私低于您所选的线路，且仅在数据真实通过隧道后才显示“已连接”。',
   'ahreBaseMode': '基础选择',
   'ahreBaseAuto': '自动 — 由 AHRE 选择',
@@ -135,6 +176,14 @@ const Map<String, String> _ahreZh = {
   'ahreBaseAutoDesc': 'AHRE 根据网络和已有数据选择 WARP 基础协议；组合方式及其方向不会改变。您的手动选择会保留，便于切换回来。',
   'ahreBaseRunning': '基础',
   'ahreScopeAutoTileNote': '此范围仅适用于您手动选择的协议；AUTO 磁贴由 IAPE 引擎选择。',
+  'connPendingNext': '您的更改将在下次连接时生效',
+  'connReconnectNow': '重新连接',
+  'capLanternUnavailable': 'Lantern 在此平台上不可用',
+  'capLanternHybridUnavailable': 'Lantern 组合模式仅在 Android 上运行',
+  'upstreamGapLantern': 'Lantern 及其组合模式不使用上游代理',
+  'upstreamGapRelay': '在 Windows 隧道中，此模式使用内置中继，您的上游代理不会生效',
+  'upstreamGapTorSocks': 'Tor 只能通过 socks5 代理连接；使用此代理 Tor 将无法连接',
+  'handshakeViaNotInMode': '当前协议不使用 handshake-via；只有基于 HTTP/3 的 MASQUE、gool、mim（以及 AUTO）会使用它',
 };
 
 const Map<String, String> _ahreTk = {
@@ -150,7 +199,7 @@ const Map<String, String> _ahreTk = {
   'ahreScopeExtendedDesc': 'Ähli işjeň maşgalalar, ýöne hiç haçan siziň saýlawyňyzdan pes gizlinlik bilen däl',
   'ahreTransportSwitch': 'HTTP/2 we HTTP/3 çalyşmaga rugsat',
   'ahreTransportSwitchDesc':
-      'Öçük (maslahat berilýär): Awtomatiki MASQUE ulagyňyzy saklaýar',
+      'Öçük (maslahat berilýär): el bilen saýlan protokolyňyz üçin AHRE MASQUE ulagyňyzy saklaýar. AUTO kafeli ulagy protokolyň bir bölegi hökmünde saýlaýar.',
   'ahrePrivacyGuard': 'Awtomatiki hiç haçan siziňkiden pes gizlinlikli ugry saýlamaýar we «Birikdi» diňe hakyky maglumat tunelden geçenden soň görkezilýär.',
   'ahreBaseMode': 'Esasy saýlamak',
   'ahreBaseAuto': 'Awtomatiki — AHRE saýlaýar',
@@ -158,4 +207,12 @@ const Map<String, String> _ahreTk = {
   'ahreBaseAutoDesc': 'AHRE tora we tejribä görä WARP esasy protokolyny saýlaýar; birleşmäniň görnüşi we ugry üýtgemeýär. El bilen saýlawyňyz yzyna geçmek üçin saklanýar.',
   'ahreBaseRunning': 'Esas',
   'ahreScopeAutoTileNote': 'Bu çäk diňe el bilen saýlan protokolyňyza degişli; AUTO kafelini IAPE hereketlendirijisi saýlaýar.',
+  'connPendingNext': 'Üýtgeşmäňiz indiki birikmede ulanylar',
+  'connReconnectNow': 'Täzeden birik',
+  'capLanternUnavailable': 'Lantern bu platformada elýeterli däl',
+  'capLanternHybridUnavailable': 'Lantern birleşdirilen tertipleri diňe Android-da işleýär',
+  'upstreamGapLantern': 'Lantern we onuň birleşdirilen tertipleri upstream proksini ulanmaýar',
+  'upstreamGapRelay': 'Windows tunelinde bu tertip içki releni ulanýar; upstream proksiňiz ulanylmaýar',
+  'upstreamGapTorSocks': 'Tor diňe socks5 proksi arkaly birigýär; bu proksi bilen Tor birikmez',
+  'handshakeViaNotInMode': 'Häzirki protokol handshake-via ulanmaýar; ony diňe HTTP/3-däki MASQUE, gool we mim (we AUTO) işledýär',
 };
