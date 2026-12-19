@@ -3314,7 +3314,21 @@ jobs:
             exit 1
           fi
           LOG="$XDG_DATA_HOME/aethone/logs/core-log.txt"
-          [ -f "$LOG" ] || { echo "::error::core-log capture did not install"; exit 1; }
+          # 2026-12-19 — core-log capture is a user switch, default OFF
+          # (docs/core-logs.md): a fresh profile must write NO capture file.
+          if [ -s "$LOG" ]; then
+            echo "::error::capture is OFF by default but core-log.txt was written"; head -c 800 "$LOG"; exit 1
+          fi
+          echo "[core-log] default OFF: no capture written"
+          kill $APP 2>/dev/null || true; wait $APP 2>/dev/null || true
+          # Turn it ON the way the UI switch does (the persisted marker) and
+          # prove the capture installs on the next start.
+          mkdir -p "$XDG_DATA_HOME/aethone/logs"; : > "$XDG_DATA_HOME/aethone/logs/.capture-on"
+          DISPLAY=:77 timeout 20 "$B/aethone" >/tmp/smoke1b.out 2>/tmp/smoke1b.err &
+          APP=$!
+          sleep 8
+          kill -0 $APP 2>/dev/null || { echo "::error::the desktop app died with capture ON"; head -c 1500 /tmp/smoke1b.err || true; exit 1; }
+          [ -f "$LOG" ] || { echo "::error::core-log capture did not install (switch ON)"; exit 1; }
           grep -q "AETHONE session" "$LOG" || { echo "::error::session header missing from the capture"; cat "$LOG" 2>/dev/null || true; exit 1; }
           for lib in libaether.so libzeptun.so; do
             if ldd "$B/lib/$lib" 2>/dev/null | grep -q "not found"; then
@@ -3337,7 +3351,8 @@ jobs:
           tar -xzf smoke/aethone-linux-x86_64-*.tar.gz -C "$PB"
           [ -x "$PB/bundle/aethone" ] || { echo "::error::the Persian-path extract failed"; exit 1; }
           export XDG_DATA_HOME="/tmp/داده-آتون"
-          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME"
+          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME/aethone/logs"
+          : > "$XDG_DATA_HOME/aethone/logs/.capture-on"   # switch ON (default OFF)
           DISPLAY=:77 timeout 20 "$PB/bundle/aethone" >/tmp/smoke2.out 2>/tmp/smoke2.err &
           PAPP=$!
           sleep 8

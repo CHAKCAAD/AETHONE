@@ -273,7 +273,11 @@ def main() -> None:
         build = subprocess.run(
             ["g++", "-std=c++17", "-Wall", "-Wextra", "-I", REPO_ROOT,
              "-I", os.path.join(REPO_ROOT, "native", "zeptun", "include"),
-             harness_src, "-o", harness, "-lpthread", "-ldl"],
+             harness_src,
+             # 2026-12-19 — the engine's core-log policy lives in its own TU
+             # (shared with the Linux/Windows runners' CMake targets).
+             os.path.join(REPO_ROOT, "desktop_shared", "core_log_text.cpp"),
+             "-o", harness, "-lpthread", "-ldl"],
             capture_output=True, text=True)
         if build.returncode != 0:
             die("harness build failed (the engine TU must compile whole):\n"
