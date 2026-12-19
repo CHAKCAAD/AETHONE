@@ -179,6 +179,14 @@ class CoreLogSink(private val dir: File, private val now: () -> Long = System::c
         }
         out = BufferedOutputStream(FileOutputStream(current, true), 16 * 1024)
         written = current.length()
+        if (written == 0L) {
+            // Session header for each fresh capture file (capture ON only).
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                .format(java.util.Date())
+            val h = "\n=== AETHONE session $stamp ===\n".toByteArray()
+            out!!.write(h)
+            written += h.size
+        }
     }
 
     private fun close() {

@@ -1052,7 +1052,26 @@ void LogReaderLoop(int read_fd) {
     }
     out = FileOpen(current, "ab");
     written = len;
+    if (out && len == 0) {
+      // The session header (restored: the pre-switch capture wrote it at
+      // install; it now opens each fresh file, i.e. once capture is ON).
+      char stamp[40];
+      const time_t now = time(nullptr);
+      struct tm tmv {};
+#ifdef _WIN32
+      localtime_s(&tmv, &now);
+#else
+      localtime_r(&now, &tmv);
+#endif
+      strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+      const int h = fprintf(out, "\n=== AETHONE session %s ===\n", stamp);
+      if (h > 0) written += h;
+      fflush(out);
+    }
   };
+  // Capture ON at start: the file (and its header) exists at once, as
+  // before the switch, even before the first core line.
+  if (g_capture_enabled.load()) open_out();
   std::string pending;
   auto line = [&]() {
     if (aethone_log::IsEgressLine(pending)) {

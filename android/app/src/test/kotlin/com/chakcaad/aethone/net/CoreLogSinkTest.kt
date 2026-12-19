@@ -117,6 +117,7 @@ class CoreLogSinkTest {
         assertFalse(text.contains("s3cr3t"))
         assertFalse(text.contains("hunter2"))
         assertTrue(text.contains("socks5://***@10.0.0.9:1080"))
+        assertTrue("session header opens a fresh capture", text.startsWith("\n=== AETHONE session "))
     }
 
     @Test
