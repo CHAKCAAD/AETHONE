@@ -57,12 +57,66 @@ by the walk's single absolute deadline.
 
 ## 5. Lifecycle
 
-* Recovery/failover: the supervisor gets exactly the gate's admitted set for
-  the same intent, in the scorer's evidence order — a combined mode never
-  becomes another structure or direction.
+* **Session spec (D4).** Connect freezes the protocol tile, connection
+  mode, every family's base (leg + LegMode), H2/H3, scope and the
+  transport-switch permission (`_SessionConfig`). Every walk, recovery,
+  failover and learning record of that session reads them; locations,
+  routing and split-tunnel apps stay live. A change while connected
+  applies on the next Connect: the home label keeps naming the running
+  session, and a notice offers an explicit Reconnect (never automatic).
+* Recovery/failover: an IAPE (AUTO tile) session fails over with IAPE; an
+  AHRE session is supervised by AHRE (behind its flag; else manual
+  semantics); a manual session is never re-dialled. The supervisor gets
+  exactly the gate's admitted set for the frozen intent, in the scorer's
+  evidence order — a combined mode never becomes another structure or
+  direction.
 * Transient recovery re-announces the resolved route (the label survives).
 * Revoke ends the AHRE session and supervisor at once.
-* Known open items (release behavior, unchanged here): a protocol change while
-  connected applies on the next connect; app reopen re-adopts the session
-  without an AUTO failover context; Lantern tiles are shown on desktop where
-  they fail with `platformLimit`.
+* **Reopen (D5).** The adapter writes an active-session descriptor (tile,
+  resolved protocol, base, Lantern hybrid, owner, port, mode, native
+  session id) when a session it started reaches Connected, and clears it
+  when the session ends. On adopting a live service after a reopen the
+  label and the Lantern hybrid shape are restored only when port, mode and
+  native session id all match; the adopted session is manual-pick (no
+  engine owns a recovery it did not start in this process).
+
+## 6. One decision contract for IAPE and AHRE
+
+| Who | Decides | Reads | Writes |
+|---|---|---|---|
+| IAPE | the AUTO tile's protocol (incl. MASQUE H2/H3: the transport is part of the protocol the user handed over) | `aethone.iape.store.v1` | IAPE attempts + every session's stats |
+| AHRE | routes for a manual tile with a wider scope, and the base of a combined tile in base Auto | `aethone.ahre.store.v2` key, schema v3 | its own walks only |
+| Policy Gate | admission for every AHRE route (privacy, structure, leg, transport) | the frozen intent | — |
+
+The owner is fixed per session (`SessionDescriptor.owner`), so the two
+engines never act on one session. Their evidence stays separate: IAPE
+evidence seeds AHRE once as family-level priors; AHRE never feeds IAPE.
+
+## 7. Learning keys (D7)
+
+* AHRE: concrete keys carry family, shape, transport and base leg. v2
+  documents (written before every attempt ran as itself) are folded into
+  their `p1:<family>:<shape>` prior at half weight on load; concrete
+  learning restarts.
+* IAPE: gool/mim are kept per transport (`gool-h3`/`gool-h2`,
+  `mim-h3`/`mim-h2`); the old transport-less record seeds both at half
+  weight, once, without its breaker. Combined tiles stay stats-only.
+
+## 8. Settings the core may not use (D9)
+
+* Upstream proxy: passed to every Aether mode (plain, chain, only,
+  reverse — Tor/Psiphon come up through it first). Not used by Lantern and
+  its hybrids, nor where the Windows bypass relay owns the upstream; Tor
+  needs a socks5 upstream. The settings page names the reason.
+* Handshake-via: only MASQUE/gool/mim on HTTP/3 and the AUTO tile; never a
+  combined mode (it would start a Psiphon helper outside the chain and
+  re-pin psiphonChain's region). The settings page says so.
+* Reverse modes always run HTTP/2 and their argv says `--h2`.
+
+## 9. Platform capability (D8)
+
+`LanternPlatform.runs(tile)` is the one check: Lantern alone needs the
+sidecar (Android, Windows), the Lantern hybrids Android only. The protocol
+sheet dims an unrunnable tile and explains it, the button cycle skips it,
+a stored pick is kept (the walk refuses it with `platformLimit`). Android
+is unaffected.
