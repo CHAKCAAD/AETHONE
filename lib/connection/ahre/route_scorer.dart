@@ -296,12 +296,14 @@ class RouteScorer {
     if (anchor != null) {
       final i = closed.indexWhere((s) => s.route == anchor);
       // The route the user asked for is ATTEMPTED before anything else
-      // while it has no attempt of its own here: another route's success,
-      // a family/shape prior or a preflight observation orders the
-      // fallbacks but never stands in for an attempt of it. Once it has its
-      // own record, a far better route (hysteresis) may lead.
+      // while it has no attempt of its own here: another route's success
+      // or a family/shape prior orders the fallbacks but never stands in
+      // for an attempt of it. Only a measurement of its OWN wire (this
+      // walk's preflight judged that wire blocked) or its own record may
+      // let another route lead (the latter under hysteresis).
+      final ownWireBlocked = weak?.observationFor(anchor) == 0.0;
       if (i > 0 &&
-          (!attemptedHere(ctx, anchor) ||
+          ((!ownWireBlocked && !attemptedHere(ctx, anchor)) ||
               keyed[closed.first]! <
                   keyed[closed[i]]! * tuning.anchorHysteresis)) {
         closed.insert(0, closed.removeAt(i));

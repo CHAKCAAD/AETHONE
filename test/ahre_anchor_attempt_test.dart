@@ -190,35 +190,71 @@ void main() {
   });
 
   group('scorer: an untried requested route keeps first place', () {
-    test('even when MASQUE evidence + a UDP-blocked preflight would rank '
-        'MASQUE far above it', () async {
+    // Pre-fix reproduction (route_scorer.dart before f56dd192): 20 MASQUE
+    // successes with fast measured stages made MASQUE's ratio > 1.5x the
+    // untried WireGuard's prior, so the anchor hysteresis let MASQUE lead:
+    //   fast=3000 ms → wireguard first; 1000 → wireguard; 300 → h3 (!);
+    //   100 → h3 (!). WireGuard was then never attempted when MASQUE
+    //   connected.
+    for (final fast in [3000, 1000, 300, 100]) {
+      test('MASQUE proven with ${fast}ms stages: WireGuard still first',
+          () {
+        final h = _H();
+        final ctx = h.profile.scoreContext;
+        for (var i = 0; i < 20; i++) {
+          h.scorer.record(ctx, masqueH3, h.now,
+              stageMs: {for (final s in RouteStage.values) s: fast});
+          h.now += 60000;
+        }
+        final evidenceOnly = h.scorer.order(ctx, [masqueH3, wg], h.now);
+        final anchored = h.scorer.order(ctx, [masqueH3, wg], h.now, anchor: wg);
+        // ignore: avoid_print
+        print('fast=$fast evidence-only: '
+            '${evidenceOnly.map((s) => '${s.route.key}=${s.ratio.toStringAsExponential(2)}').join(', ')}'
+            ' → anchored: ${anchored.map((s) => s.route.key).join(' → ')}');
+        expect(anchored.first.route, wg);
+      });
+    }
+
+    test('walk: MASQUE proven fast, WireGuard requested → WireGuard is '
+        'attempted first; when it works MASQUE is never tried', () async {
       final h = _H();
-      await h.masqueSucceeded(12);
-      final allowed = [
-        for (final p in [ProtocolId.masque, ProtocolId.wireguard])
-          route(p),
-        route(ProtocolId.masque, h2: true),
-      ];
-      final noAnchor = h.scorer.order(
-        h.profile.scoreContext,
-        allowed,
-        h.now,
-        weak: WireEvidence.udpBlocked,
+      final ctx = h.profile.scoreContext;
+      for (var i = 0; i < 20; i++) {
+        h.scorer.record(ctx, masqueH3, h.now,
+            stageMs: {for (final s in RouteStage.values) s: 100});
+        h.now += 60000;
+      }
+      await h.walk(
+        RouteIntent(anchor: wg, scope: AutoScope.shape),
+        (r) => r == wg ? ok : fail,
       );
       // ignore: avoid_print
-      print('evidence-only order: '
-          '${noAnchor.map((s) => '${s.route.key}=${s.ratio.toStringAsExponential(2)}').join(', ')}');
+      print('walk trace (fast MASQUE prior, wg ok): ${trace(h.tried)}');
+      expect(h.tried, [wg]);
+      await h.walk(
+        RouteIntent(anchor: wg, scope: AutoScope.shape),
+        (r) => r == wg ? fail : ok,
+      );
+      // ignore: avoid_print
+      print('walk trace (fast MASQUE prior, wg fails): ${trace(h.tried)}');
+      expect(h.tried.first, wg);
+      expect(h.tried.length, greaterThanOrEqualTo(2),
+          reason: 'the policy fallback follows the real WireGuard failure');
+    });
+
+    test('a preflight that measured the anchor\'s OWN wire blocked may let '
+        'another route lead (a measurement, not a prior)', () async {
+      final h = _H();
+      final h2 = route(ProtocolId.masque, h2: true);
       final ordered = h.scorer.order(
         h.profile.scoreContext,
-        allowed,
+        [wg, masqueH3, h2],
         h.now,
         anchor: wg,
         weak: WireEvidence.udpBlocked,
       );
-      // ignore: avoid_print
-      print('anchored order: ${ordered.map((s) => s.route.key).join(' → ')}');
-      expect(ordered.first.route, wg,
-          reason: 'no WireGuard attempt exists: nothing may stand in for it');
+      expect(ordered.first.route, h2);
     });
   });
 }
