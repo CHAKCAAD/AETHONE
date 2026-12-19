@@ -120,3 +120,27 @@ sidecar (Android, Windows), the Lantern hybrids Android only. The protocol
 sheet dims an unrunnable tile and explains it, the button cycle skips it,
 a stored pick is kept (the walk refuses it with `platformLimit`). Android
 is unaffected.
+
+## 10. Defaults and labels (2026-12-19)
+
+* **Hybrid Base = Auto** by default for all six combined tiles (where the
+  orchestrator exists; release keeps the manual leg). A fresh install, an
+  unset value and a value that was only the old implicit default read as
+  Auto; a value the user chose on the family page (`legModeExplicit`) is
+  kept.
+* **Smart Auto H2/H3 switching = on** by default (explicit user value kept
+  via its marker). It is honored by BOTH engines: IAPE's AUTO ladder
+  offers the other MASQUE transport only when on; AHRE's Policy Gate admits
+  the other transport only when on. Fixed rules stay: reverse modes are
+  always H2; gool/mim follow the user's transport.
+* **Standalone Psiphon** (`--psiphon-only`, key `psiphonOnly`) is an IAPE
+  candidate of the AUTO tile with a slow-start window (30–120 s), scored
+  and failed over like every candidate; no hybrid is added.
+* **Connected label**: a combined session is labelled by its combined
+  protocol only (from the running session, never a later pick); its base
+  is not shown.
+* **AHRE requested route**: the route the user picked is attempted first
+  while it has no attempt of its own on this network; another route's
+  success or a family/shape prior never stands in for an attempt. Only
+  this walk's preflight measuring the route's OWN wire as blocked may let
+  another route lead (M8 design).
