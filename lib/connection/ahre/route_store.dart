@@ -144,7 +144,13 @@ class RouteStats {
 class RouteStore {
   RouteStore(this._kv);
 
-  static const int schemaVersion = 2;
+  /// v3 (audit D7): concrete route keys carry the WARP base. v2 documents
+  /// were written before every attempt ran as itself (audit D1/D2) — their
+  /// concrete `r1:` outcomes may describe another mode than their key —
+  /// so on load each one is folded into its `p1:<family>:<shape>` prior at
+  /// [migrationWeight] (kept as general knowledge, never as route
+  /// evidence) and concrete-route learning restarts clean.
+  static const int schemaVersion = 3;
   static const String prefsKey = 'aethone.ahre.store.v2';
   static const int maxNetworks = IapeStore.maxNetworks;
   static const int maxKeysPerContext = 96;
@@ -194,7 +200,7 @@ class RouteStore {
       final m = jsonDecode(raw);
       if (m is! Map) throw const FormatException('not a map');
       final v = m['v'];
-      if (v is! int || v != schemaVersion) {
+      if (v is! int || (v != schemaVersion && v != 2)) {
         loadState = 'corrupt';
         return;
       }
@@ -224,6 +230,12 @@ class RouteStore {
       }
       migratedFromV1 = m['mg'] == 1;
       loadState = 'ok';
+      if (v == 2 && _foldV2Routes()) {
+        loadState = 'migrated';
+        dirty = true;
+      } else if (v == 2) {
+        dirty = true; // re-stamp as v3
+      }
     } catch (_) {
       contexts.clear();
       lastSeen.clear();
@@ -268,6 +280,40 @@ class RouteStore {
       loadState = 'migrated';
       dirty = true;
     }
+  }
+
+  /// Audit D7 — v2 → v3: every concrete `r1:` record becomes prior
+  /// evidence of its family+shape at [migrationWeight] (stage by stage;
+  /// breakers dropped). Returns whether anything was folded.
+  bool _foldV2Routes() {
+    var any = false;
+    for (final ctx in contexts.values) {
+      final legacy = ctx.keys.where((k) => k.startsWith('r1:')).toList();
+      for (final k in legacy) {
+        final rs = ctx.remove(k)!;
+        final parts = k.split(':');
+        if (parts.length < 3) continue;
+        final f = RouteFamily.values.where((e) => e.name == parts[1]);
+        final sh = RouteShape.values.where((e) => e.name == parts[2]);
+        if (f.isEmpty || sh.isEmpty) continue;
+        final prior = ctx.putIfAbsent(
+          priorKey(f.first, sh.first),
+          RouteStats.new,
+        );
+        for (final e in rs.stages.entries) {
+          final d = prior.stage(e.key);
+          d.reached += e.value.reached * migrationWeight;
+          d.passed += e.value.passed * migrationWeight;
+          d.ms ??= e.value.ms;
+        }
+        prior
+          ..migrated = true
+          ..samples = math.max(prior.samples, 1)
+          ..updatedAt = math.max(prior.updatedAt, rs.updatedAt);
+        any = true;
+      }
+    }
+    return any;
   }
 
   void _seed(RouteStats rs, ProtocolStats ps) {
