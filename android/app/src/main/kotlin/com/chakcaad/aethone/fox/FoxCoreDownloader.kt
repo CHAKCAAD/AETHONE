@@ -4,8 +4,13 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 class FoxDownloadException(val kind: Kind, message: String, cause: Throwable? = null) : IOException(message, cause) {
     enum class Kind {
@@ -13,6 +18,20 @@ class FoxDownloadException(val kind: Kind, message: String, cause: Throwable? = 
         POLICY,
         /// Unexpected HTTP status / malformed Content-Range / Content-Length.
         HTTP,
+        /// Name resolution failed (UnknownHostException). On Android this is
+        /// also how a UID whose network access is blocked by the system
+        /// (background / data-saver / OEM firewall) sees DNS: EAI_NODATA.
+        DNS,
+        /// TCP connect actively refused (RST / ECONNREFUSED).
+        CONNECT_REFUSED,
+        /// TCP connect or TLS handshake did not complete in time (packets
+        /// dropped: no route, firewall, filtered network).
+        CONNECT_TIMEOUT,
+        /// No route / network unreachable / other socket-level connect error.
+        NETWORK,
+        /// TLS handshake or certificate validation failed. Never retried, never
+        /// relaxed: certificate validation stays on.
+        TLS,
         /// Connection dropped or body ended early; the .part file is kept and the
         /// next call resumes from its length.
         INTERRUPTED,
@@ -21,6 +40,38 @@ class FoxDownloadException(val kind: Kind, message: String, cause: Throwable? = 
         /// SHA-256 of the complete file is not the signed value; .part deleted.
         HASH_MISMATCH,
         CANCELLED,
+    }
+
+    /// Worth another attempt: the network may come back; nothing about the
+    /// server's answer or the bytes says otherwise. Policy, TLS, oversize,
+    /// hash mismatch, cancellation and 4xx HTTP answers are permanent.
+    val transient: Boolean get() = when (kind) {
+        Kind.DNS, Kind.CONNECT_REFUSED, Kind.CONNECT_TIMEOUT, Kind.NETWORK, Kind.INTERRUPTED -> true
+        Kind.HTTP -> httpStatus.let { it != null && (it >= 500 || it == 408 || it == 429) }
+        else -> false
+    }
+
+    /// HTTP status for Kind.HTTP answers (null for malformed headers).
+    var httpStatus: Int? = null
+        internal set
+
+    companion object {
+        fun http(status: Int, msg: String) = FoxDownloadException(Kind.HTTP, msg).also { it.httpStatus = status }
+
+        /// Maps a connect-phase IOException to its own kind (P1.3): the
+        /// device log showed every cause as "connect: ...".
+        fun ofConnect(e: IOException, url: URL): FoxDownloadException {
+            val host = url.host
+            val k = when (e) {
+                is UnknownHostException -> Kind.DNS
+                is SocketTimeoutException -> Kind.CONNECT_TIMEOUT
+                is NoRouteToHostException -> Kind.NETWORK
+                is ConnectException -> if ((e.message ?: "").contains("ECONNREFUSED") || (e.message ?: "").contains("refused", true)) Kind.CONNECT_REFUSED else Kind.NETWORK
+                is SSLException -> Kind.TLS
+                else -> if (e.cause is java.security.cert.CertificateException) Kind.TLS else Kind.NETWORK
+            }
+            return FoxDownloadException(k, "${k.name} $host: ${e.javaClass.simpleName}: ${e.message}", e)
+        }
     }
 }
 
@@ -62,15 +113,55 @@ open class FoxCoreDownloader(
     private val readTimeoutMs: Int = 30_000,
     private val maxRedirects: Int = 5,
     private val userAgent: String = "AETHONE-fox-core-downloader/1",
+    /// Attempts per fetch for TRANSIENT failures only (P1.3); 1 = no retry.
+    private val maxAttempts: Int = 3,
+    /// Wait before attempt n+1 (n = attempts made so far): 1 s, 2 s, ...
+    private val backoffMs: (Int) -> Long = { n -> 1_000L shl (n - 1).coerceAtMost(4) },
+    private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
+    /// Last attempt count of the most recent fetch (diagnostics).
+    @Volatile var lastAttempts = 0
+        private set
+    /// Hosts of the last request's redirect chain, in order (diagnostics).
+    @Volatile var lastChain: List<String> = emptyList()
+        private set
+
+    /// Runs [op] up to [maxAttempts] times while it fails with a transient
+    /// FoxDownloadException; permanent failures surface at once. The final
+    /// message carries the attempt count.
+    private fun <T> retrying(op: () -> T): T {
+        var n = 0
+        while (true) {
+            n++
+            lastAttempts = n
+            try {
+                return op()
+            } catch (e: FoxDownloadException) {
+                if (!e.transient || n >= maxAttempts) {
+                    if (n > 1) throw FoxDownloadException(e.kind, "${e.message} (attempt $n/$maxAttempts)", e.cause ?: e).also { it.httpStatus = e.httpStatus }
+                    throw e
+                }
+                sleeper(backoffMs(n))
+            }
+        }
+    }
+
     /// Small whole-body fetch (manifest + signature), capped at [maxBytes].
-    open fun fetchSmall(url: String, maxBytes: Int): ByteArray {
+    open fun fetchSmall(url: String, maxBytes: Int): ByteArray = retrying { fetchSmallOnce(url, maxBytes) }
+
+    private fun fetchSmallOnce(url: String, maxBytes: Int): ByteArray {
         val c = open(url, null)
         try {
-            if (c.responseCode != 200) throw FoxDownloadException(FoxDownloadException.Kind.HTTP, "HTTP ${c.responseCode} for $url")
+            if (c.responseCode != 200) throw FoxDownloadException.http(c.responseCode, "HTTP ${c.responseCode} for ${URL(url).host}")
             val len = c.getHeaderField("Content-Length")?.toLongOrNull()
             if (len != null && len > maxBytes) throw FoxDownloadException(FoxDownloadException.Kind.OVERSIZE, "body $len > $maxBytes")
-            return c.inputStream.use { readCapped(it, maxBytes) }
+            return try {
+                c.inputStream.use { readCapped(it, maxBytes) }
+            } catch (e: FoxDownloadException) {
+                throw e
+            } catch (e: IOException) {
+                throw FoxDownloadException(FoxDownloadException.Kind.INTERRUPTED, "interrupted: ${e.message}", e)
+            }
         } finally {
             c.disconnect()
         }
@@ -97,6 +188,15 @@ open class FoxCoreDownloader(
         part: File,
         progress: (done: Long, total: Long) -> Unit = { _, _ -> },
         cancelled: () -> Boolean = { false },
+    ): File = retrying { downloadOnce(url, expectedSize, expectedSha256, part, progress, cancelled) }
+
+    private fun downloadOnce(
+        url: String,
+        expectedSize: Long,
+        expectedSha256: String,
+        part: File,
+        progress: (done: Long, total: Long) -> Unit,
+        cancelled: () -> Boolean,
     ): File {
         require(expectedSize > 0) { "expectedSize" }
         part.parentFile?.mkdirs()
@@ -130,7 +230,7 @@ open class FoxCoreDownloader(
                         restartedAfter416 = true
                         continue
                     }
-                    else -> throw FoxDownloadException(FoxDownloadException.Kind.HTTP, "HTTP $code")
+                    else -> throw FoxDownloadException.http(code, "HTTP $code")
                 }
                 writeBody(c, part, append, if (append) have else 0L, expectedSize, progress, cancelled)
             } finally {
@@ -196,7 +296,10 @@ open class FoxCoreDownloader(
 
     private fun open(url: String, range: String?): HttpURLConnection {
         var u = URL(url)
+        val chain = ArrayList<String>()
+        lastChain = chain
         repeat(maxRedirects + 1) {
+            chain += u.host
             policy.check(u)
             val c = u.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
@@ -210,13 +313,21 @@ open class FoxCoreDownloader(
                 c.responseCode
             } catch (e: IOException) {
                 c.disconnect()
-                throw FoxDownloadException(FoxDownloadException.Kind.INTERRUPTED, "connect: ${e.message}", e)
+                throw FoxDownloadException.ofConnect(e, u)
             }
             if (code in intArrayOf(301, 302, 303, 307, 308)) {
                 val loc = c.getHeaderField("Location")
                 c.disconnect()
                 if (loc.isNullOrEmpty()) throw FoxDownloadException(FoxDownloadException.Kind.HTTP, "redirect without Location")
-                u = URL(u, loc)
+                val next = URL(u, loc)
+                // Policy (https + exact host allow-list) is checked on the next
+                // loop turn; name the hop so a rejection shows the whole chain.
+                try {
+                    policy.check(next)
+                } catch (e: FoxDownloadException) {
+                    throw FoxDownloadException(e.kind, "redirect ${u.host} -> ${next.host} rejected: ${e.message}", e)
+                }
+                u = next
                 return@repeat
             }
             return c

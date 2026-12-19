@@ -274,7 +274,13 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
             return Activation.NOTHING_PENDING
         }
         // Keep the last HEALTHY version as the rollback target.
-        val prev = if (s.active?.healthy == true) s.active else s.previous
+        val prev = (if (s.active?.healthy == true) s.active else s.previous)
+            // P1.3: re-activating the SAME signed bytes (repair after a
+            // tamper) must not make them their own rollback target (device
+            // state showed active == previous, so "rollback" restored the
+            // same core and reported success).
+            ?.takeIf { it.sha256 != p.sha256 }
+            ?: s.previous?.takeIf { it.sha256 != p.sha256 }
         write(s.copy(active = p.copy(healthy = false), previous = prev, pending = null))
         Activation.ACTIVATED
     }
@@ -308,11 +314,23 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         action
     }
 
+    /// Debug/acceptance: retire the local copy of [sha256] (default: active)
+    /// exactly like an integrity failure does — previous healthy core back, no
+    /// `rejected` entry, trust state (serial floor, revoked keys) untouched.
+    fun discardLocalCopy(sha256: String? = null): Boolean = synchronized(lock) {
+        val sha = sha256 ?: read().active?.sha256 ?: return false
+        applyAction(sha, FoxAction.DISCARD_LOCAL_COPY, "manual")
+        true
+    }
+
     /// Owner-independent manual rollback (debug PoC): previous healthy back,
     /// the current one stays eligible (staged) — no blacklist.
     fun rollback(): FoxCoreEntry? = synchronized(lock) {
         val s = read()
         val cur = s.active ?: return s.previous
+        // P1.3: no different healthy version to go back to → no-op (it used to
+        // move the only core to pending, leaving nothing active).
+        if (s.previous == null || s.previous.sha256 == cur.sha256) return null
         applyAction(cur.sha256, FoxAction.ROLLBACK_KEEP_ELIGIBLE, "manual")
         read().active
     }

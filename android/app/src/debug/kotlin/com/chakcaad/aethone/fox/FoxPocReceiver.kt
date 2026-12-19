@@ -8,6 +8,8 @@ import com.chakcaad.aethone.shield.MiniJson
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.URL
 
 /// Fox Milestone-1 proof-of-concept driver — DEBUG SOURCE SET ONLY.
 ///
@@ -22,7 +24,12 @@ import java.net.Socket
 ///
 /// cmd: enable | disable | install [--es manifest_url U --es sig_url U] |
 ///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
-///      stop | shutdown | health | rollback | state | link | remove
+///      stop | shutdown | health | rollback | state | link | remove |
+///      ping (receiver alive, no side effects) |
+///      netdiag [--es manifest_url U] (this UID's network: DNS, TCP 443, real
+///        downloader HTTPS fetch + redirect chain, blocked/foreground state) |
+///      discard (retire the local active copy like an integrity failure:
+///        trust state kept, nothing rejected)
 /// Output: logcat tag AethoneFoxPoc, one line `RESULT <cmd> <json>` per command.
 class FoxPocReceiver : BroadcastReceiver() {
     companion object {
@@ -30,6 +37,10 @@ class FoxPocReceiver : BroadcastReceiver() {
         private const val TAG = "AethoneFoxPoc"
         @Volatile private var client: FoxCoreClient? = null
         @Volatile private var session: FoxSession? = null
+        private val NET_KINDS = setOf(
+            FoxDownloadException.Kind.DNS, FoxDownloadException.Kind.CONNECT_REFUSED,
+            FoxDownloadException.Kind.CONNECT_TIMEOUT, FoxDownloadException.Kind.NETWORK, FoxDownloadException.Kind.TLS,
+        )
 
         fun result(cmd: String, v: Any?) {
             Log.i(TAG, "RESULT $cmd ${MiniJson.write(v)}")
@@ -72,6 +83,14 @@ class FoxPocReceiver : BroadcastReceiver() {
     private fun run(app: Context, cmd: String, intent: Intent) {
         val store = FoxFeature.store(app)
         when (cmd) {
+            "ping" -> result(cmd, mapOf("ok" to true, "pid" to android.os.Process.myPid().toLong()))
+            "netdiag" -> {
+                val mUrl = intent.getStringExtra("manifest_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json"
+                val f = FoxNetDiag.collect(app, URL(mUrl).host, mUrl)
+                val v = FoxNetVerdict.of(f)
+                result(cmd, linkedMapOf<String, Any?>("ok" to (v == FoxNetVerdict.OK), "verdict" to v, "hints" to FoxNetVerdict.hints(f)) + f.toMap())
+            }
+            "discard" -> result(cmd, mapOf("ok" to store.discardLocalCopy(), "active" to store.active()?.toMap(), "trust" to store.trustState().toString()))
             "enable" -> result(cmd, mapOf("ok" to FoxFeature.setEnabled(app, true), "enabled" to FoxFeature.enabled(app)))
             "disable" -> {
                 client?.let { runCatching { it.shutdown() } }
@@ -87,7 +106,18 @@ class FoxPocReceiver : BroadcastReceiver() {
                 val device = FoxFeature.device(app)
                 val connected = session != null
                 val t0 = System.currentTimeMillis()
-                val out = pipeline.run(mUrl, sUrl, device, { connected })
+                val out = try {
+                    pipeline.run(mUrl, sUrl, device, { connected })
+                } catch (e: FoxDownloadException) {
+                    // Distinct cause (DNS / refused / timeout / TLS / HTTP / policy /
+                    // hash) plus what this UID's network looks like right now.
+                    val f = if (e.kind in NET_KINDS) FoxNetDiag.collect(app, URL(mUrl).host) else null
+                    return result(cmd, linkedMapOf<String, Any?>(
+                        "ok" to false, "error" to "FoxDownloadException(${e.kind}): ${e.message}",
+                        "net_verdict" to f?.let { FoxNetVerdict.of(it) }, "net_hints" to f?.let { FoxNetVerdict.hints(it) },
+                        "net" to f?.toMap(),
+                    ))
+                }
                 result(cmd, linkedMapOf("ok" to true, "outcome" to out.toString(), "ms" to (System.currentTimeMillis() - t0), "device" to device.toString()))
             }
             "health" -> result(cmd, reply(client(app).healthCheck(store)) + ("store_active" to store.active()?.toMap()))
@@ -119,7 +149,19 @@ class FoxPocReceiver : BroadcastReceiver() {
                 val s = session ?: return result(cmd, mapOf("ok" to false, "error" to "no session; run start"))
                 val host = intent.getStringExtra("host") ?: "example.com"
                 val dport = intent.getIntExtra("dport", 80)
-                result(cmd, probe(s, host, dport))
+                result(cmd, try {
+                    probe(s, host, dport)
+                } catch (e: java.io.IOException) {
+                    // Refused = nothing listening; timeout on LOOPBACK = packets
+                    // dropped (the listener cannot be "slow" to SYN-ACK).
+                    val f = FoxNetDiag.collect(app, host)
+                    linkedMapOf<String, Any?>(
+                        "ok" to false,
+                        "error" to "${if (e is SocketTimeoutException) "LOOPBACK_TIMEOUT" else if (e is java.net.ConnectException) "LOOPBACK_REFUSED" else "IO"}: ${e.javaClass.simpleName}: ${e.message}",
+                        "net_verdict" to FoxNetVerdict.of(f), "net_hints" to FoxNetVerdict.hints(f),
+                        "uid_blocked" to f.uidBlocked, "importance" to f.importance?.toLong(),
+                    )
+                })
             }
             "rollback" -> result(cmd, mapOf("ok" to true, "restored" to store.rollback()?.toMap(), "staged_again" to store.pending()?.toMap()))
             // Device acceptance: drop the PoC/test core and all Fox state (keeps nothing).

@@ -87,6 +87,9 @@ class FoxBinder<B>(
 ) {
     companion object {
         const val RECOVERY_DELAY_MS = 400L
+        /// Wait before the single retry after bindService()=false (P1.3):
+        /// longer than the system's first crashed-service restart delay (1 s).
+        const val REFUSED_RETRY_DELAY_MS = 1_500L
     }
 
     class Bound<B>(val binder: B, val instance: Long)
@@ -114,7 +117,16 @@ class FoxBinder<B>(
         override fun onNullBinding() = settle(FoxBindStatus.NULL_BINDING)
 
         override fun onDisconnected() {
-            if (live) onLost()
+            // P1.3: the :fox process died under a live link. Unbind at once:
+            // a BIND_AUTO_CREATE connection left bound makes the system
+            // schedule a background restart of the crashed service (with
+            // backoff), which competes with — and on some ROMs blocks — the
+            // fresh bind the client makes next (device A10:
+            // "bindService=false" right after a force-kill).
+            if (live) {
+                onLost()
+                this@FoxBinder.release(this)
+            }
         }
 
         override fun onBindingDied() {
@@ -139,18 +151,30 @@ class FoxBinder<B>(
         val stale = when (first.status) {
             FoxBindStatus.NULL_BINDING -> expectEnabled()
             FoxBindStatus.TIMEOUT, FoxBindStatus.PING_FAILED, FoxBindStatus.DIED -> true
-            FoxBindStatus.OK, FoxBindStatus.REFUSED -> false
+            // P1.3: a refusal right after a :fox death is usually transient
+            // (service restart pending / OEM process-start throttling). One
+            // delayed retry, only while Fox is ON; no process is killed.
+            FoxBindStatus.REFUSED -> expectEnabled()
+            FoxBindStatus.OK -> false
         }
         if (!stale) {
-            return if (first.status == FoxBindStatus.NULL_BINDING) first.copy(detail = first.detail + "; Fox is disabled") else first
+            return when (first.status) {
+                FoxBindStatus.NULL_BINDING -> first.copy(detail = first.detail + "; Fox is disabled")
+                else -> first
+            }
         }
-        port.foxPids().forEach { port.kill(it) }
-        port.sleep(RECOVERY_DELAY_MS)
+        if (first.status == FoxBindStatus.REFUSED) {
+            port.sleep(REFUSED_RETRY_DELAY_MS)
+        } else {
+            port.foxPids().forEach { port.kill(it) }
+            port.sleep(RECOVERY_DELAY_MS)
+        }
         val second = bindOnce(timeoutMs)
         return if (second.ok) {
             second.copy(recoveredStale = true)
         } else {
-            second.copy(detail = "${second.detail} (after one stale :fox recovery; first attempt: ${first.detail})")
+            val how = if (first.status == FoxBindStatus.REFUSED) "one delayed retry" else "one stale :fox recovery"
+            second.copy(detail = "${second.detail} (after $how; first attempt: ${first.detail})")
         }
     }
 

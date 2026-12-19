@@ -331,6 +331,30 @@ accepted. One HandlerThread ⇒ strictly serial execution. SHUTDOWN stops the
 listener and confirms it is closed before the process exits; `onUnbind` closes
 the listener when the last client disappears.
 
+**P1.3 (device acceptance follow-up).**
+* *Death → rebind:* when `:fox` dies under a live link (`onServiceDisconnected`),
+  the connection is unbound at once, so no `BIND_AUTO_CREATE` binding keeps a
+  background restart of the dead service pending. A `bindService()=false` while
+  Fox is ON gets exactly one retry after 1.5 s (no process is killed); while
+  OFF it is final. Still at most one recovery per bind, distinct diagnostics.
+* *Downloader errors:* connect-phase failures are classified as `DNS`,
+  `CONNECT_REFUSED`, `CONNECT_TIMEOUT`, `NETWORK`, `TLS` (plus `HTTP` with its
+  status, `POLICY` naming the rejected redirect hop, `HASH_MISMATCH`,
+  `OVERSIZE`). Transient kinds (DNS, refused, timeout, network, interrupted
+  body, HTTP 5xx/408/429) are retried up to 3 attempts with 1 s / 2 s backoff;
+  everything else fails at once. TLS validation and the https host allow-list
+  are unchanged. The downloader never binds to a network or uses a proxy; the
+  app's own package is always excluded from AETHONE's VPN, so its downloads use
+  the device's ordinary default network.
+* *Network diagnosis:* `FoxNetDiag` collects what the app UID itself sees
+  (default network, transports, VPN owner, blocked status, data saver,
+  importance, standby bucket, proxy, DNS, TCP 443, real downloader fetch and
+  redirect chain); `FoxNetVerdict` names the first failing stage. On Android a
+  UID whose network is blocked gets EAI_NODATA ("No address associated with
+  hostname") from DNS and dropped SYNs, also on loopback.
+* *Store:* re-activating the same signed bytes no longer makes them their own
+  rollback target; `rollback()` without a different previous core is a no-op.
+
 ## 14. NDK toolchain build (P1.1)
 
 On the linux-aarch64 sandbox the NDK r26d `linux-x86_64` prebuilts run through

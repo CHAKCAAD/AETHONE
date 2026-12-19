@@ -81,7 +81,8 @@ class FoxCoreDownloaderTest {
         }
     }
 
-    private fun dl() = FoxCoreDownloader(loopbackPolicy, 2_000, 2_000)
+    // maxAttempts = 1: these tests pin single-request transport mechanics; retries are covered in FoxNetworkTest.
+    private fun dl() = FoxCoreDownloader(loopbackPolicy, 2_000, 2_000, maxAttempts = 1)
 
     @Test fun fullDownload() {
         val part = tmp.newFile("a.part").also { it.delete() }

@@ -276,4 +276,68 @@ class FoxIntegrityRecoveryTest {
         assertFalse(s.fileOf(e1).exists())
         assertFalse(s.isRejected(e1.sha256))
     }
+
+    // ------------------------------------------------------- P1.3 store
+
+    /// Device state after the POC repair showed active == previous (same sha),
+    /// so acceptance A13 "rollback" restored the same core and passed.
+    @Test fun repairOfSameShaDoesNotBecomeItsOwnRollbackTarget() {
+        val s = FoxCoreStore(tmp.newFolder())
+        val core = FoxTestElf.core("core-1")
+        assertTrue(run(s, transport(2, core)) is FoxCorePipeline.Outcome.Activated); s.markHealthy()
+        tamper(s, s.active()!!) // without a health check: pipeline sees the bad copy itself
+        val t = transport(2, core)
+        assertTrue(run(s, t) is FoxCorePipeline.Outcome.Activated)
+        assertEquals(1, t.downloads)
+        assertNull("same signed bytes are not their own previous", s.previous())
+        val active = s.active()
+        assertNull("nothing to roll back to", s.rollback())
+        assertEquals("rollback without a target is a no-op", active, s.active())
+    }
+
+    @Test fun repairKeepsADifferentHealthyPrevious() {
+        val s = FoxCoreStore(tmp.newFolder())
+        assertTrue(run(s, transport(1, FoxTestElf.core("core-1"))) is FoxCorePipeline.Outcome.Activated); s.markHealthy()
+        val e1 = s.active()!!
+        val c2 = FoxTestElf.core("core-2")
+        assertTrue(run(s, transport(2, c2)) is FoxCorePipeline.Outcome.Activated); s.markHealthy()
+        tamper(s, s.active()!!)
+        assertTrue(run(s, transport(2, c2)) is FoxCorePipeline.Outcome.Activated)
+        assertEquals(e1.sha256, s.previous()!!.sha256)
+        assertTrue(s.fileOf(e1).exists())
+    }
+
+    /// Acceptance A4 precondition (debug "discard"): the local copy goes, the
+    /// trust state stays, and the same signed artifact is downloaded and
+    /// ACTIVATED again (the strict A4 assertion), never UpToDate.
+    @Test fun discardLocalCopyKeepsTrustAndNextInstallActivates() {
+        val s = FoxCoreStore(tmp.newFolder())
+        val core = FoxTestElf.core("core-1")
+        assertTrue(run(s, transport(5, core)) is FoxCorePipeline.Outcome.Activated); s.markHealthy()
+        assertTrue(run(s, transport(5, core)) is FoxCorePipeline.Outcome.UpToDate)
+        val trust = s.trustState()
+        assertTrue(s.discardLocalCopy())
+        assertNull(s.active()); assertNull(s.previous()); assertNull(s.pending())
+        assertEquals(trust, FoxCoreStore(s.root).trustState())
+        assertFalse(s.isRejected(FoxBytes.sha256(core)))
+        val t = transport(5, core)
+        assertTrue(run(s, t) is FoxCorePipeline.Outcome.Activated)
+        assertEquals(1, t.downloads)
+        assertFalse("nothing to discard", FoxCoreStore(tmp.newFolder()).discardLocalCopy())
+    }
+
+    /// State survives a process restart (a new FoxCoreStore over the same
+    /// files = a new :fox / main process): active verifies, entries consistent.
+    @Test fun stateAndActiveFileSurviveProcessRestart() {
+        val root = tmp.newFolder()
+        val s = FoxCoreStore(root)
+        val core = FoxTestElf.core("core-1")
+        assertTrue(run(s, transport(3, core)) is FoxCorePipeline.Outcome.Activated); s.markHealthy()
+        val again = FoxCoreStore(root)
+        assertEquals(s.active(), again.active())
+        assertTrue(again.active()!!.healthy)
+        assertNotNull(again.activeForLoad())
+        assertTrue(again.verifyForLoad() is FoxCoreStore.LoadCheck.Ok)
+        assertEquals(3L, again.trustState().minAcceptedSerial)
+    }
 }

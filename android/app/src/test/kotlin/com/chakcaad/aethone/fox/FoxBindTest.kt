@@ -37,6 +37,9 @@ class FoxBindTest {
         var nextPid = 2000
         var nextInstance = 1L
         var bindReturns = true
+        /// Transient refusals: the next n bindService() calls return false.
+        var refuseNext = 0
+        val sleeps = ArrayList<Long>()
         var deliver = true
         var pingHangs = false
         var onBindCalls = 0
@@ -49,6 +52,7 @@ class FoxBindTest {
         override fun bind(cb: FoxBindCallbacks<String>): Boolean {
             allAttempts += cb
             if (!bindReturns) return false
+            if (refuseNext > 0) { refuseNext--; return false }
             val p = proc ?: Proc(nextPid++).also { proc = it }
             val r = p.record ?: Record(nextInstance++).also { p.record = it }
             r.conns += cb
@@ -66,6 +70,7 @@ class FoxBindTest {
 
         override fun unbind(cb: FoxBindCallbacks<String>) {
             unbinds += cb
+            pendingRestart?.let { pr -> pr.conns -= cb; if (pr.conns.isEmpty()) pendingRestart = null }
             val p = proc ?: return
             val r = p.record ?: return
             r.conns -= cb
@@ -89,7 +94,23 @@ class FoxBindTest {
             conns.forEach { it.onBindingDied() }
         }
 
-        override fun sleep(ms: Long) = Unit
+        override fun sleep(ms: Long) { sleeps += ms }
+
+        /// Process death as Android reports it to a live client (kill -9 of
+        /// ":fox"): onServiceDisconnected, the connection stays registered
+        /// (the system would restart the service for it) until it unbinds.
+        fun killLikeAndroid(pid: Int) {
+            val p = proc ?: return
+            if (p.pid != pid) return
+            killed += pid
+            val r = p.record
+            proc = null
+            // Connections still registered keep a restart-pending record
+            // until they unbind (possibly from inside the callback).
+            if (r != null && r.conns.isNotEmpty()) pendingRestart = r
+            r?.conns?.toList()?.forEach { it.onDisconnected() }
+        }
+        var pendingRestart: Record? = null
 
         /// A connection that is bound but never unbound (the pre-P1.2 client).
         fun leakyBind(): FoxBindCallbacks<String> {
@@ -181,8 +202,8 @@ class FoxBindTest {
 
     // ----------------------------------------------- distinct diagnostics
 
-    @Test fun bindServiceFalseIsRefusedUnboundAndFinal() {
-        val f = flag().apply { write(true) }
+    @Test fun bindServiceFalseWhileOffIsRefusedUnboundAndFinal() {
+        val f = flag().apply { write(false) }
         val sys = FakeSystem(f).apply { bindReturns = false }
         val b = binder(sys, f)
         val r = b.bind(1000)
@@ -191,6 +212,44 @@ class FoxBindTest {
         assertEquals(1, b.attempts)
         assertEquals("unbindService called even after false", 1, sys.unbinds.size)
         assertTrue(sys.killed.isEmpty())
+    }
+
+    /// P1.3: persistent refusal while ON = exactly one delayed retry, no kill.
+    @Test fun bindServiceFalseWhileOnRetriesOnceThenFails() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f).apply { bindReturns = false }
+        val b = binder(sys, f)
+        val r = b.bind(1000)
+        assertEquals(FoxBindStatus.REFUSED, r.status)
+        assertTrue(r.error!!.startsWith("E_IPC: bind refused (bindService=false) (after one delayed retry"))
+        assertEquals(2, b.attempts)
+        assertEquals(2, sys.unbinds.size)
+        assertEquals(listOf(FoxBinder.REFUSED_RETRY_DELAY_MS), sys.sleeps)
+        assertTrue("a refusal never kills processes", sys.killed.isEmpty())
+    }
+
+    /// Device A9/A10 sequence: force-kill :fox → client detects death →
+    /// the dead link is unbound at once → a transient refusal is retried →
+    /// bind + PING succeed (health can run). MOCK: Android framework
+    /// behaviour is modelled, not proven; device run required.
+    @Test fun forceKillDetectRecoverRebind() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        var lost = 0
+        val b = binder(sys, f) { lost++ }
+        assertTrue(b.bind(100).ok)
+        val first = sys.allAttempts.last()
+        sys.killLikeAndroid(sys.proc!!.pid)
+        assertEquals("death detected", 1, lost)
+        assertNull("no false link after death", b.bound)
+        assertTrue("dead connection unbound immediately", first in sys.unbinds)
+        assertNull("no restart-pending connection left behind", sys.pendingRestart)
+        sys.refuseNext = 1 // first bind after the kill is refused (device A10)
+        val r = b.bind(100)
+        assertTrue(r.error ?: "", r.ok)
+        assertTrue(r.recoveredStale)
+        assertNotNull(b.bound)
+        assertEquals(1, sys.liveConnections())
     }
 
     @Test fun timeoutReleasesResources() {

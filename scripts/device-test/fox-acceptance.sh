@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 # Fox provider — Phase 1.1 device acceptance (docs/fox-device-acceptance.md).
+# P1.3: every command reaches a stopped/cold app (--include-stopped-packages),
+# the app is brought to the foreground after each install/force-stop (an
+# app woken only by a broadcast can be denied network and process starts by
+# the system/ROM), A4n proves direct GitHub HTTPS from the app's own UID with
+# no VPN, A4 starts from a discarded local copy (trust kept) so its strict
+# Activated/Staged check is meaningful, A7 checks the native api/version
+# inside the reply's escaped "json" string.
+#   FOX_ACCEPTANCE_SELFTEST=1 scripts/device-test/fox-acceptance.sh  # helper self-tests, no device
 #
 #   APK=build/app/outputs/flutter-apk/app-debug.apk scripts/device-test/fox-acceptance.sh
 #
@@ -12,11 +20,15 @@ set -uo pipefail
 
 PKG="${PKG:-com.chakcaad.aethone.da}"
 [ "$PKG" = com.chakcaad.aethone.da ] || { echo "refusing: PKG must be com.chakcaad.aethone.da (got $PKG)" >&2; exit 2; }
-APK="${APK:?set APK=<debug apk>}"
 RCV="$PKG/com.chakcaad.aethone.fox.FoxPocReceiver"
 ACTION="com.chakcaad.aethone.FOX_POC"
-SERIAL="$(adb get-serialno)"
-LOG="fox-acceptance-${SERIAL}-$(date +%Y%m%d-%H%M%S).log"
+if [ "${FOX_ACCEPTANCE_SELFTEST:-}" = 1 ]; then
+  SERIAL=selftest; LOG=/dev/null
+else
+  APK="${APK:?set APK=<debug apk>}"
+  SERIAL="$(adb get-serialno)"
+  LOG="fox-acceptance-${SERIAL}-$(date +%Y%m%d-%H%M%S).log"
+fi
 declare -A RES
 say() { echo "$*" | tee -a "$LOG" >&2; }
 mark() { RES["$1"]="$2"; say "==> $1: $2"; }
@@ -128,6 +140,29 @@ install_kind() {
   if [[ "$o" =~ ^s:(Activated|Staged|UpToDate|Refused)\(.*\)$ ]]; then echo "${BASH_REMATCH[1]}"
   else echo "invalid:unexpected outcome '${o#s:}'"; fi
 }
+# Decoded value of a top-level JSON STRING field (for "json":"{\"api\":1,...}").
+# Only \" \\ \/ escapes are accepted; any other escape fails closed (rc 1).
+jstr() {
+  local v rest out="" c
+  v="$(jtop "$1" "$2")" || return 1
+  [[ "$v" == s:* ]] || return 1
+  rest="${v#s:}"
+  while [ -n "$rest" ]; do
+    c="${rest:0:1}"
+    if [ "$c" = '\' ]; then
+      case "${rest:1:1}" in '"'|\\|/) out+="${rest:1:1}"; rest="${rest:2}" ;; *) return 1 ;; esac
+    else out+="$c"; rest="${rest:1}"; fi
+  done
+  printf '%s' "$out"
+}
+# A7: top-level ok=true AND the native reply (escaped "json" string) is one JSON object with
+# api == 1 and the expected version, i.e. the real native function ran in :fox.
+native_ok() {
+  local inner
+  oktop "$1" || return 1
+  inner="$(jstr json "$1")" || return 1
+  [ "$(jtop api "$inner")" = "l:1" ] && [ "$(jtop version "$inner")" = "s:${2:-0.1.0-poc}" ]
+}
 # Single-quote one value for the remote (device) shell.
 rq() { local s=${1//\'/\'\\\'\'}; printf "'%s'" "$s"; }
 # Run one shell script as the app via run-as; adb gets ONE argument, the remote exit status is returned.
@@ -135,16 +170,54 @@ sh_as() { adb shell "run-as $PKG sh -c $(rq "$1")" | tr -d '\r'; }
 cmd() {
   local c="$1"; shift
   adb logcat -c
-  adb shell am broadcast -a "$ACTION" -n "$RCV" --es cmd "$c" "$@" >/dev/null
+  # --include-stopped-packages: after install -r / force-stop the package is in the stopped
+  # state, and the default broadcast flags skip it (P1.3: A3/A4/A11/A15b got no RESULT).
+  adb shell am broadcast --include-stopped-packages -a "$ACTION" -n "$RCV" --es cmd "$c" "$@" >/dev/null
   local line=""
-  for _ in $(seq 1 120); do
+  for _ in $(seq 1 "${CMD_WAIT:-120}"); do
     line="$(grep -m1 "RESULT $c " < <(adb logcat -d -s AethoneFoxPoc:I))" && [ -n "$line" ] && break
     sleep 1
   done
+  if [ -z "$line" ]; then say "[$c] NO RESULT within ${CMD_WAIT:-120}s (receiver not reached)"; echo ""; return; fi
   say "[$c] ${line#*RESULT }"
   echo "${line#*RESULT $c }"
 }
+# Bring the app to the foreground (launcher activity) and wait until the receiver answers.
+# A process that exists only to run a broadcast is a background process: the system/ROM may
+# deny it network (DNS EAI_NODATA, dropped SYNs) and new process starts (bindService=false).
+fg() {
+  local comp n
+  comp="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PKG" | tr -d '\r' | tail -1)"
+  if [[ "$comp" =~ ^${PKG//./\\.}/[A-Za-z0-9_.]+$ ]]; then adb shell am start -W -n "$comp" >/dev/null 2>&1
+  else say "fg: no launcher activity resolved for $PKG (got '$comp')"; fi
+  for n in 1 2 3 4; do
+    sleep 2
+    if oktop "$(CMD_WAIT=15 cmd ping)"; then say "app foreground + receiver ready (try $n)"; return 0; fi
+  done
+  say "app/receiver NOT ready after 4 tries"; return 1
+}
 foxpid() { adb shell pidof "$PKG:fox" | tr -d '\r'; }
+
+if [ "${FOX_ACCEPTANCE_SELFTEST:-}" = 1 ]; then
+  st=0; t() { if "$@"; then echo "ok   $*"; else echo "FAIL $*"; st=1; fi; }; nt() { if "$@"; then echo "FAIL ! $*"; st=1; else echo "ok   ! $*"; fi; }
+  A7DEV='{"ok":true,"pid":13534,"json":"{\"version\":\"0.1.0-poc\",\"api\":1,\"serial\":2,\"abi\":\"arm64-v8a\",\"sha256\":\"81e0\"}","error":null,"main_pid":13473}'
+  t native_ok "$A7DEV"                                                       # the device line that A7 wrongly failed
+  nt native_ok '{"ok":true,"json":"{\"version\":\"0.1.0-poc\",\"api\":2}"}'     # wrong api
+  nt native_ok '{"ok":true,"json":"{\"version\":\"9\",\"api\":1}"}'            # wrong version
+  nt native_ok '{"ok":false,"json":"{\"version\":\"0.1.0-poc\",\"api\":1}"}'   # ok false
+  nt native_ok '{"ok":true,"json":null,"error":"api\":1"}'                       # api only in another field
+  nt native_ok '{"ok":true,"json":"{\"api\":1,\"api\":1,\"version\":\"0.1.0-poc\"}"}' # duplicate inner key
+  nt native_ok '{"ok":true,"json":"{\"version\":\"0.1.0-poc\",\"api\":1}\n"}'   # foreign escape: fail closed
+  nt native_ok '{"ok":true,"ok":true,"json":"{\"version\":\"0.1.0-poc\",\"api\":1}"}' # duplicate top-level ok
+  t [ "$(install_kind '{"ok":true,"outcome":"Activated(entry=x)"}')" = Activated ]
+  t [ "$(install_kind '{"ok":true,"outcome":"UpToDate(entry=x)"}')" = UpToDate ]
+  t [ "$(install_kind '{"ok":false,"error":"FoxDownloadException(DNS): x"}')" = "invalid:top-level ok is not true" ]
+  t [ "$(install_kind '')" = "invalid:top-level ok is not true" ]
+  t [ "$(jtop active '{"enabled":true,"active":null,"pending":null}')" = "l:null" ]
+  t [ "$(jtop active '{"enabled":true,"active":{"serial":2},"pending":null}')" = "o" ]
+  t [ "$(jtop verdict '{"ok":true,"verdict":"OK","dns":["1.2.3.4"]}')" = "s:OK" ]
+  echo "SELFTEST: $([ $st = 0 ] && echo PASS || echo FAIL)"; exit $st
+fi
 EXTRA=()
 [ -n "${MANIFEST_URL:-}" ] && EXTRA+=(--es manifest_url "$MANIFEST_URL")
 [ -n "${SIG_URL:-}" ] && EXTRA+=(--es sig_url "$SIG_URL")
@@ -165,7 +238,22 @@ say "APK targetSdk=${TSDK:-unknown (aapt2 not on PATH)}"
 # A2 install
 adb install -r "$APK" >/dev/null 2>&1 && mark "A2 install APK" PASS || mark "A2 install APK" FAIL
 adb shell setprop debug.aethone.foxpoc 1
-r="$(cmd enable)"; okjson "$r" && mark "A3 enable (debug)" PASS || mark "A3 enable (debug)" "FAIL $r"
+# Evidence only (no row): this UID's network while the app runs ONLY as a broadcast-woken process.
+say "background-state netdiag (info): $(cmd netdiag "${EXTRA[@]}")"
+fg
+r="$(cmd enable)"; oktop "$r" && mark "A3 enable (debug)" PASS || mark "A3 enable (debug)" "FAIL $r"
+
+# A4n direct GitHub from the APP'S OWN UID with no VPN needed: DNS + TCP 443 + the real
+# FoxCoreDownloader HTTPS fetch of the signed manifest through the allow-listed redirect chain.
+r="$(cmd netdiag "${EXTRA[@]}")"
+if oktop "$r" && [ "$(jtop verdict "$r")" = "s:OK" ]; then mark "A4n direct GitHub HTTPS from app UID (no VPN)" PASS
+else mark "A4n direct GitHub HTTPS from app UID (no VPN)" "FAIL $r"; fi
+
+# A4 precondition: a core left active by an earlier run (e.g. the POC) would make A4 UpToDate.
+# Retire only the LOCAL copy (debug "discard": like an integrity failure; trust state, serial
+# floor and revoked keys are kept, nothing is rejected) so A4 must download + verify again.
+r="$(cmd state)"
+if [ "$(jtop active "$r")" = "o" ]; then say "A4 precondition: discarding local active copy: $(cmd discard)"; fi
 
 # A4 download + manifest signature + sha256 + ELF + stage/activate
 r="$(cmd install "${EXTRA[@]}")"; ik="$(install_kind "$r")"
@@ -185,28 +273,29 @@ say "lib=$lib mode=$mode dir=$dmode $link"
 [[ "$mode" == "444" && "$dmode" == "500" && "$link" == "file" ]] && mark "A5 read-only file/dir, no symlink" PASS || mark "A5 read-only" "FAIL mode=$mode dir=$dmode $link"
 
 # A6 health (fresh :fox: load+start+status+stop) -> healthy
-r="$(cmd health)"; okjson "$r" && mark "A6 health check" PASS || mark "A6 health check" "FAIL $r"
+r="$(cmd health)"; oktop "$r" && mark "A6 health check" PASS || mark "A6 health check" "FAIL $r"
 
 # A7 System.load + native call in :fox; A8 IPC
 r="$(cmd load)"
 pid="$(foxpid)"; maps="$(sh_as "cat /proc/$(rq "$pid")/maps" | grep libfoxcore | head -1)"
-okjson "$r" && echo "$r" | grep -q '"api":1' && mark "A7 System.load + native call" PASS || mark "A7 System.load + native call" "FAIL $r"
+native_ok "$r" && mark "A7 System.load + native call" PASS || mark "A7 System.load + native call" "FAIL $r"
 [[ "$maps" == *"/no_backup/fox/cores/"* ]] && mark "A7b mapped from app-private store in :fox" PASS || mark "A7b mapped" "FAIL $maps"
 r="$(cmd start)"; r2="$(cmd link)"; r3="$(cmd probe)"
 echo "$r2" | grep -q '"connected":' || true
-okjson "$r3" && mark "A8 IPC + loopback SOCKS (auth, TCP-only)" PASS || mark "A8 IPC + SOCKS" "FAIL $r3"
+oktop "$r3" && mark "A8 IPC + loopback SOCKS (auth, TCP-only)" PASS || mark "A8 IPC + SOCKS" "FAIL $r3"
 cmd status >/dev/null; cmd stop >/dev/null
 
 # A9 force-kill :fox -> client sees death, no false Connected; A10 restart
 old="$(foxpid)"; if [[ "$old" =~ ^[0-9]+$ ]]; then sh_as "kill -9 $old"; else say "not killing: unexpected :fox pid '$old'"; fi; sleep 2
 r="$(cmd link)"; echo "$r" | grep -q '"connected":false' && mark "A9 force-kill :fox, no false Connected" PASS || mark "A9 force-kill" "FAIL $r"
 r="$(cmd health)"; new="$(foxpid)"
-okjson "$r" && mark "A10 restart :fox after kill" PASS || mark "A10 restart" "FAIL $r"
+oktop "$r" && mark "A10 restart :fox after kill" PASS || mark "A10 restart" "FAIL $r"
 say "old fox pid=$old new=$new"
 
 # A11 persistence across app process death
 adb shell am force-stop "$PKG"; sleep 1
-r="$(cmd state)"; echo "$r" | grep -q '"healthy":true' && echo "$r" | grep -q '"active_verifies":true' && mark "A11 state persists after force-stop" PASS || mark "A11 persistence" "FAIL $r"
+r="$(cmd state)"; echo "$r" | grep -q '"healthy":true' && [ "$(jtop active_verifies "$r")" = "l:true" ] && mark "A11 state persists after force-stop" PASS || mark "A11 persistence" "FAIL $r"
+fg
 
 # A12 tamper -> refused (E_INTEGRITY); repair by re-download
 cmd shutdown >/dev/null
@@ -234,7 +323,9 @@ echo "$r" | grep -q '"restored":null' && mark "A13 rollback" "SKIP (only one ver
 # A14 remove test version; A15 reinstall keeps app working without core
 r="$(cmd remove)"; echo "$r" | grep -q '"store_exists":false' && mark "A14 remove test core + state" PASS || mark "A14 remove" "FAIL $r"
 adb install -r "$APK" >/dev/null 2>&1 && mark "A15 reinstall APK" PASS || mark "A15 reinstall" FAIL
-r="$(cmd state)"; echo "$r" | grep -q '"active":null' && mark "A15b no core after remove+reinstall (other protocols unaffected: check app UI)" PASS || mark "A15b" "FAIL $r"
+fg
+# A14 deleted the test core and its state on purpose: after reinstall no core may be active.
+r="$(cmd state)"; [ "$(jtop active "$r")" = "l:null" ] && mark "A15b no core after remove+reinstall (other protocols unaffected: check app UI)" PASS || mark "A15b" "FAIL $r"
 
 # A16 targetSdk 37 read-only rule: only meaningful for an APK built with targetSdk 37
 if [ "${TSDK:-0}" -ge 37 ] && [ "$SDK" -ge 37 ]; then
@@ -250,7 +341,7 @@ for k in "${!RES[@]}"; do say "  $k: ${RES[$k]}"; done | sort
 # Exit non-zero unless every recorded result is PASS (or an explicit SKIP) and every test slot reported.
 fails=0
 for k in "${!RES[@]}"; do case "${RES[$k]}" in PASS|SKIP*) ;; *) fails=$((fails+1)) ;; esac; done
-[ "${#RES[@]}" -eq 19 ] || { say "expected 19 results, got ${#RES[@]}"; fails=$((fails+1)); }
+[ "${#RES[@]}" -eq 20 ] || { say "expected 20 results, got ${#RES[@]}"; fails=$((fails+1)); }
 if [ "$fails" -eq 0 ]; then say "OVERALL: PASS"; exit 0; fi
 say "OVERALL: FAIL ($fails not passed)"
 exit 1
