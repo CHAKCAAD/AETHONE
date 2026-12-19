@@ -20,7 +20,6 @@ extension AhreStrings on AppStrings {
   String get ahreBaseAuto => _v['ahreBaseAuto']!;
   String get ahreBaseManual => _v['ahreBaseManual']!;
   String get ahreBaseAutoDesc => _v['ahreBaseAutoDesc']!;
-  String get ahreBaseRunning => _v['ahreBaseRunning']!;
   String get ahreScopeAutoTileNote => _v['ahreScopeAutoTileNote']!;
   String get connPendingNext => _v['connPendingNext']!;
   String get connReconnectNow => _v['connReconnectNow']!;
@@ -49,7 +48,6 @@ const List<String> ahreStringKeys = [
   'ahreBaseAuto',
   'ahreBaseManual',
   'ahreBaseAutoDesc',
-  'ahreBaseRunning',
   'ahreScopeAutoTileNote',
   'connPendingNext',
   'connReconnectNow',
@@ -75,13 +73,12 @@ const Map<String, String> _ahreFa = {
       'همهٔ خانواده‌های فعال، اما هرگز با حریم خصوصی کمتر از انتخاب شما',
   'ahreTransportSwitch': 'اجازهٔ تغییر HTTP/2 و HTTP/3',
   'ahreTransportSwitchDesc':
-      'برای پروتکلی که دستی انتخاب کرده‌اید، AHRE حالت MASQUE شما را تغییر نمی‌دهد (خاموش، پیشنهادی). کاشی AUTO انتقال را هم بخشی از انتخاب پروتکل می‌داند.',
+      'روشن (پیش‌فرض): Smart Auto در جایی که مجاز باشد بین HTTP/2 و HTTP/3 جابه‌جا می‌شود. خاموش: انتقال انتخابی شما ثابت می‌ماند. حالت‌هایی که فقط HTTP/2 دارند تغییر نمی‌کنند.',
   'ahrePrivacyGuard': 'Auto هرگز مسیری با حریم خصوصی کمتر از انتخاب شما انتخاب نمی‌کند و «متصل» فقط پس از عبور واقعی داده نمایش داده می‌شود.',
   'ahreBaseMode': 'انتخاب پایه',
   'ahreBaseAuto': 'Auto — انتخاب خودکار توسط AHRE',
   'ahreBaseManual': 'دستی',
   'ahreBaseAutoDesc': 'AHRE پروتکل پایهٔ WARP را بر اساس شبکه و تجربه انتخاب می‌کند؛ نوع ترکیب و جهت آن تغییر نمی‌کند. انتخاب دستی شما برای بازگشت حفظ می‌شود.',
-  'ahreBaseRunning': 'پایه',
   'ahreScopeAutoTileNote': 'این دامنه فقط روی پروتکلی که دستی انتخاب کرده‌اید اثر دارد؛ کاشی AUTO با موتور IAPE انتخاب می‌شود.',
   'connPendingNext': 'تغییر شما در اتصال بعدی اعمال می‌شود',
   'connReconnectNow': 'اتصال مجدد',
@@ -107,13 +104,12 @@ const Map<String, String> _ahreEn = {
       'Every enabled family, but never a lower privacy level than your pick',
   'ahreTransportSwitch': 'Allow switching HTTP/2 and HTTP/3',
   'ahreTransportSwitchDesc':
-      'Off (recommended): for a protocol you picked manually, AHRE keeps your MASQUE transport. The AUTO tile chooses the transport as part of the protocol.',
+      'On (default): Smart Auto may switch MASQUE between HTTP/2 and HTTP/3 where both are allowed. Off: your chosen transport is kept. Modes that run HTTP/2 only are unchanged.',
   'ahrePrivacyGuard': 'Auto never picks a route with less privacy than yours, and «Connected» shows only after real data has crossed the tunnel.',
   'ahreBaseMode': 'Base selection',
   'ahreBaseAuto': 'Auto — chosen by AHRE',
   'ahreBaseManual': 'Manual',
   'ahreBaseAutoDesc': 'AHRE picks the WARP base protocol for the network from evidence; the combination and its direction never change. Your manual pick is kept for when you switch back.',
-  'ahreBaseRunning': 'Base',
   'ahreScopeAutoTileNote': 'This scope applies to a protocol you picked manually; the AUTO tile is chosen by the IAPE engine.',
   'connPendingNext': 'Your change applies on the next connection',
   'connReconnectNow': 'Reconnect',
@@ -138,13 +134,12 @@ const Map<String, String> _ahreRu = {
   'ahreScopeExtendedDesc': 'Все включённые семейства, но никогда с меньшей приватностью, чем ваш выбор',
   'ahreTransportSwitch': 'Разрешить смену HTTP/2 и HTTP/3',
   'ahreTransportSwitchDesc':
-      'Выкл. (рекомендуется): для протокола, выбранного вручную, AHRE сохраняет ваш транспорт MASQUE. Плитка AUTO выбирает транспорт вместе с протоколом.',
+      'Вкл. (по умолчанию): Smart Auto может переключать MASQUE между HTTP/2 и HTTP/3, где это допустимо. Выкл.: выбранный транспорт сохраняется. Режимы только с HTTP/2 не меняются.',
   'ahrePrivacyGuard': 'Auto никогда не выбирает маршрут с меньшей приватностью, чем ваш, а «Подключено» появляется только после реальной передачи данных.',
   'ahreBaseMode': 'Выбор базы',
   'ahreBaseAuto': 'Auto — выбирает AHRE',
   'ahreBaseManual': 'Вручную',
   'ahreBaseAutoDesc': 'AHRE выбирает базовый протокол WARP для сети по накопленным данным; комбинация и её направление не меняются. Ваш ручной выбор сохраняется.',
-  'ahreBaseRunning': 'База',
   'ahreScopeAutoTileNote': 'Эта область действует для протокола, выбранного вручную; плитку AUTO выбирает движок IAPE.',
   'connPendingNext': 'Изменение вступит в силу при следующем подключении',
   'connReconnectNow': 'Переподключить',
@@ -168,13 +163,12 @@ const Map<String, String> _ahreZh = {
   'ahreScopeExtendedDesc': '所有已启用的协议族，但绝不低于您所选的隐私级别',
   'ahreTransportSwitch': '允许切换 HTTP/2 与 HTTP/3',
   'ahreTransportSwitchDesc':
-      '关闭（推荐）：对于您手动选择的协议，AHRE 保留您的 MASQUE 传输方式。AUTO 磁贴会将传输方式作为协议的一部分一并选择。',
+      '开启（默认）：在允许的情况下，Smart Auto 可在 HTTP/2 与 HTTP/3 之间切换 MASQUE。关闭：保留您选择的传输方式。仅支持 HTTP/2 的模式不受影响。',
   'ahrePrivacyGuard': '自动模式绝不会选择隐私低于您所选的线路，且仅在数据真实通过隧道后才显示“已连接”。',
   'ahreBaseMode': '基础选择',
   'ahreBaseAuto': '自动 — 由 AHRE 选择',
   'ahreBaseManual': '手动',
   'ahreBaseAutoDesc': 'AHRE 根据网络和已有数据选择 WARP 基础协议；组合方式及其方向不会改变。您的手动选择会保留，便于切换回来。',
-  'ahreBaseRunning': '基础',
   'ahreScopeAutoTileNote': '此范围仅适用于您手动选择的协议；AUTO 磁贴由 IAPE 引擎选择。',
   'connPendingNext': '您的更改将在下次连接时生效',
   'connReconnectNow': '重新连接',
@@ -199,13 +193,12 @@ const Map<String, String> _ahreTk = {
   'ahreScopeExtendedDesc': 'Ähli işjeň maşgalalar, ýöne hiç haçan siziň saýlawyňyzdan pes gizlinlik bilen däl',
   'ahreTransportSwitch': 'HTTP/2 we HTTP/3 çalyşmaga rugsat',
   'ahreTransportSwitchDesc':
-      'Öçük (maslahat berilýär): el bilen saýlan protokolyňyz üçin AHRE MASQUE ulagyňyzy saklaýar. AUTO kafeli ulagy protokolyň bir bölegi hökmünde saýlaýar.',
+      'Açyk (deslapky): Smart Auto rugsat berlen ýerinde MASQUE-ni HTTP/2 we HTTP/3 arasynda çalyşyp biler. Öçük: saýlan ulagyňyz saklanýar. Diňe HTTP/2 tertipleri üýtgemeýär.',
   'ahrePrivacyGuard': 'Awtomatiki hiç haçan siziňkiden pes gizlinlikli ugry saýlamaýar we «Birikdi» diňe hakyky maglumat tunelden geçenden soň görkezilýär.',
   'ahreBaseMode': 'Esasy saýlamak',
   'ahreBaseAuto': 'Awtomatiki — AHRE saýlaýar',
   'ahreBaseManual': 'El bilen',
   'ahreBaseAutoDesc': 'AHRE tora we tejribä görä WARP esasy protokolyny saýlaýar; birleşmäniň görnüşi we ugry üýtgemeýär. El bilen saýlawyňyz yzyna geçmek üçin saklanýar.',
-  'ahreBaseRunning': 'Esas',
   'ahreScopeAutoTileNote': 'Bu çäk diňe el bilen saýlan protokolyňyza degişli; AUTO kafelini IAPE hereketlendirijisi saýlaýar.',
   'connPendingNext': 'Üýtgeşmäňiz indiki birikmede ulanylar',
   'connReconnectNow': 'Täzeden birik',

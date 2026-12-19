@@ -708,15 +708,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   store.smartAttempt!.attempt,
                   store.smartAttempt!.total,
                 ))
-        : _withBase(strings, strings.protocolName(store.smartDisplayProtocol));
-  }
-
-  /// AHRE — a combined-mode session whose base AHRE chose shows the leg it
-  /// really runs («… · Base gool»); every other session is unchanged.
-  String _withBase(AppStrings strings, String label) {
-    final leg = store.smartResolvedLeg;
-    if (leg == null) return label;
-    return '$label · ${strings.ahreBaseRunning} ${strings.protocolName(leg)}';
+        // Owner decision 2026-12-19: a combined session is labelled by the
+        // combined protocol alone (the running session's, never a pick made
+        // since); its WARP base is not shown.
+        : strings.protocolName(store.smartDisplayProtocol);
   }
 
   /// v4.20 — the failure details sheet: the engine's own error code + full
