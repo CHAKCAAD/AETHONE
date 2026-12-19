@@ -1909,7 +1909,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       anchor: anchor,
       scope: _scopeOf(config),
       h2: h2,
-      allowTransportSwitch: config is AhreSettingsSource &&
+      allowTransportSwitch: config is! AhreSettingsSource ||
           (config as AhreSettingsSource).ahreAllowTransportSwitch,
       power: power,
       metered: ctx.metered,
@@ -6058,7 +6058,8 @@ class _SessionConfig implements EngineConfigSource, AhreSettingsSource {
       protocolModeSmart: live.protocolModeSmart,
       coreSettings: live.coreSettings,
       ahreAutoScope: ahre?.ahreAutoScope ?? AutoScope.fixed,
-      ahreAllowTransportSwitch: ahre?.ahreAllowTransportSwitch ?? false,
+      // The product default (2026-12-19): switching allowed.
+      ahreAllowTransportSwitch: ahre?.ahreAllowTransportSwitch ?? true,
       hasAhreSettings: ahre != null,
     );
   }

@@ -88,8 +88,8 @@ void main() {
     await SettingsPersistence().restore(a);
     expect(a.coreLogCapture, isFalse);
     await pumpEventQueue();
-    expect(calls.where((c) => c.method == 'setCoreLogCapture').last.arguments,
-        {'enabled': false});
+    expect(calls.where((c) => c.method == 'setCoreLogCapture'), isEmpty,
+        reason: 'fresh install: both sides already off');
 
     a.setCoreLogCapture(true);
     await pumpEventQueue();

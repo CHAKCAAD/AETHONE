@@ -419,10 +419,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 100));
-      // No platform bridge in tests — the page shows the honest empty
-      // state (never a fabricated log).
+      // Capture is OFF by default (2026-12-19): the page says so and
+      // offers the switch (never a fabricated log).
+      expect(find.text('ثبت لاگ خاموش است'), findsOneWidget);
       expect(
-        find.text('لاگی ثبت نشده است — متصل شوید'),
+        find.byKey(const ValueKey('core-log-capture-toggle')),
         findsOneWidget,
       );
       // Pop it via the page's own back button — dispose cancels the poll

@@ -220,9 +220,13 @@ class SettingsPersistence {
       // the saved choice at every start (idempotent, no restart).
       store.coreLogCapture =
           prefs.getBool(SettingsKeys.coreLogCapture) ?? false;
-      unawaited(
-        ConnectionStore.coreLogBridge.setCapture(store.coreLogCapture),
-      );
+      // Only a saved choice is pushed (a fresh install is already off on
+      // both sides — no channel traffic on platforms without the bridge).
+      if (prefs.containsKey(SettingsKeys.coreLogCapture)) {
+        unawaited(
+          ConnectionStore.coreLogBridge.setCapture(store.coreLogCapture),
+        );
+      }
       // Smart Auto H2/H3 switching: default ON; a saved value counts only
       // when the user set it explicitly (the marker) — every earlier save
       // wrote the old implicit false.
