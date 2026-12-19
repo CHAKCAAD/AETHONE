@@ -3324,11 +3324,23 @@ jobs:
           # Turn it ON the way the UI switch does (the persisted marker) and
           # prove the capture installs on the next start.
           mkdir -p "$XDG_DATA_HOME/aethone/logs"; : > "$XDG_DATA_HOME/aethone/logs/.capture-on"
+          # The saved UI choice is the source of truth: Dart re-pushes it at
+          # every start, so the switch is flipped in the saved prefs too.
+          find "$XDG_DATA_HOME" -name shared_preferences.json -print0 | while IFS= read -r -d '' P; do
+            python3 - "$P" <<'PY'
+          import json, sys
+          p = sys.argv[1]
+          d = json.load(open(p))
+          d["flutter.aethone.settings.coreLogCapture"] = True
+          json.dump(d, open(p, "w"))
+          print("[core-log] switch ON in", p)
+          PY
+          done
           DISPLAY=:77 timeout 20 "$B/aethone" >/tmp/smoke1b.out 2>/tmp/smoke1b.err &
           APP=$!
           sleep 8
           kill -0 $APP 2>/dev/null || { echo "::error::the desktop app died with capture ON"; head -c 1500 /tmp/smoke1b.err || true; exit 1; }
-          [ -f "$LOG" ] || { echo "::error::core-log capture did not install (switch ON)"; exit 1; }
+          [ -f "$LOG" ] || { echo "::error::core-log capture did not install (switch ON)"; ls -la "$XDG_DATA_HOME/aethone/logs" || true; find "$XDG_DATA_HOME" -maxdepth 3 | head -40; exit 1; }
           grep -q "AETHONE session" "$LOG" || { echo "::error::session header missing from the capture"; cat "$LOG" 2>/dev/null || true; exit 1; }
           for lib in libaether.so libzeptun.so; do
             if ldd "$B/lib/$lib" 2>/dev/null | grep -q "not found"; then
