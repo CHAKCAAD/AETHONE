@@ -156,6 +156,18 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/aethone_home_widget_info"/>
         </receiver>
+        <!-- Fox provider (docs/fox-provider.md). Hosts a DOWNLOADED,
+             signature-verified Go core (libfoxcore.so) in its own process
+             ":fox" (same uid as the app — not a security boundary; the signed
+             manifest + load checks are). Not exported; bound only by this app
+             (FoxCoreClient); every request is uid-checked. Refuses every bind
+             unless FoxFeature.enabled() (runtime flag, default OFF; release
+             builds additionally need pinned production keys). AETHONE is not
+             distributed on Google Play, so there is no Play gate. -->
+        <service
+            android:name=".fox.FoxCoreService"
+            android:process=":fox"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <!-- Issue #16 item 3 — exposes ONLY cache/updates/ (res/xml/
