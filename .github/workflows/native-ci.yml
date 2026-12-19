@@ -2022,7 +2022,7 @@ jobs:
           # backoff / recovery, profile switching, content sources, events.
           # network/429 resolution errors only are retried (no test ran); a
           # failing test is returned at once (scripts/ci_gradle_resilience.sh)
-          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.quickconnect.*'
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.quickconnect.*' --tests 'com.chakcaad.aethone.fox.*'
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
           # Flutter relocates the gradle build dir to <repo>/build/app
           for d in app/build/test-results ../build/app/test-results; do [ -d "$d" ] && cp -r "$d" "$GITHUB_WORKSPACE/test-evidence/hybrid-routing-junit" || true; done
