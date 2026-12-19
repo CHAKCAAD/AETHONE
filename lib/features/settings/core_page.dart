@@ -14,10 +14,14 @@
 /// [AetherArguments.build] / [AetherArguments.coreArgs].
 library;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/connection_state.dart';
 import '../../../connection/core_settings.dart';
+import '../../../connection/platform_engine_adapter.dart'
+    show AetherArguments, UpstreamGap;
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
@@ -278,6 +282,14 @@ class CoreSettingsPage extends StatelessWidget {
     );
   }
 
+  UpstreamGap? _upstreamGap(CoreSettings core) =>
+      AetherArguments.upstreamNotAppliedReason(
+        core,
+        store.selectedProtocol,
+        windows: defaultTargetPlatform == TargetPlatform.windows,
+        tunnel: store.connectionMode == ConnectionMode.tunnel,
+      );
+
   /// Aether 2.5.0 — the «handshake via» section (HTTP/3 only).
   List<Widget> _handshakeVia(
     BuildContext context,
@@ -352,6 +364,15 @@ class CoreSettingsPage extends StatelessWidget {
                 SettingInfoText(strings.hvUpstreamConflict),
               ],
             ],
+            // Audit D9 — the combined modes, WireGuard and gool classic
+            // never run handshake-via: say so instead of pretending.
+            if (mode != HandshakeViaMode.off &&
+                !AetherArguments.handshakeViaApplies(
+                  store.selectedProtocol,
+                )) ...[
+              const SubSectionDivider(),
+              SettingInfoText(strings.handshakeViaNotInMode),
+            ],
             if (mode != HandshakeViaMode.off &&
                 core.ipVersion == IpVersion.v6) ...[
               const SubSectionDivider(),
@@ -422,6 +443,16 @@ class CoreSettingsPage extends StatelessWidget {
             ),
             const SubSectionDivider(),
             SettingInfoText(strings.upstreamDesc),
+            // Audit D9 — never pretend: the current protocol's reason for
+            // not using the upstream proxy, when it does not.
+            if (_upstreamGap(core) case final gap?) ...[
+              const SubSectionDivider(),
+              SettingInfoText(switch (gap) {
+                UpstreamGap.lantern => strings.upstreamGapLantern,
+                UpstreamGap.windowsRelay => strings.upstreamGapRelay,
+                UpstreamGap.torNeedsSocks5 => strings.upstreamGapTorSocks,
+              }),
+            ],
           ],
         ),
       ),
