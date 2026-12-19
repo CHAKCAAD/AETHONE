@@ -295,12 +295,29 @@ class RouteScorer {
       });
     if (anchor != null) {
       final i = closed.indexWhere((s) => s.route == anchor);
+      // The route the user asked for is ATTEMPTED before anything else
+      // while it has no attempt of its own here: another route's success,
+      // a family/shape prior or a preflight observation orders the
+      // fallbacks but never stands in for an attempt of it. Once it has its
+      // own record, a far better route (hysteresis) may lead.
       if (i > 0 &&
-          keyed[closed.first]! < keyed[closed[i]]! * tuning.anchorHysteresis) {
+          (!attemptedHere(ctx, anchor) ||
+              keyed[closed.first]! <
+                  keyed[closed[i]]! * tuning.anchorHysteresis)) {
         closed.insert(0, closed.removeAt(i));
       }
     }
     return [...closed, ...open];
+  }
+
+  /// Whether [r] itself has a recorded attempt in [ctx]'s chain (its own
+  /// route key; priors and sibling routes do not count).
+  bool attemptedHere(ScoreContext ctx, RouteCandidate r) {
+    for (final c in ctx.chain) {
+      final own = store.peek(c, r.key);
+      if (own != null && own.samples > 0) return true;
+    }
+    return false;
   }
 
   /// Records one finished attempt. [failedAt] null = data path proven.
