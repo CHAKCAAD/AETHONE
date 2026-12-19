@@ -32,6 +32,11 @@ import java.util.concurrent.locks.ReentrantLock
 class FoxCoreClient(context: Context) {
     data class Reply(val ok: Boolean, val json: String?, val error: String?, val pid: Int, val serviceDied: Boolean = false)
 
+    companion object {
+        /// FoxRetire.FALLBACK_MS plus margin: the longest a retiring :fox may live.
+        const val RETIRE_WAIT_MS = FoxRetire.FALLBACK_MS + 2_000L
+    }
+
     private val app = context.applicationContext
     private val component = ComponentName(app.packageName, FoxCoreService::class.java.name)
     private val link = FoxLink()
@@ -152,7 +157,24 @@ class FoxCoreClient(context: Context) {
             add("standby_bucket=${app.getSystemService(android.app.usage.UsageStatsManager::class.java)?.appStandbyBucket}")
         }
         runCatching { add("fox_pids=${port.foxPids()}") }
+        runCatching { add("fox_exits=${foxExits()}") }
     }.joinToString(" ")
+
+    /// P1.5: how the last ":fox" processes ended, as the system recorded it
+    /// (ApplicationExitInfo, API 30+): pid, reason, status, age, description.
+    /// Distinguishes our own retire (killProcess → SIGNALED 9) from a crash,
+    /// a low-memory kill or an OEM/ROM kill ("OTHER"/"USER_REQUESTED" + text).
+    fun foxExits(max: Int = 3): String {
+        if (Build.VERSION.SDK_INT < 30) return "n/a(api<30)"
+        val am = app.getSystemService(ActivityManager::class.java) ?: return "n/a"
+        val now = System.currentTimeMillis()
+        return am.getHistoricalProcessExitReasons(app.packageName, 0, 10)
+            .filter { it.processName.endsWith(":fox") }
+            .take(max)
+            .joinToString(prefix = "[", postfix = "]", separator = "; ") {
+                "pid=${it.pid} reason=${FoxExitReason.name(it.reason)} status=${it.status} age_ms=${now - it.timestamp} desc=${it.description ?: ""}"
+            }
+    }
 
     fun bind(timeoutMs: Long = 5_000): Boolean = synchronized(bindLock) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "blocking call on main thread" }
@@ -256,7 +278,17 @@ class FoxCoreClient(context: Context) {
         }
     }
 
-    fun load() = call(FoxIpc.MSG_LOAD)
+    /// P1.5: a :fox that is still warm from an earlier session may hold a
+    /// DIFFERENT core (a Go runtime cannot be unloaded) and then answers
+    /// E_RESTART_REQUIRED. Retire it and load once more in a fresh process —
+    /// exactly one restart, never a loop.
+    fun load(): Reply {
+        val r = call(FoxIpc.MSG_LOAD)
+        if (r.ok || !FoxExitReason.needsRestart(r.error)) return r
+        shutdown()
+        if (!bind()) return Reply(false, null, bindError(), -1)
+        return call(FoxIpc.MSG_LOAD)
+    }
     fun start(session: FoxSession) = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) })
     fun stop() = call(FoxIpc.MSG_STOP)
     fun status() = call(FoxIpc.MSG_STATUS)
@@ -264,11 +296,22 @@ class FoxCoreClient(context: Context) {
 
     /// Ends the :fox process (the only way to unload a Go core). Graceful:
     /// the service closes the listener before it exits.
+    /// P1.5: after unbinding, waits (bounded, [RETIRE_WAIT_MS]) until that
+    /// process is really gone, so the next bind starts a NEW process instead
+    /// of racing a dying one. Replaces the fixed 400 ms sleep.
     fun shutdown(): Reply {
         val r = if (service != null) call(FoxIpc.MSG_SHUTDOWN, timeoutMs = 5_000) else Reply(true, null, null, -1)
+        val pid = if (r.pid > 0) r.pid else lastFoxPid
         unbind()
+        if (pid > 0 && pid != android.os.Process.myPid()) {
+            lastRetireGone = foxBinder.awaitGone(pid, RETIRE_WAIT_MS)
+        }
         return r
     }
+
+    /// Did the last [shutdown]'s process exit within [RETIRE_WAIT_MS]? null = not measured.
+    @Volatile var lastRetireGone: Boolean? = null
+        private set
 
     /// Was the last :fox exit a native/Java crash? null = unknown (API < 30).
     private fun lastExitWasCrash(): Boolean? {
@@ -280,15 +323,15 @@ class FoxCoreClient(context: Context) {
         return info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || info.reason == ApplicationExitInfo.REASON_CRASH
     }
 
-    /// Health check of the ACTIVE core in a fresh :fox process: load (all load
-    /// checks + System.load + api/version match), start a listener on an
-    /// ephemeral loopback port with random credentials, confirm with status,
-    /// stop, shut the process down. Success marks the store healthy; a
+    /// Health check of the ACTIVE core in :fox: load (all load checks +
+    /// System.load + api/version match; a warm :fox holding another core is
+    /// restarted by [load]), start a listener on an ephemeral loopback port
+    /// with random credentials, confirm with status, stop. Success releases
+    /// the link and keeps the process warm; failure retires the process. Success marks the store healthy; a
     /// failure is classified and handed to [FoxCoreStore.reportFailure]
     /// (FoxFailurePolicy) — no blanket blacklist.
     fun healthCheck(store: FoxCoreStore): Reply {
-        if (service != null) shutdown()
-        Thread.sleep(400) // let the old :fox process die before re-binding
+        if (service != null) shutdown() // waits until that process is gone
         if (!bind()) return Reply(false, null, bindError(), -1)
         val steps = listOf(
             { load() },
@@ -302,7 +345,12 @@ class FoxCoreClient(context: Context) {
             if (!last.ok) break
         }
         if (last.serviceDied) Thread.sleep(300) // let the exit reason be recorded
-        shutdown()
+        // P1.5: a HEALTHY core stays loaded in a warm :fox (listener stopped,
+        // link released): the next real request binds to it without a new
+        // process start. Only a failed check retires the process, so a bad
+        // core is never left mapped. (P1.4 retired after every check; on the
+        // device every bind after that retire was refused.)
+        if (last.ok) unbind() else shutdown()
         if (last.ok) {
             store.markHealthy()
         } else {

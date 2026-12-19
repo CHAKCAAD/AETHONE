@@ -387,6 +387,44 @@ the listener when the last client disappears.
   `active=null`. Logcat (all buffers, filtered) is recorded around the kill,
   the bind attempts and failed downloads.
 
+**P1.5 (device follow-up: every bind after the health check refused).**
+Device evidence (P1.4, Redmi Note 13 4G, SDK 35): the health check's `:fox`
+(pid 23671) exited by itself 0.77 s after it started (`am_proc_died`, adj 905,
+no `am_kill`), then every `bindService()` returned false while the app was
+foreground (importance 100, bucket 10, not uid-blocked, component registered
+and enabled), and no new `am_proc_start` for `:fox` was ever logged. The
+system_server/ROM reason was NOT captured: the harness ran `adb logcat -c`
+before every command. Root cause therefore NOT proven; P1.5 removes the
+suspect lifecycle and makes the next device run decide it.
+
+* Retire after onDestroy (`FoxRetire`, tested): SHUTDOWN no longer kills the
+  process on a 200 ms timer racing the client's unbind and the system's
+  onUnbind/onDestroy. The process exits on the main-looper turn after
+  onDestroy (after ActivityThread reported it to the system), with one bounded
+  fallback (3 s) if onDestroy never comes. `stopSelf()` (meaningless for a
+  bound-only service) is gone.
+* Healthy check keeps `:fox` warm: success = stop + unbind only; failure still
+  retires. The next request binds without a process start while the process
+  lives; if the system reclaimed it, a new one is started. A warm `:fox` that
+  holds a different core answers `E_RESTART_REQUIRED`; `FoxCoreClient.load()`
+  retires it and loads once more (one restart, never a loop). Memory: an idle
+  Go runtime stays mapped in a cached process until reclaimed; no listener, no
+  network, frozen by the cached-apps freezer where the platform has one.
+* `shutdown()` waits (bounded, 5 s) until the retired pid is gone instead of a
+  fixed 400 ms sleep, so a rebind never races a dying process.
+* Diagnostics: a REFUSED bind now also names the last `:fox` exits from
+  ApplicationExitInfo (`fox_exits=[pid reason status age desc]`).
+* Unchanged: `exported=false`, uid-checked IPC, signature / SHA-256 / size /
+  ELF / read-only / anti-rollback / revocation checks, no new permission, no
+  battery exemption, one delayed retry after a refusal.
+* Harness: no `logcat -c` (per-command nonce `RESULT <cmd> n=<N>`); the first
+  refusal and failed sensitive rows save `logcat -b all` since the step start
+  + `dumpsys activity services|exit-info|processes`, `dumpsys package`, pids
+  into `fox-evidence-<serial>-<ts>/`; A9 needs a live bound pid and a proven
+  kill; A10 split into A10a (after retire) and A10b (after kill); A7b/A8/A11/
+  A12/A12b BLOCKED without their preconditions; fixed-order summary with
+  PASS/FAIL/BLOCKED/NOT TESTED/SKIP counts (exit 0 / 1 / 3).
+
 ## 14. NDK toolchain build (P1.1)
 
 On the linux-aarch64 sandbox the NDK r26d `linux-x86_64` prebuilts run through

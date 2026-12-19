@@ -60,6 +60,14 @@ class FoxCoreService : Service() {
     private lateinit var thread: HandlerThread
     private lateinit var messenger: Messenger
     @Volatile private var shuttingDown = false
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val retire = FoxRetire()
+    private val retireFallback = Runnable {
+        if (retire.onFallback() == FoxRetire.Action.EXIT_NOW) {
+            Log.w(TAG, "retire: onDestroy not reached within ${FoxRetire.FALLBACK_MS} ms; exiting")
+            Process.killProcess(Process.myPid())
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -89,7 +97,15 @@ class FoxCoreService : Service() {
     override fun onDestroy() {
         stopListenerQuietly()
         thread.quitSafely()
+        mainHandler.removeCallbacks(retireFallback)
         super.onDestroy()
+        // P1.5: a retiring process ends only now, on the next main-looper
+        // turn — after ActivityThread has reported this onDestroy to the
+        // system — so the service record is fully torn down before the
+        // process dies. Without a prior SHUTDOWN the process stays (warm).
+        if (retire.onDestroyed() == FoxRetire.Action.EXIT_NOW) {
+            mainHandler.post { Process.killProcess(Process.myPid()) }
+        }
     }
 
     private fun stopListenerQuietly() {
@@ -152,12 +168,13 @@ class FoxCoreService : Service() {
                     out.putBoolean(KEY_OK, stopped)
                     if (!stopped) out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: listener still open; killing anyway")
                     reply(replyTo!!, msg, out)
-                    // The Go runtime cannot be unloaded: end the process so the
+                    // The Go runtime cannot be unloaded: the process ends so the
                     // next bind starts clean (and can load another version).
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        stopSelf()
-                        Process.killProcess(Process.myPid())
-                    }, 200)
+                    // P1.5: not on a timer racing the unbind — after onDestroy
+                    // (see FoxRetire), with one bounded fallback.
+                    if (retire.onShutdownRequested() == FoxRetire.Action.ARM_FALLBACK) {
+                        mainHandler.postDelayed(retireFallback, FoxRetire.FALLBACK_MS)
+                    }
                     return true
                 }
             }
@@ -195,6 +212,7 @@ class FoxCoreService : Service() {
                     // A different core is already mapped: never replaced in-process.
                     throw IllegalStateException("${FoxFailurePolicy.E_RESTART}: restart :fox to switch cores")
                 }
+                val fresh = loaded == null
                 FoxNative.load(file)
                 val version = FoxNative.nativeVersion()
                 val api = FoxNative.nativeApiLevel()
@@ -204,7 +222,7 @@ class FoxCoreService : Service() {
                 out.putString(
                     KEY_JSON,
                     com.chakcaad.aethone.shield.MiniJson.write(
-                        linkedMapOf("version" to version, "api" to api.toLong(), "serial" to entry.serial, "abi" to entry.abi, "sha256" to entry.sha256),
+                        linkedMapOf("version" to version, "api" to api.toLong(), "serial" to entry.serial, "abi" to entry.abi, "sha256" to entry.sha256, "fresh_load" to fresh),
                     ),
                 )
             }

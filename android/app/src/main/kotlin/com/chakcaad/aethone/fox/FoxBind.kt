@@ -251,6 +251,19 @@ class FoxBinder<B>(
         return FoxBindResult(FoxBindStatus.OK, "bound")
     }
 
+    /// P1.5: waits until [pid] is no longer one of this app's ":fox" pids,
+    /// polling every [stepMs], at most [timeoutMs]. Bounded; never kills.
+    fun awaitGone(pid: Int, timeoutMs: Long, stepMs: Long = 50): Boolean {
+        var waited = 0L
+        while (true) {
+            val pids = runCatching { port.foxPids() }.getOrDefault(emptyList())
+            if (pid !in pids) return true
+            if (waited >= timeoutMs) return false
+            port.sleep(stepMs)
+            waited += stepMs
+        }
+    }
+
     /// Unbinds the current link (if any).
     fun release() {
         current?.let { release(it) }

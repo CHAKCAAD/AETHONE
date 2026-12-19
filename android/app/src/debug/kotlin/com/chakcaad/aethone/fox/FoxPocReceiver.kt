@@ -25,6 +25,7 @@ import java.net.URL
 /// cmd: enable | disable | install [--es manifest_url U --es sig_url U] |
 ///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
 ///      stop | shutdown | health | rollback | state | link | remove |
+///      [--es nonce N on any cmd: RESULT line carries n=N (P1.5 harness)] |
 ///      ping (receiver alive + pid/importance/standby bucket/uid_blocked, no side effects) |
 ///      bindinfo (component, manifest registration, caller state, :fox pids) |
 ///      netdiag [--es manifest_url U] (this UID's network: DNS, TCP 443, real
@@ -55,9 +56,19 @@ class FoxPocReceiver : BroadcastReceiver() {
             )
         }
 
+        /// P1.5: optional per-broadcast nonce (`--es nonce N`, harness only).
+        /// The line becomes `RESULT <cmd> n=<N> <json>`, so the harness finds
+        /// ITS reply without `logcat -c` (which wiped the system_server/ROM
+        /// evidence in P1.4). Without a nonce the format is unchanged (fox-poc.sh).
+        private val nonce = ThreadLocal<String?>()
+
         fun result(cmd: String, v: Any?) {
-            Log.i(TAG, "RESULT $cmd ${MiniJson.write(v)}")
+            val n = nonce.get()
+            Log.i(TAG, if (n != null) "RESULT $cmd n=$n ${MiniJson.write(v)}" else "RESULT $cmd ${MiniJson.write(v)}")
         }
+
+        /// Accepts only a short [A-Za-z0-9_-] token (it is echoed into logcat).
+        fun cleanNonce(raw: String?): String? = raw?.takeIf { it.length in 1..40 && it.all { c -> c.isLetterOrDigit() || c == '_' || c == '-' } }
 
         private fun enabledByProperty(): Boolean = try {
             val p = Runtime.getRuntime().exec(arrayOf("getprop", "debug.aethone.foxpoc"))
@@ -74,7 +85,9 @@ class FoxPocReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val app = context.applicationContext
         val cmd = intent.getStringExtra("cmd") ?: ""
+        val n = cleanNonce(intent.getStringExtra("nonce"))
         Thread({
+            nonce.set(n)
             try {
                 if (!enabledByProperty()) {
                     result("disabled", mapOf("cmd" to cmd, "why" to "debug.aethone.foxpoc != 1"))
@@ -140,7 +153,8 @@ class FoxPocReceiver : BroadcastReceiver() {
             "load" -> {
                 val c = client(app)
                 if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to c.bindError()))
-                result(cmd, reply(c.load()) + ("main_pid" to android.os.Process.myPid().toLong()))
+                val r = c.load()
+                result(cmd, reply(r) + ("main_pid" to android.os.Process.myPid().toLong()) + ("link" to c.state().name))
             }
             "start" -> {
                 val c = client(app)
@@ -157,9 +171,11 @@ class FoxPocReceiver : BroadcastReceiver() {
                 result(cmd, reply(r))
             }
             "shutdown" -> {
-                val r = client(app).shutdown()
+                val c = client(app)
+                val r = c.shutdown()
                 session = null
-                result(cmd, reply(r))
+                // P1.5: did the retired :fox really exit (bounded wait)?
+                result(cmd, reply(r) + ("retired_gone" to c.lastRetireGone))
             }
             "probe" -> {
                 val s = session ?: return result(cmd, mapOf("ok" to false, "error" to "no session; run start"))
