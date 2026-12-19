@@ -148,8 +148,13 @@ class EngineSmartAttempt extends EngineEvent {
 /// generic AUTO). Emitted once per successful smart connect, right after
 /// the Connected state.
 class EngineSmartResolved extends EngineEvent {
-  const EngineSmartResolved(this.protocol, {this.leg});
+  const EngineSmartResolved(this.protocol, {this.leg, this.tile});
   final ProtocolId protocol;
+
+  /// Audit D5 — the tile the session was started with, sent only when a
+  /// reopened app restores a session it adopted (the store learns which
+  /// tile the running session belongs to); null on a live resolution.
+  final ProtocolId? tile;
 
   /// AHRE — the WARP leg (MASQUE / WireGuard / gool / gool classic / mim
   /// tile) a combined-mode session really runs; null for every single-leg

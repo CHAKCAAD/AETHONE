@@ -477,18 +477,19 @@ void main() {
       );
     });
 
-    test('upstream: plain modes only', () {
+    test('upstream: every Aether mode dials through it (audit D9)', () {
       final core = CoreSettings()
         ..upstreamProxy = 'socks5://10.0.0.5:1080';
       expect(
         build(core: core),
         containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
-      // The family modes own AETHER_UPSTREAM internally — a user value
-      // there would fight the chain itself.
+      // Aether v2.5.0: the chain's WARP leg dials through it, and the
+      // reverse/only modes bring Tor/Psiphon up through it before lib.rs
+      // re-points AETHER_UPSTREAM at their carrier — never dropped.
       expect(
         build(chain: ProtocolId.psiphonChain, core: core),
-        isNot(contains('--upstream')),
+        containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
     });
 

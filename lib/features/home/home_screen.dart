@@ -61,6 +61,8 @@
 /// the engine reports it.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -131,9 +133,55 @@ class _HomeScreenState extends State<HomeScreen> {
     data: widget.mapData,
   );
 
+  /// Audit D4 — whether the «applies on the next connection» notice is up
+  /// for the current pending change (shown once per change, not per
+  /// rebuild).
+  bool _pendingNoticeShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onPendingChange);
+  }
+
+  /// Audit D4 — a protocol/base/transport/scope change made while a
+  /// session runs applies on the NEXT connection: say so, and offer the
+  /// explicit Reconnect (never automatic).
+  void _onPendingChange() {
+    final pending = store.hasPendingSessionChange;
+    if (!pending) {
+      _pendingNoticeShown = false;
+      return;
+    }
+    if (_pendingNoticeShown || !mounted) return;
+    _pendingNoticeShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !store.hasPendingSessionChange) return;
+      _showPendingNotice();
+    });
+  }
+
+  void _showPendingNotice() {
+    final strings = AppStrings.of(context);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        key: const ValueKey('pending-session-change'),
+        content: Text(strings.connPendingNext),
+        action: SnackBarAction(
+          label: strings.connReconnectNow,
+          onPressed: () => unawaited(store.reconnectWithNewChoices()),
+        ),
+      ),
+    );
+  }
+
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
+    if (old.store != widget.store) {
+      old.store.removeListener(_onPendingChange);
+      widget.store.addListener(_onPendingChange);
+    }
     if (old.store != widget.store ||
         old.locationProvider != widget.locationProvider ||
         old.mapData != widget.mapData) {
@@ -144,6 +192,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_onPendingChange);
     _protocolSheet.detach();
     _map?.dispose();
     super.dispose();

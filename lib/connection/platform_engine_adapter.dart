@@ -85,6 +85,7 @@ import 'network_recovery.dart';
 import 'protection_channel.dart';
 import 'quick_connect.dart';
 import 'revoke_notice.dart';
+import 'session_descriptor.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -202,6 +203,54 @@ class AetherArguments {
     }
     return out;
   }
+
+  /// `args` without any `--upstream <url>` pair (the Windows bypass relay
+  /// owns the core's upstream for its session).
+  static List<String> withoutUpstream(List<String> args) {
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == '--upstream') {
+        i++;
+        continue;
+      }
+      out.add(args[i]);
+    }
+    return out;
+  }
+
+  /// Audit D9 — why the user's upstream proxy is NOT used by [tile] (null =
+  /// it is used): the settings page shows the reason instead of pretending.
+  static UpstreamGap? upstreamNotAppliedReason(
+    CoreSettings core,
+    ProtocolId tile, {
+    required bool windows,
+    required bool tunnel,
+  }) {
+    final upstream = core.upstreamProxy.trim();
+    if (upstream.isEmpty) return null;
+    if (tile == ProtocolId.lantern || tile.isLanternHybrid) {
+      return UpstreamGap.lantern;
+    }
+    if (needsWindowsBypassRelay(windows: windows, tunnel: tunnel, overlay: tile)) {
+      return UpstreamGap.windowsRelay;
+    }
+    if ((tile == ProtocolId.torOnly || tile == ProtocolId.torReverse) &&
+        !RegExp(r'^socks5h?://', caseSensitive: false).hasMatch(upstream)) {
+      return UpstreamGap.torNeedsSocks5;
+    }
+    return null;
+  }
+
+  /// Audit D9 — whether `--handshake-via` can apply to [tile] at all (the
+  /// MASQUE-carried H3 handshake of a plain WARP session). The combined
+  /// modes never take it: it starts a Psiphon helper outside the chosen
+  /// chain, would re-pin psiphonChain's own region, and the core refuses it
+  /// on reverses, H2 and the UDP legs (handoff.rs check_setting).
+  static bool handshakeViaApplies(ProtocolId tile) =>
+      tile == ProtocolId.auto ||
+      tile == ProtocolId.masque ||
+      tile == ProtocolId.gool ||
+      tile == ProtocolId.mim;
 
   /// r31 — the core's upstream for the bypass relay: plain `socks5://`
   /// without credentials (the only form arti's channel proxy accepts —
@@ -432,7 +481,12 @@ class AetherArguments {
     // non-interactive decree as -4 above). `--h3` sets AETHER_MASQUE_HTTP2=0,
     // which masque_h2::enabled() treats exactly like unset — same behavior,
     // no hidden prompt.
-    if (core.h2Transport) {
+    // Audit D9 — the reverse modes always run HTTP/2 (lib.rs forces
+    // AETHER_MASQUE_HTTP2=1 once the carrier is up): the argv says so too,
+    // so the logged command line is the one that really runs.
+    if (core.h2Transport ||
+        overlay == ProtocolId.torReverse ||
+        overlay == ProtocolId.psiphonReverse) {
       a.add('--h2');
     } else {
       a.add('--h3');
@@ -466,10 +520,19 @@ class AetherArguments {
       case IpVersion.dual:
         a.add('--dual');
     }
-    if (overlay == null) {
-      final upstream = core.upstreamProxy.trim();
-      if (upstream.isNotEmpty) a.addAll(['--upstream', upstream]);
-    }
+    // Audit D9 — the user's upstream reaches EVERY Aether mode the core
+    // dials through it (Aether v2.5.0): plain modes; the chain modes (the
+    // WARP leg underneath dials through it); the -only modes and the
+    // reverse modes (Tor/Psiphon come up through it first — tor.rs
+    // start_reverse/announce_upstream, psiphon.rs build_config_in — and
+    // only then does lib.rs re-point AETHER_UPSTREAM at their carrier for
+    // the WARP leg). Tor dials only a socks5 upstream and otherwise fails
+    // closed (never directly); the settings page says so. The Lantern
+    // hybrids get a copy with no upstream ([lanternHybridCore]) and the
+    // Windows bypass relay replaces it ([build] callers): both are shown
+    // as not applied by [upstreamNotAppliedReason].
+    final upstream = core.upstreamProxy.trim();
+    if (upstream.isNotEmpty) a.addAll(['--upstream', upstream]);
 
     // -- v4.31 ECH — encrypted SNI (#45-47), independent of the TLS
     // fingerprint switches: `--ech auto` looks the key up over DoH
@@ -1139,7 +1202,19 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// The generation the current ticker belongs to (dropped with its walk).
   int? _tickerGeneration;
 
-  EngineConfigSource? _config;
+  /// The config source [bind] attached (the store: always the user's LIVE
+  /// settings).
+  EngineConfigSource? _liveConfig;
+
+  /// Audit D4 — the session spec: the protocol/base/transport/scope
+  /// choices frozen when the user pressed Connect. Every walk, recovery,
+  /// failover and learning record of that session reads them from here, so
+  /// a tile/base/scope change while connected can never leak into the
+  /// running session (it applies on the next Connect; the home screen says
+  /// so). Locations, routing and the rest stay live by design.
+  _SessionConfig? _session;
+
+  EngineConfigSource? get _config => _session ?? _liveConfig;
   AetherCoreApi? _core;
   int? _jobId;
 
@@ -1223,7 +1298,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   @override
   void bind(EngineConfigSource config) {
-    _config = config;
+    _liveConfig = config;
+    _session = null;
     _channel.setMethodCallHandler(_onPlatformCall);
     _resyncAfterRestart();
   }
@@ -1309,6 +1385,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // permission round-trip.
     _intent = _VpnIntent();
     _liveDiag = null;
+    final live = _liveConfig;
+    _session = live == null ? null : _SessionConfig.freeze(live);
     // v1.0.1 — the home widget rides along: the walk started, so the card
     // shows the amber «در حال اتصال…» phase until a holder service flips
     // it CONNECTED or the walk fails and [_emitFail] flips it back.
@@ -1535,6 +1613,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         diag.finish(success: true);
         _lastResolved = EngineSmartResolved(tile.tile);
         _controller.add(_lastResolved!);
+        _writeDescriptor();
         return;
       }
       hub.touch();
@@ -1758,6 +1837,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     );
     _lastResolved = e;
     _controller.add(e);
+    _writeDescriptor();
   }
 
   /// The per-family base choice (Manual leg / Auto) the AHRE gate reads.
@@ -1785,7 +1865,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   }
 
   AutoScope _scopeOf(EngineConfigSource c) =>
-      c is AhreSettingsSource ? (c as AhreSettingsSource).ahreAutoScope : ahreScope;
+      c is _SessionConfig && !c.hasAhreSettings
+      ? ahreScope
+      : c is AhreSettingsSource
+      ? (c as AhreSettingsSource).ahreAutoScope
+      : ahreScope;
 
   /// AHRE M3 — a family AUTO walk through the orchestrator. Each attempt
   /// is the existing [_connectInner] (generation/cancel, Protection Hold,
@@ -2200,9 +2284,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _probeStrikes = 0;
     _emitState(VpnState.connecting);
     try {
-      if (s.auto &&
-          config.protocolModeSmart &&
-          config.selectedProtocol == ProtocolId.auto) {
+      // Audit D4 — an Auto session's failover is Auto's own walk; it never
+      // reads the live tile (the session's choices are frozen in [_config]).
+      if (s.auto) {
         await _smartConnect(
           gen,
           config,
@@ -2822,10 +2906,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           routeDirectInCore: coreDirect,
           externalTor: externalTor,
           lanternHybrid: lanternHybrid,
-        )..addAll(
-          relayPort == null
-              ? const <String>[]
-              : AetherArguments.bypassRelayArgs(relayPort),
+        ).let(
+          (args) => relayPort == null
+              ? args
+              : (AetherArguments.withoutUpstream(args)
+                  ..addAll(AetherArguments.bypassRelayArgs(relayPort))),
         ),
       );
       // v4.26 — record the job id on the PROCESS side (Kotlin companion):
@@ -3412,6 +3497,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     ++_walkGeneration;
     _connecting = false; // no live walk remains after a cancel
     _intent = null; // the user ended the intent: later revokes are moot
+    _session = null; // the next session freezes the user's settings anew
     _ahreEnd(userStop: true);
     unawaited(_iapeEndSession(unexpected: false));
     // Release anyone still waiting on connect-phase events.
@@ -3524,7 +3610,70 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   void _emitState(VpnState state) {
     _emit(EngineStateChanged(state));
-    if (state == VpnState.connected) _onConnectedClearStaleRevokeNotice();
+    if (state == VpnState.connected) {
+      _onConnectedClearStaleRevokeNotice();
+      _writeDescriptor();
+    } else if (state == VpnState.disconnected) {
+      _clearDescriptor();
+    }
+  }
+
+  /// Audit D5 — where the active-session descriptor lives (tests swap in a
+  /// memory store).
+  @visibleForTesting
+  IapeKv sessionKv = PrefsSessionKv();
+
+  /// Audit D5 — the descriptor of the session THIS process started (an
+  /// adopted session has no [_session] and writes nothing).
+  void _writeDescriptor() {
+    final spec = _session;
+    final port = _activePort;
+    final mode = _activeMode;
+    if (spec == null) return;
+    final resolved = _lastResolved;
+    final d = SessionDescriptor(
+      tile: spec.selectedProtocol,
+      resolved: resolved?.protocol,
+      leg: resolved?.leg,
+      lanternHybrid: _lanternHybridSession,
+      owner: _ahreRoute != null
+          ? 'ahre'
+          : spec.selectedProtocol == ProtocolId.auto
+          ? 'iape'
+          : 'manual',
+      port: port,
+      mode: mode,
+      session: mode == ConnectionMode.tunnel ? _tunnelSession : null,
+    );
+    unawaited(_kvSafe(() => sessionKv.write(d.encode())));
+  }
+
+  void _clearDescriptor() => unawaited(_kvSafe(sessionKv.clear));
+
+  static Future<void> _kvSafe(Future<void> Function() op) async {
+    try {
+      await op();
+    } catch (_) {
+      // Storage is a convenience for the label after a reopen, never a
+      // reason to fail a session.
+    }
+  }
+
+  /// Audit D5 — on resume, the descriptor of the adopted service, only when
+  /// it matches port, mode and native session id; else null.
+  Future<SessionDescriptor?> _adoptedDescriptor(
+    int port,
+    ConnectionMode mode,
+  ) async {
+    try {
+      final d = SessionDescriptor.decode(await sessionKv.read());
+      if (d == null) return null;
+      return d.matches(port: port, mode: mode, session: _tunnelSession)
+          ? d
+          : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Revoke lifecycle cleanup (2026-12-16) — a session that really
@@ -5691,6 +5840,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // Security Phase 1.2 × IAPE — the adopted tunnel is the user's earlier
     // intent: a revoke of it must end it (it carries no Dart-side stamp).
     if (mode == ConnectionMode.tunnel) _intent = _VpnIntent()..adopted = true;
+    // Audit D5 — what this live service was started as, if (and only if)
+    // the descriptor matches it; the session stays manual-pick (no engine
+    // owns a recovery for it), only its label and Lantern shape return.
+    final desc = await _adoptedDescriptor(port, mode);
+    if (_stale(gen)) return;
+    if (desc?.lanternHybrid != null) _lanternHybridSession = desc!.lanternHybrid;
     // Lantern: a recreated isolate adopts the still-running sidecar so the
     // ticker follows it and disconnect stops it.
     // v1.2 — «WARP over Lantern» resumes on 1819 with the sidecar under
@@ -5724,6 +5879,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _emit(statsEvent(result));
       _emitExitLocation(result);
       _emitState(VpnState.connected);
+      if (desc != null) {
+        _lastResolved = EngineSmartResolved(
+          desc.resolved ?? desc.tile,
+          leg: desc.leg,
+          tile: desc.tile,
+        );
+        _controller.add(_lastResolved!);
+      }
       // v4.31 — same pseudo-country resolution as the fresh walk (a Tor
       // exit answers loc=T1; the real country comes from Onionoo by IP).
       if (result.countryIsPseudo && result.exitIp != null) {
@@ -5860,4 +6023,84 @@ class _VpnIntent {
   /// A tunnel session adopted by the restart resync (its service carries
   /// the stamp of the dead isolate's walk).
   bool adopted = false;
+}
+
+
+/// Audit D4 — the user's protocol, base (leg + LegMode), transport, scope
+/// and tunnel/proxy choices as they were when Connect was pressed; every
+/// other value is read live from the bound source.
+class _SessionConfig implements EngineConfigSource, AhreSettingsSource {
+  _SessionConfig._(
+    this._live, {
+    required this.selectedProtocol,
+    required this.connectionMode,
+    required this.protocolModeSmart,
+    required this.coreSettings,
+    required this.ahreAutoScope,
+    required this.ahreAllowTransportSwitch,
+    required this.hasAhreSettings,
+  });
+
+  factory _SessionConfig.freeze(EngineConfigSource live) {
+    final ahre = live is AhreSettingsSource
+        ? live as AhreSettingsSource
+        : null;
+    return _SessionConfig._(
+      live,
+      selectedProtocol: live.selectedProtocol,
+      connectionMode: live.connectionMode,
+      protocolModeSmart: live.protocolModeSmart,
+      coreSettings: live.coreSettings,
+      ahreAutoScope: ahre?.ahreAutoScope ?? AutoScope.fixed,
+      ahreAllowTransportSwitch: ahre?.ahreAllowTransportSwitch ?? false,
+      hasAhreSettings: ahre != null,
+    );
+  }
+
+  final EngineConfigSource _live;
+
+  /// Whether the live source carried AHRE settings at all (test fakes may
+  /// not); the adapter falls back to its own scope field otherwise.
+  final bool hasAhreSettings;
+
+  @override
+  final ProtocolId selectedProtocol;
+  @override
+  final ConnectionMode connectionMode;
+  @override
+  final bool protocolModeSmart;
+  @override
+  final CoreSettings coreSettings;
+  @override
+  final AutoScope ahreAutoScope;
+  @override
+  final bool ahreAllowTransportSwitch;
+
+  @override
+  String? get selectedCountryCode => _live.selectedCountryCode;
+  @override
+  String get psiphonLocation => _live.psiphonLocation;
+  @override
+  String get torLocation => _live.torLocation;
+  @override
+  String get lanternLocation => _live.lanternLocation;
+  @override
+  int get scanSpeed => _live.scanSpeed;
+  @override
+  String? get routingRegion => _live.routingRegion;
+  @override
+  AppTunnelMode get appTunnelMode => _live.appTunnelMode;
+  @override
+  Set<String> get appTunnelApps => _live.appTunnelApps;
+  @override
+  List<HybridRule> hybridRulesFor(ProtocolId profile) =>
+      _live.hybridRulesFor(profile);
+}
+
+
+/// Audit D9 — why the upstream proxy is not used by a mode.
+enum UpstreamGap { lantern, windowsRelay, torNeedsSocks5 }
+
+extension _Let<T> on T {
+  R let<R>(R Function(T) f) => f(this);
 }
