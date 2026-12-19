@@ -217,10 +217,13 @@ enum AetherLegProtocol { wireguard, masque, gool, goolClassic, mim }
 /// [manual] = the family's [AetherLegProtocol] pick, exactly as before;
 /// [auto] = AHRE picks the leg per network (the structure — family and
 /// direction — never changes). The manual pick is KEPT while Auto is on,
-/// so switching back restores it. Every existing blob (no key) is manual:
-/// nothing is ever turned to Auto by a migration. Auto is honored only
-/// where the AHRE orchestrator is compiled in (AhreFlags.orchestrator —
-/// test builds); elsewhere the manual pick runs and the UI shows no Auto.
+/// so switching back restores it. The default is [auto] (owner decision
+/// 2026-12-19): a fresh install, an unset value and a value that was only
+/// the earlier implicit default (manual, never chosen by the user) read as
+/// Auto; a value the user explicitly chose ([CoreSettings.legModeExplicit])
+/// is kept exactly. Auto is honored only where the AHRE orchestrator is
+/// compiled in (AhreFlags.orchestrator — test builds); elsewhere the manual
+/// pick runs and the UI shows no Auto.
 enum LegMode { manual, auto }
 
 /// v4.31 — the IP version the core dials with (`-4` default / `-6` /
@@ -318,9 +321,10 @@ class CoreSettings {
     // combined families (owner brief: «default consistent with current
     // hybrid families (MASQUE)»).
     this.lanternLegProtocol = AetherLegProtocol.masque,
-    this.torLegMode = LegMode.manual,
-    this.psiphonLegMode = LegMode.manual,
-    this.lanternLegMode = LegMode.manual,
+    this.torLegMode = LegMode.auto,
+    this.psiphonLegMode = LegMode.auto,
+    this.lanternLegMode = LegMode.auto,
+    Set<String>? legModeExplicit,
     this.ipVersion = IpVersion.v4,
     this.upstreamProxy = '',
     this.echMode = EchMode.off,
@@ -335,7 +339,8 @@ class CoreSettings {
     this.nat64Exit = Nat64Exit.auto,
   })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
         customSnis = customSnis ?? <CustomSni>[],
-        masqueSniOrder = masqueSniOrder ?? <String>[];
+        masqueSniOrder = masqueSniOrder ?? <String>[],
+        legModeExplicit = legModeExplicit ?? <String>{};
 
   // ---- TLS ClientHello fragmentation (the owner's headline section) ----
   FragmentPreset fragmentPreset;
@@ -527,10 +532,32 @@ class CoreSettings {
   AetherLegProtocol lanternLegProtocol;
 
   /// AHRE — Manual/Auto per family for the combined-mode base (see
-  /// [LegMode]); default manual.
+  /// [LegMode]); default Auto.
   LegMode torLegMode;
   LegMode psiphonLegMode;
   LegMode lanternLegMode;
+
+  /// The families ('tor' / 'psiphon' / 'lantern') whose base mode the user
+  /// explicitly chose on its settings page: only those survive a load as
+  /// saved; any other saved mode was the old implicit default and reads as
+  /// the current default (Auto).
+  final Set<String> legModeExplicit;
+
+  /// The user's explicit base-mode choice for [family] (the settings pages
+  /// call this; it records the choice as explicit).
+  void setLegMode(String family, LegMode mode) {
+    switch (family) {
+      case 'tor':
+        torLegMode = mode;
+      case 'psiphon':
+        psiphonLegMode = mode;
+      case 'lantern':
+        lanternLegMode = mode;
+      default:
+        return;
+    }
+    legModeExplicit.add(family);
+  }
 
   /// The IP version of the dial (`-4`/`-6`/`--dual`); default = the
   /// core's own v4.
@@ -671,6 +698,7 @@ class CoreSettings {
         'torLegMode': torLegMode.name,
         'psiphonLegMode': psiphonLegMode.name,
         'lanternLegMode': lanternLegMode.name,
+        'legModeExplicit': (legModeExplicit.toList()..sort()),
         'ipVersion': ipVersion.name,
         'upstreamProxy': upstreamProxy,
         'echMode': echMode.name,
@@ -834,12 +862,22 @@ class CoreSettings {
     s.lanternLegProtocol =
         pickEnum(AetherLegProtocol.values, m['lanternLegProtocol']) ??
         s.lanternLegProtocol;
-    // AHRE — absent / unknown = manual (never Auto by migration).
-    s.torLegMode = pickEnum(LegMode.values, m['torLegMode']) ?? s.torLegMode;
-    s.psiphonLegMode =
-        pickEnum(LegMode.values, m['psiphonLegMode']) ?? s.psiphonLegMode;
-    s.lanternLegMode =
-        pickEnum(LegMode.values, m['lanternLegMode']) ?? s.lanternLegMode;
+    // AHRE — only an EXPLICIT user choice is restored as saved; an absent,
+    // unknown or merely implicit (pre-2026-12-19 default) value takes the
+    // current default, Auto.
+    final explicit = m['legModeExplicit'];
+    if (explicit is List) {
+      for (final f in explicit) {
+        if (f == 'tor' || f == 'psiphon' || f == 'lantern') {
+          s.legModeExplicit.add(f as String);
+        }
+      }
+    }
+    LegMode mode(String f, Object? v, LegMode d) =>
+        s.legModeExplicit.contains(f) ? (pickEnum(LegMode.values, v) ?? d) : d;
+    s.torLegMode = mode('tor', m['torLegMode'], s.torLegMode);
+    s.psiphonLegMode = mode('psiphon', m['psiphonLegMode'], s.psiphonLegMode);
+    s.lanternLegMode = mode('lantern', m['lanternLegMode'], s.lanternLegMode);
     s.ipVersion = pickEnum(IpVersion.values, m['ipVersion']) ?? s.ipVersion;
     if (m['upstreamProxy'] is String) s.upstreamProxy = m['upstreamProxy'];
     s.echMode = pickEnum(EchMode.values, m['echMode']) ?? s.echMode;

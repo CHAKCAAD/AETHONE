@@ -65,26 +65,29 @@ void main() {
       await t.pumpWidget(_booth(TorSettingsPage(store: store), locale));
       await t.pumpAndSettle();
       final s = AppStrings.forLocale(locale);
-      final auto = find.byKey(ValueKey('pill-tor-base-mode-${s.ahreBaseAuto}'));
-      await t.ensureVisible(auto);
-      await t.pumpAndSettle();
-      await t.tap(auto);
-      await t.pumpAndSettle();
+      // Default (fresh install): Auto, the manual leg pills hidden.
       expect(store.coreSettings.torLegMode, LegMode.auto);
-      expect(store.coreSettings.psiphonLegMode, LegMode.manual);
-      expect(store.coreSettings.lanternLegMode, LegMode.manual);
-      expect(store.coreSettings.torLegProtocol, AetherLegProtocol.gool);
       expect(find.text(s.ahreBaseAutoDesc), findsOneWidget);
-      // In Auto the manual leg pills are not offered.
       expect(find.text(s.aetherLegName(AetherLegProtocol.mim)), findsNothing);
       final manual = find.byKey(
         ValueKey('pill-tor-base-mode-${s.ahreBaseManual}'),
       );
       await t.ensureVisible(manual);
+      await t.pumpAndSettle();
       await t.tap(manual);
       await t.pumpAndSettle();
       expect(store.coreSettings.torLegMode, LegMode.manual);
+      expect(store.coreSettings.legModeExplicit, contains('tor'));
+      expect(store.coreSettings.psiphonLegMode, LegMode.auto);
+      expect(store.coreSettings.lanternLegMode, LegMode.auto);
       expect(store.coreSettings.torLegProtocol, AetherLegProtocol.gool);
+      final auto = find.byKey(ValueKey('pill-tor-base-mode-${s.ahreBaseAuto}'));
+      await t.ensureVisible(auto);
+      await t.tap(auto);
+      await t.pumpAndSettle();
+      expect(store.coreSettings.torLegMode, LegMode.auto);
+      expect(store.coreSettings.torLegProtocol, AetherLegProtocol.gool,
+          reason: 'the manual leg is kept for switching back');
       final e = t.takeException();
       if (!(locale == 'tk' &&
           e is String &&
@@ -103,19 +106,19 @@ void main() {
     var store = _store();
     await t.pumpWidget(_booth(PsiphonSettingsPage(store: store), 'en'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text(s.ahreBaseAuto));
-    await t.tap(find.text(s.ahreBaseAuto));
+    await t.ensureVisible(find.text(s.ahreBaseManual));
+    await t.tap(find.text(s.ahreBaseManual));
     await t.pumpAndSettle();
-    expect(store.coreSettings.psiphonLegMode, LegMode.auto);
-    expect(store.coreSettings.torLegMode, LegMode.manual);
+    expect(store.coreSettings.psiphonLegMode, LegMode.manual);
+    expect(store.coreSettings.torLegMode, LegMode.auto);
 
     store = _store();
     await t.pumpWidget(_booth(LanternSettingsPage(store: store), 'en'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text(s.ahreBaseAuto));
-    await t.tap(find.text(s.ahreBaseAuto));
+    await t.ensureVisible(find.text(s.ahreBaseManual));
+    await t.tap(find.text(s.ahreBaseManual));
     await t.pumpAndSettle();
-    expect(store.coreSettings.lanternLegMode, LegMode.auto);
-    expect(store.coreSettings.psiphonLegMode, LegMode.manual);
+    expect(store.coreSettings.lanternLegMode, LegMode.manual);
+    expect(store.coreSettings.psiphonLegMode, LegMode.auto);
   });
 }

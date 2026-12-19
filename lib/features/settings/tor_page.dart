@@ -96,7 +96,8 @@ class TorSettingsPage extends StatelessWidget {
                 strings: strings,
                 keyId: 'tor-base',
                 mode: core.torLegMode,
-                onSelect: (v) => store.updateCore((c) => c.torLegMode = v),
+                onSelect: (v) =>
+                    store.updateCore((c) => c.setLegMode('tor', v)),
               ),
               if (FamilyBaseMode.showManualPicker(core.torLegMode)) ...[
               SettingLabel(strings.aetherLegLabel),

@@ -92,7 +92,8 @@ class PsiphonSettingsPage extends StatelessWidget {
                 strings: strings,
                 keyId: 'psiphon-base',
                 mode: core.psiphonLegMode,
-                onSelect: (v) => store.updateCore((c) => c.psiphonLegMode = v),
+                onSelect: (v) =>
+                    store.updateCore((c) => c.setLegMode('psiphon', v)),
               ),
               if (FamilyBaseMode.showManualPicker(core.psiphonLegMode)) ...[
               SettingLabel(strings.aetherLegLabel),

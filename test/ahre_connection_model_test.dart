@@ -319,25 +319,41 @@ void main() {
       expect(b[RouteFamily.psiphon]!.leg, WarpLeg.mim);
     });
 
-    test('LegMode persists; an old blob (no key) is manual — never Auto by '
-        'migration', () {
+    test('LegMode: default Auto; an explicit choice persists; an absent or '
+        'merely implicit (old default) value reads as Auto', () {
+      final fresh = CoreSettings();
+      expect(fresh.torLegMode, LegMode.auto);
+      expect(fresh.psiphonLegMode, LegMode.auto);
+      expect(fresh.lanternLegMode, LegMode.auto);
       final c = CoreSettings()
-        ..torLegMode = LegMode.auto
-        ..lanternLegMode = LegMode.auto;
+        ..setLegMode('tor', LegMode.manual)
+        ..setLegMode('lantern', LegMode.auto);
       final back = CoreSettings.fromJson(c.toJson());
-      expect(back.torLegMode, LegMode.auto);
-      expect(back.psiphonLegMode, LegMode.manual);
+      expect(back.torLegMode, LegMode.manual, reason: 'explicit, kept');
+      expect(back.psiphonLegMode, LegMode.auto);
       expect(back.lanternLegMode, LegMode.auto);
-      final old = CoreSettings().toJson()
+      expect(back.legModeExplicit, {'tor', 'lantern'});
+      // A blob written before the default changed: 'manual' for every
+      // family, never chosen by the user (no explicit marker).
+      final implicit = CoreSettings().toJson()
+        ..['torLegMode'] = 'manual'
+        ..['psiphonLegMode'] = 'manual'
+        ..['lanternLegMode'] = 'manual'
+        ..remove('legModeExplicit');
+      final o = CoreSettings.fromJson(implicit);
+      expect(o.torLegMode, LegMode.auto);
+      expect(o.psiphonLegMode, LegMode.auto);
+      expect(o.lanternLegMode, LegMode.auto);
+      final noKeys = CoreSettings().toJson()
         ..remove('torLegMode')
-        ..remove('psiphonLegMode')
-        ..remove('lanternLegMode');
-      final o = CoreSettings.fromJson(old);
-      expect(o.torLegMode, LegMode.manual);
-      expect(o.psiphonLegMode, LegMode.manual);
-      expect(o.lanternLegMode, LegMode.manual);
-      final bad = CoreSettings().toJson()..['torLegMode'] = 'sometimes';
-      expect(CoreSettings.fromJson(bad).torLegMode, LegMode.manual);
+        ..remove('legModeExplicit');
+      expect(CoreSettings.fromJson(noKeys).torLegMode, LegMode.auto);
+      final bad = CoreSettings().toJson()
+        ..['torLegMode'] = 'sometimes'
+        ..['legModeExplicit'] = ['tor'];
+      expect(CoreSettings.fromJson(bad).torLegMode, LegMode.auto);
+      // A second round-trip changes nothing (stable migration).
+      expect(CoreSettings.fromJson(back.toJson()).torLegMode, LegMode.manual);
     });
   });
 

@@ -165,7 +165,8 @@ class LanternSettingsPage extends StatelessWidget {
                 strings: strings,
                 keyId: 'lantern-base',
                 mode: core.lanternLegMode,
-                onSelect: (v) => store.updateCore((c) => c.lanternLegMode = v),
+                onSelect: (v) =>
+                    store.updateCore((c) => c.setLegMode('lantern', v)),
               ),
               if (FamilyBaseMode.showManualPicker(core.lanternLegMode)) ...[
               SettingLabel(strings.lanternLegLabel),
