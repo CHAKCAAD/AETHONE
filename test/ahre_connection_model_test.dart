@@ -305,6 +305,7 @@ void main() {
         'carried either way', () {
       final c = CoreSettings()
         ..torLegMode = LegMode.auto
+        ..psiphonLegMode = LegMode.manual
         ..torLegProtocol = AetherLegProtocol.gool
         ..psiphonLegProtocol = AetherLegProtocol.mim;
       AhreFlags.orchestrator = false;

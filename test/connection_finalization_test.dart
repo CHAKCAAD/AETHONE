@@ -351,7 +351,7 @@ void main() {
       );
       s.selectProtocol(ProtocolId.masque);
       expect(s.hasPendingSessionChange, isFalse, reason: 'changed back');
-      s.updateCore((c) => c.torLegMode = LegMode.auto);
+      s.updateCore((c) => c.setLegMode('tor', LegMode.manual));
       expect(s.hasPendingSessionChange, isTrue, reason: 'base mode counts');
       await s.disconnect();
       e.emit(const EngineStateChanged(VpnState.disconnected));
