@@ -172,29 +172,67 @@ cmd() {
   adb logcat -c
   # --include-stopped-packages: after install -r / force-stop the package is in the stopped
   # state, and the default broadcast flags skip it (P1.3: A3/A4/A11/A15b got no RESULT).
-  adb shell am broadcast --include-stopped-packages -a "$ACTION" -n "$RCV" --es cmd "$c" "$@" >/dev/null
+  # P1.4: the broadcast's own output is kept (delivered / result code) as readiness evidence.
+  LAST_BC="$(adb shell am broadcast --include-stopped-packages -a "$ACTION" -n "$RCV" --es cmd "$c" "$@" 2>&1 | tr -d '\r' | tr '\n' ' ')"
   local line=""
   for _ in $(seq 1 "${CMD_WAIT:-120}"); do
     line="$(grep -m1 "RESULT $c " < <(adb logcat -d -s AethoneFoxPoc:I))" && [ -n "$line" ] && break
     sleep 1
   done
-  if [ -z "$line" ]; then say "[$c] NO RESULT within ${CMD_WAIT:-120}s (receiver not reached)"; echo ""; return; fi
+  if [ -z "$line" ]; then say "[$c] NO RESULT within ${CMD_WAIT:-120}s (receiver not reached; am broadcast: ${LAST_BC:-<none>})"; echo ""; return; fi
   say "[$c] ${line#*RESULT }"
   echo "${line#*RESULT $c }"
 }
-# Bring the app to the foreground (launcher activity) and wait until the receiver answers.
-# A process that exists only to run a broadcast is a background process: the system/ROM may
-# deny it network (DNS EAI_NODATA, dropped SYNs) and new process starts (bindService=false).
+# Integer value of a top-level JSON number field, or "" (fails closed).
+jint() { local v; v="$(jtop "$1" "$2")" || return 0; [[ "$v" =~ ^l:(-?[0-9]+)$ ]] && printf '%s' "${BASH_REMATCH[1]}"; }
+# Relevant system log lines (all buffers) for one step: process starts/deaths, service binds,
+# OEM autostart / freezer decisions, network policy. Evidence only; never decides a row.
+evidence() {
+  say "---- logcat evidence ($1) ----"
+  adb logcat -d -b main,system,events,crash 2>/dev/null | tr -d '\r' \
+    | grep -E "${PKG//./\\.}|ActivityManager|am_proc_(start|died)|am_kill|bindService|Unable to (launch|start) (app|service)|bad process|AutoStart|MIUILOG|Greezer|ProcessManager|NetworkPolicy|AethoneFox" \
+    | tail -n "${EVIDENCE_LINES:-80}" | while IFS= read -r l; do say "  | $l"; done
+  say "---- end evidence ($1) ----"
+}
+# Bring the app to the foreground (launcher activity) and confirm readiness (P1.4):
+#   rc 0 = main process alive, receiver answers AND reports importance 100 (foreground);
+#   rc 2 = receiver answers but the process is NOT foreground (FG_IMP holds its importance);
+#   rc 1 = receiver never answered (harness/readiness failure, not an app verdict).
+# A process that exists only to run a broadcast is a background process: Android app-standby /
+# background network policy and OEM process-start rules apply to it (device A12b: importance 300,
+# standby bucket 40, uid_blocked=true).
+FG_IMP=""; FG_WHY=""
 fg() {
-  local comp n
+  local comp n r pid imp
+  FG_IMP=""; FG_WHY=""
+  adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
   comp="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PKG" | tr -d '\r' | tail -1)"
   if [[ "$comp" =~ ^${PKG//./\\.}/[A-Za-z0-9_.]+$ ]]; then adb shell am start -W -n "$comp" >/dev/null 2>&1
-  else say "fg: no launcher activity resolved for $PKG (got '$comp')"; fi
-  for n in 1 2 3 4; do
+  else say "fg: no launcher activity resolved for $PKG (got '$comp')"; FG_WHY="no launcher activity"; fi
+  for n in 1 2 3 4 5 6; do
     sleep 2
-    if oktop "$(CMD_WAIT=15 cmd ping)"; then say "app foreground + receiver ready (try $n)"; return 0; fi
+    pid="$(adb shell pidof "$PKG" | tr -d '\r')"
+    if ! [[ "$pid" =~ ^[0-9]+$ ]]; then FG_WHY="main process not running (pidof='$pid')"; continue; fi
+    r="$(CMD_WAIT=15 cmd ping)"
+    if ! oktop "$r"; then FG_WHY="main pid $pid up, receiver silent (am broadcast: ${LAST_BC:-<none>})"; continue; fi
+    imp="$(jint importance "$r")"; FG_IMP="$imp"
+    if [ "$imp" = 100 ]; then say "app foreground + receiver ready (try $n, pid $pid)"; return 0; fi
+    FG_WHY="receiver up but importance=${imp:-?} (not foreground)"
   done
-  say "app/receiver NOT ready after 4 tries"; return 1
+  say "fg: NOT ready after 6 tries: $FG_WHY; resumed: $(adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed 's/^ *//')"
+  [ -n "$FG_IMP" ] && return 2
+  return 1
+}
+# Readiness verdict for a row: prints "" when ready, else "BLOCKED (<why>)".
+need_fg() { fg; case $? in 0) echo "" ;; 2) echo "BLOCKED (app not foreground: $FG_WHY)" ;; *) echo "BLOCKED (harness/readiness: $FG_WHY)" ;; esac; }
+# A15b decision from one "state" reply (pure, self-tested): PASS only for a well-formed reply
+# whose top-level active is the literal null; an empty reply is never taken as active=null.
+a15b_verdict() {
+  local r="$1" a
+  [ -n "$r" ] || { echo "BLOCKED (harness/readiness: no state reply)"; return; }
+  a="$(jtop active "$r")" || { echo "FAIL (malformed state reply) $r"; return; }
+  [ "$a" = "l:null" ] && { echo PASS; return; }
+  echo "FAIL (active=$a after remove+reinstall) $r"
 }
 foxpid() { adb shell pidof "$PKG:fox" | tr -d '\r'; }
 
@@ -216,6 +254,69 @@ if [ "${FOX_ACCEPTANCE_SELFTEST:-}" = 1 ]; then
   t [ "$(jtop active '{"enabled":true,"active":null,"pending":null}')" = "l:null" ]
   t [ "$(jtop active '{"enabled":true,"active":{"serial":2},"pending":null}')" = "o" ]
   t [ "$(jtop verdict '{"ok":true,"verdict":"OK","dns":["1.2.3.4"]}')" = "s:OK" ]
+  # P1.4 A15b decision: an empty / malformed reply is never "active=null".
+  t [ "$(a15b_verdict '{"enabled":false,"active":null,"pending":null}')" = PASS ]
+  t [ "$(a15b_verdict '')" = "BLOCKED (harness/readiness: no state reply)" ]
+  nt [ "$(a15b_verdict '{"active":{"serial":2}}')" = PASS ]
+  nt [ "$(a15b_verdict '{"active":null,"active":null}')" = PASS ]
+  nt [ "$(a15b_verdict 'active=null')" = PASS ]
+  t [ "$(jint importance '{"ok":true,"importance":300}')" = 300 ]
+  t [ -z "$(jint importance '{"ok":true,"importance":"100"}')" ]
+  # P1.4 readiness sequence against a deterministic fake device (no adb, no sleeping):
+  # FAKE_UP_AFTER = pidof calls before the main process exists; FAKE_PING_AFTER = pings before
+  # the receiver answers; FAKE_IMP = importance it reports; FAKE_STATE = the state reply.
+  FK="$(mktemp -d)"; LOG=/dev/null
+  sleep() { :; }
+  adb() {
+    local all="$*" n
+    case "$all" in
+      "logcat -c") : > "$FK/log" ;;
+      "logcat -d -s AethoneFoxPoc:I") cat "$FK/log" ;;
+      "shell input keyevent"*) : ;;
+      "shell cmd package resolve-activity"*) echo "$PKG/com.chakcaad.aethone.MainActivity" ;;
+      "shell am start -W -n $PKG/"*) echo started >> "$FK/starts" ;;
+      "shell pidof $PKG")
+        n=$(( $(cat "$FK/pidof" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FK/pidof"
+        [ "$n" -gt "${FAKE_UP_AFTER:-0}" ] && [ -s "$FK/starts" ] && echo 4242 || true ;;
+      "shell dumpsys activity activities") echo "  mResumedActivity: fake" ;;
+      "shell am broadcast --include-stopped-packages -a $ACTION -n $RCV --es cmd "*)
+        echo "$all" >> "$FK/bcasts"
+        case "$all" in
+          *"--es cmd ping"*)
+            n=$(( $(cat "$FK/pings" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FK/pings"
+            if [ "$n" -gt "${FAKE_PING_AFTER:-0}" ]; then echo "I AethoneFoxPoc: RESULT ping {\"ok\":true,\"pid\":4242,\"importance\":${FAKE_IMP:-100},\"standby_bucket\":10,\"uid_blocked\":false}" > "$FK/log"; fi ;;
+          *"--es cmd state"*) [ -n "${FAKE_STATE:-}" ] && echo "I AethoneFoxPoc: RESULT state $FAKE_STATE" > "$FK/log" ;;
+        esac
+        echo "Broadcast completed: result=0" ;;
+      *) echo "fake adb: unexpected: $all" >&2; return 1 ;;
+    esac
+  }
+  scen() { rm -f "${FK:?}"/*; FAKE_UP_AFTER=$1 FAKE_PING_AFTER=$2 FAKE_IMP=$3 FAKE_STATE=$4 CMD_WAIT=1; export FAKE_UP_AFTER FAKE_PING_AFTER FAKE_IMP FAKE_STATE CMD_WAIT; }
+  a15b_seq() { local b r; b="$(need_fg 2>/dev/null)"; if [[ "$b" == "BLOCKED (harness"* ]]; then echo "$b"; return; fi; r="$(cmd state 2>/dev/null)"; a15b_verdict "$r"; }
+  # slow cold start: process up on the 2nd look, receiver on the 3rd ping, then state -> PASS
+  scen 1 2 100 '{"enabled":false,"active":null}'
+  t [ "$(a15b_seq)" = PASS ]
+  t grep -q started "$FK/starts"                                        # launched explicitly
+  t [ "$(grep -c -- '--es cmd ping' "$FK/bcasts")" -ge 1 ]
+  t [ "$(grep -n -- '--es cmd state' "$FK/bcasts" | cut -d: -f1)" -gt "$(grep -n -- '--es cmd ping' "$FK/bcasts" | tail -1 | cut -d: -f1)" ] # state only after ready
+  t grep -q -- '--include-stopped-packages' "$FK/bcasts"
+  # receiver never answers -> readiness BLOCK, and no state is asked
+  scen 0 99 100 '{"active":null}'
+  r15="$(a15b_seq)"; t [ "${r15%%:*}" = "BLOCKED (harness/readiness" ]
+  nt grep -q -- '--es cmd state' "$FK/bcasts"
+  # main process never starts -> readiness BLOCK naming it
+  scen 99 0 100 '{"active":null}'
+  r15="$(a15b_seq)"; t grep -q "main process not running" <<<"$r15"
+  # receiver answers but app stays background: state still read; a real active core FAILS
+  scen 0 0 300 '{"active":{"serial":2}}'
+  r15="$(a15b_seq)"; t [ "${r15%% *}" = FAIL ]
+  # ready, but state reply missing -> BLOCKED, never PASS
+  scen 0 0 100 ''
+  t [ "$(a15b_seq)" = "BLOCKED (harness/readiness: no state reply)" ]
+  # need_fg verdicts used by A10/A12/A12b
+  scen 0 0 100 ''; t [ -z "$(need_fg 2>/dev/null)" ]
+  scen 0 0 300 ''; r15="$(need_fg 2>/dev/null)"; t [ "${r15%%:*}" = "BLOCKED (app not foreground" ]
+  rm -rf "$FK"; unset -f adb sleep
   echo "SELFTEST: $([ $st = 0 ] && echo PASS || echo FAIL)"; exit $st
 fi
 EXTRA=()
@@ -281,51 +382,107 @@ pid="$(foxpid)"; maps="$(sh_as "cat /proc/$(rq "$pid")/maps" | grep libfoxcore |
 native_ok "$r" && mark "A7 System.load + native call" PASS || mark "A7 System.load + native call" "FAIL $r"
 [[ "$maps" == *"/no_backup/fox/cores/"* ]] && mark "A7b mapped from app-private store in :fox" PASS || mark "A7b mapped" "FAIL $maps"
 r="$(cmd start)"; r2="$(cmd link)"; r3="$(cmd probe)"
-echo "$r2" | grep -q '"connected":' || true
+grep -q '"connected":' <<<"$r2" || true
 oktop "$r3" && mark "A8 IPC + loopback SOCKS (auth, TCP-only)" PASS || mark "A8 IPC + SOCKS" "FAIL $r3"
 cmd status >/dev/null; cmd stop >/dev/null
 
 # A9 force-kill :fox -> client sees death, no false Connected; A10 restart
-old="$(foxpid)"; if [[ "$old" =~ ^[0-9]+$ ]]; then sh_as "kill -9 $old"; else say "not killing: unexpected :fox pid '$old'"; fi; sleep 2
-r="$(cmd link)"; echo "$r" | grep -q '"connected":false' && mark "A9 force-kill :fox, no false Connected" PASS || mark "A9 force-kill" "FAIL $r"
-r="$(cmd health)"; new="$(foxpid)"
-oktop "$r" && mark "A10 restart :fox after kill" PASS || mark "A10 restart" "FAIL $r"
-say "old fox pid=$old new=$new"
+old="$(foxpid)"; if [[ "$old" =~ ^[0-9]+$ ]]; then sh_as "kill -9 $old"; else say "not killing: unexpected :fox pid '$old'"; fi
+# P1.4: wait (bounded) until the killed :fox is really gone, so A10 measures a NEW process.
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(foxpid)" ] && break; sleep 0.5; done
+evidence "A9 force-kill :fox pid=$old"
+r="$(cmd link)"; grep -q '"connected":false' <<<"$r" && mark "A9 force-kill :fox, no false Connected" PASS || mark "A9 force-kill" "FAIL $r"
+# A10 recreate :fox after the kill WITHOUT killing the main app. The restart is user-path work,
+# so it is measured with the app in the foreground; if the harness cannot get the app there the
+# row is BLOCKED (not an app verdict). On failure the exact component / registration / caller
+# importance and the system log around both bind attempts are recorded.
+main_before="$(adb shell pidof "$PKG" | tr -d '\r')"
+blk="$(need_fg)"
+if [ -n "$blk" ]; then mark "A10 restart :fox after kill" "$blk"
+else
+  main_before="$(adb shell pidof "$PKG" | tr -d '\r')"
+  r="$(cmd health)"; new="$(foxpid)"
+  bi="$(cmd bindinfo)"
+  main_after="$(adb shell pidof "$PKG" | tr -d '\r')"
+  if oktop "$r" && [ "$main_before" = "$main_after" ]; then mark "A10 restart :fox after kill" PASS
+  elif oktop "$r"; then mark "A10 restart" "FAIL (main process changed $main_before -> $main_after) $r"
+  else evidence "A10 bind attempts"; mark "A10 restart" "FAIL $r | bindinfo $bi"; fi
+  say "old fox pid=$old new=$new main=$main_before/$main_after"
+fi
 
 # A11 persistence across app process death
 adb shell am force-stop "$PKG"; sleep 1
-r="$(cmd state)"; echo "$r" | grep -q '"healthy":true' && [ "$(jtop active_verifies "$r")" = "l:true" ] && mark "A11 state persists after force-stop" PASS || mark "A11 persistence" "FAIL $r"
-fg
+r="$(cmd state)"; grep -q '"healthy":true' <<<"$r" && [ "$(jtop active_verifies "$r")" = "l:true" ] && mark "A11 state persists after force-stop" PASS || mark "A11 persistence" "FAIL $r"
 
-# A12 tamper -> refused (E_INTEGRITY); repair by re-download
-cmd shutdown >/dev/null
-tampered=0
-if [[ "$lib" =~ ^no_backup/fox/cores/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*/libfoxcore\.so$ ]]; then
-  q="$(rq "$lib")"
-  if sh_as "chmod u+w $q && printf X | dd of=$q bs=1 seek=4096 conv=notrunc 2>/dev/null"; then tampered=1; else say "tamper command failed (rc=$?) on '$lib'"; fi
+# A12 tamper -> refused (E_INTEGRITY). P1.4: only meaningful once IPC works (A10); the row
+# PASSes only if the byte change is proven on the ACTIVE stored file, load reached the
+# integrity check (E_INTEGRITY, never E_IPC), the local copy was discarded and the trust
+# state (serial floor, revoked keys) is unchanged.
+if [ "${RES[A10 restart :fox after kill]:-}" != PASS ]; then
+  mark "A12 tamper" "BLOCKED (A10 restart not PASS: IPC unavailable, integrity check not reached)"
+  tampered=skip
 else
-  say "refusing tamper: unexpected lib path '$lib'"
+  blk="$(need_fg)"
+  if [ -n "$blk" ]; then mark "A12 tamper" "$blk"; tampered=skip
+  else
+    cmd shutdown >/dev/null
+    st0="$(cmd state)"; trust0="$(jtop trust "$st0")"
+    tampered=0
+    if [[ "$lib" =~ ^no_backup/fox/cores/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*/libfoxcore\.so$ ]]; then
+      q="$(rq "$lib")"
+      h0="$(sh_as "sha256sum $q" | cut -c1-64)"
+      if sh_as "chmod u+w $q && printf X | dd of=$q bs=1 seek=4096 conv=notrunc 2>/dev/null"; then
+        h1="$(sh_as "sha256sum $q" | cut -c1-64)"
+        if [[ "$h0" =~ ^[0-9a-f]{64}$ && "$h1" =~ ^[0-9a-f]{64}$ && "$h0" != "$h1" ]]; then tampered=1; else say "tamper not proven: sha256 before=$h0 after=$h1"; fi
+      else say "tamper command failed (rc=$?) on '$lib'"; fi
+    else
+      say "refusing tamper: unexpected lib path '$lib'"
+    fi
+    r="$(cmd load)"
+    st1="$(cmd state)"; trust1="$(jtop trust "$st1")"
+    if [ "$tampered" != 1 ]; then mark "A12 tamper" "FAIL (tamper not applied/proven) $r"
+    elif grep -q E_IPC <<<"$r"; then mark "A12 tamper" "BLOCKED (load never reached integrity check: E_IPC) $r"
+    elif ! grep -q E_INTEGRITY <<<"$r"; then mark "A12 tamper" "FAIL (no E_INTEGRITY) $r"
+    elif [ "$(jtop active_verifies "$st1")" = "l:true" ]; then mark "A12 tamper" "FAIL (tampered copy still verifies/active) $st1"
+    elif [ -z "$trust0" ] || [ "$trust0" != "$trust1" ]; then mark "A12 tamper" "FAIL (trust state changed: $trust0 -> $trust1)"
+    else mark "A12 tampered core refused" PASS; fi
+  fi
 fi
-r="$(cmd load)"
-if [ "$tampered" != 1 ]; then mark "A12 tamper" "FAIL (tamper not applied) $r"
-else echo "$r" | grep -q E_INTEGRITY && mark "A12 tampered core refused" PASS || mark "A12 tamper" "FAIL $r"; fi
-r="$(cmd install "${EXTRA[@]}")"; rk="$(install_kind "$r")"
-h="$(cmd health)"
-# Repair = a fresh core ACTIVATED and the following health check passing (top-level ok).
-if [ "$rk" != Activated ]; then mark "A12b repair" "FAIL (install outcome=$rk) $r"
-elif ! oktop "$h"; then mark "A12b repair" "FAIL (health after re-download) $h"
-else mark "A12b repair by re-download" PASS; fi
+# A12b repair = fresh download ACTIVATED + health PASS. User-initiated work: measured with the
+# app in the foreground (importance 100). Background (importance 300 / bucket 40) network is
+# blocked by Android policy for this UID and the downloader now reports UID_BLOCKED for it.
+if [ "$tampered" = skip ]; then mark "A12b repair" "BLOCKED (A12 did not run)"
+else
+  blk="$(need_fg)"
+  if [ -n "$blk" ]; then mark "A12b repair" "$blk"
+  else
+    r="$(cmd install "${EXTRA[@]}")"; rk="$(install_kind "$r")"
+    if [ "$rk" != Activated ]; then evidence "A12b install"; mark "A12b repair" "FAIL (install outcome=$rk) $r"
+    else
+      h="$(cmd health)"
+      if oktop "$h"; then mark "A12b repair by re-download" PASS; else mark "A12b repair" "FAIL (health after re-download) $h"; fi
+    fi
+  fi
+fi
 
 # A13 rollback (needs two versions on disk; with a single release it reports restored=null)
 r="$(cmd rollback)"; say "rollback: $r"
-echo "$r" | grep -q '"restored":null' && mark "A13 rollback" "SKIP (only one version published)" || mark "A13 rollback" "$(okjson "$r" && echo PASS || echo "FAIL $r")"
+grep -q '"restored":null' <<<"$r" && mark "A13 rollback" "SKIP (only one version published)" || mark "A13 rollback" "$(okjson "$r" && echo PASS || echo "FAIL $r")"
 
 # A14 remove test version; A15 reinstall keeps app working without core
-r="$(cmd remove)"; echo "$r" | grep -q '"store_exists":false' && mark "A14 remove test core + state" PASS || mark "A14 remove" "FAIL $r"
+r="$(cmd remove)"; grep -q '"store_exists":false' <<<"$r" && mark "A14 remove test core + state" PASS || mark "A14 remove" "FAIL $r"
 adb install -r "$APK" >/dev/null 2>&1 && mark "A15 reinstall APK" PASS || mark "A15 reinstall" FAIL
-fg
-# A14 deleted the test core and its state on purpose: after reinstall no core may be active.
-r="$(cmd state)"; [ "$(jtop active "$r")" = "l:null" ] && mark "A15b no core after remove+reinstall (other protocols unaffected: check app UI)" PASS || mark "A15b" "FAIL $r"
+# A15b: launch explicitly, wait for the main process + receiver (readiness), THEN ask for state.
+# A silent receiver is a harness/readiness BLOCK, never "active=null".
+blk="$(need_fg)"
+if [[ "$blk" == "BLOCKED (harness"* ]]; then evidence "A15b readiness"; mark "A15b no core after remove+reinstall" "$blk"
+else
+  [ -n "$blk" ] && say "A15b: $blk (state is read anyway; it does not need foreground)"
+  r="$(cmd state)"
+  v="$(a15b_verdict "$r")"
+  [ "${v%% *}" = BLOCKED ] && evidence "A15b state"
+  mark "A15b no core after remove+reinstall" "$v"
+fi
 
 # A16 targetSdk 37 read-only rule: only meaningful for an APK built with targetSdk 37
 if [ "${TSDK:-0}" -ge 37 ] && [ "$SDK" -ge 37 ]; then
@@ -340,7 +497,7 @@ for k in "${!RES[@]}"; do say "  $k: ${RES[$k]}"; done | sort
 
 # Exit non-zero unless every recorded result is PASS (or an explicit SKIP) and every test slot reported.
 fails=0
-for k in "${!RES[@]}"; do case "${RES[$k]}" in PASS|SKIP*) ;; *) fails=$((fails+1)) ;; esac; done
+for k in "${!RES[@]}"; do case "${RES[$k]}" in PASS|SKIP*) ;; *) fails=$((fails+1)) ;; esac; done  # BLOCKED counts as not passed
 [ "${#RES[@]}" -eq 20 ] || { say "expected 20 results, got ${#RES[@]}"; fails=$((fails+1)); }
 if [ "$fails" -eq 0 ]; then say "OVERALL: PASS"; exit 0; fi
 say "OVERALL: FAIL ($fails not passed)"

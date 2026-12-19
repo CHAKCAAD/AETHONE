@@ -355,6 +355,38 @@ the listener when the last client disappears.
 * *Store:* re-activating the same signed bytes no longer makes them their own
   rollback target; `rollback()` without a different previous core is a no-op.
 
+**P1.4 (device follow-up: A10, A12, A12b, A15b).**
+* *Execution model:* Fox core download/repair and `:fox` (re)start are
+  user-path work, run while the app is in the foreground (or later from a
+  foreground service / network job). No battery-optimisation exemption, no
+  autostart request, no network-policy bypass. A process that only runs a
+  broadcast is a background process (device A12b: importance 300, standby
+  bucket 40, `uid_blocked=true`); Android hides the default network from such
+  a UID, so its requests fail with `EAI_NODATA` and the acceptance A4n success
+  in the foreground does not contradict it. Background repair is not a
+  feature today; if it becomes one it uses JobScheduler/WorkManager with a
+  network constraint.
+* *Network gate:* `FoxCoreDownloader(netGate = FoxNetGate.android(ctx))` asks
+  the system before every attempt and after a DNS/connect failure; it reports
+  `UID_BLOCKED` (with importance + standby bucket) or `NO_NETWORK` instead of
+  a misleading DNS error, and neither is retried. `FoxNetVerdict` checks the
+  UID block before "no default network". TLS, host allow-list, signature,
+  SHA-256, size and ELF checks are unchanged.
+* *Bind:* the client binds an explicit `ComponentName(package, FoxCoreService)`;
+  a link whose binder is already dead (`isBinderAlive=false`, death callback
+  still queued) is dropped before reuse; a final `bindService()=false` carries
+  the component, its manifest registration (process / exported / enabled),
+  the caller's importance and standby bucket and the live `:fox` pids. Retries
+  stay bounded (one delayed retry for a refusal, one stale recovery otherwise).
+* *Acceptance:* A10/A12/A12b run only with the app confirmed foreground
+  (receiver `ping` reports importance 100), otherwise the row is `BLOCKED`,
+  never PASS/FAIL; A12 is `BLOCKED` unless A10 passed, PASSes only with a proven
+  byte change of the active file, `E_INTEGRITY` (never `E_IPC`), the copy
+  discarded and the trust state unchanged; A15b waits for the main process and
+  receiver before reading state and never takes a missing reply as
+  `active=null`. Logcat (all buffers, filtered) is recorded around the kill,
+  the bind attempts and failed downloads.
+
 ## 14. NDK toolchain build (P1.1)
 
 On the linux-aarch64 sandbox the NDK r26d `linux-x86_64` prebuilts run through

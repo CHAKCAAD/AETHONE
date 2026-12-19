@@ -40,6 +40,14 @@ class FoxDownloadException(val kind: Kind, message: String, cause: Throwable? = 
         /// SHA-256 of the complete file is not the signed value; .part deleted.
         HASH_MISMATCH,
         CANCELLED,
+        /// P1.4: the system reports no default network for this UID. Raised
+        /// by the network gate BEFORE any request, so it is never shown as a
+        /// DNS error. Not retried (seconds of backoff do not change it).
+        NO_NETWORK,
+        /// P1.4: the system blocks this UID's network (onBlockedStatusChanged
+        /// = true: background/app-standby policy, data saver, OEM firewall).
+        /// Not retried; never bypassed.
+        UID_BLOCKED,
     }
 
     /// Worth another attempt: the network may come back; nothing about the
@@ -118,6 +126,11 @@ open class FoxCoreDownloader(
     /// Wait before attempt n+1 (n = attempts made so far): 1 s, 2 s, ...
     private val backoffMs: (Int) -> Long = { n -> 1_000L shl (n - 1).coerceAtMost(4) },
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
+    /// P1.4: asked before every attempt and again after a network-kind
+    /// failure; a non-null answer (NO_NETWORK / UID_BLOCKED) is thrown
+    /// instead of making / misreporting the request. Only observes system
+    /// state: no routing, proxy, TLS or allow-list change.
+    private val netGate: FoxNetGate? = null,
 ) {
     /// Last attempt count of the most recent fetch (diagnostics).
     @Volatile var lastAttempts = 0
@@ -134,9 +147,13 @@ open class FoxCoreDownloader(
         while (true) {
             n++
             lastAttempts = n
+            gate()?.let { throw if (n > 1) FoxDownloadException(it.kind, "${it.message} (attempt $n/$maxAttempts)") else it }
             try {
                 return op()
-            } catch (e: FoxDownloadException) {
+            } catch (raw: FoxDownloadException) {
+                // A DNS/connect failure while the system blocks this UID is a
+                // policy block, not a resolver problem (device A12b).
+                val e = if (raw.kind in GATE_RECHECK) gate()?.let { g -> FoxDownloadException(g.kind, "${g.message}; request failed as ${raw.message}", raw) } ?: raw else raw
                 if (!e.transient || n >= maxAttempts) {
                     if (n > 1) throw FoxDownloadException(e.kind, "${e.message} (attempt $n/$maxAttempts)", e.cause ?: e).also { it.httpStatus = e.httpStatus }
                     throw e
@@ -144,6 +161,15 @@ open class FoxCoreDownloader(
                 sleeper(backoffMs(n))
             }
         }
+    }
+
+    private fun gate(): FoxDownloadException? = netGate?.let { g -> runCatching { g.check() }.getOrNull() }
+
+    private companion object {
+        val GATE_RECHECK = setOf(
+            FoxDownloadException.Kind.DNS, FoxDownloadException.Kind.CONNECT_TIMEOUT,
+            FoxDownloadException.Kind.CONNECT_REFUSED, FoxDownloadException.Kind.NETWORK,
+        )
     }
 
     /// Small whole-body fetch (manifest + signature), capped at [maxBytes].

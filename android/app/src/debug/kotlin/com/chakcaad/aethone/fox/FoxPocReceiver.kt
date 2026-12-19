@@ -25,7 +25,8 @@ import java.net.URL
 /// cmd: enable | disable | install [--es manifest_url U --es sig_url U] |
 ///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
 ///      stop | shutdown | health | rollback | state | link | remove |
-///      ping (receiver alive, no side effects) |
+///      ping (receiver alive + pid/importance/standby bucket/uid_blocked, no side effects) |
+///      bindinfo (component, manifest registration, caller state, :fox pids) |
 ///      netdiag [--es manifest_url U] (this UID's network: DNS, TCP 443, real
 ///        downloader HTTPS fetch + redirect chain, blocked/foreground state) |
 ///      discard (retire the local active copy like an integrity failure:
@@ -40,7 +41,19 @@ class FoxPocReceiver : BroadcastReceiver() {
         private val NET_KINDS = setOf(
             FoxDownloadException.Kind.DNS, FoxDownloadException.Kind.CONNECT_REFUSED,
             FoxDownloadException.Kind.CONNECT_TIMEOUT, FoxDownloadException.Kind.NETWORK, FoxDownloadException.Kind.TLS,
+            FoxDownloadException.Kind.NO_NETWORK, FoxDownloadException.Kind.UID_BLOCKED,
         )
+
+        /// Process state the acceptance harness gates on (P1.4): importance
+        /// 100 = foreground; standby bucket; this UID blocked from network.
+        fun procState(app: Context): Map<String, Any?> {
+            val imp = runCatching { android.app.ActivityManager.RunningAppProcessInfo().also { android.app.ActivityManager.getMyMemoryState(it) }.importance }.getOrNull()
+            val bucket = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { app.getSystemService(android.app.usage.UsageStatsManager::class.java)?.appStandbyBucket }.getOrNull() else null
+            return linkedMapOf(
+                "pid" to android.os.Process.myPid().toLong(), "importance" to imp?.toLong(), "standby_bucket" to bucket?.toLong(),
+                "uid_blocked" to FoxNetDiag.blockedNow(app.getSystemService(android.net.ConnectivityManager::class.java)),
+            )
+        }
 
         fun result(cmd: String, v: Any?) {
             Log.i(TAG, "RESULT $cmd ${MiniJson.write(v)}")
@@ -83,7 +96,9 @@ class FoxPocReceiver : BroadcastReceiver() {
     private fun run(app: Context, cmd: String, intent: Intent) {
         val store = FoxFeature.store(app)
         when (cmd) {
-            "ping" -> result(cmd, mapOf("ok" to true, "pid" to android.os.Process.myPid().toLong()))
+            "ping" -> result(cmd, linkedMapOf<String, Any?>("ok" to true) + procState(app))
+            // P1.4 (A10): exact component, manifest registration, caller state, :fox pids.
+            "bindinfo" -> result(cmd, linkedMapOf<String, Any?>("ok" to true, "diag" to client(app).bindDiagnostics(), "last_bind" to client(app).lastBind?.toString()) + procState(app))
             "netdiag" -> {
                 val mUrl = intent.getStringExtra("manifest_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json"
                 val f = FoxNetDiag.collect(app, URL(mUrl).host, mUrl)
@@ -102,7 +117,8 @@ class FoxPocReceiver : BroadcastReceiver() {
                 val mUrl = intent.getStringExtra("manifest_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json"
                 val sUrl = intent.getStringExtra("sig_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json.sig"
                 val verifier = FoxManifestVerifier(FoxDebugKeys.TEST, FoxPinnedKeys.REVOKED, FoxPinnedKeys.SUPPORTED_CORE_API)
-                val pipeline = FoxCorePipeline(store, verifier, FoxCoreDownloader())
+                val pipeline = FoxCorePipeline(store, verifier, FoxCoreDownloader(netGate = FoxNetGate.android(app)))
+                val before = procState(app)
                 val device = FoxFeature.device(app)
                 val connected = session != null
                 val t0 = System.currentTimeMillis()
@@ -113,12 +129,12 @@ class FoxPocReceiver : BroadcastReceiver() {
                     // hash) plus what this UID's network looks like right now.
                     val f = if (e.kind in NET_KINDS) FoxNetDiag.collect(app, URL(mUrl).host) else null
                     return result(cmd, linkedMapOf<String, Any?>(
-                        "ok" to false, "error" to "FoxDownloadException(${e.kind}): ${e.message}",
+                        "ok" to false, "error" to "FoxDownloadException(${e.kind}): ${e.message}", "proc_before" to before,
                         "net_verdict" to f?.let { FoxNetVerdict.of(it) }, "net_hints" to f?.let { FoxNetVerdict.hints(it) },
                         "net" to f?.toMap(),
                     ))
                 }
-                result(cmd, linkedMapOf("ok" to true, "outcome" to out.toString(), "ms" to (System.currentTimeMillis() - t0), "device" to device.toString()))
+                result(cmd, linkedMapOf("ok" to true, "outcome" to out.toString(), "ms" to (System.currentTimeMillis() - t0), "device" to device.toString(), "proc_before" to before))
             }
             "health" -> result(cmd, reply(client(app).healthCheck(store)) + ("store_active" to store.active()?.toMap()))
             "load" -> {

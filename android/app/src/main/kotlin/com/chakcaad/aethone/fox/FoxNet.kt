@@ -80,9 +80,13 @@ object FoxNetVerdict {
     /// A blocked UID is named even when DNS is what failed: on Android a
     /// blocked UID gets EAI_NODATA ("No address associated with hostname")
     /// from the resolver, i.e. a DNS-looking error with a non-DNS cause.
+    /// P1.4: a blocked UID is checked FIRST: Android hides the default
+    /// network from a blocked UID (activeNetwork == null), so device A12b
+    /// showed NO_DEFAULT_NETWORK and uid_blocked=true together; the cause is
+    /// the block.
     fun of(f: FoxNetFacts): String = when {
-        !f.hasDefaultNetwork -> NO_NETWORK
         f.uidBlocked == true || f.legacyBlocked -> UID_BLOCKED
+        !f.hasDefaultNetwork -> NO_NETWORK
         f.defaultIsOwnVpn -> OWN_VPN
         f.dnsError != null || f.dns.isEmpty() -> DNS
         f.tcp4 != "ok" && f.tcp6 != "ok" -> TCP
@@ -99,6 +103,34 @@ object FoxNetVerdict {
         if (f.deviceIdle == true) add("device idle (doze)")
         if (f.proxy != null) add("proxy configured: ${f.proxy}")
         if (f.defaultIsVpn && !f.defaultIsOwnVpn) add("default network is another app's VPN")
+    }
+}
+
+/// P1.4 pre-request gate of [FoxCoreDownloader]: answers NO_NETWORK /
+/// UID_BLOCKED from system state, or null to go ahead. Pure decision in
+/// [judge]; Android facts from [android].
+fun interface FoxNetGate {
+    fun check(): FoxDownloadException?
+
+    companion object {
+        fun judge(hasDefaultNetwork: Boolean, uidBlocked: Boolean?, importance: Int?, standbyBucket: Int?): FoxDownloadException? {
+            val ctx = listOfNotNull(importance?.let { "importance=$it" }, standbyBucket?.let { "standby_bucket=$it" }).joinToString(" ")
+            return when {
+                uidBlocked == true -> FoxDownloadException(
+                    FoxDownloadException.Kind.UID_BLOCKED,
+                    "UID_BLOCKED: the system blocks this app's network ($ctx); run the download while the app is in the foreground or from a network job",
+                )
+                !hasDefaultNetwork -> FoxDownloadException(FoxDownloadException.Kind.NO_NETWORK, "NO_NETWORK: no default network for this app ($ctx)")
+                else -> null
+            }
+        }
+
+        fun android(ctx: Context): FoxNetGate = FoxNetGate {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val imp = runCatching { ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance }.getOrNull()
+            val bucket = if (Build.VERSION.SDK_INT >= 28) runCatching { ctx.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket }.getOrNull() else null
+            judge(cm?.activeNetwork != null, FoxNetDiag.blockedNow(cm), imp, bucket)
+        }
     }
 }
 
@@ -182,7 +214,7 @@ object FoxNetDiag {
 
     /// The system calls onBlockedStatusChanged right after registration with
     /// the current state of the default network for this UID.
-    private fun blockedNow(cm: ConnectivityManager?): Boolean? {
+    internal fun blockedNow(cm: ConnectivityManager?): Boolean? {
         if (cm == null || Build.VERSION.SDK_INT < 29) return null
         val latch = CountDownLatch(1)
         var blocked: Boolean? = null

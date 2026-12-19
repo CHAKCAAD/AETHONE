@@ -33,6 +33,7 @@ class FoxCoreClient(context: Context) {
     data class Reply(val ok: Boolean, val json: String?, val error: String?, val pid: Int, val serviceDied: Boolean = false)
 
     private val app = context.applicationContext
+    private val component = ComponentName(app.packageName, FoxCoreService::class.java.name)
     private val link = FoxLink()
     private val callLock = ReentrantLock(true)
     private val replyThread = HandlerThread("fox-client").apply { start() }
@@ -85,8 +86,13 @@ class FoxCoreClient(context: Context) {
                 override fun onNullBinding(name: ComponentName?) = cb.onNullBinding()
             }
             conns[cb] = c
-            return app.bindService(Intent(app, FoxCoreService::class.java), c, Context.BIND_AUTO_CREATE)
+            // Explicit component (package + class), same Intent for every attempt.
+            return app.bindService(Intent().setComponent(component), c, Context.BIND_AUTO_CREATE)
         }
+
+        override fun isAlive(binder: IBinder): Boolean = binder.isBinderAlive
+
+        override fun diagnose(): String = bindDiagnostics()
 
         override fun unbind(cb: FoxBindCallbacks<IBinder>) {
             // Also required after bindService() returned false.
@@ -121,9 +127,39 @@ class FoxCoreClient(context: Context) {
     /// timeout / PING failed / died), for diagnostics.
     fun bindError(): String = lastBind?.error ?: "${FoxFailurePolicy.E_IPC}: not bound"
 
+    /// P1.4: why bindService() may have said no, from public APIs only.
+    /// Device A10 reported only "bindService=false"; this names the exact
+    /// component, whether the manifest registers it enabled / not exported /
+    /// in ":fox", this caller's importance + standby bucket (a ROM may deny
+    /// process starts to background callers) and the live :fox pids.
+    fun bindDiagnostics(): String = buildList {
+        add("component=${component.flattenToShortString()}")
+        val pm = app.packageManager
+        runCatching {
+            val si = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getServiceInfo(component, android.content.pm.PackageManager.ComponentInfoFlags.of(android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS.toLong()))
+            } else {
+                @Suppress("DEPRECATION") pm.getServiceInfo(component, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS)
+            }
+            add("registered process=${si.processName} exported=${si.exported} manifest_enabled=${si.enabled}")
+        }.onFailure { add("registered=NO (${it.javaClass.simpleName})") }
+        runCatching { add("enabled_setting=${pm.getComponentEnabledSetting(component)}") }
+        runCatching {
+            val st = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+            add("caller_pid=${android.os.Process.myPid()} caller_importance=${st.importance}")
+        }
+        if (Build.VERSION.SDK_INT >= 28) runCatching {
+            add("standby_bucket=${app.getSystemService(android.app.usage.UsageStatsManager::class.java)?.appStandbyBucket}")
+        }
+        runCatching { add("fox_pids=${port.foxPids()}") }
+    }.joinToString(" ")
+
     fun bind(timeoutMs: Long = 5_000): Boolean = synchronized(bindLock) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "blocking call on main thread" }
         if (link.needsRestart()) restart()
+        // P1.4: a link whose :fox already died (death callback still in
+        // flight) is dropped before deciding we are bound.
+        if (foxBinder.dropIfDead() || (binder?.isBinderAlive == false)) onDied()
         if (service != null && link.state != FoxLink.State.UNBOUND) return true
         if (!link.onBindRequested()) return service != null
         // Every failed attempt is unbound inside FoxBinder, so a null binding

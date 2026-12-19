@@ -96,6 +96,15 @@ class FoxBindTest {
 
         override fun sleep(ms: Long) { sleeps += ms }
 
+        var diagText = ""
+        override fun diagnose(): String = diagText
+        /// A binder is alive while its process and instance still exist.
+        override fun isAlive(binder: String): Boolean = proc?.record?.binder == binder
+
+        /// The process is gone but no callback has been delivered yet (the
+        /// death notification is still queued on the client's main thread).
+        fun killSilently() { proc?.let { killed += it.pid }; proc = null }
+
         /// Process death as Android reports it to a live client (kill -9 of
         /// ":fox"): onServiceDisconnected, the connection stays registered
         /// (the system would restart the service for it) until it unbinds.
@@ -250,6 +259,82 @@ class FoxBindTest {
         assertTrue(r.recoveredStale)
         assertNotNull(b.bound)
         assertEquals(1, sys.liveConnections())
+    }
+
+    // ------------------------------------------------------ P1.4 (A10)
+
+    /// Dead :fox detected from the binder itself, before any callback.
+    @Test fun deadProcessDetectedWithoutCallbackThenRebinds() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        var lost = 0
+        val b = binder(sys, f) { lost++ }
+        assertTrue(b.bind(100).ok)
+        assertFalse("live link is kept", b.dropIfDead())
+        val old = sys.allAttempts.last()
+        sys.killSilently()
+        assertTrue(b.dropIfDead())
+        assertEquals(1, lost)
+        assertNull(b.bound)
+        assertTrue("stale connection disposed", old in sys.unbinds)
+        assertFalse("idempotent", b.dropIfDead())
+        val r = b.bind(100)
+        assertTrue(r.error ?: "", r.ok)
+        assertFalse("fresh process, no recovery needed", r.recoveredStale)
+        assertEquals(1, sys.liveConnections())
+    }
+
+    /// Callbacks of a connection disposed after death never revive the link.
+    @Test fun staleConnectionCallbacksAreIgnoredAfterDeath() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f)
+        var lost = 0
+        val b = binder(sys, f) { lost++ }
+        assertTrue(b.bind(100).ok)
+        val old = sys.allAttempts.last()
+        sys.killLikeAndroid(sys.proc!!.pid)
+        assertEquals(1, lost)
+        old.onConnected("binder-1") // late reconnect of the abandoned connection
+        old.onDisconnected()
+        old.onBindingDied()
+        assertNull(b.bound)
+        assertEquals("death reported once", 1, lost)
+        assertTrue(b.bind(100).ok)
+        assertEquals(1, sys.liveConnections())
+    }
+
+    /// The final refusal names the platform facts (component, registration,
+    /// caller importance) instead of a bare "bindService=false".
+    @Test fun finalRefusalCarriesPlatformDiagnostics() {
+        val f = flag().apply { write(true) }
+        val sys = FakeSystem(f).apply { bindReturns = false; diagText = "component=pkg/.fox.FoxCoreService caller_importance=300" }
+        val r = binder(sys, f).bind(100)
+        assertEquals(FoxBindStatus.REFUSED, r.status)
+        assertTrue(r.error!!, r.error!!.contains("(after one delayed retry"))
+        assertTrue(r.error!!, r.error!!.endsWith("[component=pkg/.fox.FoxCoreService caller_importance=300]"))
+        assertEquals("bounded: two attempts", 2, sys.allAttempts.size)
+        val off = flag().apply { write(false) }
+        val r2 = binder(FakeSystem(off).apply { bindReturns = false; diagText = "x=1" }, off).bind(100)
+        assertEquals("E_IPC: bind refused (bindService=false) [x=1]", r2.error)
+    }
+
+    /// Kill → first bind refused → later bind succeeds; a diagnostic that
+    /// throws never breaks the bind.
+    @Test fun rejectedFirstBindThenSuccessDespiteThrowingDiagnostics() {
+        val f = flag().apply { write(true) }
+        val fake = FakeSystem(f)
+        val throwing = object : FoxBindPort<String> by fake {
+            override fun diagnose(): String = throw IllegalStateException("pm died")
+        }
+        val b = binder(fake, f)
+        assertTrue(b.bind(100).ok)
+        fake.killLikeAndroid(fake.proc!!.pid)
+        fake.refuseNext = 1
+        assertTrue(FoxBinder(throwing, { true }, {}).bind(100).ok)
+        fake.bindReturns = false
+        val r = FoxBinder(throwing, { true }, {}).bind(100)
+        assertEquals(FoxBindStatus.REFUSED, r.status)
+        assertFalse(r.error!!, r.error!!.contains("["))
     }
 
     @Test fun timeoutReleasesResources() {

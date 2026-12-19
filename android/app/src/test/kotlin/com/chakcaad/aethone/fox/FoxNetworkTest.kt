@@ -168,4 +168,71 @@ class FoxNetworkTest {
         assertTrue(FoxNetVerdict.hints(healthy.copy(defaultIsVpn = true)).any { it.contains("another app's VPN") })
         assertTrue(FoxNetVerdict.hints(healthy.copy(restrictBackground = 3)).any { it.contains("data saver") })
     }
+
+    // ------------------------------------------- P1.4 network gate (A12b)
+
+    private fun gated(gate: FoxNetGate, attempts: Int = 3) =
+        FoxCoreDownloader(loopback, 1_000, 1_000, maxAttempts = attempts, sleeper = { sleeps += it }, netGate = gate)
+
+    /// Background (device A12b facts): blocked UID → UID_BLOCKED before any
+    /// request, not retried, not reported as DNS.
+    @Test fun backgroundBlockedUidFailsFastAsUidBlocked() {
+        val gate = FoxNetGate { FoxNetGate.judge(hasDefaultNetwork = false, uidBlocked = true, importance = 300, standbyBucket = 40) }
+        val e = kindOf { gated(gate).fetchSmall(url("/m.json"), 1024) }
+        assertEquals(FoxDownloadException.Kind.UID_BLOCKED, e.kind)
+        assertFalse(e.transient)
+        assertTrue(e.message!!, e.message!!.contains("importance=300") && e.message!!.contains("standby_bucket=40"))
+        assertEquals("no request was made", 0, hits.get())
+        assertTrue("not retried", sleeps.isEmpty())
+    }
+
+    @Test fun noDefaultNetworkIsItsOwnKind() {
+        val e = kindOf { gated(FoxNetGate { FoxNetGate.judge(false, false, 100, 10) }).fetchSmall(url("/m.json"), 1024) }
+        assertEquals(FoxDownloadException.Kind.NO_NETWORK, e.kind)
+        assertEquals(0, hits.get())
+    }
+
+    /// Foreground (device A4n facts): the gate lets the request through and
+    /// the downloader behaves exactly as before.
+    @Test fun foregroundOpenGateDownloadsNormally() {
+        val gate = FoxNetGate { FoxNetGate.judge(hasDefaultNetwork = true, uidBlocked = false, importance = 100, standbyBucket = 10) }
+        assertEquals("{\"ok\":1}", String(gated(gate).fetchSmall(url("/m.json"), 1024)))
+        assertEquals(1, hits.get())
+    }
+
+    /// The block appears while the request is in flight: the DNS/connect
+    /// failure is re-labelled UID_BLOCKED (cause kept), and not retried.
+    @Test fun dnsFailureDuringBlockIsRelabelledUidBlocked() {
+        var calls = 0
+        val gate = FoxNetGate { if (calls++ == 0) null else FoxNetGate.judge(true, true, 300, 40) }
+        val d = FoxCoreDownloader(FoxUrlPolicy { throw FoxDownloadException.ofConnect(UnknownHostException("No address associated with hostname"), it) }, 1_000, 1_000, maxAttempts = 3, sleeper = { sleeps += it }, netGate = gate)
+        val e2 = kindOf { d.fetchSmall(url("/m.json"), 1024) }
+        assertEquals(FoxDownloadException.Kind.UID_BLOCKED, e2.kind)
+        assertTrue(e2.message!!, e2.message!!.contains("request failed as DNS"))
+        assertTrue(e2.cause is FoxDownloadException)
+        assertTrue("not retried once blocked", sleeps.isEmpty())
+    }
+
+    /// An open gate never changes a real DNS / TCP / TLS / HTTP classification.
+    @Test fun openGateKeepsDistinctKinds() {
+        val open = FoxNetGate { null }
+        val dns = FoxCoreDownloader(FoxUrlPolicy { throw FoxDownloadException.ofConnect(UnknownHostException("x"), it) }, 1_000, 1_000, maxAttempts = 1, netGate = open)
+        assertEquals(FoxDownloadException.Kind.DNS, kindOf { dns.fetchSmall(url("/m.json"), 1024) }.kind)
+        val free = ServerSocket(0).use { it.localPort }
+        assertTrue(kindOf { gated(open, 1).fetchSmall("http://127.0.0.1:$free/m.json", 1024) }.kind in setOf(FoxDownloadException.Kind.CONNECT_REFUSED, FoxDownloadException.Kind.NETWORK))
+        failFirst = 1; failCode = 404
+        val h = kindOf { gated(open, 1).fetchSmall(url("/m.json"), 1024) }
+        assertEquals(FoxDownloadException.Kind.HTTP, h.kind)
+        assertEquals(404, h.httpStatus)
+        val tls = FoxCoreDownloader(FoxUrlPolicy { throw FoxDownloadException.ofConnect(SSLHandshakeException("bad cert"), it) }, 1_000, 1_000, maxAttempts = 3, netGate = open)
+        assertEquals(FoxDownloadException.Kind.TLS, kindOf { tls.fetchSmall(url("/m.json"), 1024) }.kind)
+    }
+
+    /// Device A12b: NO_DEFAULT_NETWORK together with uid_blocked=true is a block.
+    @Test fun blockedUidWinsOverMissingDefaultNetwork() {
+        val f = FoxNetFacts(hasDefaultNetwork = false, uidBlocked = true, importance = 300, standbyBucket = 40, dnsError = "UnknownHostException: x")
+        assertEquals(FoxNetVerdict.UID_BLOCKED, FoxNetVerdict.of(f))
+        assertTrue(FoxNetVerdict.hints(f).any { it.contains("standby bucket 40") })
+        assertEquals(FoxNetVerdict.NO_NETWORK, FoxNetVerdict.of(FoxNetFacts(hasDefaultNetwork = false, uidBlocked = false)))
+    }
 }

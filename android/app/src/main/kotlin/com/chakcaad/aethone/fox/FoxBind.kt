@@ -53,6 +53,14 @@ interface FoxBindPort<B> {
     fun foxPids(): List<Int>
     fun kill(pid: Int)
     fun sleep(ms: Long)
+    /// P1.4: is [binder]'s remote process still alive (IBinder.isBinderAlive)?
+    /// Catches a dead :fox whose onServiceDisconnected has not arrived yet.
+    fun isAlive(binder: B): Boolean = true
+    /// P1.4: platform facts that explain a bindService()=false, appended to
+    /// the final REFUSED diagnostic: the exact component bound, its manifest
+    /// registration (enabled / exported / process), this caller's
+    /// importance and standby bucket, live :fox pids. Never throws.
+    fun diagnose(): String = ""
 }
 
 /// Pure-JVM bind lifecycle for the main-process side of ":fox" (unit-tested).
@@ -145,6 +153,18 @@ class FoxBinder<B>(
     @Volatile var attempts = 0
         private set
 
+    /// P1.4: drops a link whose remote process is already dead but whose
+    /// death callback has not been delivered (yet). Returns true if dropped.
+    @Synchronized fun dropIfDead(): Boolean {
+        val b = bound ?: return false
+        val alive = runCatching { port.isAlive(b.binder) }.getOrDefault(false)
+        if (alive) return false
+        val a = current
+        onLost()
+        if (a != null) release(a) else bound = null
+        return true
+    }
+
     @Synchronized fun bind(timeoutMs: Long): FoxBindResult {
         release()
         val first = bindOnce(timeoutMs)
@@ -160,6 +180,7 @@ class FoxBinder<B>(
         if (!stale) {
             return when (first.status) {
                 FoxBindStatus.NULL_BINDING -> first.copy(detail = first.detail + "; Fox is disabled")
+                FoxBindStatus.REFUSED -> first.copy(detail = first.detail + diag())
                 else -> first
             }
         }
@@ -174,9 +195,14 @@ class FoxBinder<B>(
             second.copy(recoveredStale = true)
         } else {
             val how = if (first.status == FoxBindStatus.REFUSED) "one delayed retry" else "one stale :fox recovery"
-            second.copy(detail = "${second.detail} (after $how; first attempt: ${first.detail})")
+            // A refusal is the system's answer, not a callback timeout: name
+            // the platform facts that explain it (P1.4, device A10).
+            val why = if (second.status == FoxBindStatus.REFUSED) diag() else ""
+            second.copy(detail = "${second.detail} (after $how; first attempt: ${first.detail})$why")
         }
     }
+
+    private fun diag(): String = runCatching { port.diagnose() }.getOrDefault("").let { if (it.isBlank()) "" else " [$it]" }
 
     private fun bindOnce(timeoutMs: Long): FoxBindResult {
         attempts++
