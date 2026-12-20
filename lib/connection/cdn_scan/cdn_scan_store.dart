@@ -8,10 +8,9 @@
 ///  * `cdnSni`  ← the server names those edges passed with (≤ 3)
 ///    (`--psiphon-cdn-sni`; the core pairs every edge with every name and
 ///    once without one);
-///  * `cdnSets` ← psiphon's built-in lists of the same CDNs
-///    (`--psiphon-cdn-sets`), so when the scanned edges age out the core
-///    still falls back to its own corpus of THOSE CDNs (with addresses
-///    alone the core would drop every built-in list);
+///  * `cdnSets` ← cleared (owner decision 2026-12-20): with addresses
+///    set and no lists named, the core tries only the scanned edges, so
+///    no `--psiphon-cdn-sets` flag reaches it;
 ///  * `psiphonFronting` ← cdn (`--psiphon-mode cdn`).
 /// The values replaced are kept (memory + disk) so the user can undo.
 library;
@@ -213,7 +212,7 @@ CdnApplyPlan? planCdnApply(
   return CdnApplyPlan(
     ips: use.map((r) => r.ip).join(','),
     sni: snis.join(','),
-    sets: [for (final f in fams) ...cdnSpecOf(f).coreSets].join(','),
+    sets: '',
     count: use.length,
   );
 }

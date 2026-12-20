@@ -77,7 +77,7 @@ class CdnFamilySpec {
   final String serverSignature;
 
   /// The psiphon built-in edge lists of this family
-  /// (`--psiphon-cdn-sets`), kept behind the scanned edges as a fallback.
+  /// (`--psiphon-cdn-sets`). Reference only: apply leaves the sets empty.
   final List<String> coreSets;
 
   /// Short label shown on a result row.

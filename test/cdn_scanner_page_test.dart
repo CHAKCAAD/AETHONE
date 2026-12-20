@@ -140,8 +140,7 @@ void main() {
     expect(c.cdnIps.split(',').length, 10);
     expect(c.cdnIps.split(',').first, '23.48.203.10');
     expect(c.cdnSni.split(','), containsAll(['a248.e.akamai.net', 'b-cdn.net']));
-    expect(c.cdnSets, contains('psiphon-akamai'));
-    expect(c.cdnSets, contains('psiphon-bunny'));
+    expect(c.cdnSets, '');
     expect(cdnScanApplyRevision.value, revision + 1);
     expect(find.text(_en.cdnScanApplied(10)), findsOneWidget);
     expect(find.text(_en.cdnScanInUse), findsOneWidget);

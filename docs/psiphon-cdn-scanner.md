@@ -155,10 +155,10 @@ measure.
    * `cdnSni` = the names those edges passed with (≤ 3; a bunny edge always
      brings `b-cdn.net`, since bunny's certificate only covers its names —
      Akamai edges accept any name);
-   * `cdnSets` = psiphon's built-in lists of the same CDNs
-     (`psiphon-akamai,curated-fronting,legacy-android-overrides`
-     [+ `psiphon-bunny`]) — keeps a fallback behind the scanned edges,
-     because addresses alone would switch every built-in list off;
+   * `cdnSets` = cleared (owner decision, 2026-12-20): with addresses set
+     and no lists named, the core tries only the scanned edges, so no
+     `--psiphon-cdn-sets` flag is passed. (An earlier version kept the
+     CDN's built-in lists as a fallback.)
    * `psiphonFronting = cdn`.
    Snackbar «Undo» restores the exact previous four values; «Restore previous
    settings» (persisted) restores what the scanner first replaced.
@@ -174,7 +174,8 @@ every Akamai name passed the name check here (an uncensored network). The
 plan it produced:
 `--psiphon-cdn-ips 169.150.249.163,23.62.230.175,…` (10),
 `--psiphon-cdn-sni b-cdn.net,www.akamai.com,snapp.ir`,
-`--psiphon-cdn-sets psiphon-bunny,psiphon-akamai,curated-fronting,legacy-android-overrides`.
+and (at the time) `--psiphon-cdn-sets psiphon-bunny,psiphon-akamai,curated-fronting,legacy-android-overrides`;
+apply now leaves the sets empty.
 A Cloudflare address probed with an Akamai name fails at the handshake, as
 it must. (The first live run used `Host: www.akamai.com` for the check and
 every Akamai edge read «wrong server»: that site sits behind a bot wall that

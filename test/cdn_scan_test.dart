@@ -209,7 +209,7 @@ void main() {
       expect(_edge('x', [100, 100], 3).usable, isTrue); // 2 of 3
     });
 
-    test('the plan: ≤10 usable edges in order, ≤3 names, the CDN lists', () {
+    test('the plan: ≤10 usable edges in order, ≤3 names, no built-in lists', () {
       final ranked = [
         for (var i = 1; i <= 12; i++)
           _edge('10.0.0.$i', [100 + i, 100 + i], 2,
@@ -220,7 +220,7 @@ void main() {
       expect(plan.count, 10);
       expect(plan.ips.split(','), [for (var i = 1; i <= 10; i++) '10.0.0.$i']);
       expect(plan.sni, 'digikala.com,a248.e.akamai.net');
-      expect(plan.sets, 'psiphon-akamai,curated-fronting,legacy-android-overrides');
+      expect(plan.sets, '');
       expect(planCdnApply([_edge('1.2.3.4', [1], 1)]), isNull);
     });
 
@@ -232,7 +232,7 @@ void main() {
         _edge('2.0.0.1', [13, 13], 2, f: CdnFamily.bunny, sni: 'b-cdn.net'),
       ])!;
       expect(plan.sni.split(','), ['a248.e.akamai.net', 'digikala.com', 'b-cdn.net']);
-      expect(plan.sets.split(','), contains('psiphon-bunny'));
+      expect(plan.sets, '');
     });
 
     test('apply writes the four settings, undo restores them exactly', () {
@@ -245,6 +245,7 @@ void main() {
       expect(c.psiphonFronting, PsiphonFronting.cdn);
       expect(c.cdnIps, '1.0.0.1');
       expect(c.cdnSni, 'a248.e.akamai.net');
+      expect(c.cdnSets, '');
       expect(plan.appliedIn(c), isTrue);
       before.restoreInto(c);
       expect(c.psiphonFronting, PsiphonFronting.auto);
@@ -268,10 +269,7 @@ void main() {
           ['--psiphon-cdn-sni', 'a248.e.akamai.net,digikala.com']));
       expect(args, containsAllInOrder(
           ['--psiphon-cdn-ips', '23.215.0.10,2.16.53.11']));
-      expect(args, containsAllInOrder([
-        '--psiphon-cdn-sets',
-        'psiphon-akamai,curated-fronting,legacy-android-overrides',
-      ]));
+      expect(args.contains('--psiphon-cdn-sets'), isFalse);
       // Defaults stay untouched: no scanner, no psiphon CDN flag.
       final fresh = AetherArguments.coreArgs(
           CoreSettings(), ProtocolId.masque, ProtocolId.psiphonOnly);

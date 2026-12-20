@@ -100,7 +100,7 @@ const Map<String, String> _cdnScanFa = {
   'cdnScanAgoDay': '\u2066{n}\u2069 روز پیش',
   'cdnScanSaved': 'نتیجه آخرین اسکن • {ago}',
   'cdnScanHowTitle': 'چطور کار می‌کند',
-  'cdnScanHow': 'هر لبه همان‌طور آزمایش می‌شود که سایفون از آن استفاده می‌کند: اتصال TLS با نامی که شبکه شما اجازه می‌دهد و سپس درخواستی که خود CDN باید به آن پاسخ دهد. فقط لبه‌هایی که دو بار موفق شوند «آماده» حساب می‌شوند. با «استفاده» نشانی‌ها، نام سرور و فهرست‌های پشتیبان همان CDN خودکار تنظیم می‌شوند.',
+  'cdnScanHow': 'هر لبه همان‌طور آزمایش می‌شود که سایفون از آن استفاده می‌کند: اتصال TLS با نامی که شبکه شما اجازه می‌دهد و سپس درخواستی که خود CDN باید به آن پاسخ دهد. فقط لبه‌هایی که دو بار موفق شوند «آماده» حساب می‌شوند. با «استفاده» نشانی‌ها و نام سرور خودکار تنظیم می‌شوند.',
   'cdnScanRank': 'رتبه \u2066{n}\u2069',
 };
 
@@ -148,7 +148,7 @@ const Map<String, String> _cdnScanEn = {
   'cdnScanAgoDay': '{n} days ago',
   'cdnScanSaved': 'Last scan • {ago}',
   'cdnScanHowTitle': 'How it works',
-  'cdnScanHow': 'Each edge is tested the way Psiphon uses it: a TLS connection with a server name your network lets through, then a request the CDN itself must answer. Only edges that pass twice count as ready. “Use” sets the addresses, the server name and that CDN\'s backup lists for you.',
+  'cdnScanHow': 'Each edge is tested the way Psiphon uses it: a TLS connection with a server name your network lets through, then a request the CDN itself must answer. Only edges that pass twice count as ready. “Use” sets the addresses and the server name for you.',
   'cdnScanRank': 'Rank {n}',
 };
 
@@ -196,7 +196,7 @@ const Map<String, String> _cdnScanRu = {
   'cdnScanAgoDay': '{n} дн. назад',
   'cdnScanSaved': 'Последнее сканирование • {ago}',
   'cdnScanHowTitle': 'Как это работает',
-  'cdnScanHow': 'Каждый узел проверяется так, как его использует Psiphon: TLS-соединение с именем сервера, которое пропускает ваша сеть, затем запрос, на который должен ответить сам CDN. Готовыми считаются только узлы, прошедшие проверку дважды. «Использовать» само задаёт адреса, имя сервера и резервные списки этого CDN.',
+  'cdnScanHow': 'Каждый узел проверяется так, как его использует Psiphon: TLS-соединение с именем сервера, которое пропускает ваша сеть, затем запрос, на который должен ответить сам CDN. Готовыми считаются только узлы, прошедшие проверку дважды. «Использовать» само задаёт адреса и имя сервера.',
   'cdnScanRank': 'Место {n}',
 };
 
@@ -244,7 +244,7 @@ const Map<String, String> _cdnScanZh = {
   'cdnScanAgoDay': '{n} 天前',
   'cdnScanSaved': '上次扫描 • {ago}',
   'cdnScanHowTitle': '工作原理',
-  'cdnScanHow': '每个节点都按 Psiphon 的实际用法测试：使用您的网络放行的服务器名称建立 TLS 连接，然后发送一个必须由该 CDN 本身应答的请求。只有两次通过的节点才算可用。“使用”会自动设置地址、服务器名称和该 CDN 的备用列表。',
+  'cdnScanHow': '每个节点都按 Psiphon 的实际用法测试：使用您的网络放行的服务器名称建立 TLS 连接，然后发送一个必须由该 CDN 本身应答的请求。只有两次通过的节点才算可用。“使用”会自动设置地址和服务器名称。',
   'cdnScanRank': '第 {n} 名',
 };
 
@@ -292,6 +292,6 @@ const Map<String, String> _cdnScanTk = {
   'cdnScanAgoDay': '{n} gün öň',
   'cdnScanSaved': 'Soňky skanirleme • {ago}',
   'cdnScanHowTitle': 'Nähili işleýär',
-  'cdnScanHow': 'Her düwün Psiphon-yň ulanyşy ýaly barlanýar: ulgamyňyzyň goýberýän serwer ady bilen TLS baglanyşygy, soňra CDN-iň özüniň jogap bermeli haýyşy. Diňe iki gezek üstünlikli geçen düwünler taýýar hasaplanýar. «Ulan» salgylary, serwer adyny we şol CDN-iň ätiýaçlyk sanawlaryny özi sazlaýar.',
+  'cdnScanHow': 'Her düwün Psiphon-yň ulanyşy ýaly barlanýar: ulgamyňyzyň goýberýän serwer ady bilen TLS baglanyşygy, soňra CDN-iň özüniň jogap bermeli haýyşy. Diňe iki gezek üstünlikli geçen düwünler taýýar hasaplanýar. «Ulan» salgylary we serwer adyny özi sazlaýar.',
   'cdnScanRank': '{n}-nji orun',
 };
