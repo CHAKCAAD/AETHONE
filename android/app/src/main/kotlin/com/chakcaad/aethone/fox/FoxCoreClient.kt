@@ -16,6 +16,8 @@ import android.os.Message
 import android.os.Messenger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
@@ -29,7 +31,7 @@ import java.util.concurrent.locks.ReentrantLock
 /// required), and "connected" is only reported after start + a status that
 /// shows the loopback listener up. Nothing here touches the VPN service or
 /// any other protocol.
-class FoxCoreClient(context: Context) {
+class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     data class Reply(val ok: Boolean, val json: String?, val error: String?, val pid: Int, val serviceDied: Boolean = false)
 
     companion object {
@@ -56,6 +58,12 @@ class FoxCoreClient(context: Context) {
     @Volatile var lastBind: FoxBindResult? = null
         private set
     private val bindLock = Any()
+
+    /// M2.0: bounded warm window after a healthy release (see [FoxWarmIdle]).
+    private val warm = FoxWarmIdle(warmTtlMs)
+    private val idleTimer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "fox-idle").apply { isDaemon = true }
+    }
 
     private val replyMessenger = Messenger(Handler(replyThread.looper) { m ->
         val s = slot
@@ -178,6 +186,7 @@ class FoxCoreClient(context: Context) {
 
     fun bind(timeoutMs: Long = 5_000): Boolean = synchronized(bindLock) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "blocking call on main thread" }
+        warm.onUse() // M2.0: a pending idle retire is now stale
         if (link.needsRestart()) restart()
         // P1.4: a link whose :fox already died (death callback still in
         // flight) is dropped before deciding we are bound.
@@ -238,8 +247,22 @@ class FoxCoreClient(context: Context) {
     }
 
     fun close() {
+        warm.onGone()
+        idleTimer.shutdownNow()
         unbind()
         replyThread.quitSafely()
+    }
+
+    /// M2.0: retire a warm, unbound :fox whose window expired. Runs on the
+    /// fox-idle thread under [bindLock], so a real request waits for it and
+    /// then starts a new process (the proven P1.5 rebind-after-retire path).
+    /// Never starts a process just to retire it: skipped when no :fox lives.
+    private fun retireIfIdle(t: Long) = synchronized(bindLock) {
+        if (warm.onExpired(t) != FoxWarmIdle.Decision.RETIRE) return@synchronized
+        if (service != null) return@synchronized // someone bound meanwhile
+        if (runCatching { port.foxPids() }.getOrDefault(emptyList()).isEmpty()) return@synchronized // reclaimed
+        if (bind(5_000)) shutdown()
+        warm.onGone()
     }
 
     fun call(what: Int, data: Bundle? = null, timeoutMs: Long = 15_000): Reply {
@@ -351,6 +374,13 @@ class FoxCoreClient(context: Context) {
         // core is never left mapped. (P1.4 retired after every check; on the
         // device every bind after that retire was refused.)
         if (last.ok) unbind() else shutdown()
+        // M2.0: bound the warm window (healthy only; a failed check already retired).
+        if (last.ok) {
+            val t = warm.onHealthyRelease()
+            runCatching { idleTimer.schedule({ runCatching { retireIfIdle(t) } }, warm.ttlMs, TimeUnit.MILLISECONDS) }
+        } else {
+            warm.onGone()
+        }
         if (last.ok) {
             store.markHealthy()
         } else {
