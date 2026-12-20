@@ -12,13 +12,16 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../connection/cdn_scan/cdn_scan_store.dart';
 import '../../../connection/connection_store.dart';
 import '../../../connection/core_settings.dart';
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
+import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import 'core_pro_pages.dart' show proPsiphonSection;
+import 'psiphon_cdn_scanner_page.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 import 'telegram_proxy_row.dart';
@@ -142,6 +145,31 @@ class PsiphonSettingsPage extends StatelessWidget {
               ),
               const SubSectionDivider(),
               SettingInfoText(frontingDesc),
+              // The one-tap edge scanner: finds working edges and writes
+              // the fields below (and the mode) itself.
+              const SubSectionDivider(),
+              SettingNavRow(
+                keyId: 'cdn-scanner',
+                icon: AppAssets.iconScan1,
+                title: strings.cdnScanEntryTitle,
+                // Read inside the live builder: the count follows an apply.
+                description: cdnEdgesInUse(core) > 0
+                    ? strings.cdnScanEntryInUse(cdnEdgesInUse(core))
+                    : strings.cdnScanEntryDesc,
+                onTap: () => Navigator.of(context).push(
+                  aethPageRoute<void>(
+                    style: store.effectiveMotionStyle(context),
+                    builder: (_) => PsiphonCdnScannerPage(store: store),
+                  ),
+                ),
+              ),
+              // Keyed on the scanner's apply revision: after an apply or
+              // an undo the fields show the values written for them.
+              KeyedSubtree(
+                key: ValueKey('cdn-fields-${cdnScanApplyRevision.value}'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
               const SubSectionDivider(),
               SettingField(
                 keyId: 'cdn-sni',
@@ -173,6 +201,9 @@ class PsiphonSettingsPage extends StatelessWidget {
               ),
               const SubSectionDivider(),
               SettingInfoText(strings.cdnSetsDesc),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
