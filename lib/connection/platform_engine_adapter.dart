@@ -68,6 +68,7 @@ import 'app_tunnel.dart';
 import 'connection_state.dart';
 import 'country_routes.dart';
 import 'core_log.dart';
+import 'core_pro_settings.dart';
 import 'core_settings.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
@@ -170,11 +171,18 @@ class AetherArguments {
   static List<String> withoutTorBridgeArgs(List<String> args) {
     final out = <String>[];
     for (var i = 0; i < args.length; i++) {
-      if (args[i] == '--tor-bridge') {
+      // Pro mode — tor's own relay / HTTP options belong to the in-process
+      // arti too, never to the external tor.exe.
+      if (args[i] == '--tor-bridge' ||
+          args[i] == '--tor-relays' ||
+          args[i] == '--tor-relay-ports' ||
+          args[i] == '--tor-http') {
         i++; // skip its value too
         continue;
       }
-      if (args[i] == '--no-tor-bridges') continue;
+      if (args[i] == '--no-tor-bridges' || args[i] == '--tor-bridges') {
+        continue;
+      }
       out.add(args[i]);
     }
     return out;
@@ -509,16 +517,20 @@ class AetherArguments {
     // [handshakeViaValue]) and gool's `--nat64` exit country.
     final via = handshakeViaValue(core, leg, overlay);
     if (via != null) a.addAll(['--handshake-via', via]);
-    if (leg == ProtocolId.gool && core.nat64Exit != Nat64Exit.auto) {
-      a.addAll(['--nat64', core.nat64Exit.name.toUpperCase()]);
-    }
+    final nat64 = nat64Value(core, leg);
+    if (nat64 != null) a.addAll(['--nat64', nat64]);
 
     // -- v1.1 TLS: the fingerprint customizer is retired (every switch only
     // moved the ClientHello away from the Chrome one the core mimics).
     if (core.tlsVerify) a.add('--tls-verify');
     // The two Chrome extensions the core leaves out by default — opt-in.
-    if (core.chromeFingerprint) {
-      a.addAll(['--tls-cert-compression', 'brotli', '--tls-alps', 'new']);
+    // Pro mode — the whole TLS fingerprint lab folds here (tls.rs reads it
+    // for every handshake of every protocol: MASQUE H2/H3, the WARP API,
+    // the ECH DoH lookup), cert-compression + ALPS first, so the v1.1
+    // «fuller Chrome» switch keeps its exact bytes.
+    for (final (flag, value) in core.pro.tlsArgs) {
+      a.add(flag);
+      if (value != null) a.add(value);
     }
 
     // -- v1.1 manual endpoint (`--peer ip:port`, skips the scan) — only
@@ -577,8 +589,223 @@ class AetherArguments {
       }
     }
 
+    // -- Pro mode (blob schema 4): every remaining option of the core,
+    // appended LAST so every pre-Pro argument keeps its exact position.
+    a.addAll(proArgs(core, leg, overlay));
+
     return a;
   }
+
+  /// The WARP leg the core actually runs for this selection (null = no
+  /// WARP tunnel at all: tor-only / psiphon-only). Mirrors [protocolArgs]:
+  /// AUTO resolves to MASQUE, the reverse family forces the TCP-capable
+  /// legs (WireGuard / GOOL Classic → MASQUE).
+  static ProtocolId? runningLeg(ProtocolId leg, ProtocolId? overlay) {
+    if (overlay == ProtocolId.torOnly || overlay == ProtocolId.psiphonOnly) {
+      return null;
+    }
+    final reverse = overlay == ProtocolId.torReverse ||
+        overlay == ProtocolId.psiphonReverse;
+    if (leg == ProtocolId.auto) return ProtocolId.masque;
+    if (reverse &&
+        (leg == ProtocolId.wireguard || leg == ProtocolId.goolClassic)) {
+      return ProtocolId.masque;
+    }
+    return leg;
+  }
+
+  /// Whether the session's MASQUE hops run over HTTP/2 (the user's switch,
+  /// or forced by a reverse family mode — lib.rs sets AETHER_MASQUE_HTTP2=1
+  /// for --tor-reverse / --psiphon-reverse).
+  static bool runsHttp2(CoreSettings core, ProtocolId? overlay) =>
+      core.h2Transport ||
+      overlay == ProtocolId.torReverse ||
+      overlay == ProtocolId.psiphonReverse;
+
+  /// gool's `--nat64` for this session (gool over MASQUE only — nat64.rs;
+  /// lib.rs warns it is ignored elsewhere): the Pro mode's own spec when it
+  /// is set, else the main page's single-country pick.
+  static String? nat64Value(CoreSettings core, ProtocolId leg) {
+    if (leg != ProtocolId.gool) return null;
+    if (core.pro.nat64Mode != Nat64ProMode.follow) return core.pro.nat64Value;
+    if (core.nat64Exit == Nat64Exit.auto) return null;
+    return core.nat64Exit.name.toUpperCase();
+  }
+
+  /// Pro mode → CLI (Aether 2.5.0 cli.rs). Each flag folds only when its
+  /// value differs from the core's own default, is valid, and only where
+  /// the core reads it, so it can never be the reason a start is refused.
+  static List<String> proArgs(
+    CoreSettings core,
+    ProtocolId leg,
+    ProtocolId? overlay,
+  ) {
+    final p = core.pro;
+    final a = <String>[];
+    final run = runningLeg(leg, overlay);
+    final warp = run != null; // a WARP tunnel runs (not tor/psiphon-only)
+    final masqueHops = run == ProtocolId.masque ||
+        run == ProtocolId.gool ||
+        run == ProtocolId.mim;
+    final wgHops = run == ProtocolId.wireguard || run == ProtocolId.goolClassic;
+    final h2 = runsHttp2(core, overlay);
+
+    // -- Connection.
+    if (warp && p.httpProxy && isValidHttpProxyPort(p.httpProxyPort)) {
+      a.addAll(['--http-proxy', '127.0.0.1:${p.httpProxyPort}']);
+    }
+    if (warp && p.exitLocSecs != 60) {
+      a.addAll(['--exit-loc-secs', '${p.exitLocSecs}']);
+    }
+    if (p.stats) {
+      a.add('--stats');
+      if (p.statsSecs != 60) a.addAll(['--stats-secs', '${p.statsSecs}']);
+    }
+    // --wg-peer: the WireGuard dial (modes/wireguard.rs) and the classic
+    // gool outer hop fallback (endpoints.rs wiw_endpoints_with_fallback).
+    final wgPeer = p.wgPeer.trim();
+    if (wgHops && wgPeer.isNotEmpty && isValidEndpoint(wgPeer)) {
+      a.addAll(['--wg-peer', wgPeer]);
+    }
+
+    // -- Protocol hops. Each set only for its own protocol: naming a wiw /
+    // mim hop SELECTS that protocol in the core (prompt.rs
+    // protocol_without_asking, gool.rs gool_classic), and a malformed one
+    // refuses the start on every protocol (lib.rs wiw/mim_endpoints_from_env).
+    final goolPeer = p.goolPeer.trim();
+    if (run == ProtocolId.gool &&
+        goolPeer.isNotEmpty &&
+        isValidEndpoint(goolPeer)) {
+      a.addAll(['--gool-peer', goolPeer]);
+    }
+    if (run == ProtocolId.goolClassic) {
+      if (p.wiwScan) {
+        a.add('--wiw-scan');
+      } else if (hopPairError(p.wiwOuter, p.wiwInner) == null) {
+        if (p.wiwOuter.trim().isNotEmpty) {
+          a.addAll(['--wiw-outer', p.wiwOuter.trim()]);
+        }
+        if (p.wiwInner.trim().isNotEmpty) {
+          a.addAll(['--wiw-inner', p.wiwInner.trim()]);
+        }
+      }
+    }
+    if (run == ProtocolId.mim) {
+      if (p.mimScan) {
+        a.add('--mim-scan');
+      } else if (hopPairError(p.mimOuter, p.mimInner) == null) {
+        if (p.mimOuter.trim().isNotEmpty) {
+          a.addAll(['--mim-outer', p.mimOuter.trim()]);
+        }
+        if (p.mimInner.trim().isNotEmpty) {
+          a.addAll(['--mim-inner', p.mimInner.trim()]);
+        }
+      }
+    }
+    if (wgHops) {
+      if (p.wgKeepalive != 5) a.addAll(['--keepalive', '${p.wgKeepalive}']);
+      if (!p.wgProfileRetry) a.add('--no-profile-retry');
+    }
+
+    // -- MASQUE transport & timing.
+    // --opener goes ahead of every HTTP/3 handshake (opener.rs): HTTP/3
+    // MASQUE hops only. --no-quic-v2 (the existing switch) only trims
+    // `auto`, so the two never contradict.
+    if (masqueHops && !h2 && p.opener != MasqueOpener.auto) {
+      a.addAll(['--opener', openerValue(p.opener)]);
+    }
+    final h2Peer = p.h2Peer.trim();
+    if (masqueHops && h2 && h2Peer.isNotEmpty && isValidEndpoint(h2Peer)) {
+      a.addAll(['--h2-peer', h2Peer]);
+    }
+    if (warp && !p.dataCheck) a.add('--no-data-check');
+    if (warp && p.validateSecs != 10) {
+      a.addAll(['--validate-secs', '${p.validateSecs}']);
+    }
+    if (masqueHops && p.startupSecs != 30) {
+      a.addAll(['--startup-secs', '${p.startupSecs}']);
+    }
+    if (warp && p.reconnectSecs != 2) {
+      a.addAll(['--reconnect-secs', '${p.reconnectSecs}']);
+    }
+
+    // -- Encryption & TLS. --insecure covers the Zero Trust sign-in, the
+    // bridge fetches, the WARP API and the DoH lookup — every mode.
+    if (p.insecure) a.add('--insecure');
+    final echDomain = p.echDomain.trim();
+    if (core.echMode == EchMode.auto &&
+        echDomain.isNotEmpty &&
+        isValidSni(echDomain)) {
+      a.addAll(['--ech-domain', normalizeSni(echDomain)]);
+    }
+
+    // -- Zero Trust (zerotrust.rs / provision.rs). Enrolment keeps its own
+    // identity files (<config>-team-<team>.toml), never the consumer one.
+    // --access-email is NOT offered: it waits for a one-time code on stdin.
+    final team = p.ztTeamName;
+    if (warp && team != null) {
+      a.addAll(['--team', team]);
+      final id = p.ztAccessId.trim();
+      final secret = p.ztAccessSecret.trim();
+      if (isValidCredential(id) && isValidCredential(secret)) {
+        a.addAll(['--access-id', id, '--access-secret', secret]);
+      }
+      final token = p.ztAccessToken.trim();
+      if (looksLikeJwt(token)) a.addAll(['--access-token', token]);
+      if (p.ztGateway) a.add('--gateway');
+    }
+
+    // -- WARP API (account.rs check_api_settings refuses anything else).
+    if (warp) {
+      final address = p.apiAddress.trim();
+      if (address.isNotEmpty && isValidApiAddress(address)) {
+        a.addAll(['--api-address', address]);
+      }
+      final sni = p.apiSni.trim();
+      if (sni.isNotEmpty && isValidApiName(sni)) {
+        a.addAll(['--api-sni', normalizeSni(sni)]);
+      }
+      final host = p.apiHost.trim();
+      if (host.isNotEmpty && isValidApiName(host)) {
+        a.addAll(['--api-host', normalizeSni(host)]);
+      }
+    }
+
+    // -- Advanced.
+    if (p.perf != PerfProfile.auto) a.addAll(['--perf', p.perf.name]);
+
+    // -- Tor family gaps (tor.rs / bridges.rs; shown on the Tor page). The
+    // external tor.exe path strips these with the bridges
+    // ([withoutTorBridgeArgs]).
+    if (overlay != null && overlay.isTor) {
+      final relays = p.torRelaysValue;
+      if (relays != null) a.addAll(['--tor-relays', relays]);
+      if (p.torRelayPortsAny) a.addAll(['--tor-relay-ports', 'any']);
+      if (p.torBridgesFirst && core.torBridges == TorBridgePolicy.auto) {
+        a.add('--tor-bridges');
+      }
+      if (p.torHttp && isValidHttpProxyPort(p.torHttpPort) &&
+          p.torHttpPort != p.httpProxyPort) {
+        a.addAll(['--tor-http', '127.0.0.1:${p.torHttpPort}']);
+      }
+    }
+    // -- Psiphon family gap (psiphon.rs http_listen_address).
+    if (overlay != null && overlay.isPsiphon) {
+      if (p.psiphonHttp && isValidHttpProxyPort(p.psiphonHttpPort) &&
+          p.psiphonHttpPort != p.httpProxyPort) {
+        a.addAll(['--psiphon-http', '127.0.0.1:${p.psiphonHttpPort}']);
+      }
+    }
+    return a;
+  }
+
+  /// Pro mode — the env-only tunables (cli.rs «the last few have no flag of
+  /// their own»), only those that differ from the core's defaults. The
+  /// adapter plants them after its inventory cleanup; 2.5.0's settings.rs
+  /// falls back to the process environment for every key the CLI did not
+  /// set, on Android (bionic setenv) and the desktops (setenv /
+  /// SetEnvironmentVariableW) alike.
+  static Map<String, String> proEnv(CoreSettings core) => core.pro.envTunables;
 
   /// Aether 2.5.0 — the `--handshake-via` value for this session, or null.
   /// Only where the core can honor it (handoff.rs check_setting /
@@ -2279,6 +2506,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             '${config.coreSettings.torBridgeSecs}',
           );
         }
+        // Pro mode — the tor family's other env-only tunables.
+        for (final e in config.coreSettings.pro.torEnv.entries) {
+          setAetherEnvVar(e.key, e.value);
+        }
       }
       if (overlay != null && overlay.isPsiphon) {
         if (config.coreSettings.psiphonReadySecs != 180) {
@@ -2287,6 +2518,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
             '${config.coreSettings.psiphonReadySecs}',
           );
         }
+      }
+      // Pro mode — the env-only core tunables (only what differs from the
+      // core's defaults; the cleanup above removed any earlier session's).
+      for (final e in AetherArguments.proEnv(
+        coreOverride ?? config.coreSettings,
+      ).entries) {
+        setAetherEnvVar(e.key, e.value);
       }
 
       final core = _core =

@@ -30,6 +30,7 @@ library;
 import 'dart:convert';
 import 'dart:io' show InternetAddress, InternetAddressType;
 
+import 'core_pro_settings.dart';
 import 'sni_catalog.dart' show CustomSni;
 
 /// The core's own built-in MASQUE server name (consts.rs
@@ -198,8 +199,10 @@ enum NoizeProfile {
 }
 
 /// Core log verbosity (`--log-level`; the app default stays `info`, the
-/// value every previous build shipped).
-enum CoreLogLevel { info, debug, trace }
+/// value every previous build shipped). Pro mode (Aether 2.5.0 lib.rs
+/// run_with accepts error | warn | info | debug | trace) adds the two
+/// quieter levels — appended so the persisted names never move.
+enum CoreLogLevel { info, debug, trace, warn, error }
 
 /// Psiphon fronting shape (`--psiphon-mode`).
 enum PsiphonFronting { auto, cdn, direct }
@@ -268,7 +271,8 @@ class CoreSettings {
     // on every connect). Both are explicit, so the core never asks stdin.
     this.reuseLastScan = true,
     this.manualPeer = '',
-    this.chromeFingerprint = false,
+    bool chromeFingerprint = false,
+    CoreProSettings? pro,
     // v4.34 — MASQUE's default transport is HTTP/2 over TCP (owner
     // round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»); H3/QUIC is
     // now the OPT-IN. Existing installs keep their persisted pick.
@@ -322,7 +326,15 @@ class CoreSettings {
     this.nat64Exit = Nat64Exit.auto,
   })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
         customSnis = customSnis ?? <CustomSni>[],
-        masqueSniOrder = masqueSniOrder ?? <String>[];
+        masqueSniOrder = masqueSniOrder ?? <String>[],
+        pro = pro ?? CoreProSettings() {
+    if (chromeFingerprint) this.chromeFingerprint = true;
+  }
+
+  /// Pro mode (blob schema 4) — every remaining option of the pinned core
+  /// (see core_pro_settings.dart). Its defaults are the core's own, so a
+  /// fresh object folds nothing.
+  CoreProSettings pro;
 
   // ---- TLS ClientHello fragmentation (the owner's headline section) ----
   FragmentPreset fragmentPreset;
@@ -412,7 +424,23 @@ class CoreSettings {
   /// v1.1 — true ⇒ `--tls-cert-compression brotli --tls-alps new`: the two
   /// extensions real Chrome sends that the core leaves out by default, so
   /// the ClientHello reads closer to a real browser.
-  bool chromeFingerprint;
+  ///
+  /// Pro mode (schema 4) — the switch is now a VIEW of the TLS fingerprint
+  /// lab ([CoreProSettings]): on ⇔ the lab offers brotli + ALPS «new»
+  /// (any other lab field may be set on top). Setting it writes those two
+  /// lab fields, so the argument bytes are exactly the v1.1 ones.
+  bool get chromeFingerprint =>
+      pro.tlsCertCompression.trim() == 'brotli' &&
+      pro.tlsAlps == TlsAlps.current;
+  set chromeFingerprint(bool on) {
+    if (on) {
+      pro.tlsCertCompression = 'brotli';
+      pro.tlsAlps = TlsAlps.current;
+    } else if (chromeFingerprint) {
+      pro.tlsCertCompression = '';
+      pro.tlsAlps = TlsAlps.none;
+    }
+  }
 
   // ---- scan / endpoint ----
 
@@ -608,10 +636,21 @@ class CoreSettings {
   /// v3 (Aether 2.5.0) — [masqueSnis] (a list) replaces the single
   /// `masqueSni`, plus the handshake-via and NAT64 keys. A v2 blob's
   /// `masqueSni` seeds the list; v1 keeps its own migration.
-  static const int blobVersion = 3;
+  ///
+  /// v4 (Pro mode) — the `pro` map ([CoreProSettings]) and the two quieter
+  /// log levels. The schema number lives under `schema`; the `v` key stays
+  /// [legacyReaderVersion] (3) on purpose: a 1.0.6 build accepts only
+  /// v ∈ {1,2,3} and would reset EVERY setting on an unknown `v`, while
+  /// with `v: 3` it reads all its own keys (they are all still written,
+  /// `chromeFingerprint` included) and simply ignores `pro`/`schema`.
+  static const int blobVersion = 4;
+
+  /// The `v` a schema-4 blob carries for the older readers (see above).
+  static const int legacyReaderVersion = 3;
 
   Map<String, dynamic> toJson() => {
-        'v': blobVersion,
+        'v': legacyReaderVersion,
+        'schema': blobVersion,
         'fragmentPreset': fragmentPreset.name,
         'fragmentSize': fragmentSize,
         'fragmentDelay': fragmentDelay,
@@ -661,6 +700,8 @@ class CoreSettings {
         'handshakeViaCountry': handshakeViaCountry,
         'handshakeViaProxy': handshakeViaProxy,
         'nat64Exit': nat64Exit.name,
+        // Schema 4 — Pro mode (older builds ignore the key).
+        'pro': pro.toJson(),
       };
 
   /// Parses a persisted blob; a malformed/old blob returns the built-in
@@ -669,9 +710,14 @@ class CoreSettings {
     if (raw is! Map) return CoreSettings();
     final m = raw.cast<String, dynamic>();
     final version = m['v'];
-    if (version != 1 && version != 2 && version != blobVersion) {
+    if (version != 1 &&
+        version != 2 &&
+        version != legacyReaderVersion &&
+        version != blobVersion) {
       return CoreSettings();
     }
+    // v3 and later share the list-shaped SNI keys (schema 4 writes v: 3).
+    final modern = version == legacyReaderVersion || version == blobVersion;
     final s = CoreSettings();
     T? pickEnum<T extends Enum>(Iterable<T> values, Object? v) {
       if (v is! String) return null;
@@ -689,8 +735,14 @@ class CoreSettings {
     // greaseSigalgs, echGrease, sessionTicket, ocsp, sct, extPermutation,
     // tlsGroups, keyShares, ciphers12/13), perf and keepalive are ignored.
     if (m['tlsVerify'] is bool) s.tlsVerify = m['tlsVerify'];
-    if (m['chromeFingerprint'] is bool) {
-      s.chromeFingerprint = m['chromeFingerprint'];
+    // Schema 4 — the Pro map. A blob without it (every pre-Pro install, or
+    // one an older build re-wrote) migrates the v1.1 switch into the TLS
+    // lab, so its argument bytes stay exactly what they were.
+    final rawPro = m['pro'];
+    if (rawPro is Map) {
+      s.pro = CoreProSettings.fromJson(rawPro);
+    } else if (m['chromeFingerprint'] == true) {
+      s.chromeFingerprint = true;
     }
     if (m['reuseLastScan'] is bool) s.reuseLastScan = m['reuseLastScan'];
     if (m['manualPeer'] is String &&
@@ -706,13 +758,13 @@ class CoreSettings {
     // result falls back to the v2 single key, then to the app default.
     final rawList = m['masqueSnis'];
     final fromList = <String>[
-      if (version == blobVersion && rawList is List)
+      if (modern && rawList is List)
         for (final e in rawList)
           if (e is String && isValidSni(e)) normalizeSni(e),
     ];
     // SNI Manager 2.0 — a blob that carries `customSnis` was written by
     // the manager, whose selection may legitimately be empty (0/6).
-    final managerBlob = version == blobVersion && m['customSnis'] is List;
+    final managerBlob = modern && m['customSnis'] is List;
     if (fromList.isNotEmpty) {
       s.masqueSnis = fromList.toSet().take(kMaxMasqueSnis).toList();
     } else if (managerBlob && rawList is List && rawList.isEmpty) {
