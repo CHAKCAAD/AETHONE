@@ -532,7 +532,7 @@ class _EdgeRow extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${spec.label} · ${edge.sni}',
+                      '${spec.label} • ${edge.sni}',
                       textDirection: TextDirection.ltr,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
