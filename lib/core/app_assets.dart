@@ -398,10 +398,13 @@ abstract final class AppAssets {
         ProtocolId.psiphonReverse => _protoWarpOverPsiphon,
         ProtocolId.psiphonOnly => _protoPsiphonBoth,
         ProtocolId.lantern => protocolLanternLogo(light: light),
-        // v1.2 — the Lantern hybrids carry the owner's Lantern mark (no
-        // dedicated combined artwork was delivered; nothing is invented).
-        ProtocolId.lanternChain ||
-        ProtocolId.lanternReverse => protocolLanternLogo(light: light),
+        // v1.2.2 — the owner's own combined artwork (2026-12-20), one file
+        // per theme, rendered exactly as delivered: «لنترن اور وارپ»
+        // (لایت مود / نایت مود) and «وارپ اور لنترن» (لایت مود / نایت مود).
+        ProtocolId.lanternChain =>
+          '$_protocols/lantern-over-warp-${light ? 'light' : 'dark'}.svg',
+        ProtocolId.lanternReverse =>
+          '$_protocols/warp-over-lantern-${light ? 'light' : 'dark'}.svg',
       };
 
   /// Country flag by ISO code (lowercase), e.g. `ir` → ir.png.

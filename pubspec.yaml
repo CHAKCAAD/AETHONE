@@ -122,6 +122,10 @@ flutter:
     - assets/protocols/warp-over-psiphon.svg
     - assets/protocols/tor-over-warp.svg
     - assets/protocols/warp-over-tor.svg
+    - assets/protocols/lantern-over-warp-light.svg
+    - assets/protocols/lantern-over-warp-dark.svg
+    - assets/protocols/warp-over-lantern-light.svg
+    - assets/protocols/warp-over-lantern-dark.svg
     # --- background patterns: pre-rendered PNGs (v4.10 — the SVGs carry
     # feGaussianBlur which flutter_svg cannot rasterize; rendered via
     # headless Chromium with filters intact; SVG sources stay committed).
