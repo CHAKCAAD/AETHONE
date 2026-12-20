@@ -13,12 +13,16 @@
 ///    does not read it), validates inline, and the page can reset itself.
 library;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/core_pro_settings.dart';
 import '../../connection/core_settings.dart';
+import '../../connection/platform_engine_adapter.dart'
+    show AetherArguments, UpstreamGap;
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -962,6 +966,19 @@ class ProCategoryPage extends StatelessWidget {
           hint: st.upstreamHint,
           defaultText: st.pro('off'),
         ),
+        // Audit D9 — never pretend: the current protocol's reason for not
+        // using the upstream proxy, when it does not.
+        if (AetherArguments.upstreamNotAppliedReason(
+          b.core,
+          b.store.selectedProtocol,
+          windows: defaultTargetPlatform == TargetPlatform.windows,
+          tunnel: b.store.connectionMode == ConnectionMode.tunnel,
+        ) case final gap?)
+          ProNote(switch (gap) {
+            UpstreamGap.lantern => st.upstreamGapLantern,
+            UpstreamGap.windowsRelay => st.upstreamGapRelay,
+            UpstreamGap.torNeedsSocks5 => st.upstreamGapTorSocks,
+          }, tone: ProNoteTone.warn),
       ]),
       b.section(AppAssets.iconSend3, st.pro('httpProxy.t'), [
         b.toggle(

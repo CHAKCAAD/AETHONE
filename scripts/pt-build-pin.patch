@@ -1,4 +1,4 @@
-# AETHONE — pt-build-pin.patch v6 (N8 pin hardening + source-origin proof)
+# AETHONE — pt-build-pin.patch v7 (N8 pin hardening + source-origin proof)
 # Applied by scripts/build_native.sh to the FROZEN Aether pt-build.sh
 # @ 88393a60b4976f334446ce59f125fa7426fa4ec7 (Aether v2.5.0). The patched file is
 # sha256-verified (PT_PATCHED_SHA256 in build_native.sh) before use.
@@ -46,11 +46,17 @@
 #   (runtime smoke, run 49780299305). Same fix psiphon-tunnel-core already
 #   carries. Pin: unchanged (N8, fc105a03c0e0).
 #
+# v7 (CI run 50127122222, desktop linux + all Android native legs): on the
+#   proxy path the official-Go-client verification dir holds a Go module cache,
+#   which Go writes read-only (0444 files / 0555 dirs). The bare 'rm -rf' of it
+#   failed with "Permission denied" and, under 'set -e', aborted a fully
+#   verified build. Cleanup now runs 'chmod -R u+w' first and can never fail
+#   the build. No verification step changed. Pin: unchanged (N8, fc105a03c0e0).
 diff --git a/pt-build.sh b/pt-build.sh
-index 136dbc3..dc92683 100755
+index 136dbc3..9665e7c 100755
 --- a/pt-build.sh
 +++ b/pt-build.sh
-@@ -156,14 +156,139 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
+@@ -156,14 +156,144 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
  work="$(mktemp -d)"
  trap 'rm -rf "$work"' EXIT
  
@@ -154,6 +160,11 @@ index 136dbc3..dc92683 100755
 +        exit 1
 +    fi
 +    goverify="$(mktemp -d)"
++    # AETHONE (CI run 50127122222): Go writes its module cache read-only
++    # (files 0444, dirs 0555), so a bare 'rm -rf' of it fails with
++    # "Permission denied" and, under 'set -e', aborts an otherwise verified
++    # build. Make it writable first; cleanup must never fail the build.
++    rm_goverify() { chmod -R u+w "$goverify" 2>/dev/null || true; rm -rf "$goverify" || true; }
 +    if ! (
 +        export GOFLAGS= GONOPROXY= GONOSUMDB= GOPRIVATE=
 +        export GOPROXY="https://proxy.golang.org,direct" GOSUMDB="sum.golang.org"
@@ -166,22 +177,22 @@ index 136dbc3..dc92683 100755
 +    ) > "$work/lyrebird_goclient_transcript.log" 2>&1; then
 +        cat "$work/lyrebird_goclient_transcript.log" >&2
 +        echo "pt-build: FATAL: the official Go client did NOT verify the signed sumdb record for $module@$version — SOURCE NOT PROVEN, refusing to build (pin $commit)" >&2
-+        rm -rf "$goverify"
++        rm_goverify
 +        exit 1
 +    fi
 +    go_zip="$goverify/gomodcache/cache/download/$module/@v/$version.zip"
 +    if [ ! -f "$go_zip" ]; then
 +        echo "pt-build: FATAL: go-client-verified zip not found in module cache: $go_zip (pin $commit)" >&2
-+        rm -rf "$goverify"
++        rm_goverify
 +        exit 1
 +    fi
 +    go_zip_sha256="$(sha256sum "$go_zip" | awk '{print $1}')"
 +    if [ "$go_zip_sha256" != "$zip_sha256" ]; then
 +        echo "pt-build: FATAL: zip identity mismatch: downloaded $zip_sha256 != go-client-verified $go_zip_sha256 — the verified zip is not the build zip, refusing to build (pin $commit)" >&2
-+        rm -rf "$goverify"
++        rm_goverify
 +        exit 1
 +    fi
-+    rm -rf "$goverify"
++    rm_goverify
 +    echo "pt-build: signed sumdb record verified by the official Go client (GOSUMDB=sum.golang.org); build zip is byte-identical to the verified zip: $go_zip_sha256" >&2
 +    printf '{"path":"proxy","module":"%s","version":"%s","pin":"%s","zip_sha256":"%s","dirhash":"%s","sumdb_response_sha256":"%s","sumdb_goclient":"verified-by-official-go-client","zip_identity":"curl==go-client","goclient_transcript_sha256":"%s"}\n' \
 +        "$module" "$version" "$commit" "$zip_sha256" "$local_h1" \
@@ -191,7 +202,7 @@ index 136dbc3..dc92683 100755
      (cd "$work" && unzip -q lyrebird.zip)
  
      src="$work/$module@$version"
-@@ -196,7 +321,10 @@ mkdir -p "$out"
+@@ -196,7 +326,10 @@ mkdir -p "$out"
          go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0" -o "$out/lyrebird$ext" ./cmd/lyrebird
      else
          export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0

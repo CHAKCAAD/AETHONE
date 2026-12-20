@@ -46,10 +46,12 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/lantern_platform.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
+import '../../../l10n/app_strings.dart';
 import '../../shared/protocol_glyph.dart';
 
 /// The handle the home screen uses to open/close the sheet — the flutterfx
@@ -174,6 +176,21 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
   /// the sheet away (the owner's auto-return decree).
   void _select(ProtocolId id) {
     if (_controller.value < 0.95) return; // already closing — ignore
+    // Audit D8 — never commit a tile this build cannot run; say why.
+    if (!LanternPlatform.runs(id)) {
+      final strings = AppStrings.of(context);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          key: const ValueKey('proto-unavailable'),
+          content: Text(
+            id == ProtocolId.lantern
+                ? strings.capLanternUnavailable
+                : strings.capLanternHybridUnavailable,
+          ),
+        ),
+      );
+      return;
+    }
     final already = widget.store.selectedProtocol == id;
     setState(() => _pulseId = id);
     if (!already) widget.store.selectProtocol(id);
@@ -626,8 +643,10 @@ class _ProtoTileState extends State<_ProtoTile>
     final spec = widget.spec;
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
 
-    return Semantics(
+    // Audit D8 — a tile this build cannot run is dimmed; a tap explains.
+    return _capabilityDim(spec.id, Semantics(
       button: true,
+      enabled: LanternPlatform.runs(spec.id),
       label: spec.label,
       child: ScaleTransition(
         scale: _pulse,
@@ -754,7 +773,7 @@ class _ProtoTileState extends State<_ProtoTile>
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -885,8 +904,9 @@ class _GalleryTile extends StatelessWidget {
             : AethColors.textPrimary,
       ),
     );
-    return Semantics(
+    return _capabilityDim(spec.id, Semantics(
       button: true,
+      enabled: LanternPlatform.runs(spec.id),
       selected: selected,
       label: spec.label,
       excludeSemantics: true,
@@ -969,6 +989,10 @@ class _GalleryTile extends StatelessWidget {
             ),
           ),
       ),
-    );
+    ));
   }
 }
+
+/// Audit D8 — dims a protocol tile this build cannot run.
+Widget _capabilityDim(ProtocolId id, Widget child) =>
+    LanternPlatform.runs(id) ? child : Opacity(opacity: 0.4, child: child);

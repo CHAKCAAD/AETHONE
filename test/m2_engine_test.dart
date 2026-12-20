@@ -477,18 +477,19 @@ void main() {
       );
     });
 
-    test('upstream: plain modes only', () {
+    test('upstream: every Aether mode dials through it (audit D9)', () {
       final core = CoreSettings()
         ..upstreamProxy = 'socks5://10.0.0.5:1080';
       expect(
         build(core: core),
         containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
-      // The family modes own AETHER_UPSTREAM internally — a user value
-      // there would fight the chain itself.
+      // Aether v2.5.0: the chain's WARP leg dials through it, and the
+      // reverse/only modes bring Tor/Psiphon up through it before lib.rs
+      // re-points AETHER_UPSTREAM at their carrier — never dropped.
       expect(
         build(chain: ProtocolId.psiphonChain, core: core),
-        isNot(contains('--upstream')),
+        containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
     });
 
@@ -2607,7 +2608,8 @@ void main() {
         // second attempt connects and the walk stops there.
         expect(attempts.length, 2);
         expect(attempts.where((e) => e.measuring), isEmpty);
-        expect(attempts.first.total, 6);
+        // 2026-12-19 — standalone Psiphon joined the ladder (7 on Linux).
+        expect(attempts.first.total, 7);
         expect(events.whereType<EngineSmartResolved>().single.protocol,
             ProtocolId.masque);
         expect(core.startedArgs.length, 2,
@@ -2723,9 +2725,10 @@ void main() {
         // spec §7.2), then the honest exhaustion failure — no hidden
         // fallback, no fake connected.
         final attempts = events.whereType<EngineSmartAttempt>().toList();
+        // 2026-12-19 — standalone Psiphon is the 7th candidate.
         expect(
           attempts.where((e) => !e.measuring).length,
-          6,
+          7,
         );
         expect(attempts.where((e) => e.measuring), isEmpty,
             reason: 'nothing ever connected');
@@ -2733,7 +2736,8 @@ void main() {
         final fail = events.whereType<EngineStateChanged>().last;
         expect(fail.errorCode, 'smartExhausted');
         expect(fail.message, contains('coreExited'));
-        expect(core.startedArgs.length, 6);
+        expect(core.startedArgs.length, 7);
+        expect(core.startedArgs.last, contains('--psiphon-only'));
       } finally {
         await listener.dispose();
       }
@@ -3029,7 +3033,7 @@ void main() {
             present: true, captive: false, validated: true);
         await done;
         await pumpEventQueue();
-        expect(events.whereType<EngineSmartAttempt>().where((e) => !e.measuring).length, 6);
+        expect(events.whereType<EngineSmartAttempt>().where((e) => !e.measuring).length, 7);
         expect(statesOf(events).last, VpnState.failed);
       } finally {
         await listener.dispose();
@@ -3066,7 +3070,8 @@ void main() {
         expect(attempts.first.failCode, 'networkChanged');
         expect(attempts[1].candidate, attempts.first.candidate,
             reason: 'the interrupted candidate is retried, not skipped');
-        expect(core.startedArgs.length, 7, reason: '6 candidates + 1 retry');
+        expect(core.startedArgs.length, 8,
+            reason: '7 candidates (standalone Psiphon included) + 1 retry');
         expect(statesOf(events).last, VpnState.failed);
       } finally {
         await listener.dispose();

@@ -18,6 +18,8 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../connection/core_settings.dart';
+import '../../../connection/platform_engine_adapter.dart'
+    show AetherArguments;
 import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
@@ -358,6 +360,15 @@ class CoreSettingsPage extends StatelessWidget {
                 const SubSectionDivider(),
                 SettingInfoText(strings.hvUpstreamConflict),
               ],
+            ],
+            // Audit D9 — the combined modes, WireGuard and gool classic
+            // never run handshake-via: say so instead of pretending.
+            if (mode != HandshakeViaMode.off &&
+                !AetherArguments.handshakeViaApplies(
+                  store.selectedProtocol,
+                )) ...[
+              const SubSectionDivider(),
+              SettingInfoText(strings.handshakeViaNotInMode),
             ],
             if (mode != HandshakeViaMode.off &&
                 core.ipVersion == IpVersion.v6) ...[

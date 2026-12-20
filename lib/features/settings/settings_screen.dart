@@ -253,7 +253,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         t.coreLogTitle,
         gn,
         AppAssets.iconInformationCircle,
-        () => CoreLogPage(style: store.effectiveMotionStyle(context)),
+        () => CoreLogPage(
+          style: store.effectiveMotionStyle(context),
+          store: store,
+        ),
       ),
     ];
   }
@@ -990,7 +993,15 @@ class _ProtocolTile extends StatelessWidget {
 /// open, supports copy (share sheet is out of scope — Clipboard + a toast
 /// is honest) and clear.
 class CoreLogPage extends StatefulWidget {
-  const CoreLogPage({super.key, this.style = MotionStyle.standard});
+  const CoreLogPage({
+    super.key,
+    this.style = MotionStyle.standard,
+    this.store,
+  });
+
+  /// The capture switch's owner (2026-12-19). Null (older callers/tests):
+  /// the page only reads.
+  final ConnectionStore? store;
 
   /// v4.25 — the effective motion style (the page's own controls).
   /// v5.3 — the pattern params (showPatterns/connected/alive) are retired:
@@ -1051,6 +1062,8 @@ class _CoreLogPageState extends State<CoreLogPage> {
     // r33 — no re-read while the desktop window is in the background (the
     // page is not on screen) and never two reads in flight.
     if (!force && !_loading && !AppActivity.uiOnScreen) return;
+    // 2026-12-19 — capture off: nothing is being written, nothing to poll.
+    if (!force && !_loading && widget.store?.coreLogCapture == false) return;
     if (_reading) return;
     _reading = true;
     final CoreLogSnapshot snapshot;
@@ -1170,6 +1183,49 @@ class _CoreLogPageState extends State<CoreLogPage> {
                       ],
                     ),
                   ),
+                  if (widget.store case final store?)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  strings.coreLogCapture,
+                                  style: TextStyle(
+                                    fontFamily: 'IRANYekanX',
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                    color: AethColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  strings.coreLogCaptureDesc,
+                                  style: TextStyle(
+                                    fontFamily: 'IRANYekanX',
+                                    fontWeight: FontWeight.w400,
+                                    fontSize: 11,
+                                    color: AethColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            key: const ValueKey('core-log-capture-toggle'),
+                            value: store.coreLogCapture,
+                            onChanged: (v) {
+                              setState(() => store.setCoreLogCapture(v));
+                              _follow = true;
+                              _refresh(force: true);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Align(
@@ -1225,7 +1281,9 @@ class _CoreLogPageState extends State<CoreLogPage> {
                             : _snapshot.isEmpty
                             ? Center(
                                 child: Text(
-                                  strings.coreLogEmpty,
+                                  widget.store?.coreLogCapture == false
+                                      ? strings.coreLogCaptureOff
+                                      : strings.coreLogEmpty,
                                   style: TextStyle(
                                     fontFamily: 'IRANYekanX',
                                     fontWeight: FontWeight.w400,

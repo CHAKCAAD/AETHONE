@@ -11,6 +11,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
+import '../core/app_assets.dart' show ProtocolId;
+
 abstract final class LanternPlatform {
   /// Test seam: forces [supported].
   @visibleForTesting
@@ -51,4 +53,16 @@ abstract final class LanternPlatform {
             android: Platform.isAndroid,
             windows: Platform.isWindows,
           ));
+
+  /// Audit D8 — the ONE capability check for a protocol tile: whether this
+  /// build can run [id] at all. Every non-Lantern tile runs everywhere;
+  /// Lantern alone needs [supported], the Lantern ⇄ WARP hybrids
+  /// [hybridSupported]. The protocol sheet greys an unrunnable tile out and
+  /// explains why, the button-picker cycle skips it, and a stored pick of
+  /// one is kept as-is (the walk refuses it honestly with platformLimit).
+  static bool runs(ProtocolId id) => switch (id) {
+    ProtocolId.lantern => supported,
+    ProtocolId.lanternChain || ProtocolId.lanternReverse => hybridSupported,
+    _ => true,
+  };
 }

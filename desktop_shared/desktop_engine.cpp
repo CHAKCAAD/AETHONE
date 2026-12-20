@@ -1,6 +1,7 @@
 // desktop_engine.cpp — see desktop_shared/desktop_engine.h for the contract.
 // Pure C++17, no Flutter headers: both runners link this once.
 #include "desktop_engine.h"
+#include "core_log_text.h"
 
 #include <algorithm>
 #include <atomic>
@@ -30,6 +31,7 @@
 #define MKDIR(p) _wmkdir(Utf8ToWide(p).c_str())
 #else
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>  // O_RDONLY
 #include <pwd.h>    // v4.40 — getpwnam(SUDO_USER): the autostart lands in the
@@ -58,6 +60,18 @@ extern char** environ;
 
 namespace aethone {
 namespace {
+
+// 2026-12-19 — the capture switch (default OFF; the marker file is the
+// native source of truth, read before Flutter starts) and the in-memory
+// Psiphon egress line the app needs even with capture off.
+std::atomic<bool> g_capture_enabled{false};
+std::string g_marker_path;  // .../logs/.capture-on
+std::mutex g_egress_mutex;
+std::string g_egress_line;
+
+std::string SideLogDir();
+void SweepDir(const std::string& dir, int64_t maxBytes, int64_t maxAgeSec);
+
 
 // ---- the zeptun shared library, loaded once per process ----
 struct ZeptunApi {
@@ -508,8 +522,18 @@ bool StartHelper(int stop_gen, std::string* err) {
 
   // The helper's stderr → its own log file (created by US, appended by root
   // through the inherited descriptor — the app can read it back).
-  const int log_fd = open(g_helper.logPath.c_str(),
-                          O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+  // 2026-12-19 — the helper log is bounded: truncated at each helper start
+  // past its 1 MiB budget, and never written while core-log capture is off.
+  {
+    struct stat hs {};
+    if (stat(g_helper.logPath.c_str(), &hs) == 0 &&
+        static_cast<int64_t>(hs.st_size) > aethone_log::kHelperLogMaxBytes) {
+      FileRemove(g_helper.logPath);
+    }
+  }
+  const int log_fd = open(
+      g_capture_enabled.load() ? g_helper.logPath.c_str() : "/dev/null",
+      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   if (log_fd >= 0) {
@@ -720,7 +744,6 @@ void StopHelperPair() {
 #endif  // !_WIN32
 
 // ---- the core log capture state ----
-constexpr int64_t kLogMaxBytes = 1024 * 1024;  // the Kotlin budget
 std::string g_log_dir;    // <filesDir>/logs
 std::string g_log_path;   // .../core-log.txt
 std::string g_log_prev;   // .../core-log.1.txt
@@ -996,48 +1019,91 @@ std::string BuildZeptunTomlFd(int port, bool tcpOnly, int fd, bool socksStrict) 
 #endif  // !_WIN32
 
 // The reader thread of the capture (single writer — the Kotlin discipline).
+// The pipe is drained for the life of the process whatever the switch says
+// (a full pipe would block every core write); lines reach the disk only
+// with capture ON, redacted, rotated at 1 MiB with one previous rotation.
 void LogReaderLoop(int read_fd) {
-  std::string current = g_log_path;
-  std::string prev = g_log_prev;
+  const std::string current = g_log_path;
+  const std::string prev = g_log_prev;
   FILE* out = nullptr;
   int64_t written = 0;
-  auto reopen = [&](bool truncate) {
+  auto close_out = [&]() {
     if (out) fclose(out);
     out = nullptr;
-    if (!truncate) {
-      FILE* probe = FileOpen(current, "rb");
-      if (probe) {
+  };
+  auto open_out = [&]() {
+    close_out();
+    int64_t len = 0;
+    FILE* probe = FileOpen(current, "rb");
+    if (probe) {
 #ifdef _WIN32
-        _fseeki64(probe, 0, SEEK_END);
-        const int64_t len = _ftelli64(probe);
+      _fseeki64(probe, 0, SEEK_END);
+      len = _ftelli64(probe);
 #else
-        fseeko(probe, 0, SEEK_END);
-        const int64_t len = ftello(probe);
+      fseeko(probe, 0, SEEK_END);
+      len = ftello(probe);
 #endif
-        fclose(probe);
-        if (len >= kLogMaxBytes) {
-          FileRemove(prev);
-          FileRename(current, prev);  // rotate: keep ONE generation
-        }
+      fclose(probe);
+    }
+    if (len >= aethone_log::kFileMaxBytes) {
+      FileRemove(prev);
+      FileRename(current, prev);  // rotate: keep ONE generation
+      len = 0;
+    }
+    out = FileOpen(current, "ab");
+    written = len;
+    if (out && len == 0) {
+      // The session header (restored: the pre-switch capture wrote it at
+      // install; it now opens each fresh file, i.e. once capture is ON).
+      char stamp[40];
+      const time_t now = time(nullptr);
+      struct tm tmv {};
+#ifdef _WIN32
+      localtime_s(&tmv, &now);
+#else
+      localtime_r(&now, &tmv);
+#endif
+      strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+      const int h = fprintf(out, "\n=== AETHONE session %s ===\n", stamp);
+      if (h > 0) written += h;
+      fflush(out);
+    }
+  };
+  // Capture ON at start: the file (and its header) exists at once, as
+  // before the switch, even before the first core line.
+  if (g_capture_enabled.load()) open_out();
+  std::string pending;
+  auto line = [&]() {
+    if (aethone_log::IsEgressLine(pending)) {
+      std::string l = pending;
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+      std::lock_guard<std::mutex> lock(g_egress_mutex);
+      g_egress_line = l;
+    }
+    {
+      std::lock_guard<std::mutex> lock(g_log_clear_mutex);
+      if (g_log_clear_requested) {
+        g_log_clear_requested = false;
+        close_out();
       }
     }
-    out = FileOpen(current, truncate ? "wb" : "ab");
-    written = 0;
+    if (!g_capture_enabled.load()) {
+      close_out();
+      pending.clear();
+      return;
+    }
+    if (!out || written >= aethone_log::kFileMaxBytes) open_out();
+    if (out) {
+      const std::string r = aethone_log::Redact(pending);
+      const size_t w = fwrite(r.data(), 1, r.size(), out);
+      if (w != r.size()) {
+        close_out();  // full disk etc.: drop, keep draining
+      } else {
+        written += static_cast<int64_t>(w);
+      }
+    }
+    pending.clear();
   };
-  reopen(false);
-  if (out) {
-    char stamp[40];
-    const time_t now = time(nullptr);
-    struct tm tmv {};
-#ifdef _WIN32
-    localtime_s(&tmv, &now);
-#else
-    localtime_r(&now, &tmv);
-#endif
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
-    fprintf(out, "\n=== AETHONE session %s ===\n", stamp);
-    fflush(out);
-  }
   char buf[64 * 1024];
   for (;;) {
     const auto n =
@@ -1047,23 +1113,87 @@ void LogReaderLoop(int read_fd) {
         read(read_fd, buf, sizeof(buf));
 #endif
     if (n <= 0) break;
-    {
-      std::lock_guard<std::mutex> lock(g_log_clear_mutex);
-      if (g_log_clear_requested) {
-        g_log_clear_requested = false;
-        reopen(true);  // consumed on the next chunk (single-writer)
-      } else if (written >= kLogMaxBytes) {
-        reopen(false);
-      }
+    for (int i = 0; i < static_cast<int>(n); ++i) {
+      pending.push_back(buf[i]);
+      if (buf[i] == '\n') line();
     }
-    if (!out) reopen(true);
-    if (out && n > 0) {
-      fwrite(buf, 1, static_cast<size_t>(n), out);
-      written += n;
-      fflush(out);
+    if (pending.size() > 16 * 1024) line();
+    if (out) fflush(out);
+  }
+  close_out();
+}
+
+std::string SideLogDir() {
+#ifdef _WIN32
+  return Paths().filesDir + "\\lantern\\logs";
+#else
+  return Paths().filesDir + "/lantern/logs";
+#endif
+}
+
+// Deletes regular files directly in [dir] older than [maxAgeSec], then the
+// oldest until the total is <= [maxBytes]. Never recurses, never touches
+// anything outside [dir].
+void SweepDir(const std::string& dir, int64_t maxBytes, int64_t maxAgeSec) {
+  struct Entry {
+    std::string path;
+    int64_t size;
+    int64_t mtime;
+  };
+  std::vector<Entry> files;
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+#ifdef _WIN32
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(Utf8ToWide(dir + "\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    const int len = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, nullptr,
+                                        0, nullptr, nullptr);
+    std::string name(len > 0 ? static_cast<size_t>(len - 1) : 0, '\0');
+    if (len > 1) {
+      WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, &name[0], len,
+                          nullptr, nullptr);
+    }
+    ULARGE_INTEGER t;
+    t.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+    const int64_t mtime =
+        static_cast<int64_t>(t.QuadPart / 10000000ULL) - 11644473600LL;
+    const int64_t size = (static_cast<int64_t>(fd.nFileSizeHigh) << 32) |
+                         static_cast<int64_t>(fd.nFileSizeLow);
+    files.push_back({dir + "\\" + name, size, mtime});
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+#else
+  DIR* d = opendir(dir.c_str());
+  if (!d) return;
+  while (struct dirent* e = readdir(d)) {
+    const std::string path = dir + "/" + e->d_name;
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+    files.push_back({path, static_cast<int64_t>(st.st_size),
+                     static_cast<int64_t>(st.st_mtime)});
+  }
+  closedir(d);
+#endif
+  std::vector<Entry> live;
+  for (const Entry& f : files) {
+    if (now - f.mtime > maxAgeSec) {
+      FileRemove(f.path);
+    } else {
+      live.push_back(f);
     }
   }
-  if (out) fclose(out);
+  std::sort(live.begin(), live.end(),
+            [](const Entry& a, const Entry& b) { return a.mtime < b.mtime; });
+  int64_t total = 0;
+  for (const Entry& f : live) total += f.size;
+  for (const Entry& f : live) {
+    if (total <= maxBytes) break;
+    FileRemove(f.path);
+    total -= f.size;
+  }
 }
 
 }  // namespace
@@ -1153,6 +1283,23 @@ void InstallCoreLogCapture() {
   // session leaves no residue either).
   FileRemove(g_log_path);
   FileRemove(g_log_prev);
+  // 2026-12-19 — the capture switch (default OFF) and the bounded side logs.
+  g_marker_path = g_log_dir + "/.capture-on";
+  g_capture_enabled.store(PathExists(g_marker_path));
+  SweepDir(SideLogDir(),
+           g_capture_enabled.load() ? aethone_log::kSideLogMaxBytes : 0,
+           aethone_log::kMaxAgeSeconds);
+#ifndef _WIN32
+  {
+    const std::string helperLog = g_log_dir + "/helper-log.txt";
+    struct stat hs {};
+    if (stat(helperLog.c_str(), &hs) == 0 &&
+        (!g_capture_enabled.load() ||
+         static_cast<int64_t>(hs.st_size) > aethone_log::kHelperLogMaxBytes)) {
+      FileRemove(helperLog);
+    }
+  }
+#endif
 
 #ifdef _WIN32
   int fds[2];
@@ -1280,6 +1427,30 @@ void ClearCoreLog() {
   g_log_clear_requested = true;
   FileRemove(g_log_path);
   FileRemove(g_log_prev);
+}
+
+bool SetCoreLogCapture(bool enabled) {
+  if (g_marker_path.empty()) {
+    g_marker_path = Paths().filesDir + "/logs/.capture-on";
+  }
+  if (enabled) {
+    MkDirAll(DirName(g_marker_path));
+    FILE* m = FileOpen(g_marker_path, "ab");
+    if (m) fclose(m);
+  } else {
+    FileRemove(g_marker_path);
+    ClearCoreLog();
+    SweepDir(SideLogDir(), 0, aethone_log::kMaxAgeSeconds);
+  }
+  g_capture_enabled.store(enabled);
+  return enabled;
+}
+
+bool CoreLogCaptureEnabled() { return g_capture_enabled.load(); }
+
+std::string CoreLogEgressLine() {
+  std::lock_guard<std::mutex> lock(g_egress_mutex);
+  return g_egress_line;
 }
 
 // ------------------------------------------------------------- core job --

@@ -46,26 +46,44 @@ abstract final class IapeCandidates {
   static const masqueH3 = IapeCandidate('masque-h3', WireClass.udp, energyPrior: .35);
   static const masqueH2 = IapeCandidate('masque-h2', WireClass.tcp, energyPrior: .40);
   static const wireguard = IapeCandidate('wireguard', WireClass.udp, energyPrior: .20);
-  static const gool = IapeCandidate('gool', WireClass.udp, energyPrior: .50);
-  static const mim = IapeCandidate('mim', WireClass.udp, energyPrior: .50);
+  // Audit D7 — gool/mim ride a MASQUE hop, so their evidence is kept per
+  // transport (one key per H3/H2): a user who flips H2/H3 is ranked on the
+  // transport that will really run. The old transport-less `gool`/`mim`
+  // records are split once on load (IapeStore.splitLegacyTransportKeys).
+  static const gool = IapeCandidate('gool-h3', WireClass.udp, energyPrior: .50);
+  static const mim = IapeCandidate('mim-h3', WireClass.udp, energyPrior: .50);
   static const goolClassic = IapeCandidate('gool-classic', WireClass.udp, energyPrior: .45);
   static const lantern = IapeCandidate('lantern', WireClass.tcp, energyPrior: .55);
 
+  /// Standalone Psiphon (owner decision 2026-12-19): an AUTO candidate in
+  /// its own identity (`--psiphon-only`, never a hybrid). Same key as a
+  /// manual Psiphon session, so the user's own Psiphon history counts.
+  static const psiphon = IapeCandidate('psiphonOnly', WireClass.tcp, energyPrior: .60);
+
   /// gool/mim ride a MASQUE hop: their wire class follows the HTTP/2 switch.
   static IapeCandidate goolOn(bool h2) => h2
-      ? const IapeCandidate('gool', WireClass.tcp, energyPrior: .50)
+      ? const IapeCandidate('gool-h2', WireClass.tcp, energyPrior: .50)
       : gool;
   static IapeCandidate mimOn(bool h2) => h2
-      ? const IapeCandidate('mim', WireClass.tcp, energyPrior: .50)
+      ? const IapeCandidate('mim-h2', WireClass.tcp, energyPrior: .50)
       : mim;
 
-  static List<IapeCandidate> ladder({required bool h2First, bool? lanternOk}) => [
+  /// [allowTransportSwitch] (Smart Auto «allow HTTP/2 ⇄ HTTP/3», default
+  /// on): off keeps only the user's own MASQUE transport ([h2First]);
+  /// gool/mim always ride it.
+  static List<IapeCandidate> ladder({
+    required bool h2First,
+    bool? lanternOk,
+    bool allowTransportSwitch = true,
+    bool psiphonOk = true,
+  }) => [
         if (h2First) masqueH2 else masqueH3,
-        if (h2First) masqueH3 else masqueH2,
+        if (allowTransportSwitch) (h2First ? masqueH3 : masqueH2),
         wireguard,
         goolOn(h2First),
         mimOn(h2First),
         goolClassic,
+        if (psiphonOk) psiphon,
         if (lanternOk ?? LanternPlatform.supported) lantern,
       ];
 
@@ -75,10 +93,15 @@ abstract final class IapeCandidates {
         'masque-h3' => (tile: ProtocolId.masque, h2: false),
         'masque-h2' => (tile: ProtocolId.masque, h2: true),
         'wireguard' => (tile: ProtocolId.wireguard, h2: null),
+        'gool-h3' => (tile: ProtocolId.gool, h2: false),
+        'gool-h2' => (tile: ProtocolId.gool, h2: true),
+        'mim-h3' => (tile: ProtocolId.mim, h2: false),
+        'mim-h2' => (tile: ProtocolId.mim, h2: true),
         'gool' => (tile: ProtocolId.gool, h2: null),
         'mim' => (tile: ProtocolId.mim, h2: null),
         'gool-classic' => (tile: ProtocolId.goolClassic, h2: null),
         'lantern' => (tile: ProtocolId.lantern, h2: null),
+        'psiphonOnly' => (tile: ProtocolId.psiphonOnly, h2: null),
         _ => (tile: ProtocolId.masque, h2: null),
       };
 
@@ -92,7 +115,7 @@ abstract final class IapeCandidates {
         ProtocolId.mim => mimOn(h2),
         ProtocolId.goolClassic => goolClassic,
         ProtocolId.lantern => lantern,
-        ProtocolId.psiphonOnly ||
+        ProtocolId.psiphonOnly => psiphon,
         ProtocolId.psiphonChain ||
         ProtocolId.psiphonReverse =>
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
@@ -117,6 +140,13 @@ class IapeHub extends ChangeNotifier {
         // Lantern fetches its config first: its cold start is honestly
         // slow, so it keeps a long window until it has history.
         'lantern': IapeTimeouts(
+          floor: Duration(seconds: 30),
+          ceiling: Duration(seconds: 120),
+          unknown: Duration(seconds: 120),
+        ),
+        // Psiphon bootstraps its tunnel-core (server list, handshake):
+        // like Lantern, a long cold window until it has history.
+        'psiphonOnly': IapeTimeouts(
           floor: Duration(seconds: 30),
           ceiling: Duration(seconds: 120),
           unknown: Duration(seconds: 120),
@@ -197,6 +227,23 @@ class IapeHub extends ChangeNotifier {
       lastContext = NetworkContext.unknown;
     }
     return lastContext;
+  }
+
+  /// AHRE M8: battery saver + charging, read once per walk and only while
+  /// AhreFlags.preflight is on. null = unreadable (the preflight then does
+  /// not run).
+  Future<({bool saver, bool charging})?> readPower() async {
+    if (!_platformReads) return null;
+    try {
+      final m = await _channel
+          .invokeMethod<Map<Object?, Object?>>('powerState')
+          .timeout(const Duration(milliseconds: 500));
+      final saver = m?['saver'];
+      if (saver is! bool) return null;
+      return (saver: saver, charging: m?['charging'] == true);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The app process's CPU time in ms (Android `Process.getElapsedCpuTime`;

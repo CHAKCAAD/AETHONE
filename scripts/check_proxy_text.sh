@@ -8,3 +8,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. proxy_text_test.cpp ../proxy_text.cpp
 # r32 Lantern — the pure half of the Windows sidecar port (lantern_text.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. lantern_text_test.cpp ../lantern_text.cpp -o /tmp/aethone_lantern_text_test
 /tmp/aethone_lantern_text_test
+# 2026-12-19 — the core-log redaction policy (shared vectors with Dart/Kotlin).
+$CXX -std=c++14 -Wall -Wextra -Werror -I.. core_log_text_test.cpp ../core_log_text.cpp -o /tmp/aethone_core_log_text_test
+/tmp/aethone_core_log_text_test

@@ -41,6 +41,7 @@ import 'durable_prefs_store.dart';
 import 'egress_locations.dart';
 import 'transport_modes.dart';
 import 'protection_channel.dart';
+import 'ahre/route_policy.dart';
 
 abstract final class SettingsKeys {
   static const protocol = 'aethone.settings.protocol';
@@ -61,6 +62,13 @@ abstract final class SettingsKeys {
   static const torLocation = 'aethone.settings.torLocation';
   static const lanternLocation = 'aethone.settings.lanternLocation';
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
+
+  /// AHRE (M4) — Auto scope + MASQUE transport-switch permission.
+  static const ahreScope = 'aethone.settings.ahreScope';
+  static const ahreTransportSwitch = 'aethone.settings.ahreTransportSwitch';
+  static const coreLogCapture = 'aethone.settings.coreLogCapture';
+  static const ahreTransportSwitchExplicit =
+      'aethone.settings.ahreTransportSwitch.explicit';
 
   /// IAPE one-time migration marker (protocolModeSmart → true).
   static const iapeMigrated = 'aethone.iape.migrated';
@@ -204,6 +212,29 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
       }
+      // AHRE (M4): an unknown / corrupt value falls back to Fixed.
+      store.ahreAutoScope = AutoScope.fromName(
+        prefs.getString(SettingsKeys.ahreScope),
+      );
+      // Core-log capture: default OFF; the native marker is re-aligned with
+      // the saved choice at every start (idempotent, no restart).
+      store.coreLogCapture =
+          prefs.getBool(SettingsKeys.coreLogCapture) ?? false;
+      // Only a saved choice is pushed (a fresh install is already off on
+      // both sides — no channel traffic on platforms without the bridge).
+      if (prefs.containsKey(SettingsKeys.coreLogCapture)) {
+        unawaited(
+          ConnectionStore.coreLogBridge.setCapture(store.coreLogCapture),
+        );
+      }
+      // Smart Auto H2/H3 switching: default ON; a saved value counts only
+      // when the user set it explicitly (the marker) — every earlier save
+      // wrote the old implicit false.
+      store.ahreTransportSwitchExplicit =
+          prefs.getBool(SettingsKeys.ahreTransportSwitchExplicit) ?? false;
+      store.ahreAllowTransportSwitch = store.ahreTransportSwitchExplicit
+          ? (prefs.getBool(SettingsKeys.ahreTransportSwitch) ?? true)
+          : true;
       // IAPE (docs/iape.md) — the intelligent Auto replaces the core's
       // fixed default for EVERY install, once: the v4.40 decree removed the
       // AUTO/SMART picker, so a persisted `false` was never a choice the
@@ -543,6 +574,16 @@ class SettingsPersistence {
         SettingsKeys.protocolModeSmart,
         store.protocolModeSmart,
       );
+      await prefs.setString(SettingsKeys.ahreScope, store.ahreAutoScope.name);
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitch,
+        store.ahreAllowTransportSwitch,
+      );
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitchExplicit,
+        store.ahreTransportSwitchExplicit,
+      );
+      await prefs.setBool(SettingsKeys.coreLogCapture, store.coreLogCapture);
       await prefs.setString(
         SettingsKeys.routingRegion,
         store.routingRegion ?? SettingsKeys.routingNone,

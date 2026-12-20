@@ -12,6 +12,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:aethone/connection/lantern_platform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aethone/app.dart';
 import 'package:aethone/core/app_assets.dart' show ProtocolId;
@@ -70,6 +71,16 @@ Future<void> _tapAndAutoClose(WidgetTester tester, Finder f) async {
 }
 
 void main() {
+  // Audit D8 — these suites pin the Android tile set (every Lantern tile
+  // runs); the desktop capability gate has its own tests.
+  setUpAll(() {
+    LanternPlatform.debugSupported = true;
+    LanternPlatform.debugHybridSupported = true;
+  });
+  tearDownAll(() {
+    LanternPlatform.debugSupported = null;
+    LanternPlatform.debugHybridSupported = null;
+  });
   testWidgets(
     'the BOTTOM SHEET opens over the scaling home (panel + handle + '
     'barrier; the retired PAGE is gone)', (tester) async {

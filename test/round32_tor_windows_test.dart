@@ -78,14 +78,17 @@ void main() {
         'with a user upstream configured (the reverse family owns '
         'AETHER_UPSTREAM; lib.rs re-points it at tor once tor is up)', () {
       for (final overlay in [ProtocolId.torReverse, ProtocolId.psiphonReverse]) {
-        final args = AetherArguments.build(
-          protocol: ProtocolId.masque,
-          chain: overlay,
-          core: CoreSettings(upstreamProxy: 'socks5://10.0.0.9:1080'),
-          filesDir: r'C:\Users\U\AppData\Roaming\aethone',
-          nativeLibraryDir: r'C:\Program Files\AETHONE',
-          lyrebirdPath: r'C:\Program Files\AETHONE\lyrebird.exe',
-          psiphonPath: r'C:\Program Files\AETHONE\psiphon.exe',
+        // The adapter's walk: the relay REPLACES the user's upstream.
+        final args = AetherArguments.withoutUpstream(
+          AetherArguments.build(
+            protocol: ProtocolId.masque,
+            chain: overlay,
+            core: CoreSettings(upstreamProxy: 'socks5://10.0.0.9:1080'),
+            filesDir: r'C:\Users\U\AppData\Roaming\aethone',
+            nativeLibraryDir: r'C:\Program Files\AETHONE',
+            lyrebirdPath: r'C:\Program Files\AETHONE\lyrebird.exe',
+            psiphonPath: r'C:\Program Files\AETHONE\psiphon.exe',
+          ),
         )..addAll(AetherArguments.bypassRelayArgs(49731));
         expect(args.where((a) => a == '--upstream').length, 1,
             reason: '$overlay');

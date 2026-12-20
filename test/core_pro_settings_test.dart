@@ -1,7 +1,12 @@
 /// Pro mode (blob schema 4) — the model, its validation, the folding into
 /// the Aether 2.5.0 CLI / env, the protocol gating, and the hard
 /// regression: every pre-Pro blob produces BYTE-IDENTICAL arguments and no
-/// new environment (fixture frozen from the 1.0.6 build, 095f7d4c).
+/// new environment (fixture frozen from the 1.0.6 build, 095f7d4c; re-dumped
+/// 2026-12-20 on the post-D9 merge: the only differences from 1.0.6 are the
+/// post-D9 behaviour changes — the reverse hybrids run their WARP leg over
+/// HTTP/2 through the SOCKS hop, and the Tor/Psiphon overlays now pass the
+/// user's upstream proxy (audit D9). The Pro merge itself changed 0 of the
+/// 1008 argument lists.)
 library;
 
 import 'dart:convert';

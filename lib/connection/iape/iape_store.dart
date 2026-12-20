@@ -127,6 +127,38 @@ class IapeStore {
   /// 'migrated'.
   String loadState = 'empty';
 
+  /// Audit D7 — the pre-split gool/mim records (one key for both MASQUE
+  /// transports) become a half-weight seed of each per-transport key, once:
+  /// the old evidence is kept as general knowledge about the protocol, but
+  /// no longer decides between H2 and H3 by itself. Breakers are not
+  /// carried (they described one unknown transport). Returns whether any
+  /// record was split.
+  bool splitLegacyTransportKeys() {
+    var any = false;
+    for (final ctx in contexts.values) {
+      for (final old in const ['gool', 'mim']) {
+        final legacy = ctx.protocols.remove(old);
+        if (legacy == null) continue;
+        any = true;
+        for (final k in ['$old-h3', '$old-h2']) {
+          if (ctx.protocols.containsKey(k)) continue;
+          final seed = ProtocolStats.fromJson(legacy.toJson());
+          if (seed == null) continue;
+          seed
+            ..successes *= 0.5
+            ..failures *= 0.5
+            ..drops *= 0.5
+            ..connectedHours *= 0.5
+            ..consecutiveFailures = 0
+            ..breakerLevel = 0
+            ..breakerOpenUntil = null;
+          ctx.protocols[k] = seed;
+        }
+      }
+    }
+    return any;
+  }
+
   ContextStats bucket(String key) => contexts.putIfAbsent(key, ContextStats.new);
 
   Future<void> load() async {
@@ -167,6 +199,7 @@ class IapeStore {
       lastAutoPick = m['lp'] is String ? m['lp'] as String : null;
       lastAutoReason = m['lr'] is String ? m['lr'] as String : null;
       loadState = 'ok';
+      if (splitLegacyTransportKeys()) dirty = true;
     } catch (_) {
       contexts.clear();
       loadState = 'corrupt';

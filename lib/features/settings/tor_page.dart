@@ -20,6 +20,7 @@ import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
+import 'family_base_mode.dart';
 import 'core_pro_pages.dart' show proTorSection;
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
@@ -92,6 +93,14 @@ class TorSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ...FamilyBaseMode.rows(
+                strings: strings,
+                keyId: 'tor-base',
+                mode: core.torLegMode,
+                onSelect: (v) =>
+                    store.updateCore((c) => c.setLegMode('tor', v)),
+              ),
+              if (FamilyBaseMode.showManualPicker(core.torLegMode)) ...[
               SettingLabel(strings.aetherLegLabel),
               const SizedBox(height: 10),
               SettingPills<AetherLegProtocol>(
@@ -114,6 +123,7 @@ class TorSettingsPage extends StatelessWidget {
                 onSelect: (v) =>
                     store.updateCore((c) => c.torLegProtocol = v),
               ),
+              ],
               const SubSectionDivider(),
               SettingInfoText(strings.torLegDesc),
             ],

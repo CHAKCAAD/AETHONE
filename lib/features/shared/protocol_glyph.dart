@@ -73,7 +73,10 @@ class ProtocolGlyph extends StatelessWidget {
 
     // v1.0.2 — Lantern ships its OWN selected face (white body, yellow
     // light): the green tile shows it as delivered, no all-ink filter.
-    if (white && id.usesLantern) {
+    // v1.2.2 — standalone Lantern only: the two Lantern hybrids now carry
+    // the owner's own combined artwork and follow the standing selected
+    // rule like every other combined mode.
+    if (white && id.isLantern) {
       return SvgPicture.asset(
         AppAssets.protocolLanternSelected,
         width: size,

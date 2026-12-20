@@ -50,6 +50,9 @@ class AndroidVpnModel {
   int takeoversByUs = 0; // ... that took the VPN from ANOTHER app
   int startRequests = 0;
   final List<String> calls = [];
+
+  /// Every startVpn argument map, in order (AHRE M7: the nativeRetarget key).
+  final List<Map<Object?, Object?>> startArgs = [];
   final List<String> stopReasons = [];
 
   /// Core Lifecycle Phase 1 — the session each APPLIED stop carried, the
@@ -57,6 +60,13 @@ class AndroidVpnModel {
   /// native StopGate rule ignored as stale (a stop of an older session than
   /// the latest noted start never touches the newer session).
   final List<int?> stopSessions = [];
+
+  /// AHRE M6 — net/RecoveryKeep.kt: native grants a keep only for the
+  /// verified live session (noted == running, our session TUN up, no hold,
+  /// still the owner). [keepAllowed] = false models any other refusal.
+  bool keepAllowed = true;
+  final List<String> keepOutcomes = [];
+  int? keptSession;
   final List<int?> staleStops = [];
   int noted = 0;
 
@@ -272,6 +282,8 @@ class AndroidVpnModel {
           return null;
         case 'startVpn':
           startRequests++;
+          startArgs.add(Map<Object?, Object?>.of(args ?? const {}));
+          keptSession = null; // an accepted start ends a keep
           final session = args?['session'] as int? ?? 0;
           noted = session; // AethoneVpnService.noteStart
           // MainActivity.startVpn → AethoneVpnService.noteStart(session, intent)
@@ -315,6 +327,7 @@ class AndroidVpnModel {
           }
           stopSessions.add(stopSession);
           stopReasons.add(reason);
+          keptSession = null; // every applied stop ends a keep
           final delay = stopDelay[reason];
           if (delay != null) await Future<void>.delayed(delay);
           // Phase 1.2: no prepare() on any stop path. A reconnect keeps a
@@ -327,7 +340,29 @@ class AndroidVpnModel {
           sessionUp = false;
           onStop?.call(reason);
           return null;
+        case 'keepTunnelForRecovery':
+          final session = args?['session'] as int? ?? 0;
+          final ok = keepAllowed &&
+              session > 0 &&
+              session == noted &&
+              session == nativeSession &&
+              sessionUp &&
+              !holdUp &&
+              owner == me;
+          keepOutcomes.add(ok ? 'kept' : 'refused');
+          if (ok) keptSession = session;
+          return ok
+              ? <String, Object?>{'outcome': 'kept', 'session': session}
+              : <String, Object?>{'outcome': 'refused', 'reason': 'model'};
         case 'vpnTerminalFailure':
+          // AHRE M6: a failure while a keep is active is the FAILURE stop of
+          // the kept session (AethoneVpnService.terminalFailure).
+          if (keptSession != null) {
+            keptSession = null;
+            stopReasons.add('failure');
+            sessionUp = false;
+            holdUp = false; // the kill-switch hold is not modelled here
+          }
           return null;
         case 'vpnStatus':
           return status;
@@ -384,9 +419,14 @@ class ScriptedCore implements AetherCoreApi {
   String get _outcome =>
       outcomes.isEmpty ? 'ok' : outcomes[(starts - 1).clamp(0, outcomes.length - 1)];
 
+  /// Every coreStart's argv, in order (connection-model tests read what
+  /// REALLY ran: the overlay flag and the `--protocol` leg).
+  final List<List<String>> startArgs = [];
+
   @override
   int coreStart(List<String> args) {
     starts++;
+    startArgs.add(List<String>.of(args));
     final o = _outcome;
     _done = o == 'dead';
     if (!_done) {

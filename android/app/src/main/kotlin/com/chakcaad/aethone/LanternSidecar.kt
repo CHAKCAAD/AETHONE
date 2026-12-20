@@ -81,6 +81,20 @@ object LanternSidecar {
         }
         val data = File(dataDir).apply { mkdirs() }
         val logs = File(data, "logs").apply { mkdirs() }
+        // Core-log budget (2026-12-19): the Radiance log dir is bounded by
+        // age and size before every start; with capture off its old files
+        // are removed (the sidecar's own logs of this run stay until the
+        // next start/sweep).
+        try {
+            val sink = MainActivity.coreLogSink(context)
+            com.chakcaad.aethone.net.CoreLogSink.sweep(
+                logs,
+                if (sink.enabled) com.chakcaad.aethone.net.CoreLogSink.SIDE_LOG_MAX_BYTES else 0L,
+                com.chakcaad.aethone.net.CoreLogSink.MAX_AGE_MS,
+                System.currentTimeMillis(),
+            )
+        } catch (_: Throwable) {
+        }
         val token = ByteArray(24).also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }
         val ctlPort = freeLoopbackPort()

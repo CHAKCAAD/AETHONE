@@ -473,7 +473,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -1482,7 +1490,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -1629,6 +1645,11 @@ jobs:
 
       - name: Unit + widget tests
         run: flutter test
+
+      # 2026-12-19 — host C++ tests of the desktop pure halves (proxy text,
+      # Lantern text, core-log redaction vectors shared with Dart/Kotlin).
+      - name: Desktop C++ host tests
+        run: sh scripts/check_proxy_text.sh
 
       # Security Phase 1.2 × IAPE — the revocation-aware Auto suite (real
       # adapter walks against an Android VPN-ownership model) is mandatory:
@@ -1808,7 +1829,7 @@ jobs:
     name: "Android APK (release + preview-debug — M2: engines embedded)"
     needs: [flutter-ui, native-build, lantern-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75  # AHRE Build B (one APK) adds a few min on feature/ahre
     env:
       # Same exact Flutter pin as flutter-ui (single source: the env var).
       FLUTTER_VERSION: "3.47.9"
@@ -2070,7 +2091,7 @@ jobs:
               total += n; bad += e
               print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
           print(f"Security Phase 1 net suites: {len(files)} files, {total} tests")
-          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest', 'StopGateTest', 'CoreLifecycleRobolectricTest']
+          need = ['CoreLogSinkTest', 'TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest', 'StopGateTest', 'CoreLifecycleRobolectricTest', 'RecoveryKeepTest', 'NativeRetargetTest']
           missing = [n for n in need if not any(n in f for f in files)]
           if missing:
               print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
@@ -2081,7 +2102,7 @@ jobs:
           # pinned the same way — they live in the allowlisted net package.
           # Core lifecycle Phase 1 (2026-12-16): StopGateTest (JVM) and
           # CoreLifecycleRobolectricTest are pinned the same way.
-          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15, 'StopGateTest': 15, 'CoreLifecycleRobolectricTest': 8}
+          floor = {'CoreLogSinkTest': 8, 'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15, 'StopGateTest': 15, 'CoreLifecycleRobolectricTest': 8}
           for name, least in floor.items():
               got = 0
               for f in files:
@@ -2236,6 +2257,81 @@ jobs:
           path: devtest/
           if-no-files-found: error
           retention-days: 7
+
+      # AHRE Device Acceptance «Build B» (owner decision 2026-12-18) —
+      # TEST-ONLY debug APKs, arm64-only, one per acceptance stage, each a
+      # separate package (com.chakcaad.aethone.ahretest, «AETHONE AHRE
+      # TEST», -ahre-NOT-A-RELEASE) so it installs beside the stable app.
+      # Flags come only from AHRE_* dart-defines and are honoured only in
+      # non-release mode with AHRE_TEST_BUILD=true (AhreBuildConfig). Built
+      # AFTER every release/DA/preview artifact above was copied and
+      # uploaded; never signed by release-signing, never published.
+      - name: AHRE Build B — test-only APK matrix (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
+          OUT=ahre-test
+          mkdir -p "$OUT"
+          R="${{ github.run_number }}"
+          build() {
+            local tag="$1"; shift
+            local defs=(--dart-define=AHRE_TEST_BUILD=true)
+            for f in "$@"; do defs+=("--dart-define=AHRE_${f}=true"); done
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+              flutter build apk --debug --target-platform android-arm64 -P ahreTest=true "${defs[@]}"
+            local apk="$OUT/aethone-AHRE-TEST-${tag}-arm64-r${R}-NOT-A-RELEASE.apk"
+            cp build/app/outputs/flutter-apk/app-debug.apk "$apk"
+            local pkg
+            pkg="$("$BT/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            [ "$pkg" = "com.chakcaad.aethone.ahretest" ] || { echo "::error::$apk package is '$pkg'"; exit 1; }
+            local cert
+            cert="$("$BT/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')"
+            [ -n "$cert" ] && [ "$cert" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::bad signer on $apk"; exit 1; }
+            echo "$tag | flags=$* | package=$pkg | signer=$cert (debug key) | debuggable=$("$BT/aapt2" dump badging "$apk" | grep -c application-debuggable)" >> "$OUT/MATRIX.txt"
+          }
+          # Connection-model redesign (owner 2026-12-18: «از ساخت چند APK
+          # آزمایشی غیرضروری خودداری کن»): ONE complete test APK with every
+          # AHRE capability; the per-milestone B1–B5 matrix is retired.
+          build B-ALL                 ORCHESTRATOR SUPERVISOR TUN_REUSE NATIVE_RETARGET PREFLIGHT
+          ( cd "$OUT" && sha256sum *.apk >> MATRIX.txt )
+          # Guard 1: -P ahreTest refuses a release build outright.
+          if flutter build apk --release --target-platform android-arm64 -P ahreTest=true > ahre-guard1.log 2>&1; then
+            echo "::error::a release build with -P ahreTest=true SUCCEEDED"; exit 1
+          fi
+          grep -q "ahreTest=true is debug-only" ahre-guard1.log || { echo "::error::guard 1 failed for another reason"; tail -40 ahre-guard1.log; exit 1; }
+          echo "guard 1 PASS: release + -P ahreTest refused" | tee -a "$OUT/MATRIX.txt"
+          # Guard 2: a release build WITH every AHRE define keeps every flag
+          # OFF (kReleaseMode folds AhreBuildConfig to false): the Build B
+          # label string must not exist in the AOT snapshot.
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+            flutter build apk --release --target-platform android-arm64 \
+              --dart-define=AHRE_TEST_BUILD=true --dart-define=AHRE_ORCHESTRATOR=true \
+              --dart-define=AHRE_SUPERVISOR=true --dart-define=AHRE_TUN_REUSE=true \
+              --dart-define=AHRE_NATIVE_RETARGET=true --dart-define=AHRE_PREFLIGHT=true
+          REL=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          [ -f "$REL" ] || REL=build/app/outputs/flutter-apk/app-release.apk
+          n="$(unzip -p "$REL" lib/arm64-v8a/libapp.so | grep -a -c 'AHRE TEST' || true)"
+          [ "$n" = "0" ] || { echo "::error::release AOT snapshot carries the Build B label ($n hits)"; exit 1; }
+          rpkg="$("$BT/aapt2" dump badging "$REL" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [ "$rpkg" = "com.chakcaad.aethone" ] || { echo "::error::release package is '$rpkg'"; exit 1; }
+          echo "guard 2 PASS: release with every AHRE define — label absent from libapp.so, package $rpkg" | tee -a "$OUT/MATRIX.txt"
+          rm -f "$REL" build/app/outputs/flutter-apk/app-*release*.apk
+          {
+            echo "AHRE Device Acceptance Build B — run ${{ github.run_id }} commit ${{ github.sha }}"
+            echo "TEST-ONLY. NOT A RELEASE. Debug-signed. Not device-tested by CI."
+          } > "$OUT/README.txt"
+          (cd "$OUT" && sha256sum *.apk | tee SHA256SUMS.txt)
+          cat "$OUT/MATRIX.txt"
+
+      - name: Upload AHRE Build B (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aethone-ahre-test-arm64-r${{ github.run_number }}-NOT-A-RELEASE
+          path: ahre-test/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record packaging status (real result, uploaded even on failure)
         if: always()
@@ -2619,7 +2715,15 @@ jobs:
           set -euo pipefail
           ZIG_PREFIX="$RUNNER_TEMP/.tools/zig"
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -3210,7 +3314,33 @@ jobs:
             exit 1
           fi
           LOG="$XDG_DATA_HOME/aethone/logs/core-log.txt"
-          [ -f "$LOG" ] || { echo "::error::core-log capture did not install"; exit 1; }
+          # 2026-12-19 — core-log capture is a user switch, default OFF
+          # (docs/core-logs.md): a fresh profile must write NO capture file.
+          if [ -s "$LOG" ]; then
+            echo "::error::capture is OFF by default but core-log.txt was written"; head -c 800 "$LOG"; exit 1
+          fi
+          echo "[core-log] default OFF: no capture written"
+          kill $APP 2>/dev/null || true; wait $APP 2>/dev/null || true
+          # Turn it ON the way the UI switch does (the persisted marker) and
+          # prove the capture installs on the next start.
+          mkdir -p "$XDG_DATA_HOME/aethone/logs"; : > "$XDG_DATA_HOME/aethone/logs/.capture-on"
+          # The saved UI choice is the source of truth: Dart re-pushes it at
+          # every start, so the switch is flipped in the saved prefs too.
+          find "$XDG_DATA_HOME" -name shared_preferences.json -print0 | while IFS= read -r -d '' P; do
+            python3 - "$P" <<'PY'
+          import json, sys
+          p = sys.argv[1]
+          d = json.load(open(p))
+          d["flutter.aethone.settings.coreLogCapture"] = True
+          json.dump(d, open(p, "w"))
+          print("[core-log] switch ON in", p)
+          PY
+          done
+          DISPLAY=:77 timeout 20 "$B/aethone" >/tmp/smoke1b.out 2>/tmp/smoke1b.err &
+          APP=$!
+          sleep 8
+          kill -0 $APP 2>/dev/null || { echo "::error::the desktop app died with capture ON"; head -c 1500 /tmp/smoke1b.err || true; exit 1; }
+          [ -f "$LOG" ] || { echo "::error::core-log capture did not install (switch ON)"; ls -la "$XDG_DATA_HOME/aethone/logs" || true; find "$XDG_DATA_HOME" -maxdepth 3 | head -40; exit 1; }
           grep -q "AETHONE session" "$LOG" || { echo "::error::session header missing from the capture"; cat "$LOG" 2>/dev/null || true; exit 1; }
           for lib in libaether.so libzeptun.so; do
             if ldd "$B/lib/$lib" 2>/dev/null | grep -q "not found"; then
@@ -3233,7 +3363,8 @@ jobs:
           tar -xzf smoke/aethone-linux-x86_64-*.tar.gz -C "$PB"
           [ -x "$PB/bundle/aethone" ] || { echo "::error::the Persian-path extract failed"; exit 1; }
           export XDG_DATA_HOME="/tmp/داده-آتون"
-          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME"
+          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME/aethone/logs"
+          : > "$XDG_DATA_HOME/aethone/logs/.capture-on"   # switch ON (default OFF)
           DISPLAY=:77 timeout 20 "$PB/bundle/aethone" >/tmp/smoke2.out 2>/tmp/smoke2.err &
           PAPP=$!
           sleep 8

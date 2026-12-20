@@ -19,8 +19,10 @@ import '../core/accent.dart';
 import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
+import 'core_log.dart';
 import 'core_pro_settings.dart' show Nat64ProMode;
 import 'core_settings.dart';
+import 'lantern_platform.dart';
 import 'session_clock.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
@@ -28,6 +30,8 @@ import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'platform_engine_adapter.dart';
 import 'smart_scorecard.dart';
+import 'ahre/ahre_coordinator.dart';
+import 'ahre/route_policy.dart';
 import 'transport_modes.dart';
 import 'protection_channel.dart';
 
@@ -81,8 +85,10 @@ const List<ProtocolId> protocolCycleOrder = [
 /// The protocol after [current] in [protocolCycleOrder] (wraps; a
 /// protocol outside the order restarts at the first).
 ProtocolId nextProtocolInCycle(ProtocolId current) {
-  final i = protocolCycleOrder.indexOf(current);
-  return protocolCycleOrder[(i + 1) % protocolCycleOrder.length];
+  // Audit D8 — a tile this build cannot run is skipped (Android: none).
+  final order = protocolCycleOrder.where(LanternPlatform.runs).toList();
+  final i = order.indexOf(current);
+  return order[(i + 1) % order.length];
 }
 
 /// UI polish 12-11 — the home ping readout's lifecycle (owner: «پینگی که
@@ -107,7 +113,8 @@ enum PingReadout {
   unavailable,
 }
 
-class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
+class ConnectionStore extends ChangeNotifier
+    implements EngineConfigSource, AhreSettingsSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
   /// the async disk restore later merges into it in place.
@@ -318,6 +325,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// transition alongside the other session data.
   ProtocolId? smartResolvedProtocol;
 
+  /// AHRE — the base (WARP leg) the live combined-mode session really runs
+  /// (null = not reported / not a combined session). Cleared with
+  /// [smartResolvedProtocol].
+  ProtocolId? smartResolvedLeg;
+
   /// v4.32 — the in-flight SMART candidate (attempt i of n), surfaced by
   /// the connecting status card as the explicit fallback chain (spec
   /// §7.2). Null when the walk is not in a SMART attempt. v4.34 adds
@@ -329,7 +341,47 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// v4.32 — the protocol the bottom panel shows: the SMART-resolved
   /// protocol while a SMART session is live, else the committed tile.
   ProtocolId get smartDisplayProtocol =>
-      smartResolvedProtocol ?? effectiveProtocol;
+      smartResolvedProtocol ?? sessionProtocol ?? effectiveProtocol;
+
+  /// Audit D4 — the tile the RUNNING session was started with (null = no
+  /// session). The engine freezes the protocol, base, transport and scope
+  /// choices at Connect; a change made while a session runs applies on the
+  /// next Connect, so the label keeps naming what really runs.
+  ProtocolId? sessionProtocol;
+  String? _sessionChoices;
+
+  /// The connection choices the engine freezes per session, as one value.
+  String _choicesKey() {
+    final c = coreSettings;
+    return [
+      selectedProtocol.name,
+      connectionMode.name,
+      c.h2Transport,
+      c.torLegProtocol.name,
+      c.psiphonLegProtocol.name,
+      c.lanternLegProtocol.name,
+      c.torLegMode.name,
+      c.psiphonLegMode.name,
+      c.lanternLegMode.name,
+      ahreAutoScope.name,
+      ahreAllowTransportSwitch,
+    ].join('|');
+  }
+
+  /// Audit D4 — true while a session runs with choices the user has since
+  /// changed (protocol, base, H2/H3, scope, tunnel/proxy): the home screen
+  /// says the change applies on the next connection and offers Reconnect.
+  bool get hasPendingSessionChange =>
+      _sessionChoices != null && _sessionChoices != _choicesKey();
+
+  /// Audit D4 — the explicit «apply now»: a user-ordered disconnect +
+  /// connect with the new choices (never automatic: a silent reconnect
+  /// would drop traffic and could switch Tor ⇄ WARP behind the user).
+  Future<void> reconnectWithNewChoices() async {
+    if (!hasPendingSessionChange) return;
+    await disconnect();
+    if (state == VpnState.disconnected) await connect();
+  }
 
   // ---- user preferences (settings main page, step 2) ----
   // These are USER-CHOSEN values rendered by the settings status cards
@@ -365,6 +417,49 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// The selected packages ([AppTunnelMode.allow] / [AppTunnelMode.disallow]).
   @override
   Set<String> appTunnelApps = <String>{};
+
+  /// AHRE (M4) — how far Auto may move from the user's manual tile.
+  /// Fixed (default) = the manual walk exactly as before.
+  @override
+  AutoScope ahreAutoScope = AutoScope.fixed;
+
+  /// Smart Auto — permission to change MASQUE HTTP/2 ⇄ HTTP/3 (IAPE's
+  /// AUTO ladder and AHRE's Policy Gate both honor it). Default ON (owner
+  /// decision 2026-12-19); only a value the user explicitly set
+  /// ([ahreTransportSwitchExplicit]) is restored as saved.
+  @override
+  bool ahreAllowTransportSwitch = true;
+
+  /// Whether [ahreAllowTransportSwitch] is the user's own choice.
+  bool ahreTransportSwitchExplicit = false;
+
+  /// Core-log capture (owner decision 2026-12-19): default OFF. The native
+  /// reader keeps draining the core output either way; ON writes the
+  /// bounded, redacted capture (CoreLogPolicy). Never touches the session.
+  bool coreLogCapture = false;
+
+  /// The platform half of the switch (replaceable in tests).
+  static CoreLogReader coreLogBridge = CoreLogReader();
+
+  void setCoreLogCapture(bool v) {
+    if (coreLogCapture == v) return;
+    coreLogCapture = v;
+    unawaited(coreLogBridge.setCapture(v));
+    notifyListeners();
+  }
+
+  void setAhreAutoScope(AutoScope v) {
+    if (ahreAutoScope == v) return;
+    ahreAutoScope = v;
+    notifyListeners();
+  }
+
+  void setAhreAllowTransportSwitch(bool v) {
+    ahreTransportSwitchExplicit = true;
+    if (ahreAllowTransportSwitch == v) return;
+    ahreAllowTransportSwitch = v;
+    notifyListeners();
+  }
 
   /// Settings setters (notify; the settings page + status cards rebuild).
   void setProtocolModeSmart(bool smart) {
@@ -1041,6 +1136,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     connectionMode = ConnectionMode.tunnel;
     selectedCountryCode = null;
     coreSettings = CoreSettings();
+    ahreAllowTransportSwitch = true;
+    ahreTransportSwitchExplicit = false;
     notifyListeners();
   }
 
@@ -1086,6 +1183,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     // A fresh user intent supersedes any cancelled-walk residue.
     _cancelledWalk = false;
     _operationInFlight = true;
+    sessionProtocol = selectedProtocol;
+    _sessionChoices = _choicesKey();
     notifyListeners();
     try {
       switch (state) {
@@ -1272,14 +1371,16 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
           total: total,
           measuring: measuring,
         );
-      case EngineSmartResolved(:final protocol):
+      case EngineSmartResolved(:final protocol, :final leg, :final tile):
         // v4.32 — a candidate's walk reached Connected: the session runs
         // THIS protocol (the status card shows it instead of the generic
         // AUTO). Applies only while connected — a late event from a
         // superseded walk never parks a stale resolution.
         if (_machine.current == VpnState.connected) {
           smartResolvedProtocol = protocol;
+          smartResolvedLeg = leg;
           smartAttempt = null;
+          if (tile != null) sessionProtocol ??= tile;
         }
       case EngineLogLine():
         break; // handled above (no state — no notify)
@@ -1311,7 +1412,12 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       upBytes = 0;
       // v4.32 — the SMART session residue clears with everything else.
       smartResolvedProtocol = null;
-      if (next == VpnState.disconnected) smartAttempt = null;
+      smartResolvedLeg = null;
+      if (next == VpnState.disconnected) {
+        smartAttempt = null;
+        sessionProtocol = null;
+        _sessionChoices = null;
+      }
     }
     final from = _machine.current;
     _machine.transition(next);

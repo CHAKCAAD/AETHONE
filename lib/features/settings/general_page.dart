@@ -272,6 +272,7 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
                     style: widget.store.effectiveMotionStyle(context),
                     builder: (_) => CoreLogPage(
                       style: widget.store.effectiveMotionStyle(context),
+                      store: widget.store,
                     ),
                   ),
                 ),
