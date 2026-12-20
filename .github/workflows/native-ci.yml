@@ -985,7 +985,10 @@ jobs:
             echo "EXEC PASS: ${name} ran on-device (rc=${rc} — a config/usage error exit IS an execution proof)"
           }
           check_exec psiphon-tunnel-core runtime-evidence/psiphon-tunnel-core-exec.txt error
-          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt warning
+          # v6 (fix/lyrebird-16kb-sigsegv): lyrebird is now linked with -R 0x4000
+          # on the x86_64 leg (pt-build-pin.patch v6 + build_native.sh 16KB LOAD
+          # gate), so a Go runtime crash here is a real failure again — fail-closed.
+          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt error
           echo "NOTE: these runs prove ON-DEVICE EXECUTION only — no connection to the Psiphon/Tor networks is attempted (N2)."
 
       - name: Record runtime status (real result, uploaded even on failure)
@@ -1627,6 +1630,58 @@ jobs:
       - name: Unit + widget tests
         run: flutter test
 
+      # Security Phase 1.2 × IAPE — the revocation-aware Auto suite (real
+      # adapter walks against an Android VPN-ownership model) is mandatory:
+      # present, every test passing, and at least its current test count
+      # (a file that silently loses tests fails closed).
+      - name: Phase 1.2 x IAPE revocation suites (mandatory, by name and count)
+        run: |
+          set -euo pipefail
+          # Finalization: the revocation suite (minimum raised 26 -> 38), the
+          # decision-3 learning suite and the decision-2 localization suite
+          # are mandatory by name and by minimum passing count, 0 failing or
+          # skipped (a file that silently loses tests fails closed).
+          for f in test/security_phase1_2_iape_revocation_test.dart \
+                   test/iape_revoked_learning_test.dart \
+                   test/vpn_consent_lost_l10n_test.dart \
+                   test/security_phase1_2_revoke_notice_test.dart \
+                   test/core_lifecycle_phase1_test.dart; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
+            flutter test --reporter json "$f" > "/tmp/$(basename "$f" .dart).json" || true
+          done
+          python3 - <<'PY'
+          import json, sys
+          need = {
+              'security_phase1_2_iape_revocation_test': 41,
+              'iape_revoked_learning_test': 9,
+              'vpn_consent_lost_l10n_test': 35,
+              # decision 4 (2026-12-15): the revoke-notice suite; v2
+              # (decision 3 channel + decision 4 matrix) raised 12 -> 24
+              'security_phase1_2_revoke_notice_test': 24,
+              # Core Lifecycle Phase 1 (2026-12-16): session identity /
+              # concurrency / cleanup / recovery / security suite
+              'core_lifecycle_phase1_test': 19,
+          }
+          failed = False
+          for name, least in need.items():
+              ok = bad = 0
+              for line in open(f'/tmp/{name}.json'):
+                  line = line.strip()
+                  if not line.startswith('{'):
+                      continue
+                  e = json.loads(line)
+                  if e.get('type') == 'testDone' and not e.get('hidden'):
+                      if e.get('result') == 'success' and not e.get('skipped'):
+                          ok += 1
+                      else:
+                          bad += 1
+              print(f"{name}: passed={ok} not passed={bad} (need >= {least}, 0 failing)")
+              if bad or ok < least:
+                  print(f"::error::{name}: {ok} passed, {bad} not passed (need >= {least}, 0 failing)")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
       # v4.38 — the psiphon tunnel data-path root cause, as a gate: the
       # byte-level replay of zeptun's handshake styles against a faithful
       # port of psiphon-tunnel-core's goptlib accept path (the
@@ -1727,6 +1782,11 @@ jobs:
         run: |
           [ "${NDK_INSTALLED_FULL}" = "${NDK_PKG_REVISION}" ] || { echo "::error::NDK ${NDK_INSTALLED_FULL} != ${NDK_PKG_REVISION}"; exit 1; }
 
+      # v1.2 — fail fast when the Radiance patches (socks-auth, then the
+      # «Lantern over WARP» upstream chain) stop applying to the pin.
+      - name: Radiance patches apply (guard)
+        run: bash scripts/check_radiance_patches.sh
+
       - name: Build liblantern.so for ${{ matrix.abi }}
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
@@ -1763,6 +1823,9 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JDK_VERSION }}
+          # Phase 1.2 × IAPE finalization — Gradle dependency cache across
+          # runs (Maven Central answered HTTP 429 on 3 runs in a row).
+          cache: gradle
 
       - name: Install Flutter (exact pin)
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
@@ -1803,6 +1866,40 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # Phase 1.2 × IAPE finalization — pre-resolve the Gradle dependencies
+      # (build script, debug runtime, debug unit-test runtime incl.
+      # Robolectric) with a bounded back-off on NETWORK / HTTP 429 errors
+      # only. Runs no test and never fails the job; the build and test
+      # steps below run in full and decide (scripts/ci_gradle_resilience.sh).
+      - name: Pre-resolve Gradle dependencies (bounded retry on HTTP 429 only)
+        run: bash scripts/ci_gradle_resilience.sh prefetch
+
+      # Robolectric fetches its android-all-instrumented runtime jars ITSELF
+      # at test time (outside Gradle's cache, so `cache: gradle` and the
+      # prefetch above never see them); a cold runner then hit Maven Central
+      # HTTP 429 mid-test (run 49809533281: 69/354 failed). Restore them into
+      # Robolectric's local repo (~/.m2/repository), pre-fetch any missing
+      # one with back-off + SHA-512 check, and save once complete. Downloads
+      # only — no test is skipped or weakened (scripts/ci_robolectric_jars.sh).
+      - name: Restore Robolectric android-all jars (cache)
+        id: robo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-${{ runner.os }}-${{ hashFiles('android/app/build.gradle.kts', 'scripts/ci_robolectric_jars.sh') }}
+
+      - name: Pre-fetch Robolectric android-all jars (bounded retry, SHA-512 verified)
+        id: robo-prefetch
+        if: steps.robo-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci_robolectric_jars.sh
+
+      - name: Save Robolectric android-all jars (cache)
+        if: steps.robo-cache.outputs.cache-hit != 'true' && steps.robo-prefetch.outputs.complete == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robo-cache.outputs.cache-primary-key }}
 
       - name: Download native artifacts (per ABI — NO merge-multiple)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1902,7 +1999,9 @@ jobs:
           # lists, mandatory priority, uid match, invalid uid, unknown-domain
           # policy, conflicts, snapshot generation + golden, PIN verify /
           # backoff / recovery, profile switching, content sources, events.
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*'
+          # network/429 resolution errors only are retried (no test ran); a
+          # failing test is returned at once (scripts/ci_gradle_resilience.sh)
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.quickconnect.*'
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
           # Flutter relocates the gradle build dir to <repo>/build/app
           for d in app/build/test-results ../build/app/test-results; do [ -d "$d" ] && cp -r "$d" "$GITHUB_WORKSPACE/test-evidence/hybrid-routing-junit" || true; done
@@ -1952,6 +2051,75 @@ jobs:
               print(f"::error::Smart Data Manager unit tests: {bad} failures/errors"); sys.exit(1)
           PY
 
+      # Security Phase 1 — the net.* suites (TUN plan / IPv6 fail-closed,
+      # app scope + shared UID, kill-switch policy + hold, network change
+      # classifier) ran in the gradle call above; fail closed if they did not.
+      - name: Security Phase 1 (net) — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.net.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          total = bad = 0
+          for f in sorted(files):
+              head = open(f).read().split('<testcase', 1)[0]
+              n = int(re.search(r'tests="(\d+)"', head).group(1))
+              e = sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              total += n; bad += e
+              print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
+          print(f"Security Phase 1 net suites: {len(files)} files, {total} tests")
+          need = ['TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest', 'StopGateTest', 'CoreLifecycleRobolectricTest']
+          missing = [n for n in need if not any(n in f for f in files)]
+          if missing:
+              print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
+          # Security Phase 1.2 — the consent-race / revocation suites must
+          # really run (a suite that compiles to zero tests fails closed).
+          # Revoke lifecycle cleanup (2026-12-16): SessionEndLatchTest (JVM) and
+          # RevokeLifecycleRobolectricTest (service + NotificationManager) are
+          # pinned the same way — they live in the allowlisted net package.
+          # Core lifecycle Phase 1 (2026-12-16): StopGateTest (JVM) and
+          # CoreLifecycleRobolectricTest are pinned the same way.
+          floor = {'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15, 'StopGateTest': 15, 'CoreLifecycleRobolectricTest': 8}
+          for name, least in floor.items():
+              got = 0
+              for f in files:
+                  if f.endswith('.' + name + '.xml'):
+                      got = int(re.search(r'tests="(\d+)"', open(f).read().split('<testcase', 1)[0]).group(1))
+              if got < least:
+                  print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
+          if bad:
+              print(f"::error::Security Phase 1 unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
+      # fix/quick-connect-cold-start — the QS tile / home widget
+      # quick-connect hand-off suites (JVM + Robolectric) ran in the gradle
+      # call above; fail closed if they did not.
+      - name: Quick connect hand-off — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.quickconnect.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          floor = {'QuickConnectHandoffTest': 10, 'QuickConnectHandoffRobolectricTest': 7}
+          bad = 0
+          for name, least in floor.items():
+              got = 0
+              for f in files:
+                  if f.endswith('.' + name + '.xml'):
+                      head = open(f).read().split('<testcase', 1)[0]
+                      got = int(re.search(r'tests="(\d+)"', head).group(1))
+                      bad += sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              print(f"{name}: {got} tests")
+              if got < least:
+                  print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
+          if bad:
+              print(f"::error::quick-connect unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
       # v4.35 (owner round 11, the beta-release decree: «نسخه های مختلف cpu
       # های مختلف و .. رو بیلد بگیریم») — one release APK per ABI on top of
       # the universal: arm64-v8a / armeabi-v7a / x86_64, each carrying only
@@ -1980,7 +2148,7 @@ jobs:
       - name: Build device-test DA APK (debuggable, arm64-only, real engines — NOT a release)
         run: |
           set -euo pipefail
-          flutter build apk --debug --target-platform android-arm64
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64
           mkdir -p devtest
           cp build/app/outputs/flutter-apk/app-debug.apk devtest/app-da-debug-arm64.apk
           ls -la devtest/
@@ -1991,7 +2159,7 @@ jobs:
           # Owner: the DEBUG preview must be arm64-v8a ONLY, never universal
           # («بیلد دیباگ باید فقط arm64-v8a باشد، نه یونیورسال"). The release
           # APK above stays universal. jniLibs were re-staged arm64-only above.
-          flutter build apk --debug --dart-define=PREVIEW_MODE=true --target-platform android-arm64
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --dart-define=PREVIEW_MODE=true --target-platform android-arm64
           ls -la build/app/outputs/flutter-apk/
 
       - name: Packaging gates on every release APK (zipalign -P 16 + apksigner)
@@ -2287,7 +2455,16 @@ jobs:
           # component-permission check in ActivityManager. The app, its
           # manifest and its security posture stay UNTOUCHED — only the test
           # harness rises, never the shipped APK.
-          adb root || { echo "::error::adb root rejected by this image"; exit 1; }
+          # `adb root` restarts adbd; the client can lose the socket mid-reply
+          # («adb: unable to connect for root: closed», run 49285265544) even
+          # when the elevation itself succeeds. Retry a bounded number of times;
+          # the uid==0 check below stays the only gate, unchanged.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           # adbd restarts on elevation; wait for it to come back as uid 0.
           adb wait-for-device
           elevated=0
@@ -3413,7 +3590,14 @@ jobs:
           [ -n "$APK" ] || { echo "::error::universal release APK missing"; exit 1; }
           adb install -r "$APK"
           adb shell appops set com.chakcaad.aethone ACTIVATE_VPN allow
-          adb root
+          # Bounded retry: `adb root` may report «closed» while adbd restarts;
+          # the uid==0 assertion below remains the gate.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           adb wait-for-device
           for i in $(seq 1 30); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "0" ] && break; sleep 2; done
           [ "$(adb shell id -u | tr -d '\r')" = "0" ] || { echo "::error::adb root failed"; exit 1; }

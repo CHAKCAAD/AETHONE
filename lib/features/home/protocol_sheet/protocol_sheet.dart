@@ -302,20 +302,20 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
 /// top, the grid itself, and the frame's own bottom rhythm
 /// ([AethGeometry.protoSheetH] − the compact grid's end).
 const double _galleryTileH = 96;
-const double _galleryWideH = 60;
 const double _galleryGap = 10;
 
 double protocolSheetHeightFor(ProtocolPickerStyle style) {
   if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
-  const compactRows = 7; // 6 pair rows + the Lantern card
+  const compactRows = 8; // Auto + 7 pair rows
   const compactGridEnd = AethGeometry.protoSheetGridTop +
       compactRows * AethGeometry.protoSheetCardH +
       (compactRows - 1) * AethGeometry.protoSheetCardGap;
   const bottom = AethGeometry.protoSheetH - compactGridEnd;
-  const galleryRows = 5; // 4 tile rows + the Lantern card
+  // v1.2.1 — 5 tile rows: direct ×2, then Tor, Psiphon and Lantern, each
+  // family its own only | chain | reverse row.
+  const galleryRows = 5;
   return AethGeometry.protoSheetGridTop +
-      (galleryRows - 1) * _galleryTileH +
-      _galleryWideH +
+      galleryRows * _galleryTileH +
       (galleryRows - 1) * _galleryGap +
       bottom;
 }
@@ -486,8 +486,8 @@ class _TileSpec {
   final String label;
   final double iconH;
 
-  /// Lantern round — the full-width card (the owner's frame: the logo at
-  /// the tile's own left inset, the label CENTERED on the whole card).
+  /// The full-width card (v1.2.1: Auto) — the logo at the tile's own left
+  /// inset, the label CENTERED on the whole card.
   final bool wide;
 }
 
@@ -495,18 +495,30 @@ class _TileSpec {
 ///   wireguard | auto      mim | masque    g classic | gool
 ///   tor | psiphon         tow | pow       wot | wop
 ///   lantern (full width)
+///   wol | low
+// v1.2.1 (owner round, 2026-12-16) — pairs as before, the frame's card
+// heights untouched; Auto is the one full-width card, and every family is
+// ONE column (only → chain → reverse straight down): Lantern on the right
+// beside the direct cards, then Tor | Psiphon.
 const List<List<_TileSpec>> _sheetRows = [
   [
-    _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
-    _TileSpec(ProtocolId.auto, 'Auto', 23),
+    _TileSpec(ProtocolId.auto, 'Auto', 23, wide: true),
   ],
   [
-    _TileSpec(ProtocolId.mim, 'M I M', 28),
+    _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
     _TileSpec(ProtocolId.masque, 'Masque', 19),
   ],
   [
+    _TileSpec(ProtocolId.mim, 'M I M', 28),
+    _TileSpec(ProtocolId.lantern, 'Lantern', 34),
+  ],
+  [
     _TileSpec(ProtocolId.goolClassic, 'G Classic', 26),
+    _TileSpec(ProtocolId.lanternChain, 'low', 34),
+  ],
+  [
     _TileSpec(ProtocolId.gool, 'Gool', 26),
+    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
   ],
   [
     _TileSpec(ProtocolId.torOnly, 'Tor', 28),
@@ -519,11 +531,6 @@ const List<List<_TileSpec>> _sheetRows = [
   [
     _TileSpec(ProtocolId.torReverse, 'wot', 31),
     _TileSpec(ProtocolId.psiphonReverse, 'wop', 31),
-  ],
-  // Lantern round — the owner's frame: one full-width Lantern card under
-  // the grid (the sidecar core, Android only).
-  [
-    _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
   ],
 ];
 
@@ -694,7 +701,7 @@ class _ProtoTileState extends State<_ProtoTile>
                 // VISUAL left under the fa locale too.
                 padding: EdgeInsets.only(
                   left: AethGeometry.protoSheetTilePadLeft * s,
-                  // The wide Lantern card mirrors the pad so its label
+                  // The wide Auto card mirrors the pad so its label
                   // centers on the whole card.
                   right: spec.wide ? AethGeometry.protoSheetTilePadLeft * s : 0,
                 ),
@@ -781,8 +788,12 @@ const List<List<_TileSpec>> _galleryRows = [
     _TileSpec(ProtocolId.psiphonChain, 'pow', 30),
     _TileSpec(ProtocolId.psiphonReverse, 'wop', 31),
   ],
+  // v1.2.1 — the Lantern family's own row, like Tor and Psiphon above:
+  // Lantern | low (chain) | wol (reverse), left to right.
   [
-    _TileSpec(ProtocolId.lantern, 'Lantern', 40, wide: true),
+    _TileSpec(ProtocolId.lantern, 'Lantern', 34),
+    _TileSpec(ProtocolId.lanternChain, 'low', 34),
+    _TileSpec(ProtocolId.lanternReverse, 'wol', 34),
   ],
 ];
 
@@ -886,7 +897,7 @@ class _GalleryTile extends StatelessWidget {
         child: AnimatedContainer(
             duration: duration,
             curve: ClampedCurve(recipe.controlCurve),
-            height: (spec.wide ? _galleryWideH : _galleryTileH) * s,
+            height: _galleryTileH * s,
             decoration: BoxDecoration(
               color: selected
                   ? AethColors.accentContainer

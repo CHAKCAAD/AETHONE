@@ -95,7 +95,7 @@ class RoutingSettingsPage extends StatelessWidget {
         ),
 
         // ---- Hybrid routing (hybrid routing UX) — ALWAYS listed on
-        // Android: the four hybrid protocols, each with its own app picks
+        // Android: the six hybrid protocols (v1.2: + the Lantern pair), each with its own app picks
         // and an Active / Not active state, so an inactive protocol can be
         // prepared ahead of time (configuring never activates it). ----
         if (Platform.isAndroid || debugShowHybridRouting) ...[

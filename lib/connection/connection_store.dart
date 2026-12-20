@@ -28,6 +28,7 @@ import 'hybrid_routing.dart';
 import 'platform_engine_adapter.dart';
 import 'smart_scorecard.dart';
 import 'transport_modes.dart';
+import 'protection_channel.dart';
 
 /// The two selectable home-screen looks (owner: identical logic, different
 /// layout — report §11.2).
@@ -72,6 +73,8 @@ const List<ProtocolId> protocolCycleOrder = [
   ProtocolId.psiphonChain,
   ProtocolId.psiphonReverse,
   ProtocolId.lantern,
+  ProtocolId.lanternChain,
+  ProtocolId.lanternReverse,
 ];
 
 /// The protocol after [current] in [protocolCycleOrder] (wraps; a
@@ -345,6 +348,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   String? routingRegion = 'ir';
 
   /// Kill switch preference — ON by default (design shows «ON»).
+  /// Security Phase 1: ENFORCED on Android by the VPN service (tunneled
+  /// apps stay blocked when the tunnel drops unexpectedly, while AETHONE
+  /// runs); not enforced on desktop yet (the settings caption says so).
   bool killSwitch = true;
 
   /// v4.41 (owner round 17, item 4) — per-app tunneling (Android, tunnel
@@ -382,6 +388,25 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void setKillSwitch(bool on) {
     if (killSwitch == on) return;
     killSwitch = on;
+    notifyListeners();
+    // Security Phase 1 (B): the Android VPN service enforces it.
+    // Phase 1.1 (CRITICAL #2): native is the single source of truth — the
+    // value it reports back after the (synchronous) write is adopted, so
+    // the switch can never show a value native does not enforce.
+    unawaited(_syncKillSwitch(on));
+  }
+
+  Future<void> _syncKillSwitch(bool on) async {
+    final st = await ProtectionChannel.setConfig(killSwitch: on);
+    if (st == null) return; // no native layer (desktop / tests)
+    if (killSwitch == on && st.killSwitch != on) applyNativeKillSwitch(st.killSwitch);
+  }
+
+  /// Adopts the kill-switch value native holds (startup reconciliation /
+  /// a refused write) WITHOUT writing it back.
+  void applyNativeKillSwitch(bool v) {
+    if (killSwitch == v) return;
+    killSwitch = v;
     notifyListeners();
   }
 
@@ -507,7 +532,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     final engine = _engine;
     if (engine is PlatformEngineAdapter &&
         _machine.current == VpnState.connected &&
-        effectiveProtocol.isLantern) {
+        // v1.2.1 — only where Lantern is the EXIT (Lantern, Lantern over
+        // WARP). Under «WARP over Lantern» a live server switch would cut
+        // the WARP carrier mid-session, so the pick applies on the next
+        // connect there.
+        effectiveProtocol.isLanternExit) {
       unawaited(engine.applyLanternLocation(pick));
     }
   }
@@ -594,7 +623,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       if (torLocation == code) return;
       torLocation = code;
       notifyListeners();
-    } else if (effective.isLantern) {
+    } else if (effective.usesLanternLocation) {
       setLanternLocation(code);
     } else {
       selectCountry(code);
@@ -614,7 +643,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     }
     if (effective.isPsiphon) return psiphonLocation;
     if (effective.isTor) return torLocation;
-    if (effective.isLantern) return lanternLocation;
+    if (effective.usesLanternLocation) return lanternLocation;
     return selectedCountryCode ?? 'ir';
   }
 
@@ -1218,7 +1247,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         // park a stale flag on the disconnected home screen.
         if (_machine.current == VpnState.connected) {
           exitCountryCode = code;
-          if (effectiveProtocol.isLantern) _lanternExitPinned = true;
+          if (effectiveProtocol.isLanternExit) _lanternExitPinned = true;
         }
       case EngineSmartAttempt(
           :final candidate,

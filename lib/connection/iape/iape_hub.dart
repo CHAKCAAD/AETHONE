@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_assets.dart';
 import '../lantern_platform.dart';
+import 'iape_diagnostics.dart';
 import 'iape_engine.dart';
 import 'iape_model.dart';
 import 'iape_store.dart';
@@ -97,10 +98,17 @@ abstract final class IapeCandidates {
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
         ProtocolId.torOnly || ProtocolId.torChain || ProtocolId.torReverse =>
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .7),
+        // v1.2 — the Lantern hybrids record under their own key (stats
+        // only, never an Auto candidate: two cores, two bootstraps).
+        ProtocolId.lanternChain || ProtocolId.lanternReverse =>
+          IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
       };
 }
 
 class IapeHub extends ChangeNotifier {
+  /// Phase 2 — bounded in-memory diagnostics ring (docs/iape.md §10).
+  final IapeDiagnostics diagnostics = IapeDiagnostics();
+
   IapeHub._(IapeKv kv) : store = IapeStore(kv) {
     engine = IntelligentProtocolEngine(
       store: store,

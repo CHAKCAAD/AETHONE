@@ -123,8 +123,14 @@ class IapePlanEntry {
 }
 
 class IapePlan {
-  const IapePlan(this.entries, this.reason, this.context, this.decisionTime);
+  const IapePlan(this.entries, this.reason, this.context, this.decisionTime,
+      {this.budget = const Duration(seconds: 240)});
   final List<IapePlanEntry> entries;
+
+  /// Overall connection budget for the whole walk: an attempt's window is
+  /// clamped to what is left, and the walk stops when less than the next
+  /// candidate's floor remains.
+  final Duration budget;
   final IapeReason reason;
   final NetworkContext context;
 
@@ -157,7 +163,21 @@ class IapeTuning {
     this.switchWindow = const Duration(minutes: 10),
     this.maxSwitchesInWindow = 3,
     this.hysteresis = 0.12,
+    this.overallBudget = const Duration(seconds: 240),
+    this.slowFloor = const Duration(seconds: 30),
+    this.goodSuccessP = 0.7,
   });
+
+  /// Whole-walk budget (IapePlan.budget).
+  final Duration overallBudget;
+
+  /// A candidate whose family floor is at least this (Lantern's 30–120 s
+  /// cold start) is "slow": it is deferred behind faster candidates that
+  /// have good history here.
+  final Duration slowFloor;
+
+  /// "Good history": local evidence ≥ 2 (one success is not proof) and P(success) ≥ this.
+  final double goodSuccessP;
 
   final Duration halfLife;
   final int breakerThreshold;
@@ -367,12 +387,50 @@ class IntelligentProtocolEngine {
       reason = IapeReason.exploring;
     }
 
-    final entries = [
+    final entries = _scheduleSlow(ctx, [
       for (final s in scored)
         IapePlanEntry(s.candidate, timeoutFor(ctx, s.candidate), s),
-    ];
+    ]);
     sw.stop();
-    return IapePlan(entries, reason, ctx, sw.elapsed);
+    return IapePlan(entries, reason, ctx, sw.elapsed,
+        budget: tuning.overallBudget);
+  }
+
+  bool _isSlow(IapeCandidate c) =>
+      (_timeouts[c.key] ?? const IapeTimeouts()).floor >= tuning.slowFloor;
+
+  bool _viable(IapeScore s) => !s.breakerOpen && !s.demotedByWire;
+
+  bool _good(IapeScore s) =>
+      _viable(s) && s.localEvidence >= 2 && s.successP >= tuning.goodSuccessP;
+
+  /// Lantern scheduling (phase 2): a slow candidate keeps its history rank
+  /// unless a FASTER candidate with good local history sits behind it —
+  /// then it moves behind every such candidate. When it is the only
+  /// viable candidate left it gets its family ceiling (the full cold
+  /// start), not its learned window.
+  List<IapePlanEntry> _scheduleSlow(
+      NetworkContext ctx, List<IapePlanEntry> entries) {
+    final out = [...entries];
+    for (final slow in entries.where((e) => _isSlow(e.candidate))) {
+      final i = out.indexOf(slow);
+      var lastGood = -1;
+      for (var j = i + 1; j < out.length; j++) {
+        if (!_isSlow(out[j].candidate) && _good(out[j].score)) lastGood = j;
+      }
+      if (lastGood > i) {
+        out
+          ..removeAt(i)
+          ..insert(lastGood, slow);
+      }
+    }
+    final viable = out.where((e) => _viable(e.score)).toList();
+    if (viable.length == 1 && _isSlow(viable.single.candidate)) {
+      final e = viable.single;
+      final t = _timeouts[e.candidate.key] ?? const IapeTimeouts();
+      out[out.indexOf(e)] = IapePlanEntry(e.candidate, t.ceiling, e.score);
+    }
+    return out;
   }
 
   /// Adaptive per-candidate window: mean + 4·MAD + 3 s of its OWN connect
@@ -470,6 +528,16 @@ class IntelligentProtocolEngine {
 
   /// A finished session's real measurements (all optional — only what
   /// was actually observed is passed).
+  ///
+  /// Phase 1.2 × IAPE finalization (decision 3) — [endedByRevoke]: a
+  /// session that ended because Android took the VPN away (another VPN,
+  /// Settings › Disconnect, consent gone) is NOT a learning sample at all:
+  /// none of its length, drops, ping, throughput, CPU or recovery time
+  /// reaches the store (ranking, success-p, breaker, scorecard and every
+  /// adaptive weight read only the store). Its measurements belong to the
+  /// diagnostics ([IapeDiagnostics.revokedSession]). The adapter never
+  /// passes such a session here; this guard keeps the boundary in the
+  /// engine itself too.
   void recordSession(
     NetworkContext ctx,
     IapeCandidate cand, {
@@ -480,7 +548,9 @@ class IntelligentProtocolEngine {
     double? peakUpKbps,
     double? cpuMsPerMin,
     int? recoveryMs,
+    bool endedByRevoke = false,
   }) {
+    if (endedByRevoke) return; // decision 3: diagnostics only, no learning
     if (connected < const Duration(seconds: 5) && drops == 0) return;
     final now = _nowMs;
     _each(ctx, (c, _) {

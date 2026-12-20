@@ -304,6 +304,10 @@ class CoreSettings {
     // رو هم ماسک قرار بده») — the v4.31c WireGuard leg default retired.
     this.torLegProtocol = AetherLegProtocol.masque,
     this.psiphonLegProtocol = AetherLegProtocol.masque,
+    // v1.2 — the Lantern hybrids' own Aether leg, MASQUE like the other
+    // combined families (owner brief: «default consistent with current
+    // hybrid families (MASQUE)»).
+    this.lanternLegProtocol = AetherLegProtocol.masque,
     this.ipVersion = IpVersion.v4,
     this.upstreamProxy = '',
     this.echMode = EchMode.off,
@@ -498,6 +502,17 @@ class CoreSettings {
   /// modes. Default = the v4.19 fixed WireGuard leg.
   AetherLegProtocol psiphonLegProtocol;
 
+  /// v1.2 — the Aether protocol under BOTH Lantern combined modes («Lantern
+  /// over WARP» + «WARP over Lantern»), the Lantern family's own pick on the
+  /// Lantern settings page — independent of [torLegProtocol] and
+  /// [psiphonLegProtocol] (its own JSON key; an older blob has no key and
+  /// takes the default, MASQUE — never another family's value: the legacy
+  /// single `aetherLegProtocol` predates the Lantern hybrids and is NOT
+  /// migrated into it). In «WARP over Lantern» the UDP-needing legs
+  /// (WireGuard, GOOL Classic) map to MASQUE and MASQUE runs over HTTP/2
+  /// (AetherArguments.protocolArgs / lanternHybridCore).
+  AetherLegProtocol lanternLegProtocol;
+
   /// The IP version of the dial (`-4`/`-6`/`--dual`); default = the
   /// core's own v4.
   IpVersion ipVersion;
@@ -633,6 +648,7 @@ class CoreSettings {
         'lanternStrictSocks': lanternStrictSocks,
         'torLegProtocol': torLegProtocol.name,
         'psiphonLegProtocol': psiphonLegProtocol.name,
+        'lanternLegProtocol': lanternLegProtocol.name,
         'ipVersion': ipVersion.name,
         'upstreamProxy': upstreamProxy,
         'echMode': echMode.name,
@@ -790,6 +806,12 @@ class CoreSettings {
         pickEnum(AetherLegProtocol.values, m['psiphonLegProtocol']) ??
         legacyLeg ??
         s.psiphonLegProtocol;
+    // v1.2 — the Lantern family's own leg. Absent (every pre-1.2 blob) or
+    // unknown → the default MASQUE; deliberately NOT seeded from the legacy
+    // aetherLegProtocol nor from the tor/psiphon picks (independent family).
+    s.lanternLegProtocol =
+        pickEnum(AetherLegProtocol.values, m['lanternLegProtocol']) ??
+        s.lanternLegProtocol;
     s.ipVersion = pickEnum(IpVersion.values, m['ipVersion']) ?? s.ipVersion;
     if (m['upstreamProxy'] is String) s.upstreamProxy = m['upstreamProxy'];
     s.echMode = pickEnum(EchMode.values, m['echMode']) ?? s.echMode;

@@ -95,7 +95,11 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 #         official Go-client (GOSUMDB) signed-record verification + zip
 #         identity check on the proxy path (employer review of v4.1, item 2).
 #         Pin fc105a03c0e0 unchanged (N8).
-PT_PATCHED_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
+#   v6:   pt-build-pin.patch v6 — optional $PT_LINUX_EXTRA_LDFLAGS on the
+#         GOOS=linux lyrebird build line (set to "-R 0x4000" on the x86_64
+#         leg below: 16 KB-page LOAD rounding; runtime smoke run 49780299305
+#         showed the 4 KB-rounded lyrebird SIGSEGV before main()). Pin unchanged.
+PT_PATCHED_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
 
 ABI=""; RUST_TARGET=""; GOARCH=""; GOARM=""; API_LEVEL=""; SRC_CACHE=""; OUT=""
 while [ $# -gt 0 ]; do
@@ -480,17 +484,25 @@ fi
 PT_LYREBIRD_PROOF_FILE="$SRC_CACHE/lyrebird-source-proof.json"
 rm -f "$PT_LYREBIRD_PROOF_FILE"
 export PT_LYREBIRD_PROOF_FILE
-if grep -q "AETHONE (N8 pin hardening" "$AETHER_SRC/pt-build.sh"; then
-  echo "pt-build.sh already carries the pin-hardening patch (cached tree)"
-else
-  git -C "$AETHER_SRC" apply --whitespace=nowarn "$PT_PATCH"
-fi
+# v6: a restored source cache (srccache key unchanged) may carry an OLDER
+# patched pt-build.sh; skipping the apply then fails the sha pin below. Reset
+# the file to the pinned commit's bytes and apply the current patch every time.
+git -C "$AETHER_SRC" checkout -- pt-build.sh
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$PT_PATCH"
 patched_sha=$(sha256sum "$AETHER_SRC/pt-build.sh" | cut -d' ' -f1)
 [ "$patched_sha" = "$PT_PATCHED_SHA256" ] || die "patched pt-build.sh sha256 mismatch: $patched_sha"
 (
   cd "$AETHER_SRC"
   # Upstream android job replicates: GOOS=linux static transports (see release.yml
   # comment: android needs cgo, a CGO_ENABLED=0 linux ELF runs as-is under Android).
+  # v6 — 16 KB pages: Go's linux/amd64 linker rounds LOAD segments to 4 KB.
+  # On a 16 KB-page kernel (ps16k x86_64 emulator, 16 KB devices) lyrebird's
+  # R-only rodata LOAD (vaddr%16K=0x3000) is mapped over the last text page
+  # and the binary dies before main() with SIGSEGV code=2, pc == fault addr
+  # (runtime smoke run 49780299305: crypto/internal/fips140/tls12.init.0).
+  # -R 0x4000 makes every LOAD 16 KB-aligned — the same fix psiphon carries.
+  # arm64 already rounds to 64 KB; armv7 is a 4 KB arch (both unchanged).
+  if [ "$GOARCH" = "amd64" ]; then export PT_LINUX_EXTRA_LDFLAGS="-R 0x4000"; else unset PT_LINUX_EXTRA_LDFLAGS; fi
   bash pt-build.sh linux "$GOARCH" "$OUT/aether/pt" "$GOARM" ""
 )
 require_file "$OUT/aether/pt/lyrebird"
@@ -577,6 +589,23 @@ if [ "$GOARCH" = "amd64" ]; then
     n="$("$OD" -d --no-show-raw-insn "$f" 2>/dev/null | grep -cE 'vfmadd|vfmsub' || true)"
     [ "${n:-0}" -eq 0 ] || die "Go FMA gate FAILED: $f still contains $n vfmadd/vfmsub sites — the math.archExp floor did not apply"
     echo "[fma-gate x86_64] $f: 0 vfmadd/vfmsub sites (pre-FMA CPUs safe)"
+  done
+  # v6 — 16 KB LOAD gate (fail-closed, static ELF fact): every PT_LOAD of both
+  # Go executables must have p_align >= 0x4000 and vaddr/offset 16 KB-aligned.
+  RE="$(command -v readelf || true)"
+  [ -n "$RE" ] || die "16KB LOAD gate: no readelf on this host — cannot prove 16 KB alignment"
+  for f in "$OUT/aether/pt/lyrebird" "$OUT/aether/pt/psiphon-tunnel-core"; do
+    n=0; bad=""
+    while read -r -a seg; do
+      [ "${seg[0]:-}" = "LOAD" ] || continue
+      n=$((n + 1)); al="${seg[${#seg[@]}-1]}"
+      if (( al < 16384 || ${seg[1]} % 16384 || ${seg[2]} % 16384 )); then
+        bad="$bad [LOAD off=${seg[1]} vaddr=${seg[2]} align=$al]"
+      fi
+    done < <("$RE" -lW "$f")
+    [ "$n" -gt 0 ] || die "16KB LOAD gate: no PT_LOAD found in $f"
+    [ -z "$bad" ] || die "16KB LOAD gate FAILED for $f:$bad"
+    echo "[16kb-gate x86_64] $f: every PT_LOAD p_align>=0x4000, vaddr/offset 16 KB-aligned"
   done
 fi
 

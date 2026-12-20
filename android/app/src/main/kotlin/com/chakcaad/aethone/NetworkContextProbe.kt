@@ -58,7 +58,17 @@ object NetworkContextProbe {
             }
             material.append("|dom=").append(lp?.domains ?: "")
         }
-        val id = if (material.length > transport.length + 1) hash(context, material.toString()) else null
+        // IAPE phase 2: an id needs real identifying material. Without a
+        // gateway, a DNS server or an operator code (LinkProperties missing,
+        // operator not yet known) every such network used to hash the same
+        // constant ("wifi|dom=") and share ONE learned bucket. Identity
+        // uncertain → no id → Dart falls back to the network class.
+        val identified = if (transport == "cellular") {
+            material.length > transport.length + 1
+        } else {
+            Regex("\\|(gw|dns)=[^|]+").containsMatchIn(material)
+        }
+        val id = if (identified) hash(context, material.toString()) else null
         return mapOf(
             "transport" to transport,
             "id" to id,

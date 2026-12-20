@@ -118,3 +118,138 @@ corrupt or future-schema blob loads empty.
 * Home: the Auto pick's reason under the status while an Auto session is
   live («WireGuard انتخاب شد؛ در این شبکه بهترین سابقهٔ ثبت‌شده را دارد»).
 * The attempt line («اسمارت: … (i از n)») shows the fallback chain.
+
+## 10. Phase 2 — real-world validation (branch `feature/iape-phase2-realworld-validation`)
+
+Base: `origin/ci-bootstrap/v4.4` @ `4f72b26` (contains `c919e53a`, the
+IAPE branch head, plus the in-app updater phase 2). Build 1.0.5+8.
+
+### 10.1 Lantern scheduling and lifecycle
+
+* `LanternPhase` (`iape_diagnostics.dart`): `sidecarStarted → coreReady →
+  tunnelEstablished → trafficVerified`, recorded per attempt, forward
+  only. Only **trafficVerified** (the end-to-end probe through the
+  tunnel) is a success: the walk already records `ok` only after
+  `_connectInner` passes that probe, so learning and "connected" use it.
+* Adaptive per-network cold-start window (unchanged, verified): mean +
+  4·MAD + 3 s of Lantern's own history here (else similar networks),
+  clamped 30–120 s; unknown = 120 s.
+* New `_scheduleSlow` in `plan()`: a slow candidate (family floor ≥ 30 s)
+  keeps its history rank unless a faster candidate with **good local
+  history** (evidence ≥ 2, P(success) ≥ 0.7, breaker closed, not
+  wire-demoted) is behind it — then it moves behind all of them. When it
+  is the **only viable** candidate it gets its family ceiling (120 s).
+* New overall connection budget (`IapePlan.budget`, 240 s): each window
+  is clamped to what is left; the walk stops (`smartBudgetExhausted`)
+  when < 10 s remain. Previously 6×25 s + 120 s = 270 s worst case.
+* No keep-warm (no evidence it saves energy). The sidecar is stopped in
+  `_hardCleanup` (every disconnect, failed attempt and failover) and the
+  1 s liveness timer is cancelled once connected (phase 1). Sidecar
+  cleanup after a **process crash** (app killed with the child alive) is
+  NOT verified here — needs a device (see §12).
+
+### 10.2 Failover safety (static analysis — NOT TESTED on a device)
+
+* Finding: a failed attempt and every failover run `_hardCleanup`, which
+  calls `stopVpn`. Between candidates the VpnService is down, so unless
+  Android's *Always-on VPN + Block connections without VPN* is on,
+  there is an **unprotected window** (IPv4/IPv6/DNS go out the
+  underlying network) for the duration of the next candidate's start.
+* Fix design (not implemented — needs Kotlin service work and a device
+  to validate): keep `AethoneVpnService`'s TUN established across
+  candidates and swap only the upstream (zeptun's SOCKS target), with
+  the TUN blackholing traffic (no route out) until the new upstream's
+  probe passes. The startVpn-before-core order (step 1b) already makes
+  this possible architecturally; `_hardCleanup` must gain an
+  "upstream only" variant used by the walk and failover.
+* Present safeguards (verified in code): hysteresis 0.12, minimum
+  stability 90 s, ≤ 3 switches / 10 min (giveUp), circuit breaker 5 min
+  doubling to 6 h, manual sessions never switched. User settings
+  (exit country, Family Shield, DNS, routing, Hybrid Routing) ride the
+  same `config` into the recovery walk.
+
+### 10.3 Selection
+
+* "One success ≠ good": the deferral rule needs evidence ≥ 2; confidence
+  with n = 1 stays < 0.3 (tested). Unknown stays neutral; data decays
+  (3-day half-life).
+* Tests (`test/iape_phase2_test.dart`): Lantern deferral, sole-viable
+  ceiling, learned window, multi-day scenario (WireGuard good day 1,
+  MASQUE poor day 2 → WireGuard; persists across an engine restart;
+  then WireGuard blocked days 3–6 → MASQUE), Fastest vs Most stable
+  rankings differ.
+
+### 10.4 Diagnostics (benchmark tool)
+
+`IapeHub.diagnostics` — in-memory ring of 50 sessions: network **class**
+only (`wifi/dual`; anything else is stored as `unknown`), ranked plan with
+utility/P(success)/confidence/timeout/breaker, reason, milestones
+(autoRequested, selectionDone, coreStarted, tunnelEstablished,
+trafficVerified, usable), attempts with fail codes and Lantern phase,
+events. `summary()` = P50/P95 decision and full-connect time,
+first-attempt and overall success rate (nearest-rank; `n/a` when no
+data — never invented). `report()` = exportable text. **Not yet wired to
+the Auto settings page** (open item; needs 5-language strings).
+
+## 11. Battery / CPU (static audit; measurement BLOCKED — no device)
+
+* Periodic work: one steady ticker (`_ticker`, `_statsInterval`) only
+  while connected; the Lantern 1 s watch only during a Lantern start.
+  No `Timer.periodic` while disconnected in `lib/connection`. Diagnostics
+  add no timers and no platform-channel calls.
+* Owner measurement protocol: build A = pre-IAPE (`git log` before the
+  IAPE merge, e.g. `3c6723e`), build B = this branch. Per scenario
+  (disconnected idle 30 min; connected idle screen-off 30 min; connected
+  1 h browsing; Wi-Fi↔mobile switching 10×): `adb shell dumpsys
+  batterystats --reset`, run, `adb shell dumpsys batterystats
+  com.<package>` and `dumpsys power`; one Perfetto trace
+  (`cpu`, `power`, `sched`) per scenario. 3 runs each, report the median.
+
+## 12. Owner device test & benchmark plan
+
+1. 20–30 Auto connects per condition (home Wi-Fi, mobile data, a
+   UDP-blocking Wi-Fi, a network where only Lantern works), recording
+   the diagnostics report after each batch: P50/P95 decision + connect,
+   first-attempt and overall success.
+2. Wi-Fi ↔ mobile switching while connected (10×); app restart; device
+   restart: the learned plan must persist and the same network must keep
+   one id (Network handle changes must not create a new network).
+3. Leak tests during connect, during a forced failover (block the
+   current protocol) and after reconnect: dnsleaktest.com extended,
+   ipleak.net (IPv4 + IPv6 + WebRTC). Repeat with and without Always-on
+   VPN lockdown — §10.2's window is expected to show WITHOUT lockdown.
+4. Lantern: cold (fresh data dir) vs warm connect time, 10× each; kill
+   the app while Lantern runs and confirm (`adb shell ps -A | grep
+   lantern`) that no sidecar survives.
+5. Family Shield / Hybrid Routing / manual protocol / MASQUE exit country
+   unchanged after a failover.
+
+## 13. NetworkContextProbe audit (phase 2)
+
+* The id = first 16 hex of SHA-256(per-install salt ‖ transport ‖ default
+  gateway(s) ‖ sorted DNS servers ‖ search domain), or for cellular the
+  MCC/MNC operator code. No SSID/BSSID/MAC/public IP is read or stored.
+  The Android `Network` handle is **not** part of the material, so a new
+  handle for the same network keeps its id.
+* Fixed: with no gateway/DNS (LinkProperties missing) every Wi-Fi hashed
+  the same constant (`wifi|dom=`) and shared one bucket. Now no id is
+  returned and Dart uses the class key (`c:wifi:<family>`).
+* Known limitation (not changed — would reset every user's per-network
+  history): ISP-assigned IPv6 DNS servers rotate with prefix changes,
+  which can mint a new id for the same Wi-Fi. Device test §12.2 checks it.
+* `NetworkContextProbe.kt` compiles with kotlinc against android.jar
+  (sandbox stand-in); no Kotlin unit test runner exists for it here.
+
+## 14. VPN revocation is not a protocol failure (Security Phase 1.2 × IAPE)
+
+When Android revokes AETHONE's VPN (the user chose another VPN app, or
+disconnected AETHONE in Settings) the active walk ends at once
+(`tunnelRevoked`): no next candidate, no network retry, no failover — each of
+them would call `prepare()`, which silently takes the VPN back. Nothing is
+learned from it: no attempt, breaker, ranking, success probability or Auto
+outcome, and a revoked session's length is not a stability sample
+(`recordSession(endedByRevoke: true)`). Diagnostics record it apart: the open
+attempt as `revoked`, the session as `endedBy: revoked` (kept out of the
+P50/P95 and success-rate benchmark; `report()` counts them separately). A new
+explicit Connect starts a new intent and works normally. Details:
+`docs/security-network-reliability.md` §P1.2-IAPE.

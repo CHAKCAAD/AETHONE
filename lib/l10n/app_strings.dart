@@ -13,6 +13,7 @@ library;
 import 'package:flutter/widgets.dart';
 
 import '../connection/core_settings.dart';
+import '../connection/engine_failure.dart';
 import '../core/app_assets.dart';
 
 part 'app_strings_shield.dart';
@@ -24,6 +25,9 @@ part 'app_strings_iape.dart';
 part 'app_strings_updater.dart';
 part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
+part 'app_strings_protection.dart';
+part 'app_strings_revoke_notice.dart';
+part 'app_strings_lantern_hybrid.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -644,17 +648,22 @@ class AppStrings {
       ProtocolId.psiphonReverse => 'protoWarpOverPsiphon',
       ProtocolId.psiphonOnly => 'protoPsiphon',
       ProtocolId.lantern => 'protoLantern',
+      ProtocolId.lanternChain => 'protoLanternOverWarp',
+      ProtocolId.lanternReverse => 'protoWarpOverLantern',
     };
     return _v[key] ?? _v['protoMasque']!;
   }
 
   static const Map<String, Map<String, String>> _table = {
     'fa': {
+      ..._lhFa,
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
       ..._sni2Fa,
       ..._sni3Fa,
+      ..._protFa,
+      ..._revokeNoticeFa,
       ..._iapeFa,
       ..._polishFa,
       ..._updFa,
@@ -975,7 +984,7 @@ class AppStrings {
       'animationsOffTitle': 'خاموش کردن همهٔ انیمیشن‌ها',
       'animationsOffDesc': 'همهٔ انیمیشن‌های برنامه فوراً متوقف می‌شوند',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'جلوگیری از نشت ترافیک هنگام قطع اتصال — یکپارچه‌سازی کامل با سیستم‌عامل در گام بعدی',
+      'killSwitchDesc': 'اندروید: وقتی تونل ناگهان قطع شود، تا زمانی که AETHONE اجرا است ترافیک برنامه‌های داخل تونل مسدود می‌ماند. برای حفاظت حتی با بسته بودن برنامه، از «VPN همیشه روشن» + «مسدود کردن اتصال‌های بدون VPN» (پایین) استفاده کنید.',
       'secDiagnostics': 'تشخیص خطا',
       'secExitLocation': 'لوکیشن خروجی',
       'psiphonLocationDesc': 'برای حالت‌های سایفون‌خروج اعمال می‌شود؛ «خودکار» یعنی انتخاب خودِ هسته',
@@ -1080,11 +1089,14 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — قطع',
     },
     'en': {
+      ..._lhEn,
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
       ..._sni2En,
       ..._sni3En,
+      ..._protEn,
+      ..._revokeNoticeEn,
       ..._iapeEn,
       ..._polishEn,
       ..._updEn,
@@ -1392,7 +1404,7 @@ class AppStrings {
       'animationsOffTitle': 'Turn off all animations',
       'animationsOffDesc': 'Stops every animation in the app instantly',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Stops traffic leaking when the connection drops — full OS integration lands in the next step',
+      'killSwitchDesc': 'Android: tunneled apps stay blocked when the tunnel drops unexpectedly, while AETHONE runs. For protection even when the app is closed, use Always-on VPN + Block connections without VPN (below).',
       'secDiagnostics': 'Diagnostics',
       'secExitLocation': 'Exit location',
       'psiphonLocationDesc': 'Applies to the psiphon-exit modes; Auto means the core’s own choice',
@@ -1497,11 +1509,14 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — disconnected',
     },
     'ru': {
+      ..._lhRu,
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
       ..._sni2Ru,
       ..._sni3Ru,
+      ..._protRu,
+      ..._revokeNoticeRu,
       ..._iapeRu,
       ..._polishRu,
       ..._updRu,
@@ -1805,7 +1820,7 @@ class AppStrings {
       'animationsOffTitle': 'Отключить все анимации',
       'animationsOffDesc': 'Мгновенно останавливает все анимации приложения',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Не пропускает трафик при разрыве — полная интеграция с ОС в следующем шаге',
+      'killSwitchDesc': 'Android: при неожиданном разрыве туннеля трафик туннелируемых приложений блокируется, пока AETHONE работает. Для защиты при закрытом приложении используйте постоянную VPN + блокировку соединений без VPN (ниже).',
       'secDiagnostics': 'Диагностика',
       'secExitLocation': 'Локация выхода',
       'psiphonLocationDesc': 'Действует в режимах выхода через Psiphon; «Авто» — выбор самого ядра',
@@ -1910,11 +1925,14 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — отключено',
     },
     'zh': {
+      ..._lhZh,
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
       ..._sni2Zh,
       ..._sni3Zh,
+      ..._protZh,
+      ..._revokeNoticeZh,
       ..._iapeZh,
       ..._polishZh,
       ..._updZh,
@@ -2218,7 +2236,7 @@ class AppStrings {
       'animationsOffTitle': '关闭所有动画',
       'animationsOffDesc': '立即停止应用中的所有动画',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': '断线时防止流量泄漏 — 与操作系统的完整集成在下一步实现',
+      'killSwitchDesc': 'Android：隧道意外断开时，在 AETHONE 运行期间隧道内应用保持被阻止。若要在应用关闭时也受保护，请使用始终开启的 VPN + 屏蔽未使用 VPN 的连接（见下方）。',
       'secDiagnostics': '诊断',
       'secExitLocation': '出口位置',
       'psiphonLocationDesc': '作用于 Psiphon 出口模式；「自动」即内核自行选择',
@@ -2329,11 +2347,14 @@ class AppStrings {
     // stays 'en' (flutter_localizations ships no tk) while AppStrings
     // resolves tk natively now.
     'tk': {
+      ..._lhTk,
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,
       ..._sni2Tk,
       ..._sni3Tk,
+      ..._protTk,
+      ..._revokeNoticeTk,
       ..._iapeTk,
       ..._polishTk,
       ..._updTk,
@@ -2641,7 +2662,7 @@ class AppStrings {
       'animationsOffTitle': 'Ähli animasiýalary öçür',
       'animationsOffDesc': 'Programmadaky ähli animasiýalary derrew bes edýär',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Birikme ýykylanda trafigiň sizmegini bes edýär — ulgam bilen doly birleşdiriş indiki ädimde',
+      'killSwitchDesc': 'Android: tunneled apps stay blocked when the tunnel drops unexpectedly, while AETHONE runs. For protection even when the app is closed, use Always-on VPN + Block connections without VPN (below).',
       'secDiagnostics': 'Diagnostika',
       'secExitLocation': 'Çykyş ýeri',
       'psiphonLocationDesc': 'Psiphon-çykyş režimlerine degişlidir; Awtomatiki — çekirdegiň öz saýlawy',
