@@ -248,7 +248,6 @@ void main() {
         'toggle-quic-v2',
         'pill-noize-متعادل',
         'toggle-tls-verify',
-        'toggle-chrome-fp',
         'pill-ech-mode-خاموش',
         'pill-log-level-اطلاعات',
       ];
@@ -282,35 +281,87 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.coreSettings.reuseLastScan, isFalse);
 
-      // Expert reveals the advanced sections (QUIC v2 only under HTTP/3 —
-      // the 1.0.5 default, so it shows; HTTP/2 hides it).
+      // Pro mode — the toggle reveals the Pro HUB (no long list any more):
+      // the category rows; the controls live on the category pages.
       await tester.ensureVisible(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
-      for (final k in expert) {
+      for (final k in const [
+        'pro-hub',
+        'nav-pro-net',
+        'nav-pro-hops',
+        'nav-pro-masque',
+        'nav-pro-tls',
+        'nav-pro-zt',
+        'nav-pro-api',
+        'nav-pro-perf',
+        'nav-pro-diag',
+        'nav-pro-managed',
+      ]) {
         expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,
             reason: k);
       }
-      store.updateCore((c) => c.h2Transport = true);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('toggle-quic-v2'), skipOffstage: false),
-          findsNothing);
-      store.updateCore((c) => c.h2Transport = false);
-      await tester.pumpAndSettle();
+      for (final k in expert) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
+            reason: k);
+      }
 
-      final chrome = find.byKey(const ValueKey('toggle-chrome-fp'));
-      await tester.ensureVisible(chrome);
-      await tester.pumpAndSettle();
-      await tester.tap(chrome);
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.chromeFingerprint, isTrue);
+      Future<void> open(String nav) async {
+        await tester.ensureVisible(find.byKey(ValueKey(nav)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey(nav)));
+        await tester.pumpAndSettle();
+      }
 
+      Future<void> back() async {
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+      }
+
+      // Every former expert control is on its category page.
+      await open('nav-pro-net');
+      for (final k in const [
+        'pill-ip-version-IPv4',
+        'field-manual-peer',
+        'field-upstream',
+      ]) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,
+            reason: k);
+      }
       final peer = find.byKey(const ValueKey('field-manual-peer'));
       await tester.ensureVisible(peer);
       await tester.pumpAndSettle();
       await tester.enterText(peer, '162.159.198.2:443');
       await tester.pumpAndSettle();
+      await back();
+
+      // QUIC v2 sits under HTTP/3 and stays visible (with a scope note)
+      // whatever the transport.
+      await open('nav-pro-masque');
+      expect(find.byKey(const ValueKey('toggle-quic-v2'), skipOffstage: false),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('pill-noize-متعادل'), skipOffstage: false),
+          findsOneWidget);
+      await back();
+
+      await open('nav-pro-tls');
+      expect(find.byKey(const ValueKey('toggle-tls-verify'), skipOffstage: false),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('pill-ech-mode-خاموش'), skipOffstage: false),
+          findsOneWidget);
+      // The v1.1 «fuller Chrome» switch is a preset of the TLS lab now.
+      await open('nav-pro-tlsLab');
+      await open('tls-preset-fullerChrome');
+      expect(store.coreSettings.chromeFingerprint, isTrue);
+      await back();
+      await back();
+
+      await open('nav-pro-diag');
+      expect(find.byKey(const ValueKey('pill-log-level-اطلاعات'), skipOffstage: false),
+          findsOneWidget);
+      await back();
+
       expect(store.coreSettings.manualPeer, '162.159.198.2:443');
     });
   });
@@ -989,6 +1040,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
+      // Pro mode — the IP version lives on «Network & endpoints».
+      await tester.ensureVisible(find.byKey(const ValueKey('nav-pro-net')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-pro-net')));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(const ValueKey('pill-ip-version-IPv6')),
       );
@@ -1058,6 +1114,11 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('toggle-expert')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toggle-expert')));
+      await tester.pumpAndSettle();
+      // Pro mode — ECH lives on «Encryption & TLS».
+      await tester.ensureVisible(find.byKey(const ValueKey('nav-pro-tls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-pro-tls')));
       await tester.pumpAndSettle();
 
       await tester.ensureVisible(

@@ -20,6 +20,7 @@ import '../core/app_theme.dart';
 import '../core/motion.dart';
 import 'connection_state.dart';
 import 'core_log.dart';
+import 'core_pro_settings.dart' show Nat64ProMode;
 import 'core_settings.dart';
 import 'lantern_platform.dart';
 import 'session_clock.dart';
@@ -800,8 +801,15 @@ class ConnectionStore extends ChangeNotifier
   /// Writes gool's NAT64 exit from a wheel code ('auto' | nl | gb | fi | us).
   void setNat64ExitCode(String code) {
     final next = nat64ExitFromCode(code);
-    if (next == null || coreSettings.nat64Exit == next) return;
-    updateCore((s) => s.nat64Exit = next);
+    if (next == null) return;
+    // Pro mode — a pick on the wheel (home or simple view) is the user
+    // taking the NAT64 choice back: the Pro override returns to «follow».
+    final overridden = coreSettings.pro.nat64Mode != Nat64ProMode.follow;
+    if (coreSettings.nat64Exit == next && !overridden) return;
+    updateCore((s) {
+      s.nat64Exit = next;
+      s.pro.nat64Mode = Nat64ProMode.follow;
+    });
   }
 
   /// The allowed wheel entries for the current protocol — family modes

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="design/brand/app-icon.png" width="112" alt="AETHONE">
+<img src="design/brand/readme-banner.svg" width="100%" alt="ایتن — کلاینت چندپروتکلی تونل و پروکسی">
 
 # AETHONE
 
