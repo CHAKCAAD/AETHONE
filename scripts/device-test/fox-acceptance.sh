@@ -27,7 +27,8 @@
 set -uo pipefail
 
 PKG="${PKG:-com.chakcaad.aethone.da}"
-[ "$PKG" = com.chakcaad.aethone.da ] || { echo "refusing: PKG must be com.chakcaad.aethone.da (got $PKG)" >&2; exit 2; }
+# M2.0b: the parallel test install com.chakcaad.aethone.dam (same code, own data) is also allowed.
+case "$PKG" in com.chakcaad.aethone.da|com.chakcaad.aethone.dam) ;; *) echo "refusing: PKG must be com.chakcaad.aethone.da or .dam (got $PKG)" >&2; exit 2 ;; esac
 RCV="$PKG/com.chakcaad.aethone.fox.FoxPocReceiver"
 ACTION="com.chakcaad.aethone.FOX_POC"
 if [ "${FOX_ACCEPTANCE_SELFTEST:-}" = 1 ]; then
@@ -278,6 +279,18 @@ a15b_verdict() {
   [ "$a" = "l:null" ] && { echo PASS; return; }
   echo "FAIL (active=$a after remove+reinstall) $r"
 }
+# A14 decision (pure, self-tested; M2.0b): "remove" must drop every core and KEEP the trust
+# state. $1 = the "trust" string from a state reply BEFORE remove, $2 = the remove reply.
+a14_verdict() {
+  local t0="$1" r="$2" t1
+  [ -n "$r" ] || { echo "BLOCKED (harness/readiness: no remove reply)"; return; }
+  [ "$(jtop ok "$r")" = "l:true" ] || { echo "FAIL (remove not ok) $r"; return; }
+  [ "$(jtop cores_present "$r")" = "l:false" ] || { echo "FAIL (cores still present) $r"; return; }
+  [ "$(jtop active "$r")" = "l:null" ] || { echo "FAIL (active not null) $r"; return; }
+  t1="$(jtop trust "$r")" || { echo "FAIL (malformed remove reply) $r"; return; }
+  [ -n "$t0" ] && [ "$t1" = "$t0" ] || { echo "FAIL (trust changed: before=${t0:-<none>} after=$t1) $r"; return; }
+  echo PASS
+}
 foxpid() { adb shell pidof "$PKG:fox" | tr -d '\r'; }
 isnum() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
 # Wait (bounded: $2 half-second polls) until pid $1 is no longer :fox; rc 0 = gone.
@@ -443,6 +456,17 @@ if [ "${FOX_ACCEPTANCE_SELFTEST:-}" = 1 ]; then
   t [ "$(jtop verdict '{"ok":true,"verdict":"OK","dns":["1.2.3.4"]}')" = "s:OK" ]
   # P1.4 A15b decision: an empty / malformed reply is never "active=null".
   t [ "$(a15b_verdict '{"enabled":false,"active":null,"pending":null}')" = PASS ]
+  # A14 (M2.0b): cores gone, active null, trust unchanged
+  TS='s:FoxTrustState(minAcceptedSerial=2, revokedKeyIds=[])'
+  RM='{"ok":true,"store_exists":true,"cores_present":false,"active":null,"trust":"FoxTrustState(minAcceptedSerial=2, revokedKeyIds=[])"}'
+  t [ "$(a14_verdict "$TS" "$RM")" = PASS ]
+  nt [ "$(a14_verdict "$TS" '{"ok":true,"store_exists":false}')" = PASS ]                       # old whole-root delete
+  nt [ "$(a14_verdict "$TS" "${RM/minAcceptedSerial=2/minAcceptedSerial=0}")" = PASS ]          # trust reset
+  nt [ "$(a14_verdict "$TS" "${RM/\"cores_present\":false/\"cores_present\":true}")" = PASS ] # cores left
+  nt [ "$(a14_verdict "$TS" "${RM/\"active\":null/\"active\":{\"serial\":2}}")" = PASS ]  # active kept
+  nt [ "$(a14_verdict "$TS" "${RM/\"ok\":true/\"ok\":false}")" = PASS ]
+  nt [ "$(a14_verdict "" "$RM")" = PASS ]                                                         # no baseline
+  t [ "$(a14_verdict "$TS" "")" = "BLOCKED (harness/readiness: no remove reply)" ]
   t [ "$(a15b_verdict '')" = "BLOCKED (harness/readiness: no state reply)" ]
   nt [ "$(a15b_verdict '{"active":{"serial":2}}')" = PASS ]
   nt [ "$(a15b_verdict '{"active":null,"active":null}')" = PASS ]
@@ -758,7 +782,10 @@ if grep -q '"restored":null' <<<"$r"; then mark A13 "rollback" "SKIP (only one v
 elif okjson "$r"; then mark A13 "rollback" PASS; else mark A13 "rollback" "FAIL $r"; fi
 
 # A14 remove test version; A15 reinstall keeps app working without core
-r="$(cmd remove)"; grep -q '"store_exists":false' <<<"$r" && mark A14 "remove test core + state" PASS || mark A14 "remove test core + state" "FAIL $r"
+# M2.0b: remove drops the cores but KEEPS the trust state (max_serial floor); before M2.0b it
+# deleted the whole store and reset max_serial to 0.
+r0="$(cmd state)"; T0="$(jtop trust "$r0" 2>/dev/null || true)"
+r="$(cmd remove)"; mark A14 "remove test core, trust kept" "$(a14_verdict "$T0" "$r")"
 adb install -r "$APK" >/dev/null 2>&1 && mark A15 "reinstall APK" PASS || mark A15 "reinstall APK" FAIL
 # A15b: launch explicitly, wait for the main process + receiver (readiness), THEN ask for state.
 # A silent receiver is a harness/readiness BLOCK, never "active=null".

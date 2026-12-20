@@ -55,6 +55,14 @@ on:
         options:
           - all
           - arm64-v8a
+      package:
+        description: "M2.0b: 'da' = com.chakcaad.aethone.da (default); 'dam' = com.chakcaad.aethone.dam, a parallel test install with its own data (same code)"
+        required: false
+        default: "da"
+        type: choice
+        options:
+          - da
+          - dam
   push:
     branches:
       - fix/owner-round-2
@@ -74,7 +82,12 @@ env:
   GRADLE_VERSION:       "9.8.2"         # wrapper-driven; AGP 9.4.0 needs >= 9.6.0
   AGP_VERSION:          "9.4.0"
   BUILD_TOOLS_VERSION:  "36.0.0"
-  DA_PACKAGE_ID:        "com.chakcaad.aethone.da"
+  # M2.0b: .da (default, push builds too) or .dam (dispatch input 'package')
+  DA_SUFFIX:            ${{ inputs.package == 'dam' && '.dam' || '.da' }}
+  DA_PACKAGE_ID:        ${{ inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
+  DA_LABEL:             ${{ inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
+  # M2.0b: which key signed the debug APK (recorded in the build report only)
+  DA_KEY_SOURCE:        ${{ secrets.AETHONE_DA_KEYSTORE_B64 != '' && 'fixed (repo secret AETHONE_DA_KEYSTORE_B64)' || 'ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)' }}
 
   # ---------- native cores — the project's frozen pins (native-ci N1/N8) ----------
   AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
@@ -292,6 +305,14 @@ jobs:
         run: flutter test
 
       - name: Build the DA debug APK
+        env:
+          ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
+          # M2.0b: optional fixed TEST key for the debug variant (repo secrets;
+          # absent -> AGP's per-runner debug key, as before). Never a release key.
+          AETHONE_DA_KEYSTORE_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 }}
+          AETHONE_DA_KEYSTORE_PASSWORD: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD }}
+          AETHONE_DA_KEY_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS }}
+          AETHONE_DA_KEY_PASSWORD: ${{ secrets.AETHONE_DA_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
@@ -339,8 +360,8 @@ jobs:
           echo "$BADGING" | sed -n '1,4p'
           echo "$BADGING" | grep -q "package: name='${DA_PACKAGE_ID}'" \
             || { echo "::error::package id is NOT ${DA_PACKAGE_ID}"; exit 1; }
-          echo "$BADGING" | grep -q "application-label:'AETHONE DA'" \
-            || { echo "::error::launcher label is NOT 'AETHONE DA'"; exit 1; }
+          echo "$BADGING" | grep -q "application-label:'${DA_LABEL}'" \
+            || { echo "::error::launcher label is NOT '${DA_LABEL}'"; exit 1; }
 
           # 3) every ABI carries the four cores
           #    (listing dumped ONCE to a file: grep -q against a FILE cannot
@@ -395,8 +416,10 @@ jobs:
             echo
             echo "# APK"
             echo "package_id=${DA_PACKAGE_ID}"
-            echo "label=AETHONE DA"
+            echo "label=${DA_LABEL}"
             echo "variant=debug (debug-keystore signed — TEST INSTALL ONLY, not a release signature)"
+            echo "debug_key=${DA_KEY_SOURCE}"
+            echo "signer_sha256=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --print-certs dist/AETHONE-DA-Debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
             if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
               echo "abis=arm64-v8a (lean v8a round — the owner's-phone ABI only)"
             else

@@ -465,9 +465,11 @@ and library pages; native heap about 3 MB). The cached process was NOT frozen
 60 s after health (`dumpsys` `isFrozen=false`); the cgroup v2 freezer files
 were unreadable without root, so requested/actual cgroup freeze state is NOT
 OBSERVABLE. Before this run the app held no core and a trust floor of 0
-(`minAcceptedSerial=0`, uid 10961) although P1.5 acceptance had left serial 2;
-the harness never clears or uninstalls, so the app was reset or reinstalled
-between the runs (cause not recorded). The run's exit code was not kept in the
+(`minAcceptedSerial=0`, uid 10961) although P1.5 acceptance had raised it to 2.
+Cause (confirmed from the code, corrected in M2.0b): acceptance row A14 ran the
+debug `remove` command, which deleted the whole store root
+(`noBackupFilesDir/fox`, including `state.json`); with no `state.json` the store
+reads a floor of 0. No uninstall or clear-data is needed to explain it. The run's exit code was not kept in the
 evidence. NOT measured: battery/CPU cost, freezing after longer idle, other
 devices or Android versions.
 
@@ -509,3 +511,29 @@ KT_DIR=/path/to/kotlin-2.4.0-jars ANDROID_JAR=/path/to/android-36/android.jar ./
 ```
 
 Optional: `FOX_POCBUNDLE`, `FOX_DIST`, `COMPILE_ONLY=1`, `OUT_DIR`. In CI, Gradle remains the source of truth.
+
+## M2.0 (2026-12-20)
+
+**M2.0a** (`fox-m20-warm-ttl`, commit `81287a6f`): a healthy, unbound `:fox`
+stays warm for at most 120 s (`FoxWarmIdle`); the retire runs in the main
+process through the proven bind → SHUTDOWN → onDestroy → awaitGone path under
+the bind lock, never as a self-kill timer in `:fox`, and never starts a process
+only to retire it. Debug `POC_BASE` → `v0.1.0-poc.2` (`v0.1.0-poc` is 404).
+CI run 50614528768 built the arm64 debug APK (sha256 `652ea09e…6175`); it was
+signed with a new per-runner debug key, so it does not install over the P1.5 APK
+without an uninstall. Device result: NOT TESTED.
+
+**M2.0b**: (1) debug `remove` now calls `FoxCoreStore.removeAllCores()`: every
+core, its files and staging are removed, while `max_serial`, revoked key ids,
+owner rejections and quarantine are kept (state.json rewritten first, then the
+unreferenced dirs deleted). A14 passes only when cores are gone, `active` is
+null and the trust string is unchanged. Uninstall / clear data still reset the
+floor to 0 (Android behaviour; `noBackupFilesDir` is not backed up).
+(2) The debug variant can be built as `com.chakcaad.aethone.dam` ("AETHONE
+DAM", workflow input `package=dam`) to install beside `.da` with its own data.
+(3) Optional fixed TEST key for the debug variant from repo secrets
+`AETHONE_DA_KEYSTORE_B64/_PASSWORD`, `AETHONE_DA_KEY_ALIAS/_PASSWORD`; without
+them the per-runner AGP debug key is used as before. The build report records
+`debug_key` and `signer_sha256`. Never a release key; release signing is
+unchanged.
+

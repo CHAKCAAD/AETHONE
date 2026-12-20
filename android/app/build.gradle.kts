@@ -54,6 +54,29 @@ android {
     // Any missing -> the release build is DEBUG-signed and is NOT a release
     // candidate (CI marks it so). There is no other fallback.
     signingConfigs {
+        // M2.0b: OPTIONAL fixed key for the DEBUG (DA) variant only, so a newer
+        // test APK installs over an older one with `adb install -r` (keeping
+        // the app data and the Fox trust floor). Without all four variables the
+        // debug variant keeps AGP's per-machine debug key (a new key on every CI
+        // runner). This key is a TEST key: never a release key, never committed.
+        //   AETHONE_DA_KEYSTORE_B64 / AETHONE_DA_KEYSTORE_PASSWORD /
+        //   AETHONE_DA_KEY_ALIAS / AETHONE_DA_KEY_PASSWORD
+        val daB64 = System.getenv("AETHONE_DA_KEYSTORE_B64")
+        val daPass = System.getenv("AETHONE_DA_KEYSTORE_PASSWORD")
+        val daAlias = System.getenv("AETHONE_DA_KEY_ALIAS")
+        val daKeyPass = System.getenv("AETHONE_DA_KEY_PASSWORD")
+        if (!daB64.isNullOrBlank() && !daPass.isNullOrEmpty() && !daAlias.isNullOrBlank() && !daKeyPass.isNullOrEmpty()) {
+            val daFile = layout.buildDirectory.file("signing/da-debug.p12").get().asFile
+            daFile.parentFile.mkdirs()
+            daFile.writeBytes(Base64.getMimeDecoder().decode(daB64.trim()))
+            create("daDebug") {
+                storeFile = daFile
+                storeType = "PKCS12"
+                storePassword = daPass
+                keyAlias = daAlias
+                keyPassword = daKeyPass
+            }
+        }
         val ksB64 = System.getenv("AETHONE_KEYSTORE_B64")
         val ksPass = System.getenv("AETHONE_KEYSTORE_PASSWORD")
         val keyAlias = System.getenv("AETHONE_KEY_ALIAS")
@@ -101,9 +124,18 @@ android {
             // not exported; the DISCONNECT action string is app-internal
             // (never cross-app). Nothing else resolves the package id at
             // build time.
-            applicationIdSuffix = ".da"
-            versionNameSuffix = "-da"
-            resValue("string", "app_name", "AETHONE DA")
+            //
+            // M2.0b: Gradle property aethoneDaSuffix (CI: env
+            // ORG_GRADLE_PROJECT_aethoneDaSuffix) selects ".da" (default) or
+            // ".dam", a second test package that installs BESIDE .da with its
+            // own data (same code). The only authority is
+            // ${applicationId}.updater.fileprovider, so it stays unique.
+            val daSuffix = (project.findProperty("aethoneDaSuffix") as String?)?.trim().takeUnless { it.isNullOrEmpty() } ?: ".da"
+            require(daSuffix == ".da" || daSuffix == ".dam") { "aethoneDaSuffix must be .da or .dam (got $daSuffix)" }
+            applicationIdSuffix = daSuffix
+            versionNameSuffix = "-" + daSuffix.removePrefix(".")
+            resValue("string", "app_name", if (daSuffix == ".da") "AETHONE DA" else "AETHONE DAM")
+            signingConfig = signingConfigs.findByName("daDebug") ?: signingConfigs.getByName("debug")
         }
     }
 

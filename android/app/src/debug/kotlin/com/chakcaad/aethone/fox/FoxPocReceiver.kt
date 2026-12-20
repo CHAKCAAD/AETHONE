@@ -196,12 +196,20 @@ class FoxPocReceiver : BroadcastReceiver() {
                 })
             }
             "rollback" -> result(cmd, mapOf("ok" to true, "restored" to store.rollback()?.toMap(), "staged_again" to store.pending()?.toMap()))
-            // Device acceptance: drop the PoC/test core and all Fox state (keeps nothing).
+            // Device acceptance: drop every downloaded core but KEEP the trust
+            // state (max_serial floor, revoked keys, rejections). M2.0b: before,
+            // this deleted the whole store root and reset max_serial to 0.
             "remove" -> {
                 client?.let { runCatching { it.shutdown() } }
                 session = null
-                val ok = FoxFeature.storeRoot(app).deleteRecursivelyForce()
-                result(cmd, mapOf("ok" to ok, "store_exists" to FoxFeature.storeRoot(app).exists()))
+                val ok = runCatching { store.removeAllCores() }.isSuccess
+                result(
+                    cmd,
+                    linkedMapOf(
+                        "ok" to ok, "store_exists" to FoxFeature.storeRoot(app).exists(), "cores_present" to store.coresPresent(),
+                        "active" to store.active()?.toMap(), "trust" to store.trustState().toString(),
+                    ),
+                )
             }
             "link" -> result(cmd, mapOf("state" to client(app).state().name, "connected" to client(app).isConnected()))
             "state" -> result(
@@ -216,14 +224,6 @@ class FoxPocReceiver : BroadcastReceiver() {
             )
             else -> result(cmd, mapOf("ok" to false, "error" to "unknown cmd"))
         }
-    }
-
-    private fun java.io.File.deleteRecursivelyForce(): Boolean {
-        if (isDirectory) {
-            setWritable(true, true); setExecutable(true, true); setReadable(true, true)
-            listFiles()?.forEach { it.deleteRecursivelyForce() }
-        }
-        return delete() || !exists()
     }
 
     private fun readN(ins: InputStream, n: Int): ByteArray {

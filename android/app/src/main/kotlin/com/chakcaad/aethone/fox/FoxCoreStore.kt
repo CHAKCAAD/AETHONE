@@ -431,6 +431,25 @@ class FoxCoreStore(val root: File, private val appBuild: Int = 0) {
         stagingDir.listFiles()?.forEach { it.delete() }
     }
 
+    /// M2.0b: remove every downloaded core (active, previous, pending, their
+    /// files, staging) and KEEP the trust state: max_serial (anti-downgrade
+    /// floor), revoked key ids, owner rejections and quarantine survive.
+    /// state.json is rewritten atomically FIRST, so no entry ever names a
+    /// deleted file; only then are the now-unreferenced dirs deleted.
+    /// (Before M2.0b the debug "remove" deleted the whole store root, which
+    /// reset max_serial to 0.)
+    fun removeAllCores() {
+        synchronized(lock) {
+            val s = read()
+            write(s.copy(active = null, previous = null, pending = null, counters = emptyMap()))
+            cleanup()
+            clearStaging()
+        }
+    }
+
+    /// True when any core version directory is still on disk.
+    fun coresPresent(): Boolean = coresDir.listFiles()?.isNotEmpty() == true
+
     // ------------------------------------------------------------- fs utils
 
     private fun isInside(f: File, dir: File): Boolean {
