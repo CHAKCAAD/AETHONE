@@ -25,6 +25,7 @@ part 'app_strings_iape.dart';
 part 'app_strings_updater.dart';
 part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
+part 'app_strings_cdnscan.dart';
 part 'app_strings_corepro.dart';
 part 'app_strings_protection.dart';
 part 'app_strings_revoke_notice.dart';
@@ -664,6 +665,7 @@ class AppStrings {
       ..._proFa,
       ..._sni2Fa,
       ..._sni3Fa,
+      ..._cdnScanFa,
       ..._protFa,
       ..._revokeNoticeFa,
       ..._iapeFa,
@@ -1098,6 +1100,7 @@ class AppStrings {
       ..._proEn,
       ..._sni2En,
       ..._sni3En,
+      ..._cdnScanEn,
       ..._protEn,
       ..._revokeNoticeEn,
       ..._iapeEn,
@@ -1519,6 +1522,7 @@ class AppStrings {
       ..._proRu,
       ..._sni2Ru,
       ..._sni3Ru,
+      ..._cdnScanRu,
       ..._protRu,
       ..._revokeNoticeRu,
       ..._iapeRu,
@@ -1936,6 +1940,7 @@ class AppStrings {
       ..._proZh,
       ..._sni2Zh,
       ..._sni3Zh,
+      ..._cdnScanZh,
       ..._protZh,
       ..._revokeNoticeZh,
       ..._iapeZh,
@@ -2359,6 +2364,7 @@ class AppStrings {
       ..._proTk,
       ..._sni2Tk,
       ..._sni3Tk,
+      ..._cdnScanTk,
       ..._protTk,
       ..._revokeNoticeTk,
       ..._iapeTk,
