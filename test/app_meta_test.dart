@@ -183,6 +183,16 @@ void main() {
     }
   });
 
+  test('Phase 1.2 × IAPE finalization: the vpnConsentLost strings resolve in '
+      'all five locales (tk included)', () {
+    for (final l in ['fa', 'en', 'ru', 'zh', 'tk']) {
+      final s = AppStrings.forLocale(l);
+      expect(s.vpnConsentLostHint, isNotEmpty);
+      expect(s.vpnConsentLostDetail, isNotEmpty);
+      s.vpnPermissionDeniedHint;
+    }
+  });
+
   test('v1.1 core-page strings resolve in all five locales (tk included)',
       () {
     for (final l in ['fa', 'en', 'ru', 'zh', 'tk']) {

@@ -12,7 +12,7 @@ In a hybrid protocol (two tunnels inside one Aether process) the user decides, p
 |---|---|
 | Hybrid structure | Aether runs WARP and, in-process, Psiphon or Tor. Chain: `aether → warp → psiphon/tor`; reverse: the WARP tunnel is dialled through Psiphon/Tor (`aether/src/lib.rs` mode switch, `cli.rs` `--psiphon`, `--psiphon-reverse`, `--tor`, `--tor-reverse`). |
 | How each tunnel reaches the engine | Each is a **local SOCKS5 listener**: main `--bind` 127.0.0.1:1819, `--tor-bind` 1820, `--psiphon-bind` 1821. |
-| Independent ingress per tunnel? | **Yes, in all four hybrid modes, both listeners run at the same time.** Chain: 1819 = WARP, 1821/1820 = WARP→Psiphon/Tor. Reverse: 1821/1820 = plain Psiphon/Tor (the carrier, `psiphon::start_reverse` / `tor::start_reverse` bind their `--*-bind` listener), 1819 = Psiphon/Tor→WARP. |
+| Independent ingress per tunnel? | **Yes, in all four (v1.1) hybrid modes, both listeners run at the same time** (v1.2 adds the two Lantern hybrids — 1819 + 1822, see lantern-hybrid.md). Chain: 1819 = WARP, 1821/1820 = WARP→Psiphon/Tor. Reverse: 1821/1820 = plain Psiphon/Tor (the carrier, `psiphon::start_reverse` / `tor::start_reverse` bind their `--*-bind` listener), 1819 = Psiphon/Tor→WARP. |
 | Tunnel 1 → tunnel 2 | Chain: Psiphon/Tor dial the core's own 1819 listener (`socks::dialable(listeners.socks…)`). Reverse: `AETHER_UPSTREAM` points WARP's own dials at the carrier's SOCKS. |
 | Independent steering possible? | Yes — choose the SOCKS listener per connection. |
 | Native origin/route capability | zeptun (Zig TUN stack, pinned 1.1.3 @ 08a1ab0) had a per-flow **verdict** callback (proxy/direct/drop/reject with the 5-tuple) but **one** SOCKS5 upstream. Android hands it the VpnService fd; app identity is not in the packets. |
@@ -51,8 +51,17 @@ zeptun dials the chosen SOCKS5 listener → WARP / Psiphon / Tor inside Aether
 | PSIPHON → AETHER | Psiphon → WARP · 1819 | Psiphon · 1821 |
 | AETHER → TOR | WARP → Tor · 1820 | WARP · 1819 |
 | TOR → AETHER | Tor → WARP · 1819 | Tor · 1820 |
+| LANTERN OVER WARP (v1.2) | WARP → Lantern · 1822 | WARP · 1819 |
+| WARP OVER LANTERN (v1.2) | Lantern → WARP · 1819 | Lantern · 1822 |
 
-Psiphon in a chain cannot run without WARP, so it is labelled with its real chain («WARP → Psiphon»), never as a stand-alone Psiphon. Single-tunnel protocols (MASQUE, WireGuard, Gool, Gool Classic, MIM, AUTO, Tor only, Psiphon only, Lantern) have **no** profile: the section is hidden and the start carries no routing (`EXTRA_HYBRID_ROUTING` absent → plain `nativeStart`, identical to v1.0.2).
+v1.2 — six profiles. The two Lantern rows run two processes (the in-process
+Aether core and the Lantern sidecar) whose listeners both live for the whole
+session: in LANTERN OVER WARP the sidecar's 1822 is chained through Aether's
+1819; in WARP OVER LANTERN Aether's 1819 dials through the sidecar's 1822.
+See [lantern-hybrid.md](lantern-hybrid.md) for the process order, auth and
+the TCP/UDP/DNS behaviour.
+
+Psiphon in a chain cannot run without WARP, so it is labelled with its real chain («WARP → Psiphon»), never as a stand-alone Psiphon. Single-tunnel protocols (MASQUE, WireGuard, Gool, Gool Classic, MIM, AUTO, Tor only, Psiphon only, standalone Lantern) have **no** profile: the section is hidden and the start carries no routing (`EXTRA_HYBRID_ROUTING` absent → plain `nativeStart`, identical to v1.0.2).
 
 Rules are stored per profile (`ProtocolId.name`). Switching protocol switches rule sets; a single-tunnel protocol hides the section and keeps the hybrid rules for when the user comes back.
 
@@ -168,6 +177,7 @@ MaxMind / IP2Location data is CC BY-SA 4.0 and is credited in the file header.
 ## Hybrid routing UX — per-protocol app routes (2026-12-15)
 
 The settings were redesigned around «every app uses the main route; chosen
-apps take the second route», with the four protocols always listed and
-configured independently. Engine and storage are unchanged — see
+apps take the second route», with the hybrid protocols always listed and
+configured independently (four until v1.1; six since v1.2 — the two Lantern
+hybrids joined with the same storage and UI). Engine and storage are unchanged — see
 [hybrid-routing-ux.md](hybrid-routing-ux.md).

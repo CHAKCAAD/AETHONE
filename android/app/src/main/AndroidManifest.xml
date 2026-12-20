@@ -197,5 +197,12 @@
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
+        <!-- Security Phase 1 (issue #16) — the captive-portal sign-in app
+             (AOSP + Google mainline) has no launcher activity; the optional
+             "Public Wi-Fi" exclusion must be able to resolve exactly these
+             two packages (net/SystemExclusions.kt). Named packages only —
+             no QUERY_ALL_PACKAGES. -->
+        <package android:name="com.android.captiveportallogin"/>
+        <package android:name="com.google.android.captiveportallogin"/>
     </queries>
 </manifest>

@@ -232,6 +232,122 @@
           "endpoint": "127.0.0.1:1819"
         }
       ]
+    },
+    {
+      "profile": "lanternChain",
+      "chosen": [
+        "org.telegram.messenger",
+        "com.instagram.android"
+      ],
+      "policy": {
+        "profile": "lanternChain",
+        "tunnels": [
+          {
+            "id": "lantern",
+            "endpoint": "127.0.0.1:1822"
+          },
+          {
+            "id": "warp",
+            "endpoint": "127.0.0.1:1819"
+          }
+        ],
+        "rules": [
+          {
+            "id": "app:org.telegram.messenger",
+            "kind": "app",
+            "value": "org.telegram.messenger",
+            "tunnel": "warp",
+            "enabled": true
+          },
+          {
+            "id": "app:com.instagram.android",
+            "kind": "app",
+            "value": "com.instagram.android",
+            "tunnel": "warp",
+            "enabled": true
+          }
+        ]
+      },
+      "expect": [
+        {
+          "owner": "org.telegram.messenger",
+          "tunnel": "warp",
+          "endpoint": "127.0.0.1:1819"
+        },
+        {
+          "owner": "com.instagram.android",
+          "tunnel": "warp",
+          "endpoint": "127.0.0.1:1819"
+        },
+        {
+          "owner": "com.whatsapp",
+          "tunnel": "lantern",
+          "endpoint": "127.0.0.1:1822"
+        },
+        {
+          "owner": "com.android.chrome",
+          "tunnel": "lantern",
+          "endpoint": "127.0.0.1:1822"
+        }
+      ]
+    },
+    {
+      "profile": "lanternReverse",
+      "chosen": [
+        "org.telegram.messenger",
+        "com.instagram.android"
+      ],
+      "policy": {
+        "profile": "lanternReverse",
+        "tunnels": [
+          {
+            "id": "warp",
+            "endpoint": "127.0.0.1:1819"
+          },
+          {
+            "id": "lantern",
+            "endpoint": "127.0.0.1:1822"
+          }
+        ],
+        "rules": [
+          {
+            "id": "app:org.telegram.messenger",
+            "kind": "app",
+            "value": "org.telegram.messenger",
+            "tunnel": "lantern",
+            "enabled": true
+          },
+          {
+            "id": "app:com.instagram.android",
+            "kind": "app",
+            "value": "com.instagram.android",
+            "tunnel": "lantern",
+            "enabled": true
+          }
+        ]
+      },
+      "expect": [
+        {
+          "owner": "org.telegram.messenger",
+          "tunnel": "lantern",
+          "endpoint": "127.0.0.1:1822"
+        },
+        {
+          "owner": "com.instagram.android",
+          "tunnel": "lantern",
+          "endpoint": "127.0.0.1:1822"
+        },
+        {
+          "owner": "com.whatsapp",
+          "tunnel": "warp",
+          "endpoint": "127.0.0.1:1819"
+        },
+        {
+          "owner": "com.android.chrome",
+          "tunnel": "warp",
+          "endpoint": "127.0.0.1:1819"
+        }
+      ]
     }
   ]
 }
