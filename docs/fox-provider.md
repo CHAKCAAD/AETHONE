@@ -409,8 +409,8 @@ suspect lifecycle and makes the next device run decide it.
   holds a different core answers `E_RESTART_REQUIRED`; `FoxCoreClient.load()`
   retires it and loads once more (one restart, never a loop). Memory: an idle
   Go runtime stays mapped in a cached process until reclaimed; no listener, no
-  network; whether the platform freezes it, and its PSS/RSS, are NOT
-  measured (see the device result below).
+  network. Its PSS/RSS and freezer state were measured once on one device
+  (P1.5.1, see below); battery/CPU cost is still NOT measured.
 * `shutdown()` waits (bounded, 5 s) until the retired pid is gone instead of a
   fixed 400 ms sleep, so a rebind never races a dying process.
 * Diagnostics: a REFUSED bind now also names the last `:fox` exits from
@@ -439,9 +439,37 @@ process unchanged (25581, A9/A10b); a tampered core was refused with
 No bind was refused, so the P1.4 symptom did not reproduce with the P1.5
 lifecycle on this device. The exact system_server/ROM reason behind the P1.4
 refusals is still NOT proven (P1.4 evidence was wiped by `logcat -c`, and P1.5
-produced no refusal to capture). NOT measured: warm `:fox` PSS/RSS (after
-health, idle warm, running, after stop), freezer state, battery/CPU cost. No
-other device or Android version is covered by this result.
+produced no refusal to capture). No other device or Android version is
+covered by this result.
+
+**P1.5.1 warm `:fox` resource capture (2026-12-20 13:38 +03:30, same device and
+APK).** Local, uncommitted harness `scripts/device-test/fox-resource-capture.sh`
+(sha256 `dedb3c58…bb6f`; read-only `dumpsys meminfo`, `ps`, `/proc/<pid>/status`,
+`dumpsys activity`; nothing written to cgroups; no `logcat -c`). The APK's
+built-in `POC_BASE` (`v0.1.0-poc`) returns HTTP 404, so the harness passes the
+`v0.1.0-poc.2` manifest and signature URLs explicitly; that release's
+signature verifies against the pinned TEST key `fox-71e4a0bd89bc0142` (app
+verifier on JVM and `openssl dgst -sha256 -verify`). The core installed through
+the signed-manifest flow (serial 2, arm64-v8a sha256 `81e0addc…e01f`).
+One `:fox` pid (2183) through all four snapshots:
+
+| Snapshot | Process state | TOTAL PSS | RSS (ps) | Native Heap PSS | VmSwap | Frozen |
+|---|---|---|---|---|---|---|
+| S1 after health | cached, procState 19, oom adj 905 | 48,609 KB | 129,404 KB | 2,394 KB | 30,256 kB | no |
+| S2 60.184 s idle after S1 | cached, procState 19 | 53,450 KB | 138,784 KB | 2,858 KB | 19,540 kB | no |
+| S3 listener running (no traffic) | procState 3, bound | 51,161 KB | 136,468 KB | 2,866 KB | 19,540 kB | no |
+| S4 after stop (state=stopped confirmed) | procState 3 | 51,145 KB | 136,432 KB | 2,866 KB | 19,540 kB | no |
+
+A warm idle `:fox` costs about 49–53 MB PSS (129–139 MB RSS, mostly shared ART
+and library pages; native heap about 3 MB). The cached process was NOT frozen
+60 s after health (`dumpsys` `isFrozen=false`); the cgroup v2 freezer files
+were unreadable without root, so requested/actual cgroup freeze state is NOT
+OBSERVABLE. Before this run the app held no core and a trust floor of 0
+(`minAcceptedSerial=0`, uid 10961) although P1.5 acceptance had left serial 2;
+the harness never clears or uninstalls, so the app was reset or reinstalled
+between the runs (cause not recorded). The run's exit code was not kept in the
+evidence. NOT measured: battery/CPU cost, freezing after longer idle, other
+devices or Android versions.
 
 ## 14. NDK toolchain build (P1.1)
 

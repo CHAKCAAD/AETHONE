@@ -46,6 +46,12 @@ remove + reinstall. The evidence directory held only the nonce counter: no
 refusal and no failed sensitive row, so nothing was captured. This is ONE
 device and ONE Android version; every other column stays NOT TESTED.
 Warm `:fox` memory (PSS/RSS) and battery cost were NOT measured on this run.
+P1.5.1 (2026-12-20, same device and APK, resource capture only, not an
+acceptance run): warm idle `:fox` 48.6–53.5 MB PSS, 129–139 MB RSS, one pid
+through health, 60 s idle, running and stop; not frozen after 60 s cached
+(`isFrozen=false`); core installed from `v0.1.0-poc.2` (the APK default
+`v0.1.0-poc` is 404). Details in `docs/fox-provider.md`. Battery/CPU still NOT
+measured.
 
 Order of scripts: `fox-poc.sh` still runs `adb logcat -c` (unchanged owner
 baseline). Run it BEFORE `fox-acceptance.sh`, never during or between an
