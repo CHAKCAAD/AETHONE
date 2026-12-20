@@ -24,9 +24,23 @@ Widget _booth(Widget child, String locale) => MaterialApp(
     GlobalMaterialLocalizations.delegate,
     GlobalWidgetsLocalizations.delegate,
     GlobalCupertinoLocalizations.delegate,
+    // The app's Turkmen seam (lib/app.dart): tk borrows the English
+    // framework strings, so the Pro section's text fields build in tk too.
+    _TkMaterial(),
   ],
   home: child,
 );
+
+class _TkMaterial extends LocalizationsDelegate<MaterialLocalizations> {
+  const _TkMaterial();
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'tk';
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      GlobalMaterialLocalizations.delegate.load(const Locale('en'));
+  @override
+  bool shouldReload(_TkMaterial old) => false;
+}
 
 Future<void> _surface(WidgetTester t) async {
   t.view.physicalSize = const Size(402 * 3, 874 * 3);
