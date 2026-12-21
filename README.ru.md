@@ -92,7 +92,7 @@ AETHONE объединяет несколько сетевых технолог�
 | [Zeptun](https://github.com/Noisemux/zeptun) | Zig | Userspace TUN и мост между Android VPN и локальным прокси. |
 | [Radiance](https://github.com/getlantern/radiance) | Go | Сетевой движок Lantern. |
 | [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | Go | Сетевой компонент Psiphon. |
-| [Lyrebird](https://github.com/Pluggable-Transports/lyrebird) | Go | Подключаемые транспорты для интеграции Tor. |
+| [Lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) | Go | Подключаемые транспорты для интеграции Tor. |
 
 Aether работает внутри процесса приложения, Zeptun вызывается через JNI, а Lantern запускается отдельным процессом. Часть интеграции Lantern адаптирована из [MSN-GUARD](https://github.com/mbm110/MSN-GUARD).
 

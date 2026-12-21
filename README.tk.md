@@ -94,7 +94,7 @@ AETHONE interfeýsi Flutter bilen döredildi we birnäçe native komponent bilen
 | [Zeptun](https://github.com/Noisemux/zeptun) | Zig | Userspace TUN hereketlendirijisi we Android VPN bilen ýerli proksiniň arasyndaky köpri. |
 | [Radiance](https://github.com/getlantern/radiance) | Go | Lantern birikme hereketlendirijisi. |
 | [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | Go | Psiphon tor komponenti. |
-| [Lyrebird](https://github.com/Pluggable-Transports/lyrebird) | Go | Tor integrasiýasy üçin plagin transportlary. |
+| [Lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) | Go | Tor integrasiýasy üçin plagin transportlary. |
 
 Aether programma prosesiniň içinde işleýär, Zeptun JNI arkaly çagyrylýar, Lantern bolsa aýratyn proses hökmünde işe girýär. Lantern integrasiýasynyň bir bölegi [MSN-GUARD](https://github.com/mbm110/MSN-GUARD) taslamasyndan uýgunlaşdyryldy.
 

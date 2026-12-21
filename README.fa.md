@@ -97,7 +97,7 @@
 | [Zeptun](https://github.com/Noisemux/zeptun) | Zig | موتور TUN در فضای کاربر و پل میان VPN اندروید و پروکسی محلی. |
 | [Radiance](https://github.com/getlantern/radiance) | Go | هستهٔ ارتباطی Lantern. |
 | [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | Go | مؤلفهٔ ارتباطی Psiphon. |
-| [Lyrebird](https://github.com/Pluggable-Transports/lyrebird) | Go | ترنسپورت‌های قابل‌جایگزینی مورد استفاده در یکپارچه‌سازی Tor. |
+| [Lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) | Go | ترنسپورت‌های قابل‌جایگزینی مورد استفاده در یکپارچه‌سازی Tor. |
 
 Aether درون پردازهٔ برنامه اجرا می‌شود، Zeptun از طریق JNI فراخوانی می‌شود و Lantern به‌صورت پردازه‌ای جداگانه اجرا می‌شود. بخشی از یکپارچه‌سازی Lantern با اقتباس از [MSN-GUARD](https://github.com/mbm110/MSN-GUARD) انجام شده است.
 

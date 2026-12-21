@@ -98,7 +98,7 @@ AETHONE combines a Flutter application with native networking components.
 | [Zeptun](https://github.com/Noisemux/zeptun) | Zig | Userspace TUN engine and Android VPN-to-proxy bridge. |
 | [Radiance](https://github.com/getlantern/radiance) | Go | Lantern connectivity engine. |
 | [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | Go | Psiphon networking component. |
-| [Lyrebird](https://github.com/Pluggable-Transports/lyrebird) | Go | Pluggable transports used by Tor integrations. |
+| [Lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) | Go | Pluggable transports used by Tor integrations. |
 
 The Flutter interface coordinates these components. Aether is integrated in-process, Zeptun is accessed through JNI, and Lantern runs as a separate process. Part of the Lantern integration is adapted from [MSN-GUARD](https://github.com/mbm110/MSN-GUARD).
 

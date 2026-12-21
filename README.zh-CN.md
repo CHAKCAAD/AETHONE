@@ -92,7 +92,7 @@ AETHONE 的用户界面使用 Flutter 构建，并与多个原生组件协作。
 | [Zeptun](https://github.com/Noisemux/zeptun) | Zig | 用户态 TUN 引擎，连接 Android VPN 与本地代理。 |
 | [Radiance](https://github.com/getlantern/radiance) | Go | Lantern 连接引擎。 |
 | [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | Go | Psiphon 网络组件。 |
-| [Lyrebird](https://github.com/Pluggable-Transports/lyrebird) | Go | Tor 集成使用的可插拔传输。 |
+| [Lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) | Go | Tor 集成使用的可插拔传输。 |
 
 Aether 在应用进程内运行，Zeptun 通过 JNI 调用，Lantern 则作为独立进程运行。Lantern 的部分集成参考并改编自 [MSN-GUARD](https://github.com/mbm110/MSN-GUARD)。
 
