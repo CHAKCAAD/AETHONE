@@ -26,3 +26,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. traffic_ledger_test.cpp ../traffic_le
 # Windows parity phase 3 — the network watcher's classifier (net_watch_text.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. net_watch_text_test.cpp ../net_watch_text.cpp -o /tmp/aethone_net_watch_text_test
 /tmp/aethone_net_watch_text_test
+# Windows Kill Switch option D — the pure filter plan (guard_plan.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. guard_plan_test.cpp ../guard_plan.cpp -o /tmp/aethone_guard_plan_test
+/tmp/aethone_guard_plan_test
