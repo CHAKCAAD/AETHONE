@@ -2,13 +2,14 @@
 
 <img src="design/brand/readme-banner.svg" width="100%" alt="AETHONE — multi-protocol tunnel and proxy client">
 
-**A multi-protocol tunnel and proxy client for Android**
-
 <p align="center">
   <a href="https://t.me/AETHONE"><img src="design/brand/telegram.svg" width="96" height="28" align="middle" alt="AETHONE on Telegram"></a>&nbsp;&nbsp;
   <a href="https://github.com/CHAKCAAD/AETHONE/releases/latest"><img src="design/brand/releases.svg" width="96" height="28" align="middle" alt="Latest AETHONE releases"></a>&nbsp;&nbsp;
   <a href="LICENSE"><img src="design/brand/license.svg" width="96" height="28" align="middle" alt="GNU AGPL-3.0 license"></a>
 </p>
+
+**A multi-protocol tunnel and proxy client for Android**
+
 
 [🇬🇧 English](README.md) · [🇮🇷 فارسی](README.fa.md) · [🇷🇺 Русский](README.ru.md) · [🇨🇳 简体中文](README.zh-CN.md) · [🇹🇲 Türkmençe](README.tk.md)
 
