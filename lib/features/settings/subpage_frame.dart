@@ -291,7 +291,9 @@ class _TopTile extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: AethColors.topTile,
-            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            borderRadius: BorderRadius.circular(
+              AethShape.tile(size, AethGeometry.topTileRadius * s),
+            ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(
@@ -518,7 +520,7 @@ class SubSectionCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(20 * s),
+        borderRadius: BorderRadius.circular(AethShape.card(20 * s)),
         border: Border.all(color: AethColors.hairline, width: 1),
         // Owner: settings cards carry NO shadow, light or night.
       ),

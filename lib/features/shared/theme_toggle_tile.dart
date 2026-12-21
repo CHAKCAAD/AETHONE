@@ -67,7 +67,9 @@ class ThemeToggleTile extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: AethColors.topTile,
-            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            borderRadius: BorderRadius.circular(
+              AethShape.tile(size, AethGeometry.topTileRadius * s),
+            ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(

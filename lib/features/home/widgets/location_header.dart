@@ -1546,7 +1546,7 @@ class _FlagItem extends StatelessWidget {
   Widget build(BuildContext context) {
     // Round 27 — rounded-rect clips on the app's element rounding.
     final flag = ClipRRect(
-      borderRadius: BorderRadius.circular(size * AethGeometry.flagRadiusFactor),
+      borderRadius: BorderRadius.circular(size * AethShape.flagRadiusFactor),
       child: Image.asset(asset, fit: BoxFit.cover, width: size, height: size),
     );
     if (onTap == null) return flag;
@@ -1581,10 +1581,9 @@ class _FlagRing extends StatelessWidget {
     final side = flagSize + gap;
     // At the selected size this is exactly flagRingRadius·s; off-size it
     // stays concentric with the flag's own (size × radius factor) corner.
-    final radius =
-        AethGeometry.flagRingRadius * scale +
-        (flagSize - AethGeometry.flagSizeSelected * scale) *
-            AethGeometry.flagRadiusFactor;
+    // 2026-12-21 — the general form (flag corner + half the gap), so a
+    // look-3 circle clip gets a circle ring too.
+    final radius = flagSize * AethShape.flagRadiusFactor + gap / 2;
     final base = AethColors.flagRing;
     return IgnorePointer(
       child: Transform.scale(

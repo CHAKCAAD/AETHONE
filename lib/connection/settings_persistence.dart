@@ -302,6 +302,8 @@ class SettingsPersistence {
         store.homeLook = HomeLook.one;
       } else if (look == HomeLook.two.name) {
         store.homeLook = HomeLook.two;
+      } else if (look == HomeLook.psiphon.name) {
+        store.homeLook = HomeLook.psiphon;
       }
       store.protocolPickerStyle = ProtocolPickerStyle.fromName(
         prefs.get(SettingsKeys.protocolPickerStyle),
