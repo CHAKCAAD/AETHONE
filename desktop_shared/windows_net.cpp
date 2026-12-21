@@ -689,10 +689,42 @@ void RelayClient(SOCKET c) {
   CloseTracked(c);
 }
 
+// Kill Switch (option D): while the guard is armed the relay is the one
+// path out of the machine that is not the tunnel (aethone.exe is permitted
+// by the guard). It must then serve ONLY this process (zeptun's in-process
+// dial for direct flows): any other local program could otherwise use the
+// loopback SOCKS port to leave the physical NIC around the kill switch.
+std::atomic<bool> g_relay_own_only{false};
+
+bool RelayClientIsOwnProcess(SOCKET c) {
+  sockaddr_in peer{};
+  int len = sizeof(peer);
+  if (getpeername(c, reinterpret_cast<sockaddr*>(&peer), &len) != 0) return false;
+  const std::string owner = LoopbackClientOwnerPath(ntohs(peer.sin_port),
+                                                    static_cast<uint16_t>(g_relay_port));
+  if (owner.empty()) return false;  // unknown owner: refused (fail closed)
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  std::string me;
+  for (DWORD i = 0; i < n; ++i) {
+    const wchar_t ch = self[i];
+    me += static_cast<char>(ch < 0x80 ? towlower(ch) : '?');
+  }
+  // LoopbackClientOwnerPath answers the lower-cased image path.
+  return owner.size() == me.size() &&
+         std::equal(owner.begin(), owner.end(), me.begin(), [](char a, char b) {
+           return b == '?' || a == b;
+         });
+}
+
 void RelayServe(SOCKET listener) {
   for (;;) {
     SOCKET c = accept(listener, nullptr, nullptr);
     if (c == INVALID_SOCKET) return;  // closed by BypassRelayStop
+    if (g_relay_own_only.load() && !RelayClientIsOwnProcess(c)) {
+      closesocket(c);
+      continue;
+    }
     TrackSocket(c);
     std::thread(RelayClient, c).detach();
   }
@@ -1316,6 +1348,8 @@ void PacServerStop() {
   g_pac_listen = INVALID_SOCKET;
   g_pac_port = 0;
 }
+
+void SetRelayOwnProcessOnly(bool on) { g_relay_own_only.store(on); }
 
 int BypassRelayStart(std::string* err) {
   std::lock_guard<std::mutex> lock(g_relay_mutex);

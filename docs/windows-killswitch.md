@@ -146,3 +146,33 @@ Persistent filters are tagged with our provider GUID and carry provider data
 3. Wire to the existing kill-switch setting (Tunnel mode), hold UI, tray.
 4. Only on a separate approval: tier E + `aethone-netrestore.exe` + its CI
    tests + installer/uninstaller hooks.
+
+---
+
+## Implementation status — option D, stage 1 (2026-12-21)
+
+Built: `guard_plan.{h,cpp}` (pure plan), `windows_guard.{h,cpp}` (dynamic
+WFP session), the relay's own-process-only mode, and
+`.github/workflows/windows-guard-test.yml`. **Not yet wired** into the
+connect flow and **not enabled** in the Windows UI (`ProtectionChannel`
+stays Android-only) until the owner reviews the results below.
+
+Scoped runner test (run 50784957611, windows-latest): 28/28 PASS — block
+(TCP + UDP), own-image permit, out-of-scope untouched, TUN-interface permit,
+hold after SetTun(0), second guard refused with nothing left and the first
+intact, release, refused plan, WFP failure (missing image) leaves nothing,
+**crash (TerminateProcess) → BFE removed every object**, normal exit
+without Release → nothing left; netsh audit: 0 objects.
+BFE loss: **NOT TESTED** — `net stop BFE` is refused on the runner (BFE
+kept running), so the watchdog's lost/re-arm path is unproven.
+
+### Policy versus the routing modes
+
+| Mode / route | Behaviour under the Kill Switch |
+|---|---|
+| TUN, tunnelled traffic | passes through the TUN-interface permit |
+| TUN, per-app excluded apps / hybrid "direct" / [direct] domains | leave through the bypass relay inside aethone.exe (permitted image). The relay then serves only aethone.exe's own clients, so no other program can use its loopback port to escape. |
+| TUN, [direct] CIDRs (route excludes) | the app's own packets go to the physical NIC: permitted only to those CIDRs (narrow rows; a /0 is refused) |
+| Protection hold (reconnect / failover / core crash, no TUN) | everything blocked except loopback, aethone.exe + child cores, DHCP/NDP — direct routes included, because they need the TUN's route callback |
+| System Proxy mode | Kill Switch not offered (it would cut every app that ignores the proxy) |
+| aethone.exe itself | always permitted: the core's upstream dial and the relay. Its own direct traffic is limited to what the routing policy sends to the relay. |

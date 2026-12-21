@@ -91,6 +91,9 @@ void ProxyFrontCounters(int64_t* up, int64_t* down);
 // ---- bypass relay ----
 // Starts the loopback SOCKS5 relay (idempotent). Returns its port, or 0 with
 // *err set.
+// Kill Switch: while on, the bypass relay accepts only this process's own
+// clients (zeptun's in-process direct dials); others are closed at accept.
+void SetRelayOwnProcessOnly(bool on);
 int BypassRelayStart(std::string* err);
 void BypassRelayStop();
 int BypassRelayPort();
