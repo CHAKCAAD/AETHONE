@@ -11,3 +11,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. lantern_text_test.cpp ../lantern_text
 # 2026-12-19 — the core-log redaction policy (shared vectors with Dart/Kotlin).
 $CXX -std=c++14 -Wall -Wextra -Werror -I.. core_log_text_test.cpp ../core_log_text.cpp -o /tmp/aethone_core_log_text_test
 /tmp/aethone_core_log_text_test
+# Windows parity — the desktop routing policy engine (route_policy.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. route_policy_test.cpp ../route_policy.cpp ../desktop_routing.cpp ../proxy_text.cpp -o /tmp/aethone_route_policy_test
+/tmp/aethone_route_policy_test

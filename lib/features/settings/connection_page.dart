@@ -13,6 +13,8 @@
 /// one pick per family — where the modes it configures actually live.
 library;
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
@@ -24,6 +26,14 @@ import '../../core/motion.dart';
 import 'auto_engine_page.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+
+/// Windows parity — tests show the System Proxy option on any host.
+@visibleForTesting
+bool debugShowSystemProxyMode = false;
+
+/// The picker's options: the two engine modes, plus (Windows) the System
+/// Proxy mode = [ConnectionMode.proxy] with [CoreSettings.systemProxy].
+enum ConnectionModePick { tunnel, proxy, systemProxy }
 
 class ConnectionSettingsPage extends StatelessWidget {
   const ConnectionSettingsPage({super.key, required this.store});
@@ -89,18 +99,59 @@ class ConnectionSettingsPage extends StatelessWidget {
         SubSectionCard(
           // Round 27 (item 4) — the Appearance page's segmented track
           // (the Animation section's selection treatment).
-          child: SettingSegmented<ConnectionMode>(
-            keyId: 'conn-mode',
-            options: [
-              (ConnectionMode.tunnel, strings.modeTunnel),
-              (ConnectionMode.proxy, strings.modeProxy),
-            ],
-            selected: store.connectionMode,
-            onSelect: store.setConnectionMode,
-            slotKeyOf: (m) => 'conn-mode-${m.name}',
-          ),
+          child: (Platform.isWindows || debugShowSystemProxyMode)
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SettingSegmented<ConnectionModePick>(
+                      keyId: 'conn-mode',
+                      options: [
+                        (ConnectionModePick.tunnel, strings.modeTunnel),
+                        (ConnectionModePick.proxy, strings.modeProxy),
+                        (ConnectionModePick.systemProxy, strings.modeSystemProxy),
+                      ],
+                      selected: _pickOf(store),
+                      onSelect: (p) => _applyPick(store, p),
+                      slotKeyOf: (m) => 'conn-mode-${m.name}',
+                    ),
+                    if (_pickOf(store) == ConnectionModePick.systemProxy) ...[
+                      const SubSectionDivider(),
+                      SettingInfoText(
+                        strings.modeSystemProxyDesc,
+                        key: const ValueKey('conn-mode-system-proxy-desc'),
+                      ),
+                    ],
+                  ],
+                )
+              : SettingSegmented<ConnectionMode>(
+                  keyId: 'conn-mode',
+                  options: [
+                    (ConnectionMode.tunnel, strings.modeTunnel),
+                    (ConnectionMode.proxy, strings.modeProxy),
+                  ],
+                  selected: store.connectionMode,
+                  onSelect: store.setConnectionMode,
+                  slotKeyOf: (m) => 'conn-mode-${m.name}',
+                ),
         ),
       ],
+    );
+  }
+
+  static ConnectionModePick _pickOf(ConnectionStore store) =>
+      store.connectionMode == ConnectionMode.tunnel
+          ? ConnectionModePick.tunnel
+          : (store.coreSettings.systemProxy
+              ? ConnectionModePick.systemProxy
+              : ConnectionModePick.proxy);
+
+  static void _applyPick(ConnectionStore store, ConnectionModePick pick) {
+    final wantSystem = pick == ConnectionModePick.systemProxy;
+    if (store.coreSettings.systemProxy != wantSystem) {
+      store.updateCore((c) => c.systemProxy = wantSystem);
+    }
+    store.setConnectionMode(
+      pick == ConnectionModePick.tunnel ? ConnectionMode.tunnel : ConnectionMode.proxy,
     );
   }
 }

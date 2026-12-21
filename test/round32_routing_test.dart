@@ -149,8 +149,11 @@ void main() {
 
     test('the front dials through FrontDial (direct over the physical uplink)',
         () {
-      expect(net, contains('SOCKET up = FrontDial(host, port);'));
-      expect(net, contains('SOCKET up = FrontDial(r.host, r.port);'));
+      // Windows parity (2026-12-21): FrontDial also carries the request's
+      // client context (the app attribution of the routing engine).
+      expect(net, contains('SOCKET up = FrontDial(host, port, ctx);'));
+      expect(net, contains('SOCKET up = FrontDial(r.host, r.port, ctx);'));
+      expect(net, contains('const auto policy = routing::Current();'));
       expect(net, contains('ResolvePhysical(host, idx, &addrs)'));
       expect(net, contains('DialPinned(to, sizeof(v4), why)'));
     });

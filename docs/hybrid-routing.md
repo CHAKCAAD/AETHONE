@@ -41,7 +41,7 @@ zeptun dials the chosen SOCKS5 listener → WARP / Psiphon / Tor inside Aether
   * `zeptun_set_route_callback` / `zeptun_set_route_servers` (C ABI) and `Judge.askRoute` — answer decoding is **fail-closed**: any unknown answer, including "direct", rejects the flow; an out-of-range route index is refused, never defaulted.
   * TCP (`stack/tcp.zig`) and UDP (`stack/udp.zig`) ask the router once per new flow, passing the fake-IP domain when the destination is a fake address.
   * JNI: `nativeStartRouted(...)`; engine threads attach to the JVM once (detached on thread exit) and call `dev.zeptun.Zeptun.route(proto, family, src, sport, dst, dport, name)`.
-* **Desktop** builds the pristine pin (`build_native_desktop.sh` resets the tree); Linux/Windows are out of scope.
+* **Desktop**: Windows builds the SAME patch since 2026-12-21 and drives it from the C++ engine (docs/windows-parity.md); Linux keeps the pristine pin.
 
 ## 4. Profiles (which routes exist)
 

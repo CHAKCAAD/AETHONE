@@ -27,8 +27,10 @@
 #include <thread>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "desktop_shared/desktop_engine.h"
+#include "desktop_shared/route_policy.h"
 #include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
@@ -81,6 +83,71 @@ std::string ArgString(const flutter::EncodableMap& args, const char* key) {
   const flutter::EncodableValue* v = ArgValue(args, key);
   if (v == nullptr || !std::holds_alternative<std::string>(*v)) return "";
   return std::get<std::string>(*v);
+}
+
+
+// Windows parity — a list of strings argument (appTunnelApps).
+std::vector<std::string> ArgStringList(const flutter::EncodableMap& args,
+                                       const char* key) {
+  std::vector<std::string> out;
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !std::holds_alternative<flutter::EncodableList>(*v)) {
+    return out;
+  }
+  for (const auto& item : std::get<flutter::EncodableList>(*v)) {
+    if (std::holds_alternative<std::string>(item)) {
+      out.push_back(std::get<std::string>(item));
+    }
+  }
+  return out;
+}
+
+// Windows parity — the routing status (JSON from the engine layer) as the
+// channel map the Dart side already reads on Android.
+flutter::EncodableValue JsonToEncodable(const aethone::routing::Json& j) {
+  using aethone::routing::Json;
+  switch (j.type) {
+    case Json::Type::kNull:
+      return flutter::EncodableValue();
+    case Json::Type::kBool:
+      return flutter::EncodableValue(j.b);
+    case Json::Type::kNumber:
+      return flutter::EncodableValue(static_cast<int64_t>(j.n));
+    case Json::Type::kString:
+      return flutter::EncodableValue(j.s);
+    case Json::Type::kArray: {
+      flutter::EncodableList list;
+      for (const auto& e : j.arr) list.push_back(JsonToEncodable(e));
+      return flutter::EncodableValue(list);
+    }
+    case Json::Type::kObject: {
+      flutter::EncodableMap map;
+      for (const auto& kv : j.obj) {
+        map[flutter::EncodableValue(kv.first)] = JsonToEncodable(kv.second);
+      }
+      return flutter::EncodableValue(map);
+    }
+  }
+  return flutter::EncodableValue();
+}
+
+flutter::EncodableMap RoutingStatusMap() {
+  aethone::routing::Json j;
+  if (aethone::routing::ParseJson(aethone::RoutingStatusJson(), &j)) {
+    const flutter::EncodableValue v = JsonToEncodable(j);
+    if (std::holds_alternative<flutter::EncodableMap>(v)) {
+      return std::get<flutter::EncodableMap>(v);
+    }
+  }
+  return flutter::EncodableMap();
+}
+
+// The session's routing policy from a start's args (startVpn and the
+// System Proxy mode's setSystemProxy carry the same keys as Android).
+void ApplyRoutingArgs(const flutter::EncodableMap& args, int defaultPort) {
+  aethone::SetRoutingConfig(ArgString(args, "hybridRouting"),
+                            ArgString(args, "appTunnelMode"),
+                            ArgStringList(args, "appTunnelApps"), defaultPort);
 }
 
 std::wstring Widen(const std::string& s) {
@@ -309,6 +376,10 @@ void HandleMethodCall(
     // r32 (item 13) — the routing area's composed routes text: its [direct]
     // CIDRs become TUN excludes, its suffixes stay DIRECT in the PAC.
     aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+    // Windows parity — the per-flow routing policy of this session (hybrid
+    // routes, per-app tunneling, the routing area) joins the TUN before its
+    // first packet; the same policy serves the system-proxy companion.
+    ApplyRoutingArgs(args, port);
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -512,6 +583,17 @@ void HandleMethodCall(
   }
   // ---- v4.40: the system-proxy companion of the tunnel mode ----
   if (name == "setSystemProxy") {
+    // Windows parity — the System Proxy MODE (no TUN): the OS proxy points
+    // at the front (never the raw core port) and the front routes every
+    // request through the same policy engine as the tunnel. The mode's
+    // start carries the routing keys; a bare call (the v4.40 companion
+    // shape) keeps whatever policy is live.
+    if (ArgBool(args, "routing", false)) {
+      if (ArgValue(args, "directRoutes") != nullptr) {
+        aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+      }
+      ApplyRoutingArgs(args, ArgInt(args, "port", 0));
+    }
     const std::string err = aethone::SetSystemProxy(ArgInt(args, "port", 0));
     if (!err.empty()) {
       result->Error("systemProxyFailed", err);
@@ -527,6 +609,41 @@ void HandleMethodCall(
     } else {
       result->Success();
     }
+    return;
+  }
+  // ---- Windows parity: hybrid routing, per-app picker, status ----
+  if (name == "hybridRoutingUpdate") {
+    const std::string err = aethone::HybridRoutingUpdate(ArgString(args, "policy"));
+    flutter::EncodableMap out = RoutingStatusMap();
+    SetBool(out, "ok", err.empty());
+    if (err.empty()) {
+      out[flutter::EncodableValue("error")] = flutter::EncodableValue();
+    } else {
+      SetStr(out, "error", err);
+    }
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "hybridRoutingStatus") {
+    result->Success(flutter::EncodableValue(RoutingStatusMap()));
+    return;
+  }
+  if (name == "installedApps") {
+    // Enumerating processes + reading version resources can take a moment
+    // on a busy machine: done off the platform thread, answered back on it.
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      flutter::EncodableList list;
+      for (const auto& a : aethone::ListInstalledApps()) {
+        flutter::EncodableMap m;
+        SetStr(m, "package", a.path);
+        SetStr(m, "label", a.label);
+        SetBool(m, "system", a.system);
+        SetBool(m, "running", a.running);
+        list.push_back(flutter::EncodableValue(m));
+      }
+      return [shared, list]() { shared->Success(flutter::EncodableValue(list)); };
+    });
     return;
   }
   // ---- v4.40: the login auto-start (general settings) ----

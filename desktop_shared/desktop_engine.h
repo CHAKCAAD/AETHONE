@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace aethone {
 
@@ -258,6 +259,32 @@ bool SystemProxyBackupExists();
 // the OS's own truth (the settings toggle reads it at open).
 std::string SetAutoStart(bool enabled);
 bool AutoStartIsEnabled();
+
+
+// ---- Windows parity: the per-flow routing engine ---------------------------
+// One policy (desktop_routing.h) drives BOTH Windows data paths: the TUN
+// (patched zeptun route callback, installed between create and start) and
+// the system-proxy front. Call SetRoutingConfig BEFORE StartTunnel /
+// SetSystemProxy of a session; SetDirectRoutes feeds its routing area.
+// hybridJson = HybridRouting.policyJson ("" for a single-tunnel protocol);
+// appMode = all | allow | disallow; apps = executables (name.exe or a full
+// path). No-ops off Windows.
+void SetRoutingConfig(const std::string& hybridJson, const std::string& appMode,
+                      const std::vector<std::string>& apps, int defaultPort);
+// Live hybrid rule update: "" on success, else "invalid-policy" /
+// "not-running" / "profile-mismatch" (the Android HybridRouter contract).
+std::string HybridRoutingUpdate(const std::string& policyJson);
+// The hybridRoutingStatus map as a JSON object.
+std::string RoutingStatusJson();
+
+struct DesktopAppInfo {
+  std::string path;   // lower-cased image path: the rule / picker value
+  std::string label;
+  bool system;
+  bool running;
+};
+// The `installedApps` picker list (Windows; empty elsewhere).
+std::vector<DesktopAppInfo> ListInstalledApps();
 
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,

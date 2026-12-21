@@ -56,6 +56,8 @@ extern char** environ;
 #include "proxy_text.h"   // r32 — PAC/bypass text, routes-file parsing
 #include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
 #include "lantern_windows.h"  // r32 — the Lantern sidecar (ShutdownCleanup)
+#include "desktop_routing.h"     // Windows parity — the per-flow routing engine
+#include "flow_owner_windows.h"  // Windows parity — flow -> owning process
 #endif
 
 namespace aethone {
@@ -83,6 +85,14 @@ struct ZeptunApi {
   int (*stats)(Zeptun*, ZeptunStats*) = nullptr;
   const char* (*strerror_)(int) = nullptr;
   int (*set_log_callback)(zeptun_log_cb, void*, int) = nullptr;
+  // Windows parity — the AETHONE routing patch (scripts/zeptun-hybrid-
+  // routing.patch, now applied on the Windows leg too). Optional: a
+  // pristine zeptun.dll has none of them and the tunnel then runs the
+  // unchanged single-upstream path (routing reported unavailable).
+  int (*set_route_callback)(Zeptun*, uint32_t (*)(void*, const ZeptunFlow*,
+                                                  const char*, size_t),
+                            void*) = nullptr;
+  int (*set_route_servers)(Zeptun*, const char*) = nullptr;
 };
 
 ZeptunApi g_zeptun;
@@ -256,6 +266,10 @@ void LoadZeptunOnce() {
   g_zeptun.set_log_callback =
       Sym<decltype(g_zeptun.set_log_callback)>(g_zeptun.handle,
                                                "zeptun_set_log_callback");
+  g_zeptun.set_route_callback = Sym<decltype(g_zeptun.set_route_callback)>(
+      g_zeptun.handle, "zeptun_set_route_callback");
+  g_zeptun.set_route_servers = Sym<decltype(g_zeptun.set_route_servers)>(
+      g_zeptun.handle, "zeptun_set_route_servers");
   if (!g_zeptun.create_from_toml || !g_zeptun.start || !g_zeptun.stop ||
       !g_zeptun.destroy || !g_zeptun.stats || !g_zeptun.strerror_) {
     g_zeptun_error = "zeptun shared library is missing required symbols";
@@ -284,9 +298,105 @@ struct TunnelState {
   int session = 0;
   int liveSession = 0;
   int stopGeneration = 0;
+  std::string routeKey;  // Windows parity: the route layout's tunnels
 };
 std::mutex g_tunnel_mutex;
 TunnelState g_tunnel;
+
+
+#ifdef _WIN32
+// ---- Windows parity: the per-flow routing engine on the TUN -------------
+//
+// The Android HybridRouter twin. zeptun (patched) asks RouteTunFlow once
+// per new TCP/UDP flow, on its engine thread, BEFORE the upstream dial:
+//   * the owner comes from the IP Helper owner tables (flow_owner_windows),
+//     looked up only when the live policy has an app rule / app mode;
+//   * routing::Policy decides (per-app tunneling, [block]/[direct],
+//     hybrid app / domain / wildcard / CIDR rules, default);
+//   * the answer names a route of the layout fixed at this TUN's start
+//     (desktop_routing.h): the default listener, the hybrid second
+//     listener, or the loopback bypass relay for "direct".
+// Never throws; anything unexpected rejects the flow (fail-closed).
+std::mutex g_route_layout_mutex;
+routing::Layout g_route_layout;
+std::atomic<bool> g_routing_on_tun{false};
+
+uint32_t RouteTunFlow(void*, const ZeptunFlow* flow, const char* name,
+                      size_t nameLen) {
+  try {
+    const auto policy = routing::Current();
+    if (!policy || flow == nullptr) return routing::kRouteDefault;
+    routing::FlowQuery q;
+    q.port = flow->destination_port;
+    if (name != nullptr && nameLen > 0 && nameLen < 256) {
+      q.domain.assign(name, nameLen);
+    } else if (flow->family == 4) {
+      q.dst.assign(flow->destination, flow->destination + 4);
+    } else if (flow->family == 6) {
+      q.dst.assign(flow->destination, flow->destination + 16);
+    }
+    if (policy->NeedsApp() && flow->family == 4) {
+      q.appPath = winnet::FlowOwnerPath(flow->protocol == 6, flow->source,
+                                        flow->source_port,
+                                        flow->destination_port);
+      if (q.appPath.empty()) routing::CountUnattributed();
+    }
+    const routing::Decision d = policy->Decide(q);
+    routing::CountDecision(*policy, d);
+    routing::Layout layout;
+    {
+      std::lock_guard<std::mutex> lock(g_route_layout_mutex);
+      layout = g_route_layout;
+    }
+    return routing::ZeptunAnswer(d, layout, flow->protocol == 17);
+  } catch (...) {
+    return routing::kRouteReject;
+  }
+}
+
+// The tunnels a TUN session's route layout was fixed with: a start whose
+// policy names other listeners (another hybrid profile on the same default
+// port, e.g. PSIPHON → AETHER and TOR → AETHER both on 1819) must restart.
+std::string CurrentRouteKey() {
+  const auto policy = routing::Current();
+  if (!policy || !g_zeptun.set_route_callback) return "";
+  std::string key = policy->profile();
+  for (const auto& t : policy->tunnels()) key += "|" + t.id + "@" + std::to_string(t.port);
+  return key;
+}
+
+// Called between zeptun_create and zeptun_start: fixes this session's route
+// layout and installs the callback. "" on success (or nothing to do), the
+// honest reason otherwise — the tunnel then runs unrouted, never half-routed.
+std::string InstallTunnelRouting(Zeptun* engine) {
+  g_routing_on_tun.store(false);
+  const auto policy = routing::Current();
+  if (!policy) return "";
+  if (!g_zeptun.set_route_callback || !g_zeptun.set_route_servers) {
+    return "zeptun.dll has no routing ABI (pristine build)";
+  }
+  std::string relay_err;
+  const int relay = winnet::BypassRelayStart(&relay_err);
+  routing::Layout layout;
+  const std::string servers = routing::RouteServersText(*policy, relay, &layout);
+  if (!servers.empty() && g_zeptun.set_route_servers(engine, servers.c_str()) != ZEPTUN_OK) {
+    return "zeptun_set_route_servers refused \"" + servers + "\"";
+  }
+  if (g_zeptun.set_route_callback(engine, &RouteTunFlow, nullptr) != ZEPTUN_OK) {
+    return "zeptun_set_route_callback failed";
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_route_layout_mutex);
+    g_route_layout = layout;
+  }
+  g_routing_on_tun.store(true);
+  fprintf(stderr,
+          "routing: TUN routed (tunnels=%d, direct relay %s, servers \"%s\"%s)\n",
+          layout.tunnels, layout.relay ? "on" : ("off: " + relay_err).c_str(),
+          servers.c_str(), policy->NeedsApp() ? ", per-app attribution on" : "");
+  return "";
+}
+#endif  // _WIN32
 
 int64_t g_core_job = 0;  // 0 = none (see header)
 std::mutex g_core_job_mutex;
@@ -860,6 +970,9 @@ const char* kWarpExcludeWindows[] = {
 // the PAC / the manual bypass list.
 std::mutex g_direct_mutex;
 std::vector<std::string> g_direct_cidrs;
+// Windows parity — the full routes text, kept for the routing policy.
+std::mutex g_routes_text_mutex;
+std::string g_routes_text;
 // Round 32 routing (Iran profile): zeptun at the pin (08a1ab05) keeps at
 // most 32 excludes in its fixed list (config.zig max_prefixes) and its
 // Windows route code installs ONLY that list (route/windows.zig applyRoutes
@@ -1471,7 +1584,8 @@ void ClearCoreJob() {
 namespace {
 
 // The shared zeptun bring-up: TOML in, engine up (or the honest error).
-TunnelStartResult BringUpZeptun(const std::string& toml) {
+TunnelStartResult BringUpZeptun(const std::string& toml,
+                                bool routed = false) {
   TunnelStartResult res{TunnelStartKind::kError, ""};
   const std::string load_err = LoadZeptunLibrary();
   if (!load_err.empty()) {
@@ -1492,6 +1606,18 @@ TunnelStartResult BringUpZeptun(const std::string& toml) {
     if (!detail.empty()) res.reason += " [" + detail + "]";
     return res;
   }
+#ifdef _WIN32
+  // Windows parity — the routing engine joins BEFORE the first packet.
+  if (routed) {
+    const std::string route_err = InstallTunnelRouting(engine);
+    if (!route_err.empty()) {
+      fprintf(stderr, "routing: TUN NOT routed (%s) — default route only\n",
+              route_err.c_str());
+    }
+  }
+#else
+  (void)routed;
+#endif
   const int rc2 = g_zeptun.start(engine);
   if (rc2 != ZEPTUN_OK) {
     g_zeptun.destroy(engine);
@@ -1526,7 +1652,12 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
   // A different target (port / udp mode) is a full restart, exactly like the
   // Kotlin port-change branch; the same target is the plain re-entry.
   if (g_tunnel.up) {
-    if (port != g_tunnel.port || tcpOnly != g_tunnel.tcpOnly) {
+#ifdef _WIN32
+    const bool layoutChanged = CurrentRouteKey() != g_tunnel.routeKey;
+#else
+    const bool layoutChanged = false;
+#endif
+    if (port != g_tunnel.port || tcpOnly != g_tunnel.tcpOnly || layoutChanged) {
       Zeptun* old = g_tunnel.engine;
       g_tunnel.engine = nullptr;
       g_tunnel.up = false;
@@ -1540,10 +1671,14 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
     }
   }
 
-  res = BringUpZeptun(BuildZeptunToml(port, tcpOnly, socksStrict));
+  res = BringUpZeptun(BuildZeptunToml(port, tcpOnly, socksStrict),
+                      /*routed=*/true);
   if (res.kind == TunnelStartKind::kOk) {
     g_tunnel.port = port;
     g_tunnel.tcpOnly = tcpOnly;
+#ifdef _WIN32
+    g_tunnel.routeKey = CurrentRouteKey();
+#endif
     g_tunnel.session = session;
     if (session > g_tunnel.liveSession) g_tunnel.liveSession = session;
 #ifdef _WIN32
@@ -1777,6 +1912,12 @@ int StopTunnel() {
     if (g_zeptun.stop) g_zeptun.stop(engine);  // idempotent by bridge design
     if (g_zeptun.destroy) g_zeptun.destroy(engine);
   }
+#ifdef _WIN32
+  // Windows parity — the session's routing state ends with its TUN (the
+  // Android markLive(false) twin); the next start installs a fresh policy.
+  g_tunnel.routeKey.clear();
+  g_routing_on_tun.store(false);
+#endif
 #ifndef _WIN32
   // The helper pair goes down too (routes/rules/resolved reverted; the
   // helper exits on the socket close — EOF is its teardown trigger).
@@ -1796,6 +1937,9 @@ int StopTunnel() {
               proxy_err.c_str());
     }
   }
+#ifdef _WIN32
+  routing::Clear();
+#endif
   return g_tunnel.session;
 }
 
@@ -2707,6 +2851,9 @@ std::string ClearSystemProxy() {
   FileRemove(ProxyBackupPath());
   winnet::PacServerStop();
   winnet::ProxyFrontStop();
+  // Windows parity — a System Proxy session (no TUN) ends here: its routing
+  // state goes with it. A TUN session keeps its policy until StopTunnel.
+  if (!g_routing_on_tun.load()) routing::Clear();
   return err;
 #else
   std::string saved;
@@ -2985,6 +3132,73 @@ std::string SetAutoStart(bool enabled) {
 
 #endif  // !_WIN32
 
+
+// ---- Windows parity: the routing engine surface --------------------------
+
+void SetRoutingConfig(const std::string& hybridJson, const std::string& appMode,
+                      const std::vector<std::string>& apps, int defaultPort) {
+#ifdef _WIN32
+  routing::RoutingConfig cfg;
+  cfg.hybridJson = hybridJson;
+  cfg.appMode = routing::AppModeFromName(appMode);
+  cfg.apps = apps;
+  cfg.defaultPort = defaultPort;
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    cfg.routesText = g_routes_text;
+  }
+  routing::Install(cfg);
+  const auto p = routing::Current();
+  fprintf(stderr,
+          "routing: policy installed (profile=%s, tunnels=%zu, rules=%zu, "
+          "rejected=%zu, apps=%s/%zu)\n",
+          p->profile().empty() ? "-" : p->profile().c_str(), p->tunnels().size(),
+          p->activeRules(), p->rejected().size(), appMode.c_str(), apps.size());
+#else
+  (void)hybridJson;
+  (void)appMode;
+  (void)apps;
+  (void)defaultPort;
+#endif
+}
+
+std::string HybridRoutingUpdate(const std::string& policyJson) {
+#ifdef _WIN32
+  routing::Json probe;
+  if (!routing::ParseJson(policyJson, &probe) || probe.type != routing::Json::Type::kObject) {
+    return "invalid-policy";
+  }
+  return routing::UpdateHybrid(policyJson);
+#else
+  (void)policyJson;
+  return "unsupported";
+#endif
+}
+
+std::string RoutingStatusJson() {
+#ifdef _WIN32
+  bool live = false;
+  {
+    std::lock_guard<std::mutex> lock(g_tunnel_mutex);
+    live = g_tunnel.up && g_routing_on_tun.load();
+  }
+  live = live || (winnet::ProxyFrontPort() > 0 && SystemProxyBackupExists());
+  return routing::StatusJson(live);
+#else
+  return "{\"live\":false,\"appRoutingSupported\":false}";
+#endif
+}
+
+std::vector<DesktopAppInfo> ListInstalledApps() {
+  std::vector<DesktopAppInfo> out;
+#ifdef _WIN32
+  for (const auto& a : winnet::ListDesktopApps()) {
+    out.push_back(DesktopAppInfo{a.path, a.label, a.system, a.running});
+  }
+#endif
+  return out;
+}
+
 // ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
 
 void ShutdownCleanup() {
@@ -3023,6 +3237,13 @@ void SetDirectRoutes(const std::string& routesText) {
   }
   winnet::SetPacDirectSuffixes(std::vector<std::string>());
   winnet::SetFrontDirectRoutes(routesText);
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    g_routes_text = routesText;
+  }
+  // Windows parity — the routing engine sees the same text (live: the next
+  // flow / request already decides with it, the TUN included).
+  routing::UpdateRoutes(routesText);
   fprintf(stderr,
           "routing: %zu direct ranges (%zu TUN excludes, zeptun slots left "
           "%zu), %zu name rules -> front dials them over the physical uplink\n",

@@ -206,12 +206,26 @@ clone_pin() { # repo sha dir
 echo "== [1/4] zeptun @ $ZEPTUN_SHA (desktop shared library) =="
 ZEPTUN_SRC="$SRC_CACHE/zeptun"
 clone_pin "$ZEPTUN_REPO" "$ZEPTUN_SHA" "$ZEPTUN_SRC"
-# v1.1.0 — desktop ships the PRISTINE pin: a restored source cache may hold
-# the Android hybrid-routing patch (build_native.sh); reset it.
+# v1.1.0 — the tree is reset to the PRISTINE pin first: a restored source
+# cache may hold the Android hybrid-routing patch (build_native.sh).
 git -C "$ZEPTUN_SRC" checkout -- .
 # Also drop files the patch ADDS (untracked, e.g. src/flow/shield.zig): a
 # cache saved after a successful apply keeps them and the re-apply fails.
 git -C "$ZEPTUN_SRC" clean -fdq -e zig-out
+# Windows parity (2026-12-21) — the WINDOWS leg now ships the routing patch
+# too: the per-flow route callback + the extra SOCKS5 route servers are what
+# the Windows routing engine (desktop_shared/desktop_routing.h) drives —
+# per-app tunneling, hybrid main/alternate routes, [direct] domains in the
+# TUN. Its Android-only parts (the JNI bridge) are compiled out off Android;
+# Family Shield stays inert (no snapshot is ever installed on desktop).
+# Linux keeps the pristine pin (its tunnel exempts the app uid instead).
+if [ "$OS" = "windows" ]; then
+  ZEPTUN_PATCH="$SCRIPT_DIR/zeptun-hybrid-routing.patch"
+  [ -f "$ZEPTUN_PATCH" ] || die "zeptun routing patch not found: $ZEPTUN_PATCH"
+  git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH" \
+    || die "zeptun routing patch does not apply to $ZEPTUN_SHA"
+  echo "[zeptun] windows: routing patch applied ($(sha256_of "$ZEPTUN_PATCH" | cut -c1-16))"
+fi
 (
   cd "$ZEPTUN_SRC"
   rm -rf zig-out

@@ -31,6 +31,7 @@ part 'app_strings_protection.dart';
 part 'app_strings_revoke_notice.dart';
 part 'app_strings_lantern_hybrid.dart';
 part 'app_strings_ahre.dart';
+part 'app_strings_windows_parity.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -669,6 +670,7 @@ class AppStrings {
       ..._cdnScanFa,
       ..._protFa,
       ..._revokeNoticeFa,
+      ..._windowsParityFa,
       ..._iapeFa,
       ..._ahreFa,
       ..._polishFa,
@@ -1105,6 +1107,7 @@ class AppStrings {
       ..._cdnScanEn,
       ..._protEn,
       ..._revokeNoticeEn,
+      ..._windowsParityEn,
       ..._iapeEn,
       ..._ahreEn,
       ..._polishEn,
@@ -1528,6 +1531,7 @@ class AppStrings {
       ..._cdnScanRu,
       ..._protRu,
       ..._revokeNoticeRu,
+      ..._windowsParityRu,
       ..._iapeRu,
       ..._ahreRu,
       ..._polishRu,
@@ -1947,6 +1951,7 @@ class AppStrings {
       ..._cdnScanZh,
       ..._protZh,
       ..._revokeNoticeZh,
+      ..._windowsParityZh,
       ..._iapeZh,
       ..._ahreZh,
       ..._polishZh,
@@ -2372,6 +2377,7 @@ class AppStrings {
       ..._cdnScanTk,
       ..._protTk,
       ..._revokeNoticeTk,
+      ..._windowsParityTk,
       ..._iapeTk,
       ..._ahreTk,
       ..._polishTk,

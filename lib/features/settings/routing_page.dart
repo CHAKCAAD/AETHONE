@@ -98,7 +98,9 @@ class RoutingSettingsPage extends StatelessWidget {
         // Android: the six hybrid protocols (v1.2: + the Lantern pair), each with its own app picks
         // and an Active / Not active state, so an inactive protocol can be
         // prepared ahead of time (configuring never activates it). ----
-        if (Platform.isAndroid || debugShowHybridRouting) ...[
+        // Windows parity — the same section drives the Windows routing
+        // engine (patched zeptun route callback + the system-proxy front).
+        if (Platform.isAndroid || Platform.isWindows || debugShowHybridRouting) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconShuffle1,
@@ -174,7 +176,10 @@ class RoutingSettingsPage extends StatelessWidget {
         // قسمت با زبان طراحی اپ هماهنگ باشه». Android only — the TUN's
         // per-app scoping is a VpnService.Builder capability; desktop
         // builds (and tests) hide the section entirely.
-        if (Platform.isAndroid || debugShowAppTunnel) ...[
+        // Windows parity — per-app tunneling on Windows: the flow's owning
+        // executable (IP Helper owner tables), applied to the TUN and the
+        // System Proxy front alike.
+        if (Platform.isAndroid || Platform.isWindows || debugShowAppTunnel) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconCategory,
@@ -201,7 +206,9 @@ class RoutingSettingsPage extends StatelessWidget {
                   _AppPickerList(store: store),
                 ],
                 const SubSectionDivider(),
-                SettingInfoText(strings.tunnelAppsDesc),
+                SettingInfoText(Platform.isWindows
+                    ? strings.tunnelAppsDescWindows
+                    : strings.tunnelAppsDesc),
               ],
             ),
           ),

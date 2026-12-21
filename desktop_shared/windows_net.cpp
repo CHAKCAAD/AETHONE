@@ -5,6 +5,8 @@
 // exceptions (_HAS_EXCEPTIONS=0), no deprecated Winsock calls.
 #include "windows_net.h"
 #include "proxy_text.h"
+#include "desktop_routing.h"     // Windows parity — the shared routing policy
+#include "flow_owner_windows.h"  // Windows parity — who opened the connection
 
 // Winsock before windows.h (otherwise windows.h drags the old winsock.h in).
 #include <winsock2.h>
@@ -315,6 +317,11 @@ std::atomic<int> g_pac_front_port{0};
 std::mutex g_pac_rules_mutex;
 std::vector<std::string> g_pac_direct;  // r32 — the [direct] suffixes
 
+int PacServerPortForGuard() {
+  std::lock_guard<std::mutex> lock(g_pac_mutex);
+  return g_pac_port;
+}
+
 void PacServe(SOCKET listener) {
   for (;;) {
     SOCKET c = accept(listener, nullptr, nullptr);
@@ -589,8 +596,8 @@ void FrontClose(SOCKET s) {
 // SOCKS5 CONNECT through the core's listener. `host` is a name or an IP
 // literal (v4 or v6, brackets stripped). Returns the connected socket or
 // INVALID_SOCKET.
-SOCKET DialCore(const std::string& host, int port) {
-  const int core = g_front_upstream.load();
+SOCKET DialCore(const std::string& host, int port, int upstreamPort = 0) {
+  const int core = upstreamPort > 0 ? upstreamPort : g_front_upstream.load();
   if (core <= 0 || host.empty() || host.size() > 255 || port <= 0 ||
       port > 65535) {
     return INVALID_SOCKET;
@@ -748,27 +755,95 @@ DirectDial DialDirectPhysical(const std::string& host, int port, SOCKET* out,
   return DirectDial::kConnectFailed;
 }
 
-// The front's one dial: a [direct] match (that no [block] rule overrides)
-// goes out over the physical uplink; everything else goes to the core.
-// A name the physical DNS cannot resolve falls back to the core (the
-// tunnel still reaches it); a direct connect that fails stays failed, as on
-// Android.
-SOCKET FrontDial(const std::string& host, int port) {
+// Windows parity — the request as the routing engine sees it.
+struct FrontRequestCtx {
+  uint16_t clientPort = 0;  // the app's loopback source port (0 = unknown)
+};
+
+// Our own loopback listeners are never a proxy TARGET: a request for the
+// front / PAC / relay port would dial back into this process forever (the
+// routing loop guard). Any other loopback target is the user's own local
+// service and stays a plain loopback dial.
+bool IsOwnListener(const std::string& host, int port) {
+  if (host != "127.0.0.1" && host != "localhost" && host != "::1") return false;
+  return port == ProxyFrontPort() || port == BypassRelayPort() ||
+         port == PacServerPortForGuard();
+}
+
+SOCKET DialDirectOrFail(const std::string& host, int port, bool* resolveFailed) {
+  SOCKET s = INVALID_SOCKET;
+  std::string why;
+  const DirectDial r = DialDirectPhysical(host, port, &s, &why);
+  *resolveFailed = r == DirectDial::kResolveFailed;
+  if (r == DirectDial::kOk) {
+    BOOL nodelay = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay),
+               sizeof(nodelay));
+    return s;
+  }
+  Log("proxy-front: direct " + host + ":" + std::to_string(port) + " failed (" + why + ")");
+  return INVALID_SOCKET;
+}
+
+// The front's one dial. With a live routing policy (routing::Current —
+// installed by the System Proxy mode and by every Windows tunnel) the
+// SAME engine as the TUN decides: per-app tunneling, [block] / [direct],
+// the hybrid app / domain / wildcard / CIDR rules and the default route;
+// the chosen tunnel's own listener is dialled. Without one, the r32
+// behaviour: [direct] matches over the physical uplink, the rest to the
+// core. A refused request stays refused (fail-closed): never re-routed,
+// never sent direct.
+SOCKET FrontDial(const std::string& host, int port, const FrontRequestCtx& ctx) {
+  if (IsOwnListener(host, port)) {
+    Log("proxy-front: refused a request for our own listener " + host + ":" +
+        std::to_string(port) + " (loop guard)");
+    return INVALID_SOCKET;
+  }
+  const auto policy = routing::Current();
+  if (policy) {
+    routing::FlowQuery q;
+    q.port = port;
+    std::vector<uint8_t> lit;
+    if (routing::Policy::ParseAddress(host, &lit)) {
+      q.dst = lit;
+    } else {
+      q.domain = host;
+    }
+    if (policy->NeedsApp() && ctx.clientPort != 0) {
+      q.appPath = LoopbackClientOwnerPath(ctx.clientPort,
+                                          static_cast<uint16_t>(ProxyFrontPort()));
+      if (q.appPath.empty()) routing::CountUnattributed();
+    }
+    const routing::Decision d = policy->Decide(q);
+    routing::CountDecision(*policy, d);
+    switch (d.kind) {
+      case routing::Decision::Kind::kRefuse:
+        Log(std::string("proxy-front: refused ") + host + ":" + std::to_string(port) +
+            " (" + d.reason + ")");
+        return INVALID_SOCKET;
+      case routing::Decision::Kind::kDirect: {
+        bool resolveFailed = false;
+        // An app kept OUT of the tunnel never falls back into it.
+        return DialDirectOrFail(host, port, &resolveFailed);
+      }
+      case routing::Decision::Kind::kTunnel: {
+        const auto& ts = policy->tunnels();
+        const size_t i = static_cast<size_t>(d.tunnel);
+        const int upstream = (d.tunnel == 0 || i >= ts.size()) ? 0 : ts[i].port;
+        return DialCore(host, port, upstream);
+      }
+    }
+    return INVALID_SOCKET;
+  }
   const std::shared_ptr<const RouteRules> rules = FrontRules();
   if (rules && FrontDialsDirect(*rules, host, port)) {
-    SOCKET s = INVALID_SOCKET;
-    std::string why;
-    const DirectDial r = DialDirectPhysical(host, port, &s, &why);
-    if (r == DirectDial::kOk) {
-      BOOL nodelay = TRUE;
-      setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
-                 reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
-      return s;
-    }
-    Log("proxy-front: direct " + host + ":" + std::to_string(port) +
-        " failed (" + why + ")" +
-        (r == DirectDial::kResolveFailed ? "; via the tunnel instead" : ""));
-    if (r == DirectDial::kConnectFailed) return INVALID_SOCKET;
+    bool resolveFailed = false;
+    SOCKET s = DialDirectOrFail(host, port, &resolveFailed);
+    if (s != INVALID_SOCKET) return s;
+    // A name the physical DNS cannot resolve falls back to the core (the
+    // tunnel still reaches it); a direct connect that fails stays failed.
+    if (!resolveFailed) return INVALID_SOCKET;
+    Log("proxy-front: " + host + " via the tunnel instead");
   }
   return DialCore(host, port);
 }
@@ -801,7 +876,7 @@ void HttpError(SOCKET c, const char* status) {
   SendAll(c, r.data(), static_cast<int>(r.size()));
 }
 
-void FrontSocks(SOCKET c) {
+void FrontSocks(SOCKET c, const FrontRequestCtx& ctx) {
   unsigned char hdr[2];
   if (!RecvExact(c, reinterpret_cast<char*>(hdr), 2, 10000) || hdr[0] != 5 ||
       hdr[1] == 0) {
@@ -850,7 +925,7 @@ void FrontSocks(SOCKET c) {
   unsigned char pr[2];
   if (!RecvExact(c, reinterpret_cast<char*>(pr), 2, 10000)) return;
   const int port = (pr[0] << 8) | pr[1];
-  SOCKET up = FrontDial(host, port);
+  SOCKET up = FrontDial(host, port, ctx);
   if (up == INVALID_SOCKET) {
     reply(0x05);
     return;
@@ -861,7 +936,7 @@ void FrontSocks(SOCKET c) {
   FrontClose(up);
 }
 
-void FrontHttp(SOCKET c) {
+void FrontHttp(SOCKET c, const FrontRequestCtx& ctx) {
   // Read the request head (bounded); keep whatever body bytes followed it.
   std::string head;
   char buf[4096];
@@ -888,7 +963,7 @@ void FrontHttp(SOCKET c) {
     HttpError(c, "400 Bad Request");
     return;
   }
-  SOCKET up = FrontDial(r.host, r.port);
+  SOCKET up = FrontDial(r.host, r.port, ctx);
   if (up == INVALID_SOCKET) {
     HttpError(c, "502 Bad Gateway");
     return;
@@ -911,6 +986,15 @@ void FrontHttp(SOCKET c) {
 }
 
 void FrontClient(SOCKET c) {
+  FrontRequestCtx ctx;
+  {
+    sockaddr_in peer{};
+    int plen = sizeof(peer);
+    if (getpeername(c, reinterpret_cast<sockaddr*>(&peer), &plen) == 0 &&
+        peer.sin_family == AF_INET) {
+      ctx.clientPort = ntohs(peer.sin_port);
+    }
+  }
   char first = 0;
   fd_set rd;
   FD_ZERO(&rd);
@@ -919,9 +1003,9 @@ void FrontClient(SOCKET c) {
   if (select(0, &rd, nullptr, nullptr, &tv) > 0 &&
       recv(c, &first, 1, MSG_PEEK) == 1) {
     if (first == 5) {
-      FrontSocks(c);
+      FrontSocks(c, ctx);
     } else {
-      FrontHttp(c);
+      FrontHttp(c, ctx);
     }
   }
   FrontClose(c);

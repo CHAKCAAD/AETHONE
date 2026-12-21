@@ -1279,6 +1279,150 @@ void main() {
       }
     });
 
+    // ---- Windows parity: the System Proxy mode --------------------------
+    test(
+      'Windows System Proxy mode: after the probe, setSystemProxy points the '
+      'OS proxy at the routing front with the session policy; disconnect '
+      'restores it before the core goes', () async {
+      final calls = <String>[];
+      final proxyArgs = <Map<Object?, Object?>>[];
+      mockChannel(
+        onCall: calls.add,
+        onOther: (call) {
+          if (call.method == 'setSystemProxy') {
+            proxyArgs.add((call.arguments as Map).cast<Object?, Object?>());
+          }
+          return null;
+        },
+      );
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(
+              systemProxy: true,
+              routeDirect: 'example.ir',
+            ),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(calls, isNot(contains('startVpn')));
+        final a = proxyArgs.single;
+        expect(a['routing'], isTrue);
+        expect(a['port'], 1819);
+        expect(a['directRoutes'] as String, contains('example.ir'));
+        expect(a['appTunnelMode'], 'all');
+        expect(a.containsKey('hybridRouting'), isFalse); // single-tunnel
+        // Connected only AFTER the OS proxy moved.
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, contains('clearSystemProxy'));
+        expect(calls.indexOf('clearSystemProxy'),
+            lessThan(calls.lastIndexOf('reapChildCores')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test(
+      'Windows System Proxy mode: a refused setSystemProxy fails the walk '
+      'honestly (systemProxyFailed), never a Connected that proxies nothing',
+      () async {
+      mockChannel(
+        onOther: (call) {
+          if (call.method == 'setSystemProxy') {
+            throw PlatformException(
+                code: 'systemProxyFailed',
+                message: 'cannot open the Internet Settings registry key');
+          }
+          return null;
+        },
+      );
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(systemProxy: true),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        final states = statesOf(events);
+        expect(states, isNot(contains(VpnState.connected)));
+        expect(states.last, VpnState.failed);
+        final failure = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failure.errorCode, 'systemProxyFailed');
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('plain proxy mode never touches the OS proxy (systemProxy off)',
+        () async {
+      final calls = <String>[];
+      mockChannel(onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, isNot(contains('setSystemProxy')));
+        expect(calls, isNot(contains('clearSystemProxy')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('systemProxyArgs carries the hybrid policy for a hybrid protocol',
+        () async {
+      final args = await PlatformEngineAdapter.systemProxyArgs(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.psiphonChain,
+          connectionMode: ConnectionMode.proxy,
+          coreSettings: CoreSettings(systemProxy: true),
+        ),
+        ProtocolId.psiphonChain,
+        port: 1821,
+        loadAsset: (_) async => '',
+      );
+      expect(args['port'], 1821);
+      final policy = jsonDecode(args['hybridRouting'] as String) as Map;
+      expect(policy['profile'], 'psiphonChain');
+      expect((policy['tunnels'] as List).length, 2);
+    });
+
     // ---- Windows «Tor over WARP» (Se7en-Pro pattern, tor.exe) ----------
     test(
       'Windows torChain: aether runs WARP only (no --tor), tor.exe rides '
