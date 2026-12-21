@@ -36,7 +36,12 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 # GOOS=linux lyrebird build line — UNSET on the desktop legs, so the desktop
 # lyrebird command is the v5 one byte-for-byte (4 KB-page desktops unaffected).
 # v7: proxy-path cleanup fix (read-only Go module cache, run 50127122222).
-PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
+# v8: lyrebird pin fc105a03c0e0 -> 0b5d00a0abb2 (tag 0.10.2, upgrade round 2026-12).
+PT_PATCHED_SHA256="33d57c11a0b7c2e53f2da569bf77882808e2d5e353d1cd5c57855536b8b73c7f"
+# The v7 patched content (previous lyrebird pin) — what a restored source cache
+# may still hold. Recognized and replaced from the blob; never trusted, so a
+# cached tree can never build the previous lyrebird.
+PT_PATCHED_V7_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
 # The v6 patched content — what a restored source cache may still hold.
 # Recognized and replaced from the blob; never trusted.
 PT_PATCHED_V6_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
@@ -111,7 +116,7 @@ sha256_of() {
 : "${ZEPTUN_SHA:=08a1ab05aab315b7872ed582c52b7c230930d05d}"
 : "${PSIPHON_FORK_REPO:=https://github.com/CluvexStudio/psiphon-tunnel-core.git}"
 : "${PSIPHON_FORK_SHA:=2956a96b56fe09b99e72a8eb4bed3e79d29e3543}"
-: "${LYREBIRD_PIN:=fc105a03c0e0}"
+: "${LYREBIRD_PIN:=0b5d00a0abb2}"   # lyrebird 0.10.2 (upgrade round 2026-12; was fc105a03c0e0)
 [ -n "${ZIG:-}" ] || { echo "ZIG not set" >&2; exit 2; }
 [ -x "$ZIG" ] || die "zig resolver is not an executable: $ZIG"
 [ -f "$PT_PATCH" ] || die "pin-hardening patch not found: $PT_PATCH"
@@ -607,12 +612,14 @@ elif [ "$cur_sha" = "$PT_PRISTINE_SHA256" ]; then
   echo "pt-build.sh: verified against the pristine derivation base (sha256 $PT_PRISTINE_SHA256)"
 elif [ "$cur_sha" = "$PT_PATCHED_CRLF_SHA256" ]; then
   echo "pt-build.sh: recognized as the CRLF variant the git-apply era could leave in a cache — replacing from the blob"
+elif [ "$cur_sha" = "$PT_PATCHED_V7_SHA256" ]; then
+  echo "pt-build.sh: recognized as the v7 patched copy (previous lyrebird pin) a restored cache can hold — replacing from the v8 blob"
 elif [ "$cur_sha" = "$PT_PATCHED_V6_SHA256" ]; then
-  echo "pt-build.sh: recognized as the v6 patched copy a restored cache can hold — replacing from the v7 blob"
+  echo "pt-build.sh: recognized as the v6 patched copy a restored cache can hold — replacing from the v8 blob"
 elif [ "$cur_sha" = "$PT_PATCHED_V5_SHA256" ]; then
-  echo "pt-build.sh: recognized as the v5 patched copy a restored cache can hold — replacing from the v7 blob"
+  echo "pt-build.sh: recognized as the v5 patched copy a restored cache can hold — replacing from the v8 blob"
 else
-  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-v6 $PT_PATCHED_V6_SHA256 / legacy-v5 $PT_PATCHED_V5_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
+  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-v7 $PT_PATCHED_V7_SHA256 / legacy-v6 $PT_PATCHED_V6_SHA256 / legacy-v5 $PT_PATCHED_V5_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
 fi
 if [ "$cur_sha" = "$PT_PATCHED_SHA256" ]; then
   echo "pt-build.sh: keeping the installed copy (byte-identical to the blob)"

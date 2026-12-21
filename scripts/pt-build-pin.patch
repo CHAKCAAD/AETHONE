@@ -1,4 +1,4 @@
-# AETHONE — pt-build-pin.patch v7 (N8 pin hardening + source-origin proof)
+# AETHONE — pt-build-pin.patch v8 (N8 pin hardening + source-origin proof)
 # Applied by scripts/build_native.sh to the FROZEN Aether pt-build.sh
 # @ 88393a60b4976f334446ce59f125fa7426fa4ec7 (Aether v2.5.0). The patched file is
 # sha256-verified (PT_PATCHED_SHA256 in build_native.sh) before use.
@@ -52,11 +52,33 @@
 #   failed with "Permission denied" and, under 'set -e', aborted a fully
 #   verified build. Cleanup now runs 'chmod -R u+w' first and can never fail
 #   the build. No verification step changed. Pin: unchanged (N8, fc105a03c0e0).
+#
+# v8 (upgrade round 2026-12, branch upgrade/cores-2026-12): the lyrebird PIN
+#   moves for the first time — fc105a03c0e0 (2026-03-12, between 0.8.1 and
+#   0.9.0) -> 0b5d00a0abb2 = tag 0.10.2 (2026-12-17), go-module pseudo-version
+#   v0.0.0-20261217175654-0b5d00a0abb2. The patch now also rewrites the two
+#   pin lines (commit=/version=) of the frozen Aether script; every
+#   verification step (fail-closed checkout, HEAD==pin, official-Go-client
+#   sumdb verification, zip identity, local dirhash) is byte-identical to v7
+#   and simply runs against the new pin. Why: snowflake 2.15.5 (security
+#   fixes, 0.10.1/0.10.2), pion/dtls 3.1.14 [SECURITY], the snowflake proxy-
+#   configuration fix (0.9.0) — Tor-over-snowflake is a primary road on
+#   censored networks. 0.10.2 needs go >= 1.26.10, so the toolchain pin moves
+#   to go1.26.12 in the same change (GO_VERSION in the workflows).
+#   sum.golang.org record checked: h1:LQ0pTVc/fiew9r4Q4QQ/VJFp3ltScfU9Nw30ZijAluE=
 diff --git a/pt-build.sh b/pt-build.sh
-index 136dbc3..9665e7c 100755
+index 136dbc3..1ecfb91 100755
 --- a/pt-build.sh
 +++ b/pt-build.sh
-@@ -156,14 +156,144 @@ version="v0.0.0-20260312101154-fc105a03c0e0"
+@@ -150,20 +150,150 @@ go_notices() {
+ 
+ module="gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird"
+ repo="https://$module.git"
+-commit="fc105a03c0e0"
+-version="v0.0.0-20260312101154-fc105a03c0e0"
++commit="0b5d00a0abb2"
++version="v0.0.0-20261217175654-0b5d00a0abb2"
+ 
  work="$(mktemp -d)"
  trap 'rm -rf "$work"' EXIT
  

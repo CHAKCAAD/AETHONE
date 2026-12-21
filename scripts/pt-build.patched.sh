@@ -150,8 +150,8 @@ go_notices() {
 
 module="gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird"
 repo="https://$module.git"
-commit="fc105a03c0e0"
-version="v0.0.0-20260312101154-fc105a03c0e0"
+commit="0b5d00a0abb2"
+version="v0.0.0-20261217175654-0b5d00a0abb2"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

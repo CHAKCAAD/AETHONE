@@ -103,7 +103,10 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 #         verification dir makes the read-only Go module cache writable
 #         before 'rm -rf' (run 50127122222: "Permission denied" under set -e
 #         aborted a verified build). No verification step changed. Pin unchanged.
-PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
+#   v8:   pt-build-pin.patch v8 — lyrebird pin fc105a03c0e0 -> 0b5d00a0abb2
+#         (tag 0.10.2: snowflake 2.15.5 + pion/dtls 3.1.14 security fixes,
+#         snowflake proxy-config fix). Verification steps unchanged.
+PT_PATCHED_SHA256="33d57c11a0b7c2e53f2da569bf77882808e2d5e353d1cd5c57855536b8b73c7f"
 
 ABI=""; RUST_TARGET=""; GOARCH=""; GOARM=""; API_LEVEL=""; SRC_CACHE=""; OUT=""
 while [ $# -gt 0 ]; do
@@ -130,7 +133,7 @@ require_file() { [ -f "$1" ] || die "expected build output missing: $1"; }
 : "${ZEPTUN_SHA:=08a1ab05aab315b7872ed582c52b7c230930d05d}"
 : "${PSIPHON_FORK_REPO:=https://github.com/CluvexStudio/psiphon-tunnel-core.git}"
 : "${PSIPHON_FORK_SHA:=2956a96b56fe09b99e72a8eb4bed3e79d29e3543}"
-: "${LYREBIRD_PIN:=fc105a03c0e0}"
+: "${LYREBIRD_PIN:=0b5d00a0abb2}"   # lyrebird 0.10.2 (upgrade round 2026-12; was fc105a03c0e0)
 [ -n "${ANDROID_NDK_HOME:-}" ] || { echo "ANDROID_NDK_HOME not set" >&2; exit 2; }
 # v3 fix 2a: explicit fail-closed zig resolution (was `|| true` in v2)
 if [ -z "${ZIG:-}" ]; then
