@@ -345,7 +345,7 @@ void main() {
         );
       });
 
-      testWidgets('hub: command preview + elsewhere links + managed page',
+      testWidgets('hub: command preview + managed page (no elsewhere links)',
           (t) async {
         await _surface(t, height: 3400);
         final store = _store()..updateCore((c) => c.expertRevealed = true);
@@ -356,6 +356,10 @@ void main() {
             find.byKey(const ValueKey('pro-preview-args')));
         expect(args.data, contains('--team acme'));
         expect(args.data, startsWith('aether --bind 127.0.0.1:1819'));
+        for (final k in const ['nav-pro-go-sni', 'nav-pro-go-routing',
+            'nav-pro-go-tor', 'nav-pro-go-psiphon']) {
+          expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing);
+        }
         await _tap(t, 'nav-pro-managed');
         expect(find.byType(ProManagedPage), findsOneWidget);
         expect(find.text('--dns'), findsOneWidget);
@@ -462,16 +466,12 @@ void main() {
           containsAllInOrder(['--opener', 'quic-v2', '--startup-secs', '35']),
         );
 
-        // Hops: NAT64 countries chips.
+        // Hops: the NAT64 block is gone (2026-12-21 — the main page owns
+        // the wheel and the own-prefix field).
         await t.pumpWidget(_booth(ProCategoryPage(store: store, cat: ProCat.hops), locale));
         await t.pumpAndSettle();
-        await _tap(t, 'pill-nat64-${s.pro('nat64Countries')}');
-        expect(find.text(s.pro('errPickOne')), findsNothing); // shown inline below
-        await _tap(t, 'chip-nat64-US');
-        await _tap(t, 'chip-nat64-NL');
-        expect(store.coreSettings.pro.nat64Countries, ['US', 'NL']);
-        expect(AetherArguments.nat64Value(store.coreSettings, ProtocolId.gool),
-            'NL,US');
+        expect(find.byKey(ValueKey('pill-nat64-${s.pro('nat64Countries')}'),
+            skipOffstage: false), findsNothing);
 
         // TLS: --insecure shows its danger note.
         await t.pumpWidget(_booth(ProCategoryPage(store: store, cat: ProCat.tls), locale));

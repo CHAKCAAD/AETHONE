@@ -93,10 +93,6 @@ final List<ProSpec> kProSpecs = <ProSpec>[
   ProSpec('gool-peer', ProCat.hops, '--gool-peer', const ['pro.goolPeer'],
       title: _t('goolPeer.t'), desc: _t('goolPeer.d'),
       risk: ProRisk.advanced, scope: ProScope.gool),
-  ProSpec('nat64', ProCat.hops, '--nat64',
-      const ['pro.nat64Mode', 'pro.nat64Countries', 'pro.nat64Prefixes'],
-      title: _t('nat64.t'), desc: _t('nat64.d'),
-      risk: ProRisk.advanced, scope: ProScope.gool),
   ProSpec('wiw-outer', ProCat.hops, '--wiw-outer', const ['pro.wiwOuter'],
       title: _t('outer.t'), desc: _t('outer.d'),
       risk: ProRisk.advanced, scope: ProScope.goolClassic),
@@ -131,8 +127,6 @@ final List<ProSpec> kProSpecs = <ProSpec>[
       scope: ProScope.wgLegs),
 
   // ---- MASQUE transport & timing ----
-  ProSpec('quic-v2', ProCat.masque, '--no-quic-v2', const ['quicV2'],
-      title: (s) => s.quicV2, desc: (s) => s.quicV2Desc, scope: ProScope.h3),
   ProSpec('opener', ProCat.masque, '--opener', const ['pro.opener'],
       title: _t('opener.t'), desc: _t('opener.d'),
       risk: ProRisk.advanced, scope: ProScope.h3),

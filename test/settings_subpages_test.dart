@@ -32,7 +32,6 @@ import 'package:aethone/features/settings/routing_page.dart';
 import 'package:aethone/features/settings/security_page.dart';
 import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
-import 'package:aethone/features/settings/telegram_proxy_row.dart';
 import 'package:aethone/features/settings/tor_page.dart';
 
 Widget _booth(Widget child) => MaterialApp(
@@ -181,12 +180,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.scanSpeed, 4);
 
-      expect(find.byKey(const ValueKey('nav-aether-telegram')), findsOneWidget);
-      expect(
-        TelegramProxyRow.uriFor(TransportModes.byId(ProtocolId.masque))
-            .toString(),
-        'tg://socks?server=127.0.0.1&port=1819',
-      );
+      // 2026-12-21 (owner): the Telegram proxy rows are gone.
+      expect(find.byKey(const ValueKey('nav-aether-telegram')), findsNothing);
     });
 
     testWidgets('fragment presets commit; custom reveals its fields', (
@@ -238,14 +233,14 @@ void main() {
         'pill-scan-reuse-اسکن تازه',
         'toggle-h2-transport',
         'pill-fragment-خاموش',
-        'nav-aether-telegram',
+        'field-nat64-prefixes',
+        'toggle-quic-v2', // 2026-12-21: main page, HTTP/3 (the test store)
         'toggle-expert',
       ];
       const expert = [
         'pill-ip-version-IPv4',
         'field-manual-peer',
         'field-upstream',
-        'toggle-quic-v2',
         'pill-noize-متعادل',
         'toggle-tls-verify',
         'pill-ech-mode-خاموش',
@@ -336,8 +331,9 @@ void main() {
       await tester.pumpAndSettle();
       await back();
 
-      // QUIC v2 sits under HTTP/3 and stays visible (with a scope note)
-      // whatever the transport.
+      // 2026-12-21 (owner): QUIC v2 left the Pro MASQUE page — it lives on
+      // the main page only (under the transport, HTTP/3 only): the one
+      // match is the main page's row under the pushed category page.
       await open('nav-pro-masque');
       expect(find.byKey(const ValueKey('toggle-quic-v2'), skipOffstage: false),
           findsOneWidget);
@@ -592,10 +588,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.coreSettings.lanternUdp, isFalse);
 
-      expect(
-        LanternSettingsPage.telegramProxyUri.toString(),
-        'tg://socks?server=127.0.0.1&port=1822',
-      );
+      expect(find.byKey(const ValueKey('nav-lantern-telegram'), skipOffstage: false), findsNothing);
     });
   });
 
