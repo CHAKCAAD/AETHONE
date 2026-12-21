@@ -394,11 +394,16 @@ class Look3BottomRow extends StatelessWidget {
     required this.onProtocolTap,
     required this.onConnect,
     required this.onDisconnect,
+    this.onStatusTap,
   });
 
   final VpnState state;
   final MotionStyle style;
   final ProtocolId protocol;
+
+  /// Opens the connection details (the status disc is look 3's status
+  /// control).
+  final VoidCallback? onStatusTap;
 
   /// Spoken only (the disc shows the icon alone).
   final String protocolLabel;
@@ -467,10 +472,15 @@ class Look3BottomRow extends StatelessWidget {
                           scale: on ? 1 : 0.6,
                           duration: duration,
                           curve: style.curve,
-                          child: _StatusDisc(
-                            state: state,
-                            size: h,
-                            style: style,
+                          child: GestureDetector(
+                            key: const ValueKey('look3-status-tap'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onStatusTap,
+                            child: _StatusDisc(
+                              state: state,
+                              size: h,
+                              style: style,
+                            ),
                           ),
                         ),
                       ),

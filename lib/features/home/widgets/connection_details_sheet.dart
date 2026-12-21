@@ -1,23 +1,36 @@
 /// Connection details — the live session's entry hops (gateway IP, port,
-/// SNI, transport) and exit, from [ConnectionStore.connectionDetails]:
-///  * [ConnectionDetailsCaption] — the one-line summary under the status
-///    pill while connected («162.159.198.1:443 · www.cloudflare.com»), a
-///    tap opens the sheet;
-///  * [openConnectionDetailsSheet] — the full sheet with a copy button.
-///    It listens to the store, so details that arrive after it opened (the
-///    harvest runs right after Connected) fill it in place.
+/// SNI, transport) and exit (IP, data centre, country, ping), from
+/// [ConnectionStore.connectionDetails].
+///
+/// 2026-12-21 (owner) — the details are no longer a separate caption under
+/// the status pill with its own Material sheet: the STATUS control of each
+/// home look (the status pill of looks 1/2, the status disc of look 3)
+/// opens them, and they ride the protocol sheet's own host — the same
+/// slide-up panel, home scale-back, dimming barrier and drag-to-dismiss
+/// ([ProtocolSheetController.openDetails]). The panel is re-cut in the
+/// app's language: a protocol header, an exit tile grid, the entry hops as
+/// cards, every value tap-to-copy, and one «copy all» pill.
+///
+/// It works for EVERY protocol: the exit block comes from the tunnel probe
+/// (all sessions); the entry block from the core's `[connection]` line,
+/// lastconn or the stock lines — a protocol that reports no entry (Tor,
+/// Lantern…) says so plainly instead of showing an empty card.
 ///
 /// Addresses and server names always read left-to-right (also under fa).
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../connection/connection_details.dart';
-import '../../../connection/connection_state.dart';
 import '../../../connection/connection_store.dart';
+import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
+import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
+import '../../shared/protocol_glyph.dart';
+import 'look_three.dart' show look3ProtocolGlyphSize;
 
 /// The short summary of the outermost entry hop: `ip:port · sni`, or just
 /// `ip:port` without an SNI. Null without any entry hop.
@@ -27,82 +40,139 @@ String? connectionDetailsSummary(ConnectionDetails? details) {
   return hop.sni == null ? hop.address : '${hop.address} · ${hop.sni}';
 }
 
-class ConnectionDetailsCaption extends StatelessWidget {
-  const ConnectionDetailsCaption({
-    super.key,
-    required this.summary,
-    required this.onTap,
-  });
+/// The details panel's natural height (ref px) — the host clamps it on
+/// squat screens; the content scrolls inside.
+const double kConnectionDetailsPanelH = 600;
 
-  final String summary;
-  final VoidCallback onTap;
+Future<void> _copy(BuildContext context, String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  HapticFeedback.selectionClick();
+  if (!context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(AppStrings.of(context).cdCopied)));
+}
+
+/// The whole panel: the protocol sheet's surface + handle, then the
+/// header and [ConnectionDetailsSheet].
+class ConnectionDetailsPanel extends StatelessWidget {
+  const ConnectionDetailsPanel({super.key, required this.store});
+
+  final ConnectionStore store;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: AppStrings.of(context).cdTitle,
-      child: GestureDetector(
-        key: const ValueKey('connection-details-caption'),
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.info_outline_rounded,
-              size: 14,
-              color: AethColors.textSecondary,
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final strings = AppStrings.of(context);
+    final protocol = store.smartDisplayProtocol;
+    final d = store.connectionDetails;
+    return Container(
+      key: const ValueKey('connection-details-panel'),
+      decoration: BoxDecoration(
+        color: AethColors.protoSheetBg,
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AethGeometry.protoSheetRadius * s),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(
+              alpha: AethGeometry.protoSheetShadowAlpha,
             ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                summary,
-                textDirection: TextDirection.ltr,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w500,
-                  fontSize: 12,
-                  color: AethColors.textSecondary,
+            offset: Offset(0, AethGeometry.protoSheetShadowDy * s),
+            blurRadius: AethGeometry.protoSheetShadowBlur * s,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The protocol sheet's own handle.
+          Padding(
+            padding: EdgeInsets.only(top: AethGeometry.protoSheetHandleTop * s),
+            child: Center(
+              child: Container(
+                width: AethGeometry.protoSheetHandleW * s,
+                height: AethGeometry.protoSheetHandleH * s,
+                decoration: BoxDecoration(
+                  color: AethColors.protoSheetChip,
+                  borderRadius: BorderRadius.circular(
+                    AethGeometry.protoSheetHandleH * s,
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          SizedBox(height: 22 * s),
+          // Header: the protocol disc, the title + protocol name.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: AethGeometry.pageHPadding * s,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 52 * s,
+                  height: 52 * s,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AethColors.protoSheetChip,
+                    shape: BoxShape.circle,
+                  ),
+                  child: ProtocolGlyph(
+                    id: protocol,
+                    size: look3ProtocolGlyphSize(protocol) * 0.9 * s,
+                  ),
+                ),
+                SizedBox(width: 12 * s),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        strings.cdTitle,
+                        style: TextStyle(
+                          fontFamily: 'IRANYekanX',
+                          fontWeight: FontWeight.w700,
+                          fontSize: 17 * s,
+                          color: AethColors.textPrimary,
+                        ),
+                      ),
+                      SizedBox(height: 2 * s),
+                      Text(
+                        strings.protocolName(protocol),
+                        style: TextStyle(
+                          fontFamily: 'IRANYekanX',
+                          fontWeight: FontWeight.w400,
+                          fontSize: 13 * s,
+                          color: AethColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 18 * s),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                AethGeometry.pageHPadding * s,
+                0,
+                AethGeometry.pageHPadding * s,
+                24 * s,
+              ),
+              child: ConnectionDetailsSheet(details: d),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-Future<void> openConnectionDetailsSheet(
-  BuildContext context,
-  ConnectionStore store,
-) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: AethColors.cardDark,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (sheetContext) => ListenableBuilder(
-      listenable: store,
-      builder: (context, _) {
-        // The session ended under the sheet: nothing left to describe.
-        if (store.state != VpnState.connected &&
-            store.state != VpnState.reconnecting) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (sheetContext.mounted) Navigator.of(sheetContext).maybePop();
-          });
-        }
-        return ConnectionDetailsSheet(details: store.connectionDetails);
-      },
-    ),
-  );
-}
-
+/// The panel's body (also usable on its own).
 class ConnectionDetailsSheet extends StatelessWidget {
   const ConnectionDetailsSheet({super.key, required this.details});
 
@@ -112,112 +182,230 @@ class ConnectionDetailsSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final d = details;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.8;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    if (d == null) {
+      return _Card(
+        child: Row(
           children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AethColors.textSecondary,
-                  borderRadius: BorderRadius.circular(2),
+            SizedBox.square(
+              dimension: 18 * s,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AethColors.accentConnected,
+              ),
+            ),
+            SizedBox(width: 12 * s),
+            Expanded(child: _Note(strings.cdWaiting)),
+          ],
+        ),
+      );
+    }
+    final exitTiles = <Widget>[
+      if (d.exitIp != null)
+        _Tile(
+          icon: AppAssets.iconWebsite,
+          label: strings.cdExitIp,
+          value: d.exitIp!,
+        ),
+      if (d.exitColo != null)
+        _Tile(
+          icon: AppAssets.iconLocation,
+          label: strings.cdColo,
+          value: d.exitColo!,
+        ),
+      if (d.exitCountryCode != null)
+        _Tile(
+          icon: AppAssets.iconMap,
+          label: strings.cdCountry,
+          value: d.exitCountryCode!.toUpperCase(),
+        ),
+      if (d.pingMs != null)
+        _Tile(
+          icon: AppAssets.iconActivity4,
+          label: strings.cdPing,
+          value: '${d.pingMs} ms',
+        ),
+    ];
+    return Column(
+      key: const ValueKey('connection-details-body'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (exitTiles.isNotEmpty) ...[
+          _SectionTitle(icon: AppAssets.iconWebsite, text: strings.cdExit),
+          _TileGrid(tiles: exitTiles),
+          SizedBox(height: 18 * s),
+        ],
+        _SectionTitle(
+          icon: AppAssets.iconArrowSwapHorizontal,
+          text: strings.cdEntry,
+        ),
+        if (d.hops.isEmpty)
+          _Card(child: _Note(strings.cdNoEntry))
+        else
+          for (final hop in d.hops) _HopCard(hop: hop),
+        if (d.obfsProfile != null)
+          _Card(
+            child: _Row(label: strings.cdProfile, value: d.obfsProfile!),
+          ),
+        if (d.source != null) ...[
+          SizedBox(height: 4 * s),
+          _Note(switch (d.source!) {
+            ConnectionDetailsSource.coreLine => strings.cdSourceCore,
+            ConnectionDetailsSource.lastconn => strings.cdSourceLastconn,
+            ConnectionDetailsSource.logLine => strings.cdSourceLog,
+          }),
+        ],
+        SizedBox(height: 16 * s),
+        // «Copy all» — the accent pill.
+        Semantics(
+          button: true,
+          child: GestureDetector(
+            key: const ValueKey('connection-details-copy'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _copy(context, d.toClipboardText()),
+            child: Container(
+              height: 52 * s,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AethColors.accentConnected,
+                borderRadius: BorderRadius.circular(26 * s),
+              ),
+              child: Text(
+                strings.cdCopy,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15 * s,
+                  color: Colors.white,
                 ),
               ),
             ),
-            const SizedBox(height: 20),
-            Text(
-              strings.cdTitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-                color: AethColors.textPrimary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return Container(
+      margin: EdgeInsets.only(bottom: 10 * s),
+      padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
+      decoration: BoxDecoration(
+        color: AethColors.protoSheetChip,
+        borderRadius: BorderRadius.circular(AethShape.card(18 * s)),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _TileGrid extends StatelessWidget {
+  const _TileGrid({required this.tiles});
+  final List<Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final gap = 10 * s;
+    final rows = <Widget>[];
+    for (var i = 0; i < tiles.length; i += 2) {
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: gap),
+          child: Row(
+            children: [
+              Expanded(child: tiles[i]),
+              SizedBox(width: gap),
+              Expanded(
+                child: i + 1 < tiles.length
+                    ? tiles[i + 1]
+                    : const SizedBox.shrink(),
               ),
-            ),
-            const SizedBox(height: 16),
-            if (d == null)
-              _Note(strings.cdWaiting)
-            else ...[
-              _SectionTitle(strings.cdEntry),
-              if (d.hops.isEmpty) _Note(strings.cdNoEntry),
-              for (final hop in d.hops) _HopCard(hop: hop),
-              if (d.obfsProfile != null)
-                _Row(label: strings.cdProfile, value: d.obfsProfile!),
-              if (_hasExit(d)) ...[
-                const SizedBox(height: 12),
-                _SectionTitle(strings.cdExit),
-                if (d.exitIp != null)
-                  _Row(label: strings.cdExitIp, value: d.exitIp!),
-                if (d.exitColo != null)
-                  _Row(label: strings.cdColo, value: d.exitColo!),
-                if (d.exitCountryCode != null)
-                  _Row(
-                    label: strings.cdCountry,
-                    value: d.exitCountryCode!.toUpperCase(),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+}
+
+/// One exit value: icon, label, the value; a tap copies the value.
+class _Tile extends StatelessWidget {
+  const _Tile({required this.icon, required this.label, required this.value});
+  final String icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _copy(context, value),
+      child: Container(
+        padding: EdgeInsets.all(12 * s),
+        decoration: BoxDecoration(
+          color: AethColors.protoSheetChip,
+          borderRadius: BorderRadius.circular(AethShape.card(18 * s)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SvgPicture.asset(
+                  icon,
+                  width: 16 * s,
+                  height: 16 * s,
+                  colorFilter: ColorFilter.mode(
+                    AethColors.accentConnected,
+                    BlendMode.srcIn,
                   ),
-                if (d.pingMs != null)
-                  _Row(label: strings.cdPing, value: '${d.pingMs} ms'),
-              ],
-              if (d.source != null) ...[
-                const SizedBox(height: 12),
-                _Note(switch (d.source!) {
-                  ConnectionDetailsSource.coreLine => strings.cdSourceCore,
-                  ConnectionDetailsSource.lastconn => strings.cdSourceLastconn,
-                  ConnectionDetailsSource.logLine => strings.cdSourceLog,
-                }),
-              ],
-              const SizedBox(height: 16),
-              Center(
-                child: TextButton.icon(
-                  key: const ValueKey('connection-details-copy'),
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: d.toClipboardText()),
-                    );
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.maybeOf(context)
-                      ?..hideCurrentSnackBar()
-                      ..showSnackBar(
-                        SnackBar(content: Text(strings.cdCopied)),
-                      );
-                  },
-                  icon: Icon(
-                    Icons.copy_rounded,
-                    size: 18,
-                    color: AethColors.accentConnected,
-                  ),
-                  label: Text(
-                    strings.cdCopy,
+                ),
+                SizedBox(width: 6 * s),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'IRANYekanX',
-                      fontWeight: FontWeight.w500,
-                      fontSize: 14,
-                      color: AethColors.accentConnected,
+                      fontSize: 12 * s,
+                      color: AethColors.textSecondary,
                     ),
                   ),
                 ),
+              ],
+            ),
+            SizedBox(height: 6 * s),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                value,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15 * s,
+                  color: AethColors.textPrimary,
+                ),
               ),
-            ],
+            ),
           ],
         ),
       ),
     );
   }
-
-  static bool _hasExit(ConnectionDetails d) =>
-      d.exitIp != null ||
-      d.exitColo != null ||
-      d.exitCountryCode != null ||
-      d.pingMs != null;
 }
 
 class _HopCard extends StatelessWidget {
@@ -228,32 +416,41 @@ class _HopCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final transport = [
       if (hop.carrier != null) hop.carrier!,
       if (hop.transport != null) hop.transport!.toUpperCase(),
-    ].join(' · ');
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-      decoration: BoxDecoration(
-        border: Border.all(color: AethColors.hairline),
-        borderRadius: BorderRadius.circular(14),
-      ),
+    ].join('  •  ');
+    return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            strings.cdHopName(hop.role),
-            style: TextStyle(
-              fontFamily: 'IRANYekanX',
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-              color: AethColors.accentConnected,
-            ),
+          Row(
+            children: [
+              Container(
+                width: 8 * s,
+                height: 8 * s,
+                decoration: BoxDecoration(
+                  color: AethColors.accentConnected,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              SizedBox(width: 8 * s),
+              Text(
+                strings.cdHopName(hop.role),
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14 * s,
+                  color: AethColors.textPrimary,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: 6 * s),
           _Row(label: strings.cdIp, value: hop.host),
-          if (hop.port != null) _Row(label: strings.cdPort, value: '${hop.port}'),
+          if (hop.port != null)
+            _Row(label: strings.cdPort, value: '${hop.port}'),
           if (hop.sni != null) _Row(label: strings.cdSni, value: hop.sni!),
           if (transport.isNotEmpty)
             _Row(label: strings.cdTransport, value: transport),
@@ -263,6 +460,7 @@ class _HopCard extends StatelessWidget {
   }
 }
 
+/// label … value (value LTR, tap to copy).
 class _Row extends StatelessWidget {
   const _Row({required this.label, required this.value});
 
@@ -271,34 +469,75 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: 'IRANYekanX',
-              fontWeight: FontWeight.w400,
-              fontSize: 13,
-              color: AethColors.textSecondary,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: SelectableText(
-              value,
-              textDirection: TextDirection.ltr,
-              textAlign: Directionality.of(context) == TextDirection.rtl
-                  ? TextAlign.left
-                  : TextAlign.right,
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _copy(context, value),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: 5 * s),
+        child: Row(
+          children: [
+            Text(
+              label,
               style: TextStyle(
                 fontFamily: 'IRANYekanX',
-                fontWeight: FontWeight.w500,
-                fontSize: 13,
-                color: AethColors.textPrimary,
+                fontSize: 13 * s,
+                color: AethColors.textSecondary,
               ),
+            ),
+            SizedBox(width: 12 * s),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: appContentDirection(context) == TextDirection.rtl
+                    ? TextAlign.left
+                    : TextAlign.right,
+                textDirection: TextDirection.ltr,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'IRANYekanX',
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5 * s,
+                  color: AethColors.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.icon, required this.text});
+  final String icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    return Padding(
+      padding: EdgeInsets.only(bottom: 10 * s),
+      child: Row(
+        children: [
+          SvgPicture.asset(
+            icon,
+            width: 18 * s,
+            height: 18 * s,
+            colorFilter: ColorFilter.mode(
+              AethColors.textPrimary,
+              BlendMode.srcIn,
+            ),
+          ),
+          SizedBox(width: 8 * s),
+          Text(
+            text,
+            style: TextStyle(
+              fontFamily: 'IRANYekanX',
+              fontWeight: FontWeight.w700,
+              fontSize: 14 * s,
+              color: AethColors.textPrimary,
             ),
           ),
         ],
@@ -307,42 +546,18 @@ class _Row extends StatelessWidget {
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontFamily: 'IRANYekanX',
-          fontWeight: FontWeight.w600,
-          fontSize: 14,
-          color: AethColors.textPrimary,
-        ),
-      ),
-    );
-  }
-}
-
 class _Note extends StatelessWidget {
   const _Note(this.text);
-
   final String text;
 
   @override
   Widget build(BuildContext context) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     return Text(
       text,
-      textAlign: TextAlign.center,
       style: TextStyle(
         fontFamily: 'IRANYekanX',
-        fontWeight: FontWeight.w400,
-        fontSize: 12,
+        fontSize: 12.5 * s,
         height: 1.6,
         color: AethColors.textSecondary,
       ),

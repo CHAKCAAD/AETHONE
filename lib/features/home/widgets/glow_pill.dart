@@ -194,16 +194,34 @@ class StatusPill extends StatelessWidget {
     required this.state,
     required this.style,
     this.layered = false,
+    this.onTap,
   });
 
   final VpnState state;
   final MotionStyle style;
+
+  /// 2026-12-21 (owner) — opens the connection details (null = inert).
+  final VoidCallback? onTap;
 
   /// v6 — the LOOK-1 three-layer composition (see the class doc).
   final bool layered;
 
   @override
   Widget build(BuildContext context) {
+    final body = _body(context);
+    if (onTap == null) return body;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        key: const ValueKey('status-pill-tap'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: body,
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final duration = motionDuration(style, MotionDurations.quick);

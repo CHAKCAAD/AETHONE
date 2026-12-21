@@ -85,7 +85,6 @@ import 'map/world_map_data.dart';
 import 'protocol_sheet/protocol_sheet.dart';
 import 'widgets/bottom_panel.dart';
 import 'widgets/connect_core.dart';
-import 'widgets/connection_details_sheet.dart';
 import 'widgets/connection_timer.dart';
 import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
@@ -192,7 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || store.connectionDetails == null) return;
-      openConnectionDetailsSheet(context, store);
+      _protocolSheet.openDetails();
     });
   }
 
@@ -300,6 +299,16 @@ class _HomeScreenState extends State<HomeScreen> {
         break; // one transition already in flight — ignore
     }
   }
+
+  /// 2026-12-21 (owner) — the status control of every look opens the
+  /// connection details while a session runs (null = inert otherwise).
+  VoidCallback? get _detailsTap =>
+      store.state == VpnState.connected || store.state == VpnState.reconnecting
+          ? () {
+              AethHaptics.tap();
+              _protocolSheet.openDetails();
+            }
+          : null;
 
   /// Look 3 — the slide's two ends (a full slide LEFT connects, a full
   /// slide RIGHT stops the walk or disconnects).
@@ -550,6 +559,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           state: store.state,
                           style: style,
                           layered: true,
+                          onTap: _detailsTap,
                         ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
@@ -608,6 +618,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           protocolLabel: protocolLabel(strings, showScan),
                           onProtocolTap: _onProtocolCardTap,
                           onSpeedTap: () => _openSpeedTest(context),
+                          onStatusTap: _detailsTap,
                           onConnect: _connectFromSlide,
                           onDisconnect: _disconnectFromSlide,
                         ),
@@ -618,7 +629,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(
                           height: (AethGeometry.gapTopbarToPill + 26) * s,
                         ),
-                        StatusPill(state: store.state, style: style),
+                        StatusPill(
+                          state: store.state,
+                          style: style,
+                          onTap: _detailsTap,
+                        ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
                         // (127.0.0.1:port) under the status pill, tap to
@@ -822,23 +837,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             )
-          : _detailsSummary != null
-              ? Padding(
-                  padding: EdgeInsets.only(top: 8 * s),
-                  child: ConnectionDetailsCaption(
-                    summary: _detailsSummary!,
-                    onTap: () => openConnectionDetailsSheet(context, store),
-                  ),
-                )
-              : const SizedBox(width: double.infinity),
+          : const SizedBox(width: double.infinity),
     );
   }
 
-  /// Connection details — the entry summary under the status pill, shown
-  /// while connected once the post-connect harvest found an entry hop.
-  String? get _detailsSummary => store.state == VpnState.connected
-      ? connectionDetailsSummary(store.connectionDetails)
-      : null;
 
   /// The panel's protocol label (v4.32/v4.35 rule): the SMART session's
   /// own display — the carrying protocol while resolved, the in-flight
@@ -1090,10 +1092,12 @@ class _LookThreeLower extends StatelessWidget {
     required this.protocolLabel,
     required this.onProtocolTap,
     required this.onSpeedTap,
+    required this.onStatusTap,
     required this.onConnect,
     required this.onDisconnect,
   });
 
+  final VoidCallback? onStatusTap;
   final ConnectionStore store;
   final MotionStyle style;
   final double s;
@@ -1131,6 +1135,7 @@ class _LookThreeLower extends StatelessWidget {
           protocol: store.smartDisplayProtocol,
           protocolLabel: protocolLabel,
           onProtocolTap: onProtocolTap,
+          onStatusTap: onStatusTap,
           onConnect: onConnect,
           onDisconnect: onDisconnect,
         ),

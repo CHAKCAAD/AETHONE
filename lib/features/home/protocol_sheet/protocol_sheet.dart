@@ -53,6 +53,8 @@ import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import '../../shared/protocol_glyph.dart';
+import '../../../connection/connection_state.dart';
+import '../widgets/connection_details_sheet.dart';
 
 /// The handle the home screen uses to open/close the sheet — the flutterfx
 /// `CustomDrawerController` pattern (the controller outlives the host and
@@ -63,8 +65,15 @@ class ProtocolSheetController {
   /// Whether the sheet is currently fully open.
   bool get isOpen => _host?._controller.value == 1.0;
 
-  /// Slide the sheet fully open.
-  void open() => _host?._controller.forward();
+  /// Slide the sheet fully open (the protocol grid).
+  void open() => _host?._show(details: false);
+
+  /// 2026-12-21 (owner) — slide the CONNECTION DETAILS panel up on the
+  /// very same host (same motion, barrier and drag-to-dismiss).
+  void openDetails() => _host?._show(details: true);
+
+  /// Whether the open panel is the connection details.
+  bool get showingDetails => _host?._details ?? false;
 
   /// Slide the sheet fully closed.
   void close() => _host?._controller.reverse();
@@ -106,6 +115,15 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
   /// follows) — the v4.16 hold, carried over from the retired page.
   ProtocolId? _pulseId;
 
+  /// 2026-12-21 — the panel the host shows: the protocol grid, or the
+  /// connection details.
+  bool _details = false;
+
+  void _show({required bool details}) {
+    if (_details != details) setState(() => _details = details);
+    _controller.forward();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -120,6 +138,7 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
       duration: const Duration(milliseconds: MotionDurations.page),
     );
     widget.controller._host = this;
+    widget.store.addListener(_onStore);
   }
 
   @override
@@ -129,12 +148,17 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
       old.controller._host = null;
       widget.controller._host = this;
     }
+    if (old.store != widget.store) {
+      old.store.removeListener(_onStore);
+      widget.store.addListener(_onStore);
+    }
     // A mid-session style change retunes the slide's tempo in build
     // (the legal place for the store's MediaQuery read).
   }
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStore);
     if (widget.controller._host == this) widget.controller._host = null;
     _controller.dispose();
     super.dispose();
@@ -154,8 +178,10 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
   void _onDragUpdate(DragUpdateDetails details, double sheetH) {
     if (!_dragging) return;
     _dragDistance += details.primaryDelta ?? 0;
-    _controller.value =
-        (_dragStartValue - _dragDistance / sheetH).clamp(0.0, 1.0);
+    _controller.value = (_dragStartValue - _dragDistance / sheetH).clamp(
+      0.0,
+      1.0,
+    );
   }
 
   void _onDragEnd(DragEndDetails details) {
@@ -195,9 +221,25 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
     setState(() => _pulseId = id);
     if (!already) widget.store.selectProtocol(id);
     Future.delayed(
-        const Duration(milliseconds: MotionDurations.sheetAutoCloseBeat), () {
-      if (mounted) _controller.reverse();
-    });
+      const Duration(milliseconds: MotionDurations.sheetAutoCloseBeat),
+      () {
+        if (mounted) _controller.reverse();
+      },
+    );
+  }
+
+  /// The details panel; the session ending under it closes it.
+  Widget _detailsPanel() => ConnectionDetailsPanel(store: widget.store);
+
+  void _onStore() {
+    final st = widget.store.state;
+    if (_details &&
+        _controller.value > 0 &&
+        _controller.status != AnimationStatus.reverse &&
+        st != VpnState.connected &&
+        st != VpnState.reconnecting) {
+      _controller.reverse();
+    }
   }
 
   @override
@@ -208,109 +250,116 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
     // build (a no-op when unchanged; a settings round-trip retimes it).
     _controller.duration = motionDuration(style, MotionDurations.page);
 
-    return LayoutBuilder(builder: (context, box) {
-      final s = box.maxWidth / AethGeometry.refWidth;
-      // v4.46 — the panel clears the gesture bar: the frame itself ends
-      // the sheet ~7 ref px above the glass (its own bottom inset), so
-      // the anchor is the bottom SAFE inset, not the physical edge.
-      final bottomInset = MediaQuery.paddingOf(context).bottom;
-      // The panel height is the frame's own 565 ref px (clamped on squat
-      // viewports so the sheet can never swallow the whole screen).
-      // Round 27 (item 6) — the panel hugs its CONTENT: the gallery's
-      // grid is shorter than the compact frame, and the fixed 649 ref px
-      // left a blank band under it. Each style now gets its own height.
-      final natural = protocolSheetHeightFor(widget.store.protocolPickerStyle);
-      final sheetH = box.maxHeight >= natural * s + bottomInset
-          ? natural * s
-          : (box.maxHeight - bottomInset) * 0.92;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final s = box.maxWidth / AethGeometry.refWidth;
+        // v4.46 — the panel clears the gesture bar: the frame itself ends
+        // the sheet ~7 ref px above the glass (its own bottom inset), so
+        // the anchor is the bottom SAFE inset, not the physical edge.
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        // The panel height is the frame's own 565 ref px (clamped on squat
+        // viewports so the sheet can never swallow the whole screen).
+        // Round 27 (item 6) — the panel hugs its CONTENT: the gallery's
+        // grid is shorter than the compact frame, and the fixed 649 ref px
+        // left a blank band under it. Each style now gets its own height.
+        final natural = _details
+            ? kConnectionDetailsPanelH
+            : protocolSheetHeightFor(widget.store.protocolPickerStyle);
+        final sheetH = box.maxHeight >= natural * s + bottomInset
+            ? natural * s
+            : (box.maxHeight - bottomInset) * 0.92;
 
-      return Stack(
-        children: [
-          // ── The home: scales down, rises, rounds its top corners ─────
-          AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              if (_controller.value == 0) return child!;
-              final t = curve.transform(_controller.value);
-              return Transform.scale(
-                scale: 1 + (AethGeometry.protoSheetMainScale - 1) * t,
-                child: Transform.translate(
-                  offset: Offset(0, -AethGeometry.protoSheetMainRise * s * t),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(
-                        AethGeometry.protoSheetMainRadius * s * t,
+        return Stack(
+          children: [
+            // ── The home: scales down, rises, rounds its top corners ─────
+            AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                if (_controller.value == 0) return child!;
+                final t = curve.transform(_controller.value);
+                return Transform.scale(
+                  scale: 1 + (AethGeometry.protoSheetMainScale - 1) * t,
+                  child: Transform.translate(
+                    offset: Offset(0, -AethGeometry.protoSheetMainRise * s * t),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(
+                          AethGeometry.protoSheetMainRadius * s * t,
+                        ),
                       ),
+                      child: child,
                     ),
-                    child: child,
                   ),
-                ),
-              );
-            },
-            child: widget.mainContent,
-          ),
+                );
+              },
+              child: widget.mainContent,
+            ),
 
-          // ── The dimming barrier (tap = close) ────────────────────────
-          AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              if (_controller.value == 0) return const SizedBox.shrink();
-              return Positioned.fill(
-                child: GestureDetector(
-                  onTap: _controller.reverse,
-                  behavior: HitTestBehavior.opaque,
-                  child: IgnorePointer(
-                    ignoring: false,
-                    child: DecoratedBox(
-                      key: const ValueKey('proto-sheet-barrier'),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(
-                          alpha: AethGeometry.protoSheetBarrierAlpha *
-                              _controller.value,
+            // ── The dimming barrier (tap = close) ────────────────────────
+            AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                if (_controller.value == 0) return const SizedBox.shrink();
+                return Positioned.fill(
+                  child: GestureDetector(
+                    onTap: _controller.reverse,
+                    behavior: HitTestBehavior.opaque,
+                    child: IgnorePointer(
+                      ignoring: false,
+                      child: DecoratedBox(
+                        key: const ValueKey('proto-sheet-barrier'),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(
+                            alpha:
+                                AethGeometry.protoSheetBarrierAlpha *
+                                _controller.value,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
 
-          // ── The sheet panel (drag-to-dismiss on the whole panel) ──────
-          AnimatedBuilder(
-            animation: Listenable.merge([_controller, widget.store]),
-            builder: (context, _) {
-              if (_controller.value == 0) return const SizedBox.shrink();
-              final t = curve.transform(_controller.value);
-              return Positioned(
-                left: 0,
-                right: 0,
-                bottom: bottomInset,
-                height: sheetH,
-                child: Transform.translate(
-                  offset: Offset(0, sheetH * (1 - t)),
-                  child: GestureDetector(
-                    onVerticalDragStart: _onDragStart,
-                    onVerticalDragUpdate: (d) => _onDragUpdate(d, sheetH),
-                    onVerticalDragEnd: _onDragEnd,
-                    behavior: HitTestBehavior.opaque,
-                    child: _SheetPanel(
-                      store: widget.store,
-                      pulseId: _pulseId,
-                      onSelect: _select,
-                      // v4.46 — the squat-viewport guard: only a CLAMPED
-                      // sheet scrolls its grid (the fixed column keeps
-                      // the whole-panel drag-to-dismiss).
-                      gridScrolls: sheetH < natural * s - 0.5,
+            // ── The sheet panel (drag-to-dismiss on the whole panel) ──────
+            AnimatedBuilder(
+              animation: Listenable.merge([_controller, widget.store]),
+              builder: (context, _) {
+                if (_controller.value == 0) return const SizedBox.shrink();
+                final t = curve.transform(_controller.value);
+                return Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: bottomInset,
+                  height: sheetH,
+                  child: Transform.translate(
+                    offset: Offset(0, sheetH * (1 - t)),
+                    child: GestureDetector(
+                      onVerticalDragStart: _onDragStart,
+                      onVerticalDragUpdate: (d) => _onDragUpdate(d, sheetH),
+                      onVerticalDragEnd: _onDragEnd,
+                      behavior: HitTestBehavior.opaque,
+                      child: _details
+                          ? _detailsPanel()
+                          : _SheetPanel(
+                              store: widget.store,
+                              pulseId: _pulseId,
+                              onSelect: _select,
+                              // v4.46 — the squat-viewport guard: only a CLAMPED
+                              // sheet scrolls its grid (the fixed column keeps
+                              // the whole-panel drag-to-dismiss).
+                              gridScrolls: sheetH < natural * s - 0.5,
+                            ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
-        ],
-      );
-    });
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -324,7 +373,8 @@ const double _galleryGap = 10;
 double protocolSheetHeightFor(ProtocolPickerStyle style) {
   if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
   const compactRows = 8; // Auto + 7 pair rows
-  const compactGridEnd = AethGeometry.protoSheetGridTop +
+  const compactGridEnd =
+      AethGeometry.protoSheetGridTop +
       compactRows * AethGeometry.protoSheetCardH +
       (compactRows - 1) * AethGeometry.protoSheetCardGap;
   const bottom = AethGeometry.protoSheetH - compactGridEnd;
@@ -376,8 +426,9 @@ class _SheetPanel extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             // Owner CSS Rectangle 88: 0 -6 64 rgba(0,0,0,0.09).
-            color: Colors.black
-                .withValues(alpha: AethGeometry.protoSheetShadowAlpha),
+            color: Colors.black.withValues(
+              alpha: AethGeometry.protoSheetShadowAlpha,
+            ),
             offset: Offset(0, AethGeometry.protoSheetShadowDy * s),
             blurRadius: AethGeometry.protoSheetShadowBlur * s,
           ),
@@ -390,7 +441,8 @@ class _SheetPanel extends StatelessWidget {
           // the sheet's top edge (Padding+Center so the keyed pill's own
           // rect is exactly the pill — no margin inside the render box).
           SizedBox(
-            height: (AethGeometry.protoSheetHandleTop +
+            height:
+                (AethGeometry.protoSheetHandleTop +
                     AethGeometry.protoSheetHandleH) *
                 s,
             child: Padding(
@@ -414,7 +466,8 @@ class _SheetPanel extends StatelessWidget {
           ),
           // Handle bottom (25) → grid top (53): the frame's own 28 px.
           SizedBox(
-            height: (AethGeometry.protoSheetGridTop -
+            height:
+                (AethGeometry.protoSheetGridTop -
                     AethGeometry.protoSheetHandleTop -
                     AethGeometry.protoSheetHandleH) *
                 s,
@@ -431,7 +484,8 @@ class _SheetPanel extends StatelessWidget {
               child: SingleChildScrollView(
                 child: Padding(
                   padding: EdgeInsets.only(
-                      bottom: (AethGeometry.protoSheetInset - 8) * s),
+                    bottom: (AethGeometry.protoSheetInset - 8) * s,
+                  ),
                   child: _layout(context, s),
                 ),
               ),
@@ -455,20 +509,18 @@ class _SheetPanel extends StatelessWidget {
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Padding(
-        padding:
-            EdgeInsets.symmetric(horizontal: AethGeometry.protoSheetInset * s),
+        padding: EdgeInsets.symmetric(
+          horizontal: AethGeometry.protoSheetInset * s,
+        ),
         child: Column(
           children: [
             for (var row = 0; row < _sheetRows.length; row++) ...[
-              if (row > 0)
-                SizedBox(height: AethGeometry.protoSheetCardGap * s),
+              if (row > 0) SizedBox(height: AethGeometry.protoSheetCardGap * s),
               Row(
                 children: [
                   for (var col = 0; col < _sheetRows[row].length; col++) ...[
                     if (col > 0)
-                      SizedBox(
-                        width: AethGeometry.protoSheetCardGap * s,
-                      ),
+                      SizedBox(width: AethGeometry.protoSheetCardGap * s),
                     Expanded(
                       child: _ProtoTile(
                         spec: _sheetRows[row][col],
@@ -518,9 +570,7 @@ class _TileSpec {
 // ONE column (only → chain → reverse straight down): Lantern on the right
 // beside the direct cards, then Tor | Psiphon.
 const List<List<_TileSpec>> _sheetRows = [
-  [
-    _TileSpec(ProtocolId.auto, 'Auto', 23, wide: true),
-  ],
+  [_TileSpec(ProtocolId.auto, 'Auto', 23, wide: true)],
   [
     _TileSpec(ProtocolId.wireguard, 'Wireguard', 19),
     _TileSpec(ProtocolId.masque, 'Masque', 19),
@@ -644,136 +694,143 @@ class _ProtoTileState extends State<_ProtoTile>
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
 
     // Audit D8 — a tile this build cannot run is dimmed; a tap explains.
-    return _capabilityDim(spec.id, Semantics(
-      button: true,
-      enabled: LanternPlatform.runs(spec.id),
-      label: spec.label,
-      child: ScaleTransition(
-        scale: _pulse,
-        child: GestureDetector(
-          key: ValueKey('proto-tile-${spec.id.name}'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () => widget.onSelect(spec.id),
-          // Round 27 (item 14) — the selection rides the app's ONE
-          // selection treatment (the Animation/Appearance segmented pill,
-          // [segmentPillDecoration]): the accent gradient, the soft accent
-          // glow and a bold on-accent label, on the style's control timing
-          // (OFF lands instantly). The old 4 px ring is retired.
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(end: widget.selected ? 1.0 : 0.0),
-            duration: Duration(
-              milliseconds: MotionScope.of(context).recipe.controlMs,
-            ),
-            // Round 27 — the glow/gradient tween never overshoots.
-            curve: ClampedCurve(MotionScope.of(context).recipe.controlCurve),
-            builder: (context, t, _) {
-              final chip = AethColors.protoSheetChip;
-              return Container(
-                height: AethGeometry.protoSheetCardH * s,
-                decoration: BoxDecoration(
-                  // The selected fill crossfades INTO the standing green
-                  // gradient (both stops lerp from the flat chip color).
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color.lerp(
-                        chip,
-                        AethColors.accentConnectedGradient.colors.first,
-                        t,
-                      )!,
-                      Color.lerp(
-                        chip,
-                        AethColors.accentConnectedGradient.colors.last,
-                        t,
-                      )!,
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(
-                    AethGeometry.protoSheetCardRadius * s,
-                  ),
-                  // The ring slot stays (geometry-stable padding) but is
-                  // transparent; the glow carries the lift instead.
-                  border: Border.all(
-                    width: AethGeometry.protoSheetCardBorder * s,
-                    color: const Color(0x00000000),
-                  ),
-                  boxShadow: t == 0
-                      ? null
-                      : [
-                          BoxShadow(
-                            color: AethColors.accentGlow.withValues(
-                              alpha: AethColors.accentGlow.a * t,
+    return _capabilityDim(
+      spec.id,
+      Semantics(
+        button: true,
+        enabled: LanternPlatform.runs(spec.id),
+        label: spec.label,
+        child: ScaleTransition(
+          scale: _pulse,
+          child: GestureDetector(
+            key: ValueKey('proto-tile-${spec.id.name}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onSelect(spec.id),
+            // Round 27 (item 14) — the selection rides the app's ONE
+            // selection treatment (the Animation/Appearance segmented pill,
+            // [segmentPillDecoration]): the accent gradient, the soft accent
+            // glow and a bold on-accent label, on the style's control timing
+            // (OFF lands instantly). The old 4 px ring is retired.
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: widget.selected ? 1.0 : 0.0),
+              duration: Duration(
+                milliseconds: MotionScope.of(context).recipe.controlMs,
+              ),
+              // Round 27 — the glow/gradient tween never overshoots.
+              curve: ClampedCurve(MotionScope.of(context).recipe.controlCurve),
+              builder: (context, t, _) {
+                final chip = AethColors.protoSheetChip;
+                return Container(
+                  height: AethGeometry.protoSheetCardH * s,
+                  decoration: BoxDecoration(
+                    // The selected fill crossfades INTO the standing green
+                    // gradient (both stops lerp from the flat chip color).
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.lerp(
+                          chip,
+                          AethColors.accentConnectedGradient.colors.first,
+                          t,
+                        )!,
+                        Color.lerp(
+                          chip,
+                          AethColors.accentConnectedGradient.colors.last,
+                          t,
+                        )!,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(
+                      AethGeometry.protoSheetCardRadius * s,
+                    ),
+                    // The ring slot stays (geometry-stable padding) but is
+                    // transparent; the glow carries the lift instead.
+                    border: Border.all(
+                      width: AethGeometry.protoSheetCardBorder * s,
+                      color: const Color(0x00000000),
+                    ),
+                    boxShadow: t == 0
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: AethColors.accentGlow.withValues(
+                                alpha: AethColors.accentGlow.a * t,
+                              ),
+                              blurRadius: 10,
+                              offset: const Offset(0, 2),
                             ),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                ),
-                // Round 25 — the group packs to the tile's LEFT edge
-                // (the owner: «لوگو ها به سمت چپ تراز بشن»): every logo
-                // in a column leads from the same x (the Container MERGES
-                // this pad with the 4 px ring — _paddingIncludingDecoration
-                // — so the glyph starts at tile edge + 4 + 16), and the
-                // grid reads as two tidy aligned logo columns. The grid
-                // itself is LTR-locked (see _grid), so «start» is the
-                // VISUAL left under the fa locale too.
-                padding: EdgeInsets.only(
-                  left: AethGeometry.protoSheetTilePadLeft * s,
-                  // The wide Auto card mirrors the pad so its label
-                  // centers on the whole card.
-                  right: spec.wide ? AethGeometry.protoSheetTilePadLeft * s : 0,
-                ),
-                child: spec.wide
-                    ? _wideContent(spec, s, t)
-                    : Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    // Round 25 — the per-tile calibrated heights are
-                    // RESTORED (the owner: «سایز لوگوها رو هم به حالت
-                    // قبل برگردون»); the round-24 uniform 24 ref-px box
-                    // is retired.
-                    ProtocolGlyph(
-                      id: spec.id,
-                      size: spec.iconH * s,
-                      // The standing all-ink white rule lands at the
-                      // crossfade's midpoint (the theme's own swap beat).
-                      white: t > 0.5,
-                    ),
-                    SizedBox(width: AethGeometry.protoSheetIconGap * s),
-                    // v4.46 — the label is FLEXIBLE (the no-overflow
-                    // decree): on the real IRANYekanX metrics every
-                    // frame label fits the 151.5 px ink box naturally,
-                    // and an unexpected metric can only ellipsize —
-                    // never push the row past the card.
-                    Flexible(
-                      child: Text(
-                        spec.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'IRANYekanX',
-                          fontWeight:
-                              t > 0.5 ? FontWeight.w700 : FontWeight.w400,
-                          fontSize: AethGeometry.protoSheetLabelSize * s,
-                          height: 18 / 16,
-                          color: Color.lerp(
-                            AethColors.textPrimary,
-                            AethColors.onAccent,
-                            t,
-                          ),
+                          ],
+                  ),
+                  // Round 25 — the group packs to the tile's LEFT edge
+                  // (the owner: «لوگو ها به سمت چپ تراز بشن»): every logo
+                  // in a column leads from the same x (the Container MERGES
+                  // this pad with the 4 px ring — _paddingIncludingDecoration
+                  // — so the glyph starts at tile edge + 4 + 16), and the
+                  // grid reads as two tidy aligned logo columns. The grid
+                  // itself is LTR-locked (see _grid), so «start» is the
+                  // VISUAL left under the fa locale too.
+                  padding: EdgeInsets.only(
+                    left: AethGeometry.protoSheetTilePadLeft * s,
+                    // The wide Auto card mirrors the pad so its label
+                    // centers on the whole card.
+                    right: spec.wide
+                        ? AethGeometry.protoSheetTilePadLeft * s
+                        : 0,
+                  ),
+                  child: spec.wide
+                      ? _wideContent(spec, s, t)
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.start,
+                          children: [
+                            // Round 25 — the per-tile calibrated heights are
+                            // RESTORED (the owner: «سایز لوگوها رو هم به حالت
+                            // قبل برگردون»); the round-24 uniform 24 ref-px box
+                            // is retired.
+                            ProtocolGlyph(
+                              id: spec.id,
+                              size: spec.iconH * s,
+                              // The standing all-ink white rule lands at the
+                              // crossfade's midpoint (the theme's own swap beat).
+                              white: t > 0.5,
+                            ),
+                            SizedBox(width: AethGeometry.protoSheetIconGap * s),
+                            // v4.46 — the label is FLEXIBLE (the no-overflow
+                            // decree): on the real IRANYekanX metrics every
+                            // frame label fits the 151.5 px ink box naturally,
+                            // and an unexpected metric can only ellipsize —
+                            // never push the row past the card.
+                            Flexible(
+                              child: Text(
+                                spec.label,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'IRANYekanX',
+                                  fontWeight: t > 0.5
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  fontSize:
+                                      AethGeometry.protoSheetLabelSize * s,
+                                  height: 18 / 16,
+                                  color: Color.lerp(
+                                    AethColors.textPrimary,
+                                    AethColors.onAccent,
+                                    t,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -904,17 +961,19 @@ class _GalleryTile extends StatelessWidget {
             : AethColors.textPrimary,
       ),
     );
-    return _capabilityDim(spec.id, Semantics(
-      button: true,
-      enabled: LanternPlatform.runs(spec.id),
-      selected: selected,
-      label: spec.label,
-      excludeSemantics: true,
-      child: GestureDetector(
-        key: ValueKey('proto-tile-${spec.id.name}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => onSelect(spec.id),
-        child: AnimatedContainer(
+    return _capabilityDim(
+      spec.id,
+      Semantics(
+        button: true,
+        enabled: LanternPlatform.runs(spec.id),
+        selected: selected,
+        label: spec.label,
+        excludeSemantics: true,
+        child: GestureDetector(
+          key: ValueKey('proto-tile-${spec.id.name}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onSelect(spec.id),
+          child: AnimatedContainer(
             duration: duration,
             curve: ClampedCurve(recipe.controlCurve),
             height: _galleryTileH * s,
@@ -988,8 +1047,9 @@ class _GalleryTile extends StatelessWidget {
               ],
             ),
           ),
+        ),
       ),
-    ));
+    );
   }
 }
 

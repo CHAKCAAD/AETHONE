@@ -102,25 +102,23 @@ void main() {
     expect(store.connectionDetailsSerial, 0);
 
     await _connect(tester, engine, store);
-    expect(find.byKey(const ValueKey('connection-details-caption')),
-        findsNothing);
     engine.emit(const EngineConnectionDetails(_details));
     await _settle(tester);
     expect(store.connectionDetails, same(_details));
     expect(store.connectionDetailsSerial, 1);
+    // 2026-12-21 — no separate caption: the status pill opens the panel.
     expect(find.byKey(const ValueKey('connection-details-caption')),
-        findsOneWidget);
-    expect(find.text('162.159.198.1:443 · www.cloudflare.com'), findsOneWidget);
+        findsNothing);
+    expect(find.byKey(const ValueKey('status-pill-tap')), findsOneWidget);
 
     await store.disconnect();
     engine.emit(const EngineStateChanged(VpnState.disconnected));
     await tester.pumpAndSettle();
     expect(store.connectionDetails, isNull);
-    expect(find.byKey(const ValueKey('connection-details-caption')),
-        findsNothing);
+    expect(find.byKey(const ValueKey('status-pill-tap')), findsNothing);
   });
 
-  testWidgets('tapping the caption opens the sheet with every field',
+  testWidgets('tapping the status pill opens the details panel with every field',
       (tester) async {
     await useReferenceSurface(tester);
     final engine = _ScriptedEngine();
@@ -131,14 +129,14 @@ void main() {
     engine.emit(const EngineConnectionDetails(_details));
     await _settle(tester);
 
-    await tester.tap(find.byKey(const ValueKey('connection-details-caption')));
+    await tester.tap(find.byKey(const ValueKey('status-pill-tap')));
     await _settle(tester);
     expect(find.byType(ConnectionDetailsSheet), findsOneWidget);
     expect(find.text('Connection details'), findsOneWidget);
     expect(find.text('162.159.198.1'), findsOneWidget);
     expect(find.text('443'), findsOneWidget);
     expect(find.text('www.cloudflare.com'), findsOneWidget);
-    expect(find.text('masque-h3 · UDP'), findsOneWidget);
+    expect(find.text('masque-h3  •  UDP'), findsOneWidget);
     expect(find.text('firewall'), findsOneWidget);
     expect(find.text('104.28.1.1'), findsOneWidget);
     expect(find.text('FRA'), findsOneWidget);
@@ -147,7 +145,10 @@ void main() {
     // The session ends under the open sheet: it closes itself.
     await store.disconnect();
     engine.emit(const EngineStateChanged(VpnState.disconnected));
-    await tester.pumpAndSettle();
+    // The home keeps decorative loops running: settle by time.
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.byType(ConnectionDetailsSheet), findsNothing);
   });
 
@@ -203,14 +204,18 @@ void main() {
   testWidgets('the sheet renders under fa (RTL) with LTR addresses',
       (tester) async {
     await tester.pumpWidget(_booth(
-      const Scaffold(body: ConnectionDetailsSheet(details: _details)),
+      const Scaffold(
+        body: SingleChildScrollView(
+          child: ConnectionDetailsSheet(details: _details),
+        ),
+      ),
       locale: const Locale('fa'),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('جزئیات اتصال'), findsOneWidget);
-    final value = tester.widget<SelectableText>(
-      find.widgetWithText(SelectableText, '162.159.198.1'),
-    );
+    // 2026-12-21 — the title lives in the panel header; the body's values
+    // stay LTR under fa.
+    expect(find.text('خروجی'), findsOneWidget);
+    final value = tester.widget<Text>(find.text('162.159.198.1'));
     expect(value.textDirection, TextDirection.ltr);
   });
 
