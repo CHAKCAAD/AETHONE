@@ -595,7 +595,12 @@ class _Look3SlideState extends State<Look3Slide>
         : (connected ? strings.swipeDisconnect : strings.swipeStop);
     return LayoutBuilder(
       builder: (context, box) {
-        final travel = (box.maxWidth - h).clamp(0.0, double.infinity);
+        // 2026-12-21 (owner trial): the knob sits INSIDE the track with a
+        // small inset all round, so the track reads as a rail around it.
+        final inset = 6 * s;
+        final knob = h - 2 * inset;
+        final travel =
+            (box.maxWidth - knob - 2 * inset).clamp(0.0, double.infinity);
         return Semantics(
           button: true,
           label: label,
@@ -683,12 +688,12 @@ class _Look3SlideState extends State<Look3Slide>
                           ),
                         ),
                         Positioned(
-                          left: x,
-                          top: 0,
-                          width: h,
-                          height: h,
+                          left: inset + x,
+                          top: inset,
+                          width: knob,
+                          height: knob,
                           child: _Knob(
-                            size: h,
+                            size: knob,
                             on: on,
                             connected: connected,
                             style: widget.style,
@@ -751,8 +756,8 @@ class _Knob extends StatelessWidget {
         child: SvgPicture.asset(
           on ? AppAssets.iconRight2 : AppAssets.iconLeft2,
           key: ValueKey(on),
-          width: 34 * s,
-          height: 34 * s,
+          width: 30 * s,
+          height: 30 * s,
           colorFilter: const ColorFilter.mode(
             Color(0xFFFFFFFF),
             BlendMode.srcIn,
