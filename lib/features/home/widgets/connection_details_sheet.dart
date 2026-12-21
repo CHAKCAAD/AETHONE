@@ -169,6 +169,48 @@ class ConnectionDetailsPanel extends StatelessWidget {
               child: ConnectionDetailsSheet(details: d),
             ),
           ),
+          // «Copy all» — pinned under the scroll so it is always in reach.
+          if (d != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                AethGeometry.pageHPadding * s,
+                8 * s,
+                AethGeometry.pageHPadding * s,
+                16 * s,
+              ),
+              child: Builder(
+                builder: (context) {
+                  return // «Copy all» — the accent pill.
+                  Semantics(
+                    button: true,
+                    child: GestureDetector(
+                      key: const ValueKey('connection-details-copy'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _copy(context, d.toClipboardText()),
+                      child: Container(
+                        height: 52 * s,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AethColors.accentConnected,
+                          borderRadius: BorderRadius.circular(
+                            AethShape.field(52 * s, 16 * s),
+                          ),
+                        ),
+                        child: Text(
+                          strings.cdCopy,
+                          style: TextStyle(
+                            fontFamily: 'IRANYekanX',
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15 * s,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -259,33 +301,6 @@ class ConnectionDetailsSheet extends StatelessWidget {
             ConnectionDetailsSource.logLine => strings.cdSourceLog,
           }),
         ],
-        SizedBox(height: 16 * s),
-        // «Copy all» — the accent pill.
-        Semantics(
-          button: true,
-          child: GestureDetector(
-            key: const ValueKey('connection-details-copy'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _copy(context, d.toClipboardText()),
-            child: Container(
-              height: 52 * s,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AethColors.accentConnected,
-                borderRadius: BorderRadius.circular(AethShape.field(52 * s, 16 * s)),
-              ),
-              child: Text(
-                strings.cdCopy,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15 * s,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
