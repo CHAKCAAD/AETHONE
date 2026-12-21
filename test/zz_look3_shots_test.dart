@@ -16,6 +16,8 @@ import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/app_theme.dart';
+import 'package:aethone/core/app_assets.dart';
+import 'package:aethone/features/shared/protocol_glyph.dart';
 import 'package:aethone/core/design_tokens.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/map/ip_location_provider.dart';
@@ -256,4 +258,43 @@ void main() {
     store.setHomeLook(HomeLook.two);
     expect(AethShape.rounder, isFalse);
   });
+
+  for (final light in [true, false]) {
+    testWidgets('look3 protocol disc sheet ${light ? 'light' : 'night'}', (t) async {
+      _size(t, 520);
+      _palette(light: light);
+      await t.pumpWidget(_booth(
+        Builder(builder: (context) => ColoredBox(
+          color: AethColors.bgScreen,
+          child: Center(
+            child: Wrap(
+              spacing: 22,
+              runSpacing: 18,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final id in ProtocolId.values)
+                  Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 62,
+                      height: 62,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: AethColors.topTile,
+                        shape: BoxShape.circle,
+                      ),
+                      child: ProtocolGlyph(id: id, size: 20),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(id.name, style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 10, color: AethColors.textPrimary)),
+                  ]),
+              ],
+            ),
+          ),
+        )),
+        'fa',
+      ));
+      await t.runAsync(_fonts);
+      await _save(t, 'look3_protocols_${light ? 'light' : 'night'}');
+    });
+  }
 }
