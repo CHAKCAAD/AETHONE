@@ -516,7 +516,13 @@ std::string Ledger::ExportCsv() const {
 std::string Ledger::ExportJson() const {
   std::lock_guard<std::mutex> lock(mu_);
   std::ostringstream o;
-  o << "{\"format\":\"aethone-traffic-analytics\",\"version\":1,\"usage\":[";
+  // Owner (2026-12-21): the unmeasured share must stay explicit in every
+  // export — UDP and DNS bytes are booked as app "~unmeasured", never
+  // attributed to an application.
+  o << "{\"format\":\"aethone-traffic-analytics\",\"version\":1,"
+    << "\"unmeasuredNote\":\"rows with app ~unmeasured are tunnel bytes the "
+       "per-flow meter cannot attribute (UDP, DNS); they are counted in totals "
+       "but belong to no application\",\"usage\":[";
   bool first = true;
   for (const auto& kv : usage_) {
     o << (first ? "" : ",") << "{\"granularity\":\"hour\",\"bucketStartUtcMs\":"

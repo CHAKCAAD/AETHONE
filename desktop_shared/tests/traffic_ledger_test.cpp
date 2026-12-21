@@ -159,6 +159,8 @@ int main() {
     const auto ej = J(E.ExportJson());
     CHECK(ej.Str("format") == "aethone-traffic-analytics" && ej.Get("usage") &&
           !ej.Get("usage")->arr.empty());
+    CHECK(ej.Str("unmeasuredNote").find("UDP") != std::string::npos);
+    CHECK(E.ExportCsv().find("~unmeasured") != std::string::npos);
   }
   if (g_fail == 0) std::printf("traffic_ledger: %d checks, all passed\n", g_checks);
   return g_fail == 0 ? 0 : 1;
