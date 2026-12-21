@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="design/brand/license.svg" width="130" height="37" align="middle" alt="GNU AGPL-3.0 license"></a>
 </p>
 
-[English](README.md) · [فارسی](README.fa.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Türkmençe](README.tk.md)
+[🇬🇧 English](README.md) · [🇮🇷 فارسی](README.fa.md) · [🇷🇺 Русский](README.ru.md) · [🇨🇳 简体中文](README.zh-CN.md) · [🇹🇲 Türkmençe](README.tk.md)
 
 </div>
 
