@@ -35,6 +35,7 @@
 #include "desktop_shared/desktop_engine.h"
 #include "desktop_shared/route_policy.h"
 #include "desktop_shared/windows_env.h"
+#include "desktop_shared/windows_net_watch.h"
 #include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
@@ -813,6 +814,29 @@ void RegisterEngineChannel(FlutterDesktopPluginRegistrarRef registrar) {
   // v4.40 — the tray menu's «قطع و وصل اتصال» entry forwards into Dart
   // (the connection state machine lives there).
   TrayController::Instance()->SetToggleConnectionCallback(&EmitTrayToggle);
+  // Windows parity phase 3 — the settled physical-network changes reach
+  // network_recovery.dart exactly like Android's NetworkWatch events
+  // (onNetworkEvent: change / present / captive / validated / transport).
+  std::string watch_err;
+  const HWND target = g_dispatch_window;
+  if (!aethone::winnetwatch::Start(
+          aethone::Paths().filesDir,
+          [target](const std::string& json) {
+            if (target == nullptr) return;
+            auto* task = new std::function<void()>([json]() {
+              if (g_channel == nullptr) return;
+              g_channel->InvokeMethod(
+                  "onNetworkEvent",
+                  std::make_unique<flutter::EncodableValue>(JsonMap(json)));
+            });
+            if (!PostMessageW(target, kRunOnPlatformThread, 0,
+                              reinterpret_cast<LPARAM>(task))) {
+              delete task;
+            }
+          },
+          &watch_err)) {
+    fprintf(stderr, "net-watch: not started (%s)\n", watch_err.c_str());
+  }
 }
 
 void RegisterMainWindowForChannel(HWND window) {
@@ -830,6 +854,7 @@ bool NotifyWindowCloseRequested() {
 
 void UnregisterEngineChannel() {
   // The channel lives with the process; only the emitting pointer is nulled.
+  aethone::winnetwatch::Stop();
   g_channel = nullptr;
 }
 

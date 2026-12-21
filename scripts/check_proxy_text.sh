@@ -23,3 +23,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. socks_udp_test.cpp ../socks_udp.cpp -
 # Windows parity phase 2 — Traffic Analytics ledger (traffic_ledger.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. traffic_ledger_test.cpp ../traffic_ledger.cpp ../route_policy.cpp ../proxy_text.cpp -o /tmp/aethone_traffic_ledger_test
 /tmp/aethone_traffic_ledger_test
+# Windows parity phase 3 — the network watcher's classifier (net_watch_text.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. net_watch_text_test.cpp ../net_watch_text.cpp -o /tmp/aethone_net_watch_text_test
+/tmp/aethone_net_watch_text_test

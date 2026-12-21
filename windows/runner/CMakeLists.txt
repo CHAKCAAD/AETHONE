@@ -23,6 +23,8 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/env_text.cpp"
   "../../desktop_shared/socks_udp.cpp"
   "../../desktop_shared/traffic_ledger.cpp"
+  "../../desktop_shared/net_watch_text.cpp"
+  "../../desktop_shared/windows_net_watch.cpp"
   "../../desktop_shared/windows_env.cpp"
   "utils.cpp"
   "win32_window.cpp"
@@ -106,7 +108,8 @@ target_include_directories(${BINARY_NAME} PRIVATE
 set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/windows_net.cpp"
   "../../desktop_shared/flow_owner_windows.cpp"
-  "../../desktop_shared/windows_env.cpp" PROPERTIES
+  "../../desktop_shared/windows_env.cpp"
+  "engine_channel_windows.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same

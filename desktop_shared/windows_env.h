@@ -21,6 +21,11 @@ namespace winenv {
 
 // {"transport":…,"id":…|null,"ipv4":bool,"ipv6":bool,"metered":bool}
 std::string NetworkContextJson(const std::string& filesDir);
+}  // namespace winenv
+namespace netwatch { struct Snapshot; }
+namespace winenv {
+// Phase 3 — the network watcher's snapshot of the underlying network.
+bool ReadSnapshot(const std::string& filesDir, netwatch::Snapshot* out);
 // {"saver":bool,"charging":bool} or "{}" when unreadable.
 std::string PowerStateJson();
 int64_t ProcessCpuMs();

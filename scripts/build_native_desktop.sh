@@ -222,7 +222,12 @@ git -C "$ZEPTUN_SRC" clean -fdq -e zig-out
 if [ "$OS" = "windows" ]; then
   ZEPTUN_PATCH="$SCRIPT_DIR/zeptun-hybrid-routing.patch"
   [ -f "$ZEPTUN_PATCH" ] || die "zeptun routing patch not found: $ZEPTUN_PATCH"
-  git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH" \
+  # actions/checkout leaves autocrlf=true on the Windows runner: the .patch
+  # lands with CRLF while the pinned clone is raw LF (same as the aether
+  # patches below) — apply an LF-normalised copy.
+  ZEPTUN_PATCH_TMP="$(mktemp -d)"
+  tr -d '\r' < "$ZEPTUN_PATCH" > "$ZEPTUN_PATCH_TMP/zeptun-hybrid-routing.patch"
+  git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH_TMP/zeptun-hybrid-routing.patch" \
     || die "zeptun routing patch does not apply to $ZEPTUN_SHA"
   echo "[zeptun] windows: routing patch applied ($(sha256_of "$ZEPTUN_PATCH" | cut -c1-16))"
 fi

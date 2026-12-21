@@ -20,6 +20,7 @@
 
 #include "env_text.h"
 #include "windows_env.h"
+#include "net_watch_text.h"
 
 namespace aethone {
 namespace winenv {
@@ -103,9 +104,18 @@ bool Metered() {
   return metered;
 }
 
-}  // namespace
 
-std::string NetworkContextJson(const std::string& filesDir) {
+// The underlying network, read once: present / transport / material /
+// IPv4+global-IPv6 presence / a link digest (ifindex + addresses).
+struct Underlying {
+  bool present = false;
+  env::NetMaterial m;
+  bool v4 = false, v6 = false;
+  std::string link;
+};
+
+Underlying ReadUnderlying() {
+  Underlying out;
   ULONG size = 32 * 1024;
   std::vector<unsigned char> buf(size);
   ULONG rc = ERROR_BUFFER_OVERFLOW;
@@ -116,42 +126,85 @@ std::string NetworkContextJson(const std::string& filesDir) {
                                   GAA_FLAG_SKIP_MULTICAST,
                               nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size);
   }
-  if (rc != NO_ERROR) return "{\"transport\":\"unknown\"}";
+  if (rc != NO_ERROR) return out;
   const IP_ADAPTER_ADDRESSES* best = nullptr;
   for (auto* a = reinterpret_cast<const IP_ADAPTER_ADDRESSES*>(buf.data()); a; a = a->Next) {
     if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
     if (IsOurTun(a) || a->FirstGatewayAddress == nullptr) continue;
     if (best == nullptr || a->Ipv4Metric < best->Ipv4Metric) best = a;
   }
-  if (best == nullptr) return "{\"transport\":\"unknown\"}";
-  env::NetMaterial m;
-  m.transport = env::TransportOf(best->IfType);
-  bool v4 = false, v6 = false;
+  if (best == nullptr) return out;
+  out.present = true;
+  out.m.transport = env::TransportOf(best->IfType);
+  out.link = std::to_string(best->IfIndex);
   for (auto* u = best->FirstUnicastAddress; u; u = u->Next) {
     const SOCKADDR* sa = u->Address.lpSockaddr;
-    if (sa->sa_family == AF_INET) v4 = true;
+    if (sa->sa_family == AF_INET) out.v4 = true;
     if (sa->sa_family == AF_INET6) {
       const auto& a6 = reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr;
       const bool linkLocal = a6.s6_addr[0] == 0xfe && (a6.s6_addr[1] & 0xc0) == 0x80;
       const bool ula = (a6.s6_addr[0] & 0xfe) == 0xfc;
-      if (!linkLocal && !ula) v6 = true;
+      if (!linkLocal && !ula) out.v6 = true;
+      if (linkLocal) continue;  // privacy addresses rotate; not a link change
     }
+    out.link += "|" + AddrText(sa);
   }
   for (auto* g = best->FirstGatewayAddress; g; g = g->Next) {
-    m.gateways.push_back(AddrText(g->Address.lpSockaddr));
+    out.m.gateways.push_back(AddrText(g->Address.lpSockaddr));
   }
   for (auto* d = best->FirstDnsServerAddress; d; d = d->Next) {
-    m.dns.push_back(AddrText(d->Address.lpSockaddr));
+    out.m.dns.push_back(AddrText(d->Address.lpSockaddr));
   }
-  m.suffix = Narrow(best->DnsSuffix);
+  out.m.suffix = Narrow(best->DnsSuffix);
+  return out;
+}
+
+// Windows' own Internet check (NCSI) through the Network List Manager.
+bool InternetValidated() {
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  bool ok = false;
+  INetworkListManager* nlm = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL,
+                                 IID_INetworkListManager, reinterpret_cast<void**>(&nlm))) &&
+      nlm != nullptr) {
+    NLM_CONNECTIVITY c = NLM_CONNECTIVITY_DISCONNECTED;
+    if (SUCCEEDED(nlm->GetConnectivity(&c))) {
+      ok = (c & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
+    }
+    nlm->Release();
+  }
+  if (init == S_OK || init == S_FALSE) CoUninitialize();
+  return ok;
+}
+
+}  // namespace
+
+std::string NetworkContextJson(const std::string& filesDir) {
+  const Underlying u = ReadUnderlying();
+  if (!u.present) return "{\"transport\":\"unknown\"}";
   std::string id = "null";
-  if (env::Identified(m)) {
+  if (env::Identified(u.m)) {
     const std::string salt = SaltOf(filesDir);
-    if (!salt.empty()) id = "\"" + env::OpaqueId(salt, env::BuildMaterial(m)) + "\"";
+    if (!salt.empty()) id = "\"" + env::OpaqueId(salt, env::BuildMaterial(u.m)) + "\"";
   }
-  return std::string("{\"transport\":\"") + m.transport + "\",\"id\":" + id +
-         ",\"ipv4\":" + (v4 ? "true" : "false") + ",\"ipv6\":" + (v6 ? "true" : "false") +
+  return std::string("{\"transport\":\"") + u.m.transport + "\",\"id\":" + id +
+         ",\"ipv4\":" + (u.v4 ? "true" : "false") + ",\"ipv6\":" + (u.v6 ? "true" : "false") +
          ",\"metered\":" + (Metered() ? "true" : "false") + "}";
+}
+
+bool ReadSnapshot(const std::string& filesDir, netwatch::Snapshot* out) {
+  const Underlying u = ReadUnderlying();
+  *out = netwatch::Snapshot{};
+  out->present = u.present;
+  if (!u.present) return true;
+  out->transport = u.m.transport;
+  out->link = u.link;
+  if (env::Identified(u.m)) {
+    const std::string salt = SaltOf(filesDir);
+    if (!salt.empty()) out->identity = env::OpaqueId(salt, env::BuildMaterial(u.m));
+  }
+  out->validated = InternetValidated();
+  return true;
 }
 
 std::string PowerStateJson() {
