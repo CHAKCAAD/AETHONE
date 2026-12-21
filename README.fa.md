@@ -4,9 +4,11 @@
 
 **ایتن؛ کلاینت چندپروتکلی تونل و پروکسی برای اندروید**
 
-[![آخرین انتشار](https://img.shields.io/github/v/release/CHAKCAAD/AETHONE?label=release)](https://github.com/CHAKCAAD/AETHONE/releases/latest)
-[![مجوز AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![تلگرام](https://img.shields.io/badge/Telegram-@AETHONE-26A5E4?logo=telegram)](https://t.me/AETHONE)
+<p align="center">
+  <a href="https://t.me/AETHONE"><img src="design/brand/telegram.svg" width="260" alt="AETHONE on Telegram"></a>
+  <a href="https://github.com/CHAKCAAD/AETHONE/releases/latest"><img src="design/brand/releases.svg" width="260" alt="Latest AETHONE releases"></a>
+  <a href="LICENSE"><img src="design/brand/license.svg" width="260" alt="GNU AGPL-3.0 license"></a>
+</p>
 
 [English](README.md) · [فارسی](README.fa.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Türkmençe](README.tk.md)
 
