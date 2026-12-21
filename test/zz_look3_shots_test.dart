@@ -13,6 +13,7 @@ import 'dart:ui' as ui;
 import 'package:aethone/app.dart';
 import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/connection_store.dart';
+import 'package:aethone/connection/connection_details.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/app_theme.dart';
@@ -53,6 +54,7 @@ class _Loc extends IpLocationProvider {
 }
 
 const _key = Key('shot');
+_Engine? _lastEngine;
 final String _dir = Platform.environment['SHOT_DIR'] ?? '/tmp/aethone_shots';
 final WorldMapData _map = WorldMapData.parse(
   ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
@@ -143,6 +145,7 @@ Future<ConnectionStore> _home(
   _palette(light: light, tones: tones);
   var now = DateTime(2026, 12, 7, 12);
   final engine = _Engine();
+  _lastEngine = engine;
   final store = ConnectionStore(engine: engine, clock: () => now)
     ..setThemePick(light ? AethThemePick.light : AethThemePick.night)
     ..setHomeLook(look);
@@ -297,5 +300,41 @@ void main() {
       await t.runAsync(_fonts);
       await _save(t, 'look3_protocols_${light ? 'light' : 'night'}');
     });
+  }
+
+  for (final light in [true, false]) {
+    for (final look in const [HomeLook.psiphon, HomeLook.two]) {
+      final mode = light ? 'light' : 'night';
+      testWidgets('details panel ${look.name} $mode', (t) async {
+        _size(t, 874);
+        await _home(t, light: light, connected: true, look: look, locale: 'fa');
+        await _save(t, '_warmup');
+        await _home(t, light: light, connected: true, look: look, locale: 'fa');
+        _lastEngine!.c.add(const EngineConnectionDetails(ConnectionDetails(
+          hops: [
+            ConnectionHop(
+              role: 'masque',
+              host: '162.159.198.1',
+              port: 443,
+              carrier: 'masque-h3',
+              transport: 'udp',
+              sni: 'www.cloudflare.com',
+            ),
+          ],
+          source: ConnectionDetailsSource.coreLine,
+          obfsProfile: 'firewall',
+          exitIp: '104.28.1.1',
+          exitColo: 'FRA',
+          exitCountryCode: 'de',
+          pingMs: 48,
+        )));
+        await t.pump();
+        await t.tap(find.byKey(ValueKey(
+            look == HomeLook.psiphon ? 'look3-status-tap' : 'status-pill-tap')));
+        await _save(t, 'details_${look.name}_$mode');
+        expect(find.byKey(const ValueKey('connection-details-panel')), findsOneWidget);
+        expect(t.takeException(), isNull);
+      });
+    }
   }
 }

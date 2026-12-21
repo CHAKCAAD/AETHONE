@@ -138,10 +138,16 @@ class _HomeScreenState extends State<HomeScreen> {
   /// for the current pending change (shown once per change, not per
   /// rebuild).
   bool _pendingNoticeShown = false;
+  /// Connection details — the last [ConnectionStore.connectionDetailsSerial]
+  /// this screen has seen, so the «show on connect» sheet opens once per
+  /// session's details.
+  int _seenDetailsSerial = 0;
 
   @override
   void initState() {
     super.initState();
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    store.addListener(_maybeShowDetailsOnConnect);
     widget.store.addListener(_onPendingChange);
   }
 
@@ -176,12 +182,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+
+  void _maybeShowDetailsOnConnect() {
+    if (store.connectionDetailsSerial == _seenDetailsSerial) return;
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    if (!store.showConnectionDetailsOnConnect || !mounted) return;
+    // Only over the home screen itself, never over a page the user opened.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || store.connectionDetails == null) return;
+      _protocolSheet.openDetails();
+    });
+  }
+
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
     if (old.store != widget.store) {
       old.store.removeListener(_onPendingChange);
       widget.store.addListener(_onPendingChange);
+      old.store.removeListener(_maybeShowDetailsOnConnect);
+      _seenDetailsSerial = widget.store.connectionDetailsSerial;
+      widget.store.addListener(_maybeShowDetailsOnConnect);
     }
     if (old.store != widget.store ||
         old.locationProvider != widget.locationProvider ||
@@ -194,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     widget.store.removeListener(_onPendingChange);
+    store.removeListener(_maybeShowDetailsOnConnect);
     _protocolSheet.detach();
     _map?.dispose();
     super.dispose();
@@ -276,6 +299,16 @@ class _HomeScreenState extends State<HomeScreen> {
         break; // one transition already in flight — ignore
     }
   }
+
+  /// 2026-12-21 (owner) — the status control of every look opens the
+  /// connection details while a session runs (null = inert otherwise).
+  VoidCallback? get _detailsTap =>
+      store.state == VpnState.connected || store.state == VpnState.reconnecting
+          ? () {
+              AethHaptics.tap();
+              _protocolSheet.openDetails();
+            }
+          : null;
 
   /// Look 3 — the slide's two ends (a full slide LEFT connects, a full
   /// slide RIGHT stops the walk or disconnects).
@@ -526,6 +559,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           state: store.state,
                           style: style,
                           layered: true,
+                          onTap: _detailsTap,
                         ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
@@ -584,6 +618,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           protocolLabel: protocolLabel(strings, showScan),
                           onProtocolTap: _onProtocolCardTap,
                           onSpeedTap: () => _openSpeedTest(context),
+                          onStatusTap: _detailsTap,
                           onConnect: _connectFromSlide,
                           onDisconnect: _disconnectFromSlide,
                         ),
@@ -594,7 +629,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(
                           height: (AethGeometry.gapTopbarToPill + 26) * s,
                         ),
-                        StatusPill(state: store.state, style: style),
+                        StatusPill(
+                          state: store.state,
+                          style: style,
+                          onTap: _detailsTap,
+                        ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
                         // (127.0.0.1:port) under the status pill, tap to
@@ -801,6 +840,7 @@ class _HomeScreenState extends State<HomeScreen> {
           : const SizedBox(width: double.infinity),
     );
   }
+
 
   /// The panel's protocol label (v4.32/v4.35 rule): the SMART session's
   /// own display — the carrying protocol while resolved, the in-flight
@@ -1052,10 +1092,12 @@ class _LookThreeLower extends StatelessWidget {
     required this.protocolLabel,
     required this.onProtocolTap,
     required this.onSpeedTap,
+    required this.onStatusTap,
     required this.onConnect,
     required this.onDisconnect,
   });
 
+  final VoidCallback? onStatusTap;
   final ConnectionStore store;
   final MotionStyle style;
   final double s;
@@ -1093,6 +1135,7 @@ class _LookThreeLower extends StatelessWidget {
           protocol: store.smartDisplayProtocol,
           protocolLabel: protocolLabel,
           onProtocolTap: onProtocolTap,
+          onStatusTap: onStatusTap,
           onConnect: onConnect,
           onDisconnect: onDisconnect,
         ),

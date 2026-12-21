@@ -71,6 +71,7 @@ import 'aether_env.dart';
 import 'aether_ffi.dart';
 import 'aether_process_gate.dart';
 import 'app_tunnel.dart';
+import 'connection_details.dart';
 import 'connection_state.dart';
 import 'country_routes.dart';
 import 'core_log.dart';
@@ -3067,6 +3068,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       final core = _core =
           _coreFactory == null ? AetherCore.open() : _coreFactory();
       final paths = await _paths();
+      // Connection details — where THIS session's core output begins (the
+      // capture's size now) and when, so the post-connect harvest reads
+      // only this session's lines and lastconn files.
+      await _markConnectionDetailsStart(gen, paths.filesDir);
+      if (_stale(gen)) return false;
       // Family Shield 2.1 — the loopback gate was armed (or disarmed) for
       // this session in step 1a, before startVpn handed its credentials to
       // zeptun; [gateFile] is that answer. Never re-arm here: a rotation now
@@ -3415,6 +3421,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // the captured core log). Fire-and-forget both times: the wheel gets
     // the fresh set whenever the read completes, walk or no walk.
     unawaited(_harvestPsiphonEgressRegions());
+
+    // Connection details — the gateway, port and SNI this session really
+    // uses (core log + lastconn), next to the exit the probe measured.
+    unawaited(_harvestConnectionDetails(gen, probe));
 
     // Lantern — read the live server list (the location pickers' only
     // honest source) and apply the user's Lantern location pick.
@@ -4002,6 +4012,103 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// v4.28 — the captured-core-log reader the egress harvest tails.
   final CoreLogReader _coreLog = CoreLogReader();
+
+  /// Connection details — the walk generation the marks below belong to,
+  /// the capture's size and the time when that walk started the core, and
+  /// the app's files dir (the core's `aether/*lastconn.toml` live there).
+  int? _detailsGen;
+  int? _detailsLogStart;
+  DateTime? _detailsStartedAt;
+  String? _detailsFilesDir;
+
+  Future<void> _markConnectionDetailsStart(int gen, String filesDir) async {
+    _detailsGen = gen;
+    _detailsStartedAt = DateTime.now();
+    _detailsFilesDir = filesDir;
+    _detailsLogStart = null;
+    try {
+      final snapshot = await _coreLog.read(tailBytes: 1024);
+      if (_detailsGen == gen) _detailsLogStart = snapshot.totalBytes;
+    } catch (_) {
+      // no bridge — the harvest falls back to the whole tail
+    }
+  }
+
+  /// Reads the entry hops of the session [gen] started, and emits them with
+  /// the exit [probe] measured. The core logs its `[connection]` line when
+  /// the hop's data plane answers — before the probe — but the Android
+  /// capture thread may lag behind, so one miss is retried shortly after.
+  /// A session without any entry source (Lantern, a core without the
+  /// patch and without the stock lines) still gets its exit details.
+  Future<void> _harvestConnectionDetails(
+    int gen,
+    TunnelProbeResult probe,
+  ) async {
+    ConnectionDetails? found;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      if (_stale(gen)) return;
+      try {
+        found = await _readConnectionDetails(gen);
+      } catch (_) {
+        found = null;
+      }
+      if (_stale(gen)) return;
+      if (found != null) break;
+    }
+    final details = (found ??
+            const ConnectionDetails(hops: <ConnectionHop>[], source: null))
+        .withExit(
+      exitIp: probe.exitIp,
+      exitColo: probe.colo,
+      exitCountryCode: probe.countryIsPseudo ? null : probe.exitCountryCode,
+      pingMs: probe.pingMs,
+    );
+    _emit(EngineConnectionDetails(details));
+  }
+
+  Future<ConnectionDetails?> _readConnectionDetails(int gen) async {
+    // Marks from another walk (a Lantern session never starts the core)
+    // say nothing about this one.
+    if (_detailsGen != gen) return null;
+    final snapshot = await _coreLog.read(tailBytes: 256 * 1024);
+    final sessionLog = ConnectionDetailsParser.sessionSlice(
+      snapshot.text,
+      _detailsLogStart,
+      snapshot.totalBytes,
+    );
+    return ConnectionDetailsParser.resolve(
+      sessionLog: sessionLog,
+      lastconnToml: await _freshLastconn(),
+    );
+  }
+
+  /// The newest `*lastconn.toml` the core wrote since this walk started
+  /// (the name varies: `warp-masque-lastconn.toml`, `warp-lastconn.toml`,
+  /// `warp-team-<team>-lastconn.toml`…); null when none was written.
+  Future<String?> _freshLastconn() async {
+    final filesDir = _detailsFilesDir;
+    final startedAt = _detailsStartedAt;
+    if (filesDir == null || filesDir.isEmpty || startedAt == null) return null;
+    final dir = Directory('$filesDir/aether');
+    if (!await dir.exists()) return null;
+    // A little slack for file-system timestamp granularity.
+    final since = startedAt.subtract(const Duration(seconds: 2));
+    File? newest;
+    DateTime? newestAt;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (!name.endsWith('lastconn.toml')) continue;
+      final at = await entity.lastModified();
+      if (at.isBefore(since)) continue;
+      if (newestAt == null || at.isAfter(newestAt)) {
+        newest = entity;
+        newestAt = at;
+      }
+    }
+    return newest?.readAsString();
+  }
 
   Future<_PlatformPaths> _paths() async {
     final raw = await _channel.invokeMethod<Map<Object?, Object?>>('paths');

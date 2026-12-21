@@ -21,6 +21,7 @@ import '../core/app_assets.dart';
 import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'connection_state.dart';
+import 'connection_details.dart';
 import 'core_settings.dart';
 import 'exit_location.dart';
 
@@ -117,6 +118,15 @@ class EngineLanternServers extends EngineEvent {
 class EngineExitLocationResolved extends EngineEvent {
   const EngineExitLocationResolved(this.location);
   final ExitLocation location;
+}
+
+/// Connection details — the entry hops (gateway IP, port, SNI, carrier)
+/// the session really uses and the exit the probe measured, read once
+/// after Connected (see [ConnectionDetailsParser]). The store keeps it
+/// only while connected.
+class EngineConnectionDetails extends EngineEvent {
+  const EngineConnectionDetails(this.details);
+  final ConnectionDetails details;
 }
 
 class EngineExitCountryResolved extends EngineEvent {

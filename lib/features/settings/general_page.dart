@@ -262,6 +262,17 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Connection details — open the sheet by itself on every
+              // connect (the summary under the status pill always opens it).
+              SettingToggleRow(
+                keyId: 'connection-details-on-connect',
+                icon: AppAssets.iconInformationCircle,
+                title: strings.cdAutoShowTitle,
+                description: strings.cdAutoShowDesc,
+                value: widget.store.showConnectionDetailsOnConnect,
+                onChanged: widget.store.setShowConnectionDetailsOnConnect,
+              ),
+              const SubSectionDivider(),
               SettingNavRow(
                 keyId: 'core-log',
                 icon: AppAssets.iconInformationCircle,
