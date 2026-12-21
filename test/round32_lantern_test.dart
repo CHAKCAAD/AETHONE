@@ -134,7 +134,7 @@ void main() {
       expect(wf, contains('cp lantern-out/lantern.exe "\$B/lantern.exe"'));
       expect(wf, contains('audit "lantern.exe"'));
       expect(wf, contains('"lantern.exe", "vcruntime140.dll"'));
-      expect(wf, contains('LANTERN_GO_VERSION: "1.26.10"'));
+      expect(wf, contains('LANTERN_GO_VERSION: "1.26.12"'));
       final sh = _read('scripts/build_lantern_windows.sh');
       expect(sh, contains('scripts/radiance-socks-auth.patch'));
       expect(sh, contains('go mod verify'));
