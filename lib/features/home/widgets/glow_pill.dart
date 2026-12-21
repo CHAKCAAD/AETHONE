@@ -555,7 +555,6 @@ class SpeedTestButton extends StatelessWidget {
     required this.connected,
     required this.style,
     required this.onTap,
-    this.flat = false,
   });
 
   final bool visible;
@@ -563,16 +562,10 @@ class SpeedTestButton extends StatelessWidget {
   final MotionStyle style;
   final VoidCallback onTap;
 
-  /// 2026-12-21 — «نمای ۳ (سایفون)»: ONE flat 53² circle (the owner's
-  /// wireframe) instead of the three-layer group. The ink logic is look
-  /// 2's own (idle core ↔ accent on the connected edge).
-  final bool flat;
-
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final duration = motionDuration(style, MotionDurations.state);
-    if (flat) return _flat(s, duration);
 
     // Animated appearance (scale + fade). OFF style ⇒ instant. The press
     // is the shared real spring (v1.0.2 — was a plain GestureDetector).
@@ -662,52 +655,6 @@ class SpeedTestButton extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _flat(double s, Duration duration) {
-    final side = AethGeometry.look3SpeedSize * s;
-    return AnimatedScale(
-      scale: visible ? 1.0 : 0.0,
-      duration: duration,
-      curve: style.curve,
-      child: IgnorePointer(
-        ignoring: !visible || !connected,
-        child: PressSpring(
-          style: style,
-          onTap: onTap,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(end: connected ? 1.0 : 0.0),
-            duration: duration,
-            curve: style.curve,
-            builder: (context, t, child) => Container(
-              key: const ValueKey('look3-speed'),
-              width: side,
-              height: side,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color.lerp(
-                  AethColors.homeIdleCore,
-                  AethColors.accentConnected,
-                  t,
-                ),
-              ),
-              child: child,
-            ),
-            child: SvgPicture.asset(
-              AppAssets.iconActivity4,
-              width: AethGeometry.speedIconSize * s,
-              height: AethGeometry.speedIconSize * s,
-              fit: BoxFit.contain,
-              colorFilter: const ColorFilter.mode(
-                AethColors.speedIconRest,
-                BlendMode.srcIn,
               ),
             ),
           ),

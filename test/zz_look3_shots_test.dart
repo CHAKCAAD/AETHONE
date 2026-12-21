@@ -207,9 +207,19 @@ void main() {
       await _save(t, '_warmup');
       await _home(t, light: light, connected: true, look: HomeLook.psiphon, locale: 'fa');
       await _save(t, 'look3_${mode}_3_connected');
+      expect(find.text('Frankfurt am Main'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets('look2 connected names the exit city', (t) async {
+    _size(t, 874);
+    await _home(t, light: true, connected: true, look: HomeLook.two, locale: 'fa');
+    await _save(t, '_warmup');
+    await _home(t, light: true, connected: true, look: HomeLook.two, locale: 'fa');
+    await _save(t, 'look2_light_connected_city');
+    expect(find.text('Frankfurt am Main'), findsOneWidget);
+  });
 
   testWidgets('look3 slide: a partial drag springs back, a full LEFT drag '
       'connects, a full RIGHT drag stops', (t) async {

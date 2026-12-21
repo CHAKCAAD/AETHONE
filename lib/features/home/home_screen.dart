@@ -306,7 +306,6 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Look 3 — the status orb with look 2's halo family behind it (the
   /// collapse / error ring and the landing spark stay).
   Widget _lookThreeOrb(BuildContext context, double s, MotionStyle style) {
-    final start = store.sessionStartedAt;
     final side = AethGeometry.look3OrbSizeConnected * s;
     final halo = side * 1.25;
     return Stack(
@@ -339,19 +338,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ConnectShake(
           state: store.state,
           style: style,
-          child: Look3StatusOrb(
-            state: store.state,
-            style: style,
-            center: store.state == VpnState.connected && start != null
-                ? ConnectionTimerFace(
-                    key: const ValueKey('look3-connection-timer'),
-                    start: start,
-                    now: store.sessionClock.now,
-                    size: AethGeometry.connectCoreSize * s,
-                    color: const Color(0xFFFFFFFF),
-                  )
-                : null,
-          ),
+          // Owner 2026-12-21: no session duration inside the orb.
+          child: Look3StatusOrb(state: store.state, style: style),
         ),
       ],
     );
@@ -478,7 +466,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     right: 0,
                     child: HomeMapLayer(
                       controller: _mapController,
-                      height: size.height * 0.56,
+                      // Look 3: the map fills the whole background.
+                      height: isLookThree ? size.height : size.height * 0.56,
+                      showCity: !isLookOne,
                     ),
                   ),
                 SafeArea(
@@ -568,8 +558,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         SizedBox(height: AethGeometry.gapPanelToBottom * s),
                       ] else if (isLookThree) ...[
+                        // Owner 2026-12-21: no status pill in look 3 — its
+                        // icons live in the bottom row's status disc.
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
-                        StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
                         ProxyAddressChip(
                           address: store.visibleProxyAddress,

@@ -35,6 +35,7 @@ import '../../../l10n/app_strings.dart';
 import '../../shared/hyper_text.dart';
 import '../../shared/protocol_glyph.dart';
 import 'bottom_panel.dart' show BottomPanel;
+import 'connect_core.dart' show connectGlyphFor;
 import 'glow_pill.dart' show SpeedTestButton;
 
 /// The engine is walking toward a session.
@@ -277,7 +278,6 @@ class Look3StatsRow extends StatelessWidget {
                 connected: connected,
                 style: style,
                 onTap: onSpeedTap,
-                flat: true,
               ),
               Expanded(
                 child: Align(
@@ -317,23 +317,14 @@ class _StatChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final chip = AethGeometry.look3StatChip * s;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: chip,
-          height: chip,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AethColors.topTile,
-            shape: BoxShape.circle,
-          ),
-          child: SvgPicture.asset(
-            asset,
-            width: AethGeometry.statGlyphSize * s,
-            height: AethGeometry.statGlyphSize * s,
-          ),
+        // Owner 2026-12-21: the glyph alone (no circle behind it).
+        SvgPicture.asset(
+          asset,
+          width: AethGeometry.statGlyphSize * s,
+          height: AethGeometry.statGlyphSize * s,
         ),
         SizedBox(width: 10 * s),
         Flexible(
@@ -435,7 +426,7 @@ class Look3BottomRow extends StatelessWidget {
                       color: AethColors.topTile,
                       shape: BoxShape.circle,
                     ),
-                    child: ProtocolGlyph(id: protocol, size: 34 * s),
+                    child: ProtocolGlyph(id: protocol, size: 26 * s),
                   ),
                 ),
               ),
@@ -500,7 +491,6 @@ class _StatusDisc extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final connected = state == VpnState.connected;
     return Container(
       key: const ValueKey('look3-status'),
       width: size,
@@ -510,13 +500,12 @@ class _StatusDisc extends StatelessWidget {
         color: AethColors.topTile,
         shape: BoxShape.circle,
       ),
-      // A plain shield while the engine walks; the ticked shield once the
-      // tunnel is up.
       child: AnimatedSwitcher(
         duration: motionDuration(style, MotionDurations.state),
+        // The retired status pill's own per-state icons.
         child: SvgPicture.asset(
-          connected ? AppAssets.iconShieldTick : AppAssets.iconShield1,
-          key: ValueKey(connected),
+          connectGlyphFor(state),
+          key: ValueKey(state),
           width: 30 * s,
           height: 30 * s,
           colorFilter: ColorFilter.mode(
@@ -762,8 +751,8 @@ class _Knob extends StatelessWidget {
         child: SvgPicture.asset(
           on ? AppAssets.iconRight2 : AppAssets.iconLeft2,
           key: ValueKey(on),
-          width: 28 * s,
-          height: 28 * s,
+          width: 34 * s,
+          height: 34 * s,
           colorFilter: const ColorFilter.mode(
             Color(0xFFFFFFFF),
             BlendMode.srcIn,

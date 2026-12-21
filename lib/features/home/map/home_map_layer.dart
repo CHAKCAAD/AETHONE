@@ -15,8 +15,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import 'home_map_controller.dart';
@@ -73,9 +76,14 @@ class HomeMapLayer extends StatefulWidget {
     super.key,
     required this.controller,
     required this.height,
+    this.showCity = false,
   });
 
   final HomeMapController controller;
+
+  /// 2026-12-21 (owner) — looks 2 and 3 name the exit city under the
+  /// marker once the tunnel is up.
+  final bool showCity;
 
   /// The band the map occupies from the top of the screen.
   final double height;
@@ -275,7 +283,85 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                 ),
               ),
             ),
+          if (widget.showCity) _cityTag(st),
         ],
+      ),
+    );
+  }
+
+  /// The exit city, a small tag just under the marker (the camera rests the
+  /// marker on [HomeMapLayer.anchor]). It fades in once the point is known
+  /// and dims with the map while reconnecting.
+  Widget _cityTag(HomeMapState st) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final city = st.kind == HomeMapKind.exitPoint ? st.city : null;
+    final duration = motionDuration(_style, MotionDurations.state);
+    final h = 26 * s;
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: widget.height * HomeMapLayer.anchor.dy + 14 * s,
+      child: IgnorePointer(
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: _style.curve,
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(
+                scale: Tween(begin: 0.85, end: 1.0).animate(a),
+                alignment: Alignment.topCenter,
+                child: child,
+              ),
+            ),
+            child: city == null
+                ? const SizedBox.shrink(key: ValueKey('home-map-city-none'))
+                : AnimatedOpacity(
+                    key: ValueKey('home-map-city-$city'),
+                    duration: motionDuration(_style, MotionDurations.mapDim),
+                    opacity: st.transitional ? 0.55 : 1,
+                    child: Container(
+                      key: const ValueKey('home-map-city'),
+                      height: h,
+                      padding: EdgeInsets.symmetric(horizontal: 10 * s),
+                      decoration: BoxDecoration(
+                        color: AethColors.topTile.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(
+                          AethShape.field(h, 9 * s),
+                        ),
+                        border: Border.all(color: AethColors.hairline),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SvgPicture.asset(
+                            AppAssets.iconLocation,
+                            width: 14 * s,
+                            height: 14 * s,
+                            colorFilter: ColorFilter.mode(
+                              AethColors.accentConnected,
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                          SizedBox(width: 5 * s),
+                          Text(
+                            city.replaceAll('-', ' '),
+                            maxLines: 1,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontFamily: 'IRANYekanX',
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12 * s,
+                              height: 1.2,
+                              color: AethColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }

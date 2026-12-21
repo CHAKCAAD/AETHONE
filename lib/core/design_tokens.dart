@@ -603,14 +603,13 @@ abstract final class AethGeometry {
   // -------------------------------------------------------------------
   // 2026-12-21 — «نمای ۳ (سایفون)», the owner's wireframes (402×874):
   // the status orb Ø192 (Ø224 connected) centred at y 370; the stats row
-  // 53 tall at y 548 (the speed circle 53², the stat chips 53²); the flag
+  // 53 tall at y 548 (look 2's speed button, the DOWN/UP glyphs); the flag
   // wheel as look 2; the bottom row 62 tall at y 775 (protocol disc 62²
   // at x 33 · status disc 62² at x 110 · the slide track 259 → 182 wide,
   // its knob 62²) with the 37px bottom margin.
   // -------------------------------------------------------------------
   static const double look3OrbSize = 192;
   static const double look3OrbSizeConnected = 224;
-  static const double look3SpeedSize = 53;
   static const double look3StatChip = 53;
   static const double look3RowHeight = 62;
   static const double look3RowGap = 15;
