@@ -46,7 +46,7 @@ double look3ProtocolGlyphSize(ProtocolId id) =>
     20 *
     switch (id) {
       ProtocolId.auto || ProtocolId.masque || ProtocolId.wireguard => 1.0,
-      ProtocolId.mim => 1.2,
+      ProtocolId.mim => 1.45,
       ProtocolId.psiphonOnly || ProtocolId.psiphonReverse => 1.45,
       ProtocolId.lantern || ProtocolId.lanternReverse => 1.5,
       _ => 1.35, // Gool / Gool classic, the Tor marks, the Chain marks
