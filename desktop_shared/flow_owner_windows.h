@@ -58,6 +58,8 @@ struct DesktopApp {
 // Running processes + the App Paths registry + Start-menu-registered
 // uninstall icons, de-duplicated by path, sorted by label.
 std::vector<DesktopApp> ListDesktopApps();
+// Phase 2 — a display label for an executable path (Traffic Analytics).
+std::string AppLabel(const std::string& path);
 
 }  // namespace winnet
 }  // namespace aethone

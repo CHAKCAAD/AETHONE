@@ -114,3 +114,47 @@ Why this design:
   do not read the WinINet proxy; they cannot loop through the front.
 * At most 3 hybrid listeners + the relay fit zeptun's 4 route slots
   (every current profile needs 1).
+
+---
+
+# Phase 2 (2026-12-21) — environment signals, UDP direct, Traffic Analytics
+
+## Implemented
+
+| Feature | How (Windows) | Android twin |
+|---|---|---|
+| `networkContext` (IAPE per-network learning) | `GetAdaptersAddresses` on the best physical adapter (Wintun / tunnels skipped), metered from `INetworkCostManager` (the user's "metered connection" switch), opaque id = first 16 hex of SHA-256(per-install salt ‖ gateway ‖ DNS ‖ suffix); no SSID / BSSID / MAC read. `env_text.cpp` (pure, tested) + `windows_env.cpp`. | NetworkContextProbe.kt |
+| `powerState` (AHRE M8 preflight) | `GetSystemPowerStatus`: battery saver bit, AC line; a desktop without battery = charging | PowerManager / BatteryManager |
+| `processCpuMs` (IAPE/AHRE cost) | `GetProcessTimes` kernel+user of aethone.exe | Process.getElapsedCpuTime |
+| UDP for apps kept OUT of the tunnel | the bypass relay now serves SOCKS5 **UDP ASSOCIATE** (RFC 1928 §7): datagrams leave through a socket pinned to the physical NIC (`IP_UNICAST_IF`), names resolved over the physical DNS; loopback clients only, association locked to the first client endpoint, lifetime = its TCP control connection or 120 s idle. zeptun's route answer for direct UDP is the relay (phase 1 rejected it). `socks_udp.cpp` (pure, tested). | VpnService disallowed apps (kernel) |
+| Traffic Analytics (per app, per route, per domain, peaks, live rates, compare, export) | `traffic_ledger.cpp`: fed by the patched zeptun **meter callback** (TUN, TCP per flow, deltas) with the app attributed at the route decision, and by the routing **front** (System Proxy mode, per request). Unmeasured share = zeptun `upstream_*_bytes` minus metered (UDP/DNS), never guessed onto an app. Hour rows persisted atomically to `traffic.tsv`; retention; channel methods `trafficQuery/Live/Config/Clear/Labels/Export` with the Android contract; Dart `TrafficClient.supported` now includes Windows. | TrafficMeter.kt / TrafficStore.kt |
+
+## Not done in phase 2 (honest status)
+
+* **Kill Switch (WFP)** — plan below, awaiting the owner's go-ahead (high-risk:
+  a mistake can cut the user's whole network until reboot).
+* **Smart Data Manager** — needs the per-app ledger above (now present) plus a
+  quota → route-callback "reject" bridge; phase 3.
+* **App icons** for analytics / picker (`appIcon`) — Dart falls back to the
+  generic glyph.
+* UDP **metering** per app (zeptun's UDP path has no meter hook — same as
+  Android; booked as `~unmeasured`).
+* Day-row compaction of analytics (hour rows kept for the whole retention).
+
+## Kill Switch plan (proposed, NOT implemented)
+
+Goal: while the user's kill switch is on, no packet leaves except through
+AETHONE — during reconnects, core crashes and AETHONE crashes.
+
+1. A **persistent WFP sublayer + filters** (FWPM_SESSION without
+   FWPM_SESSION_FLAG_DYNAMIC, own provider GUID) at ALE_AUTH_CONNECT_V4/V6
+   and ALE_AUTH_RECV_ACCEPT: block all; permit loopback, DHCP, the Wintun
+   adapter (by LUID), aethone.exe + its child cores (by app id), and the
+   core servers' IPs only through the physical NIC.
+2. Installed when the switch is on and a session starts; kept across
+   reconnects (the Android "protection hold"); removed on user disconnect.
+   Persistent = survives an AETHONE crash (fail-closed). Recovery: the next
+   launch, the tray "Disable protection" item and the uninstaller remove it
+   by provider GUID; a watchdog in the elevated runner as last resort.
+3. Needs the elevated helper path the TUN already uses; tested first in a
+   VM with a scripted "remove all by provider" escape hatch.

@@ -392,5 +392,22 @@ std::vector<DesktopApp> ListDesktopApps() {
   return out;
 }
 
+// Phase 2 — the Traffic Analytics label of one executable path (its
+// FileDescription, else the file name without .exe).
+std::string AppLabel(const std::string& path) {
+  const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+  std::wstring w(n > 0 ? static_cast<size_t>(n - 1) : 0, L'\0');
+  if (n > 1) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+  std::string label = FileDescription(w);
+  if (!label.empty()) return label;
+  std::string base = path.substr(path.find_last_of("\\/") == std::string::npos
+                                     ? 0
+                                     : path.find_last_of("\\/") + 1);
+  if (base.size() > 4 && base.compare(base.size() - 4, 4, ".exe") == 0) {
+    base.resize(base.size() - 4);
+  }
+  return base.empty() ? path : base;
+}
+
 }  // namespace winnet
 }  // namespace aethone

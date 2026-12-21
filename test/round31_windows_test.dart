@@ -380,7 +380,7 @@ void main() {
     });
   });
 
-  group('r31 traffic analytics is Android-only', () {
+  group('traffic analytics: Android + Windows (phase 2), not Linux', () {
     Future<void> pumpSettings(WidgetTester t) async {
       _size(t, const Size(402, 1400));
       final store = ConnectionStore(engine: _Engine());
@@ -399,8 +399,21 @@ void main() {
       await _settle(t);
     }
 
-    testWidgets('Windows: the settings entry is gone', (t) async {
+    testWidgets('Windows (phase 2): the settings entry is back', (t) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpSettings(t);
+        expect(
+          find.byKey(const ValueKey('settings-cat-traffic')),
+          findsOneWidget,
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('Linux: the settings entry stays hidden', (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {
         await pumpSettings(t);
         expect(

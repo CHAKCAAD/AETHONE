@@ -20,6 +20,10 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/route_policy.cpp"
   "../../desktop_shared/desktop_routing.cpp"
   "../../desktop_shared/flow_owner_windows.cpp"
+  "../../desktop_shared/env_text.cpp"
+  "../../desktop_shared/socks_udp.cpp"
+  "../../desktop_shared/traffic_ledger.cpp"
+  "../../desktop_shared/windows_env.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -75,6 +79,10 @@ target_link_libraries(${BINARY_NAME} PRIVATE "bcrypt.lib")
 # Windows parity — the app picker reads each executable's FileDescription
 # (GetFileVersionInfoW / VerQueryValueW: desktop_shared/flow_owner_windows.cpp).
 target_link_libraries(${BINARY_NAME} PRIVATE "version.lib")
+# Windows parity phase 2 — INetworkCostManager (metered) via COM.
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
+# Phase 2 — the Traffic Analytics export «Save as» picker.
+target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
@@ -97,7 +105,8 @@ target_include_directories(${BINARY_NAME} PRIVATE
 # Silence it for THIS file only — /W4 /WX stay fully armed everywhere else.
 set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/windows_net.cpp"
-  "../../desktop_shared/flow_owner_windows.cpp" PROPERTIES
+  "../../desktop_shared/flow_owner_windows.cpp"
+  "../../desktop_shared/windows_env.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same

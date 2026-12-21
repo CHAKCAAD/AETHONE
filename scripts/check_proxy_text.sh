@@ -14,3 +14,12 @@ $CXX -std=c++14 -Wall -Wextra -Werror -I.. core_log_text_test.cpp ../core_log_te
 # Windows parity — the desktop routing policy engine (route_policy.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. route_policy_test.cpp ../route_policy.cpp ../desktop_routing.cpp ../proxy_text.cpp -o /tmp/aethone_route_policy_test
 /tmp/aethone_route_policy_test
+# Windows parity phase 2 — the environment probes' pure half (env_text.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. env_text_test.cpp ../env_text.cpp -o /tmp/aethone_env_text_test
+/tmp/aethone_env_text_test
+# Windows parity phase 2 — the relay's SOCKS5 UDP codec (socks_udp.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. socks_udp_test.cpp ../socks_udp.cpp -o /tmp/aethone_socks_udp_test
+/tmp/aethone_socks_udp_test
+# Windows parity phase 2 — Traffic Analytics ledger (traffic_ledger.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. traffic_ledger_test.cpp ../traffic_ledger.cpp ../route_policy.cpp ../proxy_text.cpp -o /tmp/aethone_traffic_ledger_test
+/tmp/aethone_traffic_ledger_test

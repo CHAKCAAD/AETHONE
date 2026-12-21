@@ -65,6 +65,16 @@ std::vector<std::string> PacDirectSuffixes();
 // connection), forwarding every request to the core's SOCKS5 listener at
 // `corePort` with the client's own target (names stay names). Idempotent;
 // a second start re-targets. Resets its byte counters on a fresh start.
+// Phase 2 — Traffic Analytics hook for the system-proxy front: called on
+// the request's own thread with byte DELTAS (app = the attributed exe path,
+// "" unknown; route = the policy tunnel id or "direct"; newFlow on the
+// first report of a request). nullptr = no metering (and no extra owner
+// lookups).
+using FrontMeterFn = void (*)(const std::string& app, const std::string& route,
+                              const std::string& domain, uint64_t up, uint64_t down,
+                              bool newFlow);
+void SetFrontMeter(FrontMeterFn fn);
+
 int ProxyFrontStart(int corePort, std::string* err);
 // Round 32 routing (Iran profile): the routing area's rules text (the
 // country profile + the user's [direct] list, proxy_text.h ParseRouteRules).

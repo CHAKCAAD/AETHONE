@@ -18,6 +18,9 @@
 #include <flutter/plugin_registrar.h>
 #include <flutter/standard_method_codec.h>
 
+#include <windows.h>
+#include <commdlg.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -31,6 +34,7 @@
 
 #include "desktop_shared/desktop_engine.h"
 #include "desktop_shared/route_policy.h"
+#include "desktop_shared/windows_env.h"
 #include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
@@ -129,6 +133,18 @@ flutter::EncodableValue JsonToEncodable(const aethone::routing::Json& j) {
     }
   }
   return flutter::EncodableValue();
+}
+
+// A JSON object from the engine layer as a channel map ({} on failure).
+flutter::EncodableMap JsonMap(const std::string& json) {
+  aethone::routing::Json j;
+  if (aethone::routing::ParseJson(json, &j)) {
+    const flutter::EncodableValue v = JsonToEncodable(j);
+    if (std::holds_alternative<flutter::EncodableMap>(v)) {
+      return std::get<flutter::EncodableMap>(v);
+    }
+  }
+  return flutter::EncodableMap();
 }
 
 flutter::EncodableMap RoutingStatusMap() {
@@ -380,6 +396,8 @@ void HandleMethodCall(
     // routes, per-app tunneling, the routing area) joins the TUN before its
     // first packet; the same policy serves the system-proxy companion.
     ApplyRoutingArgs(args, port);
+    // Phase 2 — Traffic Analytics books this session under its protocol.
+    aethone::SetAnalyticsProfile(ArgString(args, "analyticsProfile"));
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -644,6 +662,106 @@ void HandleMethodCall(
       }
       return [shared, list]() { shared->Success(flutter::EncodableValue(list)); };
     });
+    return;
+  }
+  // ---- Windows parity phase 2: Traffic Analytics (docs/traffic-analytics.md §5) ----
+  if (name == "trafficQuery") {
+    SharedResult shared(std::move(result));
+    const std::string q = ArgString(args, "query");
+    RunOffPlatformThread([shared, q]() -> std::function<void()> {
+      const std::string out = aethone::TrafficQueryJson(q.empty() ? "{}" : q);
+      return [shared, out]() {
+        if (out.empty()) {
+          shared->Success();
+        } else {
+          shared->Success(flutter::EncodableValue(out));
+        }
+      };
+    });
+    return;
+  }
+  if (name == "trafficLive") {
+    result->Success(flutter::EncodableValue(JsonMap(aethone::TrafficLiveJson())));
+    return;
+  }
+  if (name == "trafficConfig") {
+    auto tri = [&](const char* key) {
+      const flutter::EncodableValue* v = ArgValue(args, key);
+      if (v == nullptr || !std::holds_alternative<bool>(*v)) return -1;
+      return std::get<bool>(*v) ? 1 : 0;
+    };
+    const int retention = ArgInt(args, "retentionDays", -1);
+    result->Success(flutter::EncodableValue(JsonMap(
+        aethone::TrafficConfigure(tri("enabled"), tri("domains"), retention))));
+    return;
+  }
+  if (name == "trafficClear") {
+    aethone::TrafficClear();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (name == "trafficLabels") {
+    SharedResult shared(std::move(result));
+    const std::vector<std::string> apps = ArgStringList(args, "apps");
+    RunOffPlatformThread([shared, apps]() -> std::function<void()> {
+      flutter::EncodableMap m;
+      for (const auto& a : apps) {
+        if (a.empty() || a[0] == '~') continue;
+        SetStr(m, a.c_str(), aethone::AppLabelOf(a));
+      }
+      return [shared, m]() { shared->Success(flutter::EncodableValue(m)); };
+    });
+    return;
+  }
+  if (name == "trafficExport") {
+    // The system «Save as» picker (comdlg32) on the platform thread, then
+    // the export written as UTF-8. Cancel = {ok:false}, never an error.
+    const std::string format = ArgString(args, "format") == "json" ? "json" : "csv";
+    wchar_t file[MAX_PATH] = L"";
+    wcscpy_s(file, format == "json" ? L"aethone-traffic.json" : L"aethone-traffic.csv");
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = format == "json" ? L"JSON\0*.json\0" : L"CSV\0*.csv\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = format == "json" ? L"json" : L"csv";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    flutter::EncodableMap out;
+    bool ok = false;
+    if (GetSaveFileNameW(&ofn)) {
+      const std::string text = aethone::TrafficExport(format);
+      FILE* f = _wfopen(file, L"wb");
+      if (f != nullptr) {
+        ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+        fclose(f);
+      }
+    }
+    SetBool(out, "ok", ok);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- Windows parity phase 2: IAPE / AHRE environment signals ----
+  if (name == "networkContext") {
+    SharedResult shared(std::move(result));
+    const std::string files = aethone::Paths().filesDir;
+    RunOffPlatformThread([shared, files]() -> std::function<void()> {
+      flutter::EncodableMap m = JsonMap(aethone::winenv::NetworkContextJson(files));
+      return [shared, m]() { shared->Success(flutter::EncodableValue(m)); };
+    });
+    return;
+  }
+  if (name == "powerState") {
+    result->Success(flutter::EncodableValue(JsonMap(aethone::winenv::PowerStateJson())));
+    return;
+  }
+  if (name == "processCpuMs") {
+    const int64_t ms = aethone::winenv::ProcessCpuMs();
+    if (ms < 0) {
+      result->Success();
+    } else {
+      result->Success(flutter::EncodableValue(ms));
+    }
     return;
   }
   // ---- v4.40: the login auto-start (general settings) ----

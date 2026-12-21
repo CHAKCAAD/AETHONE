@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +60,7 @@ extern char** environ;
 #include "lantern_windows.h"  // r32 — the Lantern sidecar (ShutdownCleanup)
 #include "desktop_routing.h"     // Windows parity — the per-flow routing engine
 #include "flow_owner_windows.h"  // Windows parity — flow -> owning process
+#include "traffic_ledger.h"      // Windows parity phase 2 — Traffic Analytics
 #endif
 
 namespace aethone {
@@ -93,6 +96,8 @@ struct ZeptunApi {
                                                   const char*, size_t),
                             void*) = nullptr;
   int (*set_route_servers)(Zeptun*, const char*) = nullptr;
+  // Phase 2 — the per-flow byte meter of the same patch (Traffic Analytics).
+  int (*set_meter_callback)(Zeptun*, void (*)(void*, const void*), void*) = nullptr;
 };
 
 ZeptunApi g_zeptun;
@@ -270,6 +275,8 @@ void LoadZeptunOnce() {
       g_zeptun.handle, "zeptun_set_route_callback");
   g_zeptun.set_route_servers = Sym<decltype(g_zeptun.set_route_servers)>(
       g_zeptun.handle, "zeptun_set_route_servers");
+  g_zeptun.set_meter_callback = Sym<decltype(g_zeptun.set_meter_callback)>(
+      g_zeptun.handle, "zeptun_set_meter_callback");
   if (!g_zeptun.create_from_toml || !g_zeptun.start || !g_zeptun.stop ||
       !g_zeptun.destroy || !g_zeptun.stats || !g_zeptun.strerror_) {
     g_zeptun_error = "zeptun shared library is missing required symbols";
@@ -307,6 +314,145 @@ TunnelState g_tunnel;
 #ifdef _WIN32
 // ---- Windows parity: the per-flow routing engine on the TUN -------------
 //
+// ---- Phase 2: Traffic Analytics (traffic_ledger.h) ----------------------
+// The ledger lives for the process; a session (TUN or System Proxy) feeds
+// it. A 1 s sampler books the TUN's unmeasured share and the 2 s rate
+// windows, and writes the ledger to <filesDir>/traffic.tsv every 15 s when
+// it changed (and at session end) — atomically (tmp + MoveFileEx).
+
+// zeptun's ZeptunMeterRecord (scripts/zeptun-hybrid-routing.patch).
+struct AethMeterRecord {
+  ZeptunFlow flow;
+  uint8_t route;
+  uint8_t closed;
+  uint64_t up;
+  uint64_t down;
+};
+
+traffic::Ledger g_traffic;
+std::once_flag g_traffic_load_once;
+std::mutex g_traffic_thread_mutex;
+std::thread g_traffic_thread;
+std::atomic<bool> g_traffic_stop{false};
+std::atomic<bool> g_traffic_on_tun{false};
+std::string g_analytics_profile;  // guarded by g_traffic_thread_mutex
+
+int64_t NowMs() {
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  const uint64_t t = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+  return static_cast<int64_t>((t - 116444736000000000ULL) / 10000ULL);
+}
+
+std::wstring TrafficPathW(const char* suffix) {
+  return Utf8ToWide(Paths().filesDir + "\\traffic.tsv" + suffix);
+}
+
+void TrafficLoadOnce() {
+  std::call_once(g_traffic_load_once, [] {
+    FILE* f = _wfopen(TrafficPathW("").c_str(), L"rb");
+    if (f == nullptr) return;
+    std::string text;
+    char buf[64 * 1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    fclose(f);
+    if (!g_traffic.Deserialize(text)) {
+      fprintf(stderr, "traffic: ledger file unreadable — starting empty\n");
+    }
+  });
+}
+
+void TrafficSave() {
+  if (!g_traffic.dirty()) return;
+  const std::string text = g_traffic.Serialize();
+  const std::wstring tmp = TrafficPathW(".tmp");
+  FILE* f = _wfopen(tmp.c_str(), L"wb");
+  if (f == nullptr) return;
+  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  fclose(f);
+  if (ok && MoveFileExW(tmp.c_str(), TrafficPathW("").c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    g_traffic.MarkClean();
+  }
+}
+
+// TUN upstream counters (the meter's own measuring point), -1 when none.
+void TunUpstream(int64_t* up, int64_t* down);
+
+std::mutex g_traffic_wake_mutex;
+std::condition_variable g_traffic_wake;
+
+void TrafficSampler() {
+  int ticks = 0;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lk(g_traffic_wake_mutex);
+      g_traffic_wake.wait_for(lk, std::chrono::seconds(1),
+                              [] { return g_traffic_stop.load(); });
+    }
+    if (g_traffic_stop.load()) break;
+    int64_t up = -1, down = -1;
+    if (g_traffic_on_tun.load()) TunUpstream(&up, &down);
+    g_traffic.Tick(NowMs(), up, down);
+    if (++ticks % 15 == 0) TrafficSave();
+  }
+}
+
+void FrontMeterHook(const std::string& app, const std::string& route,
+                    const std::string& domain, uint64_t up, uint64_t down, bool newFlow) {
+  g_traffic.Add(app, route, domain, up, down, newFlow, NowMs());
+}
+
+void TrafficSessionEnd() {
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  winnet::SetFrontMeter(nullptr);
+  if (g_traffic_thread.joinable()) {
+    {
+      std::lock_guard<std::mutex> lk(g_traffic_wake_mutex);
+      g_traffic_stop.store(true);
+    }
+    g_traffic_wake.notify_all();
+    g_traffic_thread.join();
+  }
+  g_traffic_on_tun.store(false);
+  if (g_traffic.running()) {
+    g_traffic.End(NowMs());
+    g_traffic.Prune(NowMs());
+    TrafficSave();
+    fprintf(stderr, "traffic: metering off\n");
+  }
+}
+
+void TrafficSessionBegin(const routing::Policy& p, bool relay, bool tun) {
+  TrafficLoadOnce();
+  TrafficSessionEnd();
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  std::vector<std::string> ids;
+  for (const auto& t : p.tunnels()) ids.push_back(t.id);
+  if (ids.empty()) ids.push_back(g_analytics_profile.empty() ? "default" : g_analytics_profile);
+  if (relay) ids.push_back("direct");
+  const std::string profile =
+      !g_analytics_profile.empty() ? g_analytics_profile : (p.profile().empty() ? "unknown" : p.profile());
+  g_traffic.Begin(profile, ids, NowMs());
+  if (!g_traffic.running()) return;  // recording switched off by the user
+  // TUN: the sampler's first read is the counter base (this runs inside
+  // the bring-up, under the tunnel lock — no counter read here).
+  g_traffic_on_tun.store(tun);
+  if (!tun) winnet::SetFrontMeter(&FrontMeterHook);
+  g_traffic_stop.store(false);
+  g_traffic_thread = std::thread(TrafficSampler);
+  fprintf(stderr, "traffic: metering on (%s, profile=%s, routes=%zu)\n",
+          tun ? "tunnel" : "system proxy", profile.c_str(), ids.size());
+}
+
+void MeterTunFlow(void*, const void* raw) {
+  const auto* r = static_cast<const AethMeterRecord*>(raw);
+  if (r == nullptr) return;
+  g_traffic.Meter(r->flow.protocol, r->flow.source_port, r->route, r->up, r->down,
+                  r->closed != 0, NowMs());
+}
+
 // The Android HybridRouter twin. zeptun (patched) asks RouteTunFlow once
 // per new TCP/UDP flow, on its engine thread, BEFORE the upstream dial:
 //   * the owner comes from the IP Helper owner tables (flow_owner_windows),
@@ -335,14 +481,18 @@ uint32_t RouteTunFlow(void*, const ZeptunFlow* flow, const char* name,
     } else if (flow->family == 6) {
       q.dst.assign(flow->destination, flow->destination + 16);
     }
-    if (policy->NeedsApp() && flow->family == 4) {
+    const bool metering = flow->protocol == 6 && g_traffic_on_tun.load();
+    if ((policy->NeedsApp() || metering) && flow->family == 4) {
       q.appPath = winnet::FlowOwnerPath(flow->protocol == 6, flow->source,
                                         flow->source_port,
                                         flow->destination_port);
-      if (q.appPath.empty()) routing::CountUnattributed();
+      if (q.appPath.empty() && policy->NeedsApp()) routing::CountUnattributed();
     }
     const routing::Decision d = policy->Decide(q);
     routing::CountDecision(*policy, d);
+    if (metering && d.kind != routing::Decision::Kind::kRefuse) {
+      g_traffic.FlowOpen(6, flow->source_port, q.appPath, q.domain, NowMs());
+    }
     routing::Layout layout;
     {
       std::lock_guard<std::mutex> lock(g_route_layout_mutex);
@@ -390,6 +540,13 @@ std::string InstallTunnelRouting(Zeptun* engine) {
     g_route_layout = layout;
   }
   g_routing_on_tun.store(true);
+  // Phase 2 — Traffic Analytics rides the same patch (optional symbol).
+  if (g_zeptun.set_meter_callback &&
+      g_zeptun.set_meter_callback(engine, &MeterTunFlow, nullptr) == ZEPTUN_OK) {
+    TrafficSessionBegin(*policy, layout.relay, true);
+  } else {
+    fprintf(stderr, "traffic: zeptun.dll has no meter ABI — analytics off\n");
+  }
   fprintf(stderr,
           "routing: TUN routed (tunnels=%d, direct relay %s, servers \"%s\"%s)\n",
           layout.tunnels, layout.relay ? "on" : ("off: " + relay_err).c_str(),
@@ -1939,6 +2096,7 @@ int StopTunnel() {
   }
 #ifdef _WIN32
   routing::Clear();
+  TrafficSessionEnd();
 #endif
   return g_tunnel.session;
 }
@@ -2692,6 +2850,12 @@ std::string SetSystemProxy(int port) {
     }
   } while (false);
   RegCloseKey(key);
+  // Phase 2 — a System Proxy session (no routed TUN) meters at the front.
+  if (err.empty() && !g_routing_on_tun.load()) {
+    if (const auto policy = routing::Current()) {
+      TrafficSessionBegin(*policy, true, false);
+    }
+  }
   return err;
 #else
   // v1.0.1 — save EVERY available backend, then set them all: gsettings
@@ -2853,7 +3017,10 @@ std::string ClearSystemProxy() {
   winnet::ProxyFrontStop();
   // Windows parity — a System Proxy session (no TUN) ends here: its routing
   // state goes with it. A TUN session keeps its policy until StopTunnel.
-  if (!g_routing_on_tun.load()) routing::Clear();
+  if (!g_routing_on_tun.load()) {
+    routing::Clear();
+    if (!g_traffic_on_tun.load()) TrafficSessionEnd();
+  }
   return err;
 #else
   std::string saved;
@@ -3186,6 +3353,104 @@ std::string RoutingStatusJson() {
   return routing::StatusJson(live);
 #else
   return "{\"live\":false,\"appRoutingSupported\":false}";
+#endif
+}
+
+// ---- Phase 2: Traffic Analytics + environment surface ----------------------
+
+#ifdef _WIN32
+namespace {  // the sampler's forward-declared helper (same unnamed namespace)
+void TunUpstream(int64_t* up, int64_t* down) {
+  *up = *down = -1;
+  // try_lock: StopTunnel holds the tunnel lock while it joins the sampler.
+  std::unique_lock<std::mutex> lock(g_tunnel_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  if (!g_tunnel.up || g_tunnel.engine == nullptr || !g_zeptun.stats) return;
+  ZeptunStats st{};
+  if (g_zeptun.stats(g_tunnel.engine, &st) != ZEPTUN_OK) return;
+  *up = static_cast<int64_t>(st.upstream_tx_bytes);
+  *down = static_cast<int64_t>(st.upstream_rx_bytes);
+}
+}  // namespace
+#endif
+
+void SetAnalyticsProfile(const std::string& profile) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  g_analytics_profile = profile;
+#else
+  (void)profile;
+#endif
+}
+
+std::string TrafficQueryJson(const std::string& query) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return g_traffic.QueryJson(query);
+#else
+  (void)query;
+  return "";
+#endif
+}
+
+std::string TrafficLiveJson() {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return g_traffic.LiveJson();
+#else
+  return "{\"running\":false,\"enabled\":false}";
+#endif
+}
+
+std::string TrafficConfigure(int enabled, int domains, int retentionDays) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  if (enabled >= 0) g_traffic.enabled = enabled != 0;
+  if (domains >= 0) g_traffic.domains = domains != 0;
+  if (retentionDays >= 0) g_traffic.retentionDays = retentionDays > 3650 ? 3650 : retentionDays;
+  if (enabled >= 0 || domains >= 0 || retentionDays >= 0) {
+    g_traffic.Prune(NowMs());
+    // The config lives in the same file: write it now.
+    const std::string text = g_traffic.Serialize();
+    const std::wstring tmp = TrafficPathW(".tmp");
+    if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
+      const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+      fclose(f);
+      if (ok) MoveFileExW(tmp.c_str(), TrafficPathW("").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+  }
+  return g_traffic.ConfigJson();
+#else
+  (void)enabled;
+  (void)domains;
+  (void)retentionDays;
+  return "{\"enabled\":false,\"domains\":false,\"retentionDays\":0,\"appAttribution\":false}";
+#endif
+}
+
+void TrafficClear() {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  g_traffic.Clear();
+  TrafficSave();
+#endif
+}
+
+std::string TrafficExport(const std::string& format) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return format == "json" ? g_traffic.ExportJson() : g_traffic.ExportCsv();
+#else
+  (void)format;
+  return "";
+#endif
+}
+
+std::string AppLabelOf(const std::string& path) {
+#ifdef _WIN32
+  return winnet::AppLabel(path);
+#else
+  return path;
 #endif
 }
 

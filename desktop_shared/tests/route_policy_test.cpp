@@ -264,7 +264,9 @@ int main() {
     Decision dir;
     dir.kind = Decision::Kind::kDirect;
     CHECK(ZeptunAnswer(dir, l, false) == 17);
-    CHECK(ZeptunAnswer(dir, l, true) == 3);   // UDP never to the TCP relay
+    // Phase 2: UDP direct rides the relay's UDP ASSOCIATE (same index as TCP).
+    CHECK(ZeptunAnswer(dir, l, true) == ZeptunAnswer(dir, l, false));
+    CHECK(ZeptunAnswer(dir, l, true) != 3);
     Layout norelay;
     RouteServersText(*p, 0, &norelay);
     CHECK(ZeptunAnswer(dir, norelay, false) == 3);  // fail-closed

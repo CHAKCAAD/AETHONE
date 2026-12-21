@@ -59,8 +59,9 @@ struct Layout {
 };
 // The route-server list for zeptun_set_route_servers ("" = none).
 std::string RouteServersText(const Policy& p, int relayPort, Layout* out);
-// One decision as a zeptun answer under `layout`. `udp`: the bypass relay
-// speaks TCP CONNECT only, so a direct UDP flow is rejected (the app falls
+// One decision as a zeptun answer under `layout`. `udp` is kept for the
+// ABI: since phase 2 the bypass relay serves UDP ASSOCIATE as well, so a
+// direct UDP flow goes to the relay like TCP (formerly rejected; the app fell
 // back — QUIC to TCP — instead of hanging on a dead association).
 uint32_t ZeptunAnswer(const Decision& d, const Layout& layout, bool udp);
 

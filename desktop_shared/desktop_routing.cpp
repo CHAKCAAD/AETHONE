@@ -127,7 +127,10 @@ uint32_t ZeptunAnswer(const Decision& d, const Layout& layout, bool udp) {
       }
       return kRouteReject;
     case Decision::Kind::kDirect:
-      if (!layout.relay || udp) return kRouteReject;
+      // Phase 2: the relay speaks UDP ASSOCIATE too (pinned to the
+      // physical uplink), so a direct UDP flow really leaves direct.
+      (void)udp;
+      if (!layout.relay) return kRouteReject;
       return kRouteBase + static_cast<uint32_t>(layout.tunnels - 1);
     case Decision::Kind::kRefuse:
       return kRouteReject;

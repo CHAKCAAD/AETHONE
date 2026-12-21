@@ -286,6 +286,22 @@ struct DesktopAppInfo {
 // The `installedApps` picker list (Windows; empty elsewhere).
 std::vector<DesktopAppInfo> ListInstalledApps();
 
+// ---- Windows parity phase 2: Traffic Analytics (traffic_ledger.h) --------
+// The Android trafficQuery / trafficLive / trafficConfig / trafficClear
+// contract (docs/traffic-analytics.md §5). Sessions start and end with the
+// routed TUN (zeptun meter) or the System Proxy front; the ledger persists
+// in <filesDir>/traffic.tsv. Empty / not-running answers off Windows.
+void SetAnalyticsProfile(const std::string& profile);
+std::string TrafficQueryJson(const std::string& query);
+std::string TrafficLiveJson();
+// -1 = keep; returns the config JSON.
+std::string TrafficConfigure(int enabled, int domains, int retentionDays);
+void TrafficClear();
+// format: csv | json
+std::string TrafficExport(const std::string& format);
+// The display label of an executable path (FileDescription, else its name).
+std::string AppLabelOf(const std::string& path);
+
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,
 // on Windows, the PAC server and the bypass relay. Called on quit, on
