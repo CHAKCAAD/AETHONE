@@ -114,9 +114,12 @@ class ConnectionDetailsPanel extends StatelessWidget {
                   width: 52 * s,
                   height: 52 * s,
                   alignment: Alignment.center,
+                  // Owner 2026-12-21: fully round only under look 3.
                   decoration: BoxDecoration(
                     color: AethColors.protoSheetChip,
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(
+                      AethShape.tile(52 * s, 16 * s),
+                    ),
                   ),
                   child: ProtocolGlyph(
                     id: protocol,
@@ -269,7 +272,7 @@ class ConnectionDetailsSheet extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: AethColors.accentConnected,
-                borderRadius: BorderRadius.circular(26 * s),
+                borderRadius: BorderRadius.circular(AethShape.field(52 * s, 16 * s)),
               ),
               child: Text(
                 strings.cdCopy,
