@@ -1,0 +1,250 @@
+# AETHONE — psiphon-ipv6-preresolve.patch (upgrade round 2026-12)
+# Upstream backport: Psiphon-Labs/psiphon-tunnel-core f334bffc (2026-10-20,
+# shipped in v2.0.42) "Avoid preresolved IPv6 addresses without an IPv6 route".
+# Applied by build_native.sh / build_native_desktop.sh onto the N1 fork pin
+# 2956a96 BEFORE psiphon-local-proxy-auth.patch. Applies cleanly (git
+# cherry-pick, no conflicts); resolver tests pass with go1.26.12.
+# Why: on IPv4-only mobile networks (common for Iranian carriers) a
+# preresolved AAAA answer made dials fail and burn establishment time.
+From 609bab6be2b04ca6ac350fd1f16c58c7d70e6c7b Mon Sep 17 00:00:00 2001
+From: Rod Hynes <rod-hynes@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 15:34:13 -0400
+Subject: [PATCH] Avoid preresolved IPv6 addresses without an IPv6 route
+
+(cherry picked from commit f334bffc0ead0de5ceb8709dd3c3f8320021c091)
+---
+ psiphon/common/resolver/resolver.go      | 81 +++++++++++++++++---
+ psiphon/common/resolver/resolver_test.go | 96 ++++++++++++++++++++++++
+ 2 files changed, 165 insertions(+), 12 deletions(-)
+
+diff --git a/psiphon/common/resolver/resolver.go b/psiphon/common/resolver/resolver.go
+index 2861d6a6..70677dfc 100644
+--- a/psiphon/common/resolver/resolver.go
++++ b/psiphon/common/resolver/resolver.go
+@@ -338,8 +338,7 @@ func NewResolver(networkConfig *NetworkConfig, networkID string) *Resolver {
+ 
+ // Stop clears the Resolver cache and resets metrics. Stop must be called only
+ // after ceasing all in-flight ResolveIP goroutines, or else the cache or
+-// metrics may repopulate. A Resolver may be resumed after calling Stop, but
+-// Update must be called first.
++// metrics may repopulate.
+ func (r *Resolver) Stop() {
+ 	r.mutex.Lock()
+ 	defer r.mutex.Unlock()
+@@ -375,9 +374,19 @@ func (r *Resolver) MakeResolveParameters(
+ 			return nil, errors.TraceNew("missing fronting dial domain")
+ 		}
+ 		if p.WeightedCoinFlip(parameters.DNSResolverPreresolvedIPAddressProbability) {
++
++			// Limitation: hasIPv6Route is the snapshot from the last
++			// ResolveIP or NewResolver, which may reflect a previous
++			// network. In practice, as called from psiphon.Controller in
++			// tunnel establishment, the stale window is small and any IPv6
++			// dials without a route fail fast. To eliminate this window,
++			// pass the current network ID to MakeResolveParameters and call
++			// updateNetworkState.
++
+ 			CIDRs := p.LabeledCIDRs(parameters.DNSResolverPreresolvedIPAddressCIDRs, frontingProviderID)
+-			if len(CIDRs) > 0 {
+-				CIDR := CIDRs[prng.Intn(len(CIDRs))]
++			hasIPv6Route, _ := r.getNetworkState()
++			CIDR := selectPreresolvedCIDR(CIDRs, hasIPv6Route)
++			if CIDR != "" {
+ 				IP, err := generateIPAddressFromCIDR(CIDR)
+ 				if err != nil {
+ 					return nil, errors.Trace(err)
+@@ -622,6 +631,14 @@ func (r *Resolver) ResolveIP(
+ 		}
+ 	}
+ 
++	// Use a snapshot of the current network state, including IPv6 routing and
++	// system DNS servers.
++	//
++	// Limitation: these values are used even if the network changes in the
++	// middle of a ResolveIP call; ResolveIP is not interrupted if the
++	// network changes.
++	hasIPv6Route, systemServers := r.getNetworkState()
++
+ 	// When PreresolvedIPAddress is set, tactics parameters determined the IP address
+ 	// in this case.
+ 	if params.PreresolvedIPAddress != "" && params.PreresolvedDomain == hostname {
+@@ -630,17 +647,13 @@ func (r *Resolver) ResolveIP(
+ 			// Unexpected case, as MakeResolveParameters selects the IP address.
+ 			return nil, errors.TraceNew("invalid IP address")
+ 		}
++		// Replayed parameters may have been selected with an IPv6 route.
++		if IP.To4() == nil && !hasIPv6Route {
++			return nil, errors.TraceNew("no IPv6 route for preresolved IP address")
++		}
+ 		return []net.IP{IP}, nil
+ 	}
+ 
+-	// Use a snapshot of the current network state, including IPv6 routing and
+-	// system DNS servers.
+-	//
+-	// Limitation: these values are used even if the network changes in the
+-	// middle of a ResolveIP call; ResolveIP is not interrupted if the
+-	// network changes.
+-	hasIPv6Route, systemServers := r.getNetworkState()
+-
+ 	// Use the standard library resolver when there's no GetDNSServers, or the
+ 	// system server list is otherwise empty, and no alternate DNS server is
+ 	// configured.
+@@ -1502,6 +1515,50 @@ func hasRoutableIPv6Interface() (bool, error) {
+ 	return false, nil
+ }
+ 
++// selectPreresolvedCIDR selects uniformly among eligible CIDRs.
++func selectPreresolvedCIDR(CIDRs []string, hasIPv6Route bool) string {
++	if len(CIDRs) == 0 {
++		return ""
++	}
++
++	// CIDRs were validated when parameters are applied. Masking before
++	// unmapping includes IPv4-mapped prefixes only when all addresses are IPv4.
++
++	isIPv4 := func(CIDR string) bool {
++		prefix, err := netip.ParsePrefix(CIDR)
++		return err == nil && prefix.Masked().Addr().Unmap().Is4()
++	}
++
++	CIDR := CIDRs[prng.Intn(len(CIDRs))]
++	if hasIPv6Route || isIPv4(CIDR) {
++		return CIDR
++	}
++
++	// Scan the list for IPv4 CIDRs only when the initial selection is IPv6
++	// and no IPv6 route is available.
++
++	count := 0
++	for _, CIDR := range CIDRs {
++		if isIPv4(CIDR) {
++			count++
++		}
++	}
++	if count == 0 {
++		return ""
++	}
++
++	index := prng.Intn(count)
++	for _, CIDR := range CIDRs {
++		if isIPv4(CIDR) {
++			if index == 0 {
++				return CIDR
++			}
++			index--
++		}
++	}
++	return ""
++}
++
+ func generateIPAddressFromCIDR(CIDR string) (net.IP, error) {
+ 	_, IPNet, err := net.ParseCIDR(CIDR)
+ 	if err != nil {
+diff --git a/psiphon/common/resolver/resolver_test.go b/psiphon/common/resolver/resolver_test.go
+index f497e31a..c53f87f3 100644
+--- a/psiphon/common/resolver/resolver_test.go
++++ b/psiphon/common/resolver/resolver_test.go
+@@ -923,3 +923,99 @@ func (s *testDNSServer) stop() {
+ 	s.server.PacketConn.Close()
+ 	s.server.Shutdown()
+ }
++
++func TestSelectPreresolvedCIDR(t *testing.T) {
++	IPv4 := []string{"1.1.1.1/32", "8.8.8.8/32"}
++	IPv6 := []string{"2606:4700:4700::1111/128", "2001:4860:4860::8888/128"}
++	mixed := []string{IPv4[0], IPv6[0], IPv6[1], IPv4[1]}
++	mapped := "::ffff:1.1.1.1/128"
++
++	for _, test := range []struct {
++		name         string
++		CIDRs        []string
++		hasIPv6Route bool
++		eligible     []string
++	}{
++		{"empty", nil, false, []string{""}},
++		{"IPv4", IPv4, false, IPv4},
++		{"IPv6_no_route", IPv6, false, []string{""}},
++		{"mixed_no_route", mixed, false, IPv4},
++		{"mixed_with_route", mixed, true, mixed},
++		{"mapped", []string{IPv6[0], mapped}, false, []string{mapped}},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			counts := make(map[string]int)
++			for _, CIDR := range test.eligible {
++				counts[CIDR] = 0
++			}
++			const samples = 4096
++			for i := 0; i < samples; i++ {
++				CIDR := selectPreresolvedCIDR(test.CIDRs, test.hasIPv6Route)
++				if _, ok := counts[CIDR]; !ok {
++					t.Fatalf("selected ineligible CIDR %q", CIDR)
++				}
++				counts[CIDR]++
++			}
++			// The initial selection and IPv4 fallback should together select
++			// eligible CIDRs uniformly. Use a wide tolerance to allow for random
++			// sampling variation.
++			expected := samples / len(test.eligible)
++			for CIDR, count := range counts {
++				if count < expected*4/5 || count > expected*6/5 {
++					t.Fatalf("CIDR %q selected %d times; expected about %d", CIDR, count, expected)
++				}
++			}
++		})
++	}
++}
++
++func TestPreresolvedIPv6Route(t *testing.T) {
++	hasIPv6Route := true
++	r := NewResolver(&NetworkConfig{
++		HasIPv6Route: func() bool { return hasIPv6Route },
++	}, "IPv6")
++	defer r.Stop()
++
++	p, err := parameters.NewParameters(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = p.Set("", 0, map[string]interface{}{
++		parameters.DNSResolverPreresolvedIPAddressProbability: 1.0,
++		parameters.DNSResolverPreresolvedIPAddressCIDRs: parameters.LabeledCIDRs{
++			"provider": []string{exampleIPv6CIDR},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	params, err := r.MakeResolveParameters(p.Get(), "provider", exampleDomain)
++	if err != nil || params.PreresolvedIPAddress == "" {
++		t.Fatalf("expected preresolved IPv6 address: params=%+v err=%v", params, err)
++	}
++	IPs, err := r.ResolveIP(context.Background(), "IPv6", params, exampleDomain)
++	if err != nil || len(IPs) != 1 || IPs[0].To4() != nil {
++		t.Fatalf("expected IPv6 result: IPs=%v err=%v", IPs, err)
++	}
++
++	// Reuse the selected parameters after changing to an IPv4-only network.
++	hasIPv6Route = false
++	IPs, err = r.ResolveIP(context.Background(), "IPv4", params, exampleDomain)
++	if err == nil || len(IPs) != 0 {
++		t.Fatalf("expected unavailable IPv6 route error: IPs=%v err=%v", IPs, err)
++	}
++
++	// New parameters must leave pre-resolution unset for this IPv6-only list.
++	params, err = r.MakeResolveParameters(p.Get(), "provider", exampleDomain)
++	if err != nil || params.PreresolvedIPAddress != "" || params.PreresolvedDomain != "" {
++		t.Fatalf("expected no preresolved address: params=%+v err=%v", params, err)
++	}
++
++	params.PreresolvedIPAddress = exampleIPv4
++	params.PreresolvedDomain = exampleDomain
++	IPs, err = r.ResolveIP(context.Background(), "IPv4", params, exampleDomain)
++	if err != nil || len(IPs) != 1 || IPs[0].String() != exampleIPv4 {
++		t.Fatalf("expected IPv4 result: IPs=%v err=%v", IPs, err)
++	}
++}
+-- 
+2.47.3
+

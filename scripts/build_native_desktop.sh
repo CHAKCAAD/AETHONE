@@ -662,6 +662,16 @@ esac
 echo "== [4/4] psiphon @ $PSIPHON_FORK_SHA (N1 pin) =="
 PSIPHON_SRC="$SRC_CACHE/psiphon-fork"
 clone_pin "$PSIPHON_FORK_REPO" "$PSIPHON_FORK_SHA" "$PSIPHON_SRC"
+# Upgrade round 2026-12 — upstream backport f334bffc (v2.0.42): no preresolved
+# IPv6 dial without an IPv6 route (same patch as the Android legs). The cached
+# tree is reset first (never double-applied); the patch is read from the
+# COMMITTED BLOB, not the working tree — the windows runner smudges text files
+# to CRLF (see the lyrebird note below), which git apply would refuse.
+git -C "$PSIPHON_SRC" checkout -- psiphon
+git -C "$SCRIPT_DIR" show "HEAD:scripts/psiphon-ipv6-preresolve.patch" \
+  | git -C "$PSIPHON_SRC" apply --whitespace=nowarn - \
+  || die "psiphon ipv6-preresolve patch does not apply to $PSIPHON_FORK_SHA"
+echo "[psiphon] ipv6-preresolve backport applied (from HEAD blob)"
 (
   cd "$PSIPHON_SRC"
   # v4.36k: GOAMD64=v1 restated explicitly (the script-scope export already

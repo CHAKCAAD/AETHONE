@@ -573,6 +573,14 @@ clone_pin "$PSIPHON_FORK_REPO" "$PSIPHON_FORK_SHA" "$PSIPHON_SRC"
 PSIPHON_AUTH_PATCH="$SCRIPT_DIR/psiphon-local-proxy-auth.patch"
 [ -f "$PSIPHON_AUTH_PATCH" ] || die "psiphon local-proxy-auth patch not found: $PSIPHON_AUTH_PATCH"
 git -C "$PSIPHON_SRC" checkout -- psiphon
+# Upgrade round 2026-12 — upstream backport f334bffc (v2.0.42): never dial a
+# preresolved IPv6 address on a network with no IPv6 route (IPv4-only
+# carriers). Applied first; the auth patch stacks on top unchanged.
+PSIPHON_IPV6_PATCH="$SCRIPT_DIR/psiphon-ipv6-preresolve.patch"
+[ -f "$PSIPHON_IPV6_PATCH" ] || die "psiphon ipv6-preresolve patch not found: $PSIPHON_IPV6_PATCH"
+git -C "$PSIPHON_SRC" apply --whitespace=nowarn "$PSIPHON_IPV6_PATCH" \
+  || die "psiphon ipv6-preresolve patch does not apply to $PSIPHON_FORK_SHA"
+echo "[psiphon] ipv6-preresolve backport applied ($(sha256sum "$PSIPHON_IPV6_PATCH" | cut -c1-16))"
 git -C "$PSIPHON_SRC" apply --whitespace=nowarn "$PSIPHON_AUTH_PATCH" \
   || die "psiphon local-proxy-auth patch does not apply to $PSIPHON_FORK_SHA"
 echo "[psiphon] local-proxy-auth patch applied ($(sha256sum "$PSIPHON_AUTH_PATCH" | cut -c1-16))"
