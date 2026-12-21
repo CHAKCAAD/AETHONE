@@ -5,7 +5,7 @@
 - Project: https://github.com/getlantern/radiance
 - License: GNU General Public License, version 3 (GPL-3.0)
 - License text: [licenses/RADIANCE-GPL-3.0.txt](licenses/RADIANCE-GPL-3.0.txt)
-- Go module pin: `github.com/getlantern/radiance v0.0.0-20261121161923-0c920c73b969`
+- Go module pin: `github.com/getlantern/radiance v0.0.0-20261220140122-f31be2dfd8fc` (upgrade round 2026-12; was 0c920c73b969)
   (see `native/lanternbridge/go.mod`)
 
 The Android sidecar (`liblantern.so`) is built from `native/lanternbridge`

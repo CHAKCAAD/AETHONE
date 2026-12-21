@@ -12,7 +12,7 @@
 # Output: $OUT/lantern.exe + $OUT/manifest.json.
 #
 # Pins:
-#   * Go 1.26.10 (lanternbridge go.mod `go 1.26.10`; GOTOOLCHAIN=local)
+#   * Go 1.26.12 (lanternbridge go.mod `go 1.26.12`; GOTOOLCHAIN=local)
 #   * GOAMD64=v1 + the math.archExp FMA floor (the build_native_desktop.sh
 #     rule for every shipped Go engine; the installer's PE audit checks it)
 #   * tags: novpn (SOCKS inbound, no TUN of its own) + the sing-box set
@@ -43,7 +43,7 @@ BRIDGE="$ROOT/native/lanternbridge"
 
 export GOTOOLCHAIN=local
 GOV="$(go env GOVERSION)"
-[ "$GOV" = "go1.26.10" ] || die "Go $GOV != pinned go1.26.10 (lanternbridge go.mod)"
+[ "$GOV" = "go1.26.12" ] || die "Go $GOV != pinned go1.26.12 (lanternbridge go.mod)"
 
 # The pre-FMA floor (identical to build_native_desktop.sh): Go's amd64
 # assembly math.Exp has a runtime-dispatched FMA path; disable it.

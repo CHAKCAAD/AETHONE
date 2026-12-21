@@ -1,7 +1,7 @@
 diff -ruN a/vpn/aethone_upstream.go b/vpn/aethone_upstream.go
---- a/vpn/aethone_upstream.go	1970-01-01 00:00:00.000000000 +0000
-+++ b/vpn/aethone_upstream.go	2026-12-16 13:46:33.296000000 +0000
-@@ -0,0 +1,274 @@
+--- a/vpn/aethone_upstream.go
++++ b/vpn/aethone_upstream.go
+@@ -0,0 +1,285 @@
 +package vpn
 +
 +// AETHONE «Lantern over WARP» (scripts/radiance-upstream-chain.patch).
@@ -251,6 +251,17 @@ diff -ruN a/vpn/aethone_upstream.go b/vpn/aethone_upstream.go
 +		case O.Endpoint:
 +			cp.Options = aethoneChainEndpoint(opts)
 +		}
++		// Server-sent detours (servers.Server.Detours, Radiance #833): the
++		// running tunnel adds them as outbounds of their own before the
++		// server (tunnel.addDetoursLocked), so the deepest one — the only
++		// hop with no detour of its own — must be chained too, or a server
++		// that dials through a detour would leave around the upstream.
++		// aethoneChainOutbound fills an EMPTY detour only, so every inner
++		// hop keeps pointing at the next. The stored server (and its
++		// CheckDetours content tags) is untouched: Clone gave us a copy.
++		for j, d := range cp.Detours {
++			cp.Detours[j] = aethoneChainOutbound(d)
++		}
 +		list.Servers[i] = cp
 +	}
 +	return list
@@ -277,9 +288,9 @@ diff -ruN a/vpn/aethone_upstream.go b/vpn/aethone_upstream.go
 +	return append(out, cfg.outbound(AethoneUpstreamTag)), nil
 +}
 diff -ruN a/vpn/aethone_upstream_test.go b/vpn/aethone_upstream_test.go
---- a/vpn/aethone_upstream_test.go	1970-01-01 00:00:00.000000000 +0000
-+++ b/vpn/aethone_upstream_test.go	2026-12-16 13:47:20.620000000 +0000
-@@ -0,0 +1,150 @@
+--- a/vpn/aethone_upstream_test.go
++++ b/vpn/aethone_upstream_test.go
+@@ -0,0 +1,174 @@
 +package vpn
 +
 +import (
@@ -430,10 +441,34 @@ diff -ruN a/vpn/aethone_upstream_test.go b/vpn/aethone_upstream_test.go
 +	assert.Equal(t, AethoneUpstreamTag, outs[1].Tag)
 +	assert.Equal(t, "", outs[1].Options.(*O.SOCKSOutboundOptions).Username, "no gate: no credentials")
 +}
++
++// Radiance #833 server-sent detours: the deepest hop (no detour of its own)
++// is chained through the upstream, inner hops keep their chain, and the
++// stored server is not modified.
++func TestAethoneChainServerDetours(t *testing.T) {
++	chainEnv(t, "127.0.0.1:1819", "", "")
++	deep := ssOutbound("deep~0123456789ab")
++	inner := ssOutbound("inner~ba9876543210")
++	inner.Options.(*O.ShadowsocksOutboundOptions).Detour = deep.Tag
++	out := ssOutbound("srv")
++	out.Options.(*O.ShadowsocksOutboundOptions).Detour = inner.Tag
++	srv := &servers.Server{Tag: "srv", Type: C.TypeShadowsocks, Options: out,
++		Detours: []O.Outbound{deep, inner}}
++
++	got := aethoneChainServers(servers.ServerList{Servers: []*servers.Server{srv}})
++	require.Len(t, got.Servers, 1)
++	g := got.Servers[0]
++	require.Len(t, g.Detours, 2)
++	assert.Equal(t, AethoneUpstreamTag, detourOf(t, g.Detours[0].Options), "deepest detour must dial through the upstream")
++	assert.Equal(t, deep.Tag, detourOf(t, g.Detours[1].Options), "inner detour keeps its chain")
++	assert.Equal(t, inner.Tag, detourOf(t, g.Options.(O.Outbound).Options), "server keeps dialing through its detours")
++	// the stored server is untouched
++	assert.Equal(t, "", detourOf(t, srv.Detours[0].Options))
++}
 diff -ruN a/vpn/boxoptions.go b/vpn/boxoptions.go
---- a/vpn/boxoptions.go	2026-12-16 13:45:55.980000000 +0000
-+++ b/vpn/boxoptions.go	2026-12-16 13:46:49.712000000 +0000
-@@ -461,6 +461,12 @@
+--- a/vpn/boxoptions.go
++++ b/vpn/boxoptions.go
+@@ -487,6 +487,12 @@
  	opts.Route.Rules = append(opts.Route.Rules, catchAllBlockerRule())
  	slog.Debug("Finished building options", "env", common.Env())
  
@@ -447,8 +482,8 @@ diff -ruN a/vpn/boxoptions.go b/vpn/boxoptions.go
  	if err != nil {
  		return opts, "", fmt.Errorf("validating options: %w", err)
 diff -ruN a/vpn/hostaccess.go b/vpn/hostaccess.go
---- a/vpn/hostaccess.go	2026-12-16 13:45:55.980000000 +0000
-+++ b/vpn/hostaccess.go	2026-12-16 13:46:49.712000000 +0000
+--- a/vpn/hostaccess.go
++++ b/vpn/hostaccess.go
 @@ -44,7 +44,9 @@
  	for i, srv := range list.Servers {
  		list.Servers[i] = srv.WithTLSVerification()
@@ -461,14 +496,16 @@ diff -ruN a/vpn/hostaccess.go b/vpn/hostaccess.go
  
  func dropDenied(kind, tag string, err error) bool {
 diff -ruN a/vpn/vpn.go b/vpn/vpn.go
---- a/vpn/vpn.go	2026-12-16 13:45:55.980000000 +0000
-+++ b/vpn/vpn.go	2026-12-16 13:46:55.428000000 +0000
-@@ -1100,6 +1100,13 @@
- 	for _, ob := range outbounds {
+--- a/vpn/vpn.go
++++ b/vpn/vpn.go
+@@ -1124,6 +1124,15 @@
  		tags = append(tags, ob.Tag)
  	}
+ 	outbounds = append(outbounds, via...)
 +	// AETHONE «Lantern over WARP»: the probes take the chained road too
-+	// (the upstream outbound joins this standalone box, not the tags).
++	// (the upstream outbound joins this standalone box, not the tags). Runs
++	// after the server-sent detours (`via`) join, so a probed outbound that
++	// detours through one keeps its detour and the detour itself is chained.
 +	chained, chainErr := aethoneChainStandalone(outbounds)
 +	if chainErr != nil {
 +		return nil, chainErr

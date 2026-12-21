@@ -14,7 +14,7 @@
 # road libpsiphon.so / liblyrebird.so take.
 #
 # Pins:
-#   * Go 1.26.10 (lanternbridge go.mod `go 1.26.10`; GOTOOLCHAIN=local)
+#   * Go 1.26.12 (lanternbridge go.mod `go 1.26.12`; GOTOOLCHAIN=local)
 #   * NDK r26d (26.3.11579264) — AETHONE's frozen NDK
 #   * Radiance v0.0.0-20261121161923-0c920c73b969 (go.mod / go.sum)
 #   * tags: novpn (SOCKS inbound, no TUN) + sing-box feature set
@@ -53,7 +53,7 @@ CXX="${CC%-clang}-clang++"
 
 export GOTOOLCHAIN=local
 GOV="$(go env GOVERSION)"
-[ "$GOV" = "go1.26.10" ] || die "Go $GOV != pinned go1.26.10 (lanternbridge go.mod)"
+[ "$GOV" = "go1.26.12" ] || die "Go $GOV != pinned go1.26.12 (lanternbridge go.mod)"
 
 TAGS="novpn,with_gvisor,with_quic,with_wireguard,with_utls,with_grpc"
 # 16 KB page alignment (Android 15+), full RELRO — same rules as the other
