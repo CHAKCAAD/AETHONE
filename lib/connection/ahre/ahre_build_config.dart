@@ -1,12 +1,20 @@
-/// AHRE — the ONE audited source of the feature flags' build-time values
-/// (Device Acceptance «Build B», owner decision 2026-12-18).
+/// AHRE — the ONE audited source of the feature flags' build-time values.
 ///
-/// Every flag is a compile-time `--dart-define` and is honoured only when
-/// ALL of these hold:
-///  1. the build is NOT release mode ([kReleaseMode] is a compile-time
-///     constant: in a release build every expression below folds to
-///     `false` and the flag code is tree-shaken — passing every define to
-///     `flutter build apk --release` changes nothing);
+/// Two ways a flag is on:
+///
+/// A. PRODUCTION (owner decision 2026-12-21, after device testing of the
+///    Build B «B-ALL» set): every AHRE capability — orchestrator,
+///    supervisor, tunReuse, nativeRetarget, preflight — is ON in every
+///    release build. `AHRE_PRODUCTION` defaults to [kReleaseMode]; a
+///    release built with `--dart-define=AHRE_PRODUCTION=false` is the kill
+///    switch (all flags off), and a debug/profile app build passes
+///    `--dart-define=AHRE_PRODUCTION=true` to match release. The plain
+///    `flutter test` binary has no define, so unit tests keep the old
+///    all-off defaults and turn flags on per test.
+///
+/// B. BUILD B (Device Acceptance test build, owner decision 2026-12-18):
+///    honoured only when ALL of these hold:
+///  1. the build is NOT release mode;
 ///  2. `AHRE_TEST_BUILD=true` (the explicit test-build authorisation);
 ///  3. the flag's own define is `true`;
 ///  4. the flags it depends on are effective (the dependency is real in the
@@ -17,9 +25,10 @@
 ///                                         supervisor's recovery dials)
 ///       nativeRetarget → supervisor     (same seam)
 ///       preflight      → orchestrator   (it runs inside the walk).
-/// There is no runtime toggle and nothing is persisted: a Build B APK is
-/// rebuilt to change its flags. The Android package of such a build is
-/// separated by Gradle (`-P ahreTest=true`, debug build type only).
+///    Its label, logcat journal mirror and separate Android package
+///    (`-P ahreTest=true`, debug build type only) stay test-only: a
+///    release never carries them.
+/// There is no runtime toggle and nothing is persisted.
 library;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -34,19 +43,27 @@ abstract final class AhreBuildConfig {
   );
   static const bool _preflight = bool.fromEnvironment('AHRE_PREFLIGHT');
 
+  /// Production default: on in release, overridable by `AHRE_PRODUCTION`.
+  static const bool production = bool.fromEnvironment(
+    'AHRE_PRODUCTION',
+    defaultValue: kReleaseMode,
+  );
+
   /// A Build B binary (non-release + explicit authorisation).
   static const bool testBuild = !kReleaseMode && _testBuild;
 
-  static const bool orchestrator = testBuild && _orchestrator;
-  static const bool supervisor = orchestrator && _supervisor;
-  static const bool tunReuse = supervisor && _tunReuse;
-  static const bool nativeRetarget = supervisor && _nativeRetarget;
-  static const bool preflight = orchestrator && _preflight;
+  static const bool orchestrator = production || (testBuild && _orchestrator);
+  static const bool supervisor = production || (orchestrator && _supervisor);
+  static const bool tunReuse = production || (supervisor && _tunReuse);
+  static const bool nativeRetarget =
+      production || (supervisor && _nativeRetarget);
+  static const bool preflight = production || (orchestrator && _preflight);
 
   /// The resolution rule as a pure function (tests check it for every
   /// combination, release mode included).
   static Map<String, bool> resolve({
     required bool releaseMode,
+    bool? production,
     required bool testBuild,
     required bool orchestrator,
     required bool supervisor,
@@ -54,16 +71,18 @@ abstract final class AhreBuildConfig {
     required bool nativeRetarget,
     required bool preflight,
   }) {
+    final p = production ?? releaseMode;
     final t = !releaseMode && testBuild;
-    final o = t && orchestrator;
-    final s = o && supervisor;
+    final o = p || (t && orchestrator);
+    final s = p || (o && supervisor);
     return {
+      'production': p,
       'testBuild': t,
       'orchestrator': o,
       'supervisor': s,
-      'tunReuse': s && tunReuse,
-      'nativeRetarget': s && nativeRetarget,
-      'preflight': o && preflight,
+      'tunReuse': p || (s && tunReuse),
+      'nativeRetarget': p || (s && nativeRetarget),
+      'preflight': p || (o && preflight),
     };
   }
 

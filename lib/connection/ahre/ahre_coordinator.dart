@@ -23,9 +23,9 @@ import 'route_policy.dart';
 import 'route_scorer.dart';
 import 'route_store.dart';
 
-/// Feature flags. Compile-time defaults from [AhreBuildConfig] — always
-/// false in release mode and in every build without `AHRE_TEST_BUILD`;
-/// each flips for users only after its gate (device acceptance + approval).
+/// Feature flags. Compile-time defaults from [AhreBuildConfig] — all ON in
+/// release (production, owner decision 2026-12-21; kill switch
+/// `AHRE_PRODUCTION=false`), opt-in in a Build B, off in the test binary.
 abstract final class AhreFlags {
   /// M3: family AUTO walks through the orchestrator.
   static bool orchestrator = AhreBuildConfig.orchestrator;
@@ -48,6 +48,7 @@ abstract final class AhreFlags {
     'tunReuse': tunReuse,
     'nativeRetarget': nativeRetarget,
     'preflight': preflight,
+    'production': AhreBuildConfig.production,
     'testBuild': AhreBuildConfig.testBuild,
   };
 }

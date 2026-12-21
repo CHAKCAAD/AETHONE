@@ -2166,10 +2166,12 @@ jobs:
       # DeviceTestReceiver (DUMP-permission + debug.aethone.shieldtest gated);
       # release builds never contain it (gated in device-test-apk). Built
       # before the preview so app-debug.apk is not overwritten.
+      # AHRE is production (owner 2026-12-21): release turns it on by
+      # default; this debug build passes AHRE_PRODUCTION=true to match.
       - name: Build device-test DA APK (debuggable, arm64-only, real engines — NOT a release)
         run: |
           set -euo pipefail
-          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64 --dart-define=AHRE_PRODUCTION=true
           mkdir -p devtest
           cp build/app/outputs/flutter-apk/app-debug.apk devtest/app-da-debug-arm64.apk
           ls -la devtest/
@@ -2301,9 +2303,10 @@ jobs:
           fi
           grep -q "ahreTest=true is debug-only" ahre-guard1.log || { echo "::error::guard 1 failed for another reason"; tail -40 ahre-guard1.log; exit 1; }
           echo "guard 1 PASS: release + -P ahreTest refused" | tee -a "$OUT/MATRIX.txt"
-          # Guard 2: a release build WITH every AHRE define keeps every flag
-          # OFF (kReleaseMode folds AhreBuildConfig to false): the Build B
-          # label string must not exist in the AOT snapshot.
+          # Guard 2: a release build WITH every AHRE define is still not a
+          # Build B (kReleaseMode folds testBuild to false): the Build B
+          # label string must not exist in the AOT snapshot. (AHRE itself is
+          # ON in release since 2026-12-21 — AhreBuildConfig.production.)
           bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
             flutter build apk --release --target-platform android-arm64 \
               --dart-define=AHRE_TEST_BUILD=true --dart-define=AHRE_ORCHESTRATOR=true \
