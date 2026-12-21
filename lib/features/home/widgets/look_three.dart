@@ -426,7 +426,7 @@ class Look3BottomRow extends StatelessWidget {
                       color: AethColors.topTile,
                       shape: BoxShape.circle,
                     ),
-                    child: ProtocolGlyph(id: protocol, size: 26 * s),
+                    child: ProtocolGlyph(id: protocol, size: 20 * s),
                   ),
                 ),
               ),

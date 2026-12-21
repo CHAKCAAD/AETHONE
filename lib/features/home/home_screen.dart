@@ -469,6 +469,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       // Look 3: the map fills the whole background.
                       height: isLookThree ? size.height : size.height * 0.56,
                       showCity: !isLookOne,
+                      // Look 3 (owner): the city sits ABOVE the marker.
+                      cityAbove: isLookThree,
                     ),
                   ),
                 SafeArea(
@@ -587,7 +589,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ] else ...[
                         // v5 «نمای 2» — the pill rides ABOVE the hero.
-                        SizedBox(height: AethGeometry.gapTopbarToPill * s),
+                        // 2026-12-21 (owner): a little lower, clear of the
+                        // exit-city tag under the map marker.
+                        SizedBox(
+                          height: (AethGeometry.gapTopbarToPill + 26) * s,
+                        ),
                         StatusPill(state: store.state, style: style),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address

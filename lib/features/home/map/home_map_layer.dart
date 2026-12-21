@@ -77,6 +77,7 @@ class HomeMapLayer extends StatefulWidget {
     required this.controller,
     required this.height,
     this.showCity = false,
+    this.cityAbove = false,
   });
 
   final HomeMapController controller;
@@ -84,6 +85,9 @@ class HomeMapLayer extends StatefulWidget {
   /// 2026-12-21 (owner) — looks 2 and 3 name the exit city under the
   /// marker once the tunnel is up.
   final bool showCity;
+
+  /// Look 3 — the city tag sits above the marker instead of under it.
+  final bool cityAbove;
 
   /// The band the map occupies from the top of the screen.
   final double height;
@@ -297,10 +301,11 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     final city = st.kind == HomeMapKind.exitPoint ? st.city : null;
     final duration = motionDuration(_style, MotionDurations.state);
     final h = 26 * s;
+    final markerY = widget.height * HomeMapLayer.anchor.dy;
     return Positioned(
       left: 0,
       right: 0,
-      top: widget.height * HomeMapLayer.anchor.dy + 14 * s,
+      top: widget.cityAbove ? markerY - 14 * s - h : markerY + 14 * s,
       child: IgnorePointer(
         child: Center(
           child: AnimatedSwitcher(
@@ -310,7 +315,9 @@ class _HomeMapLayerState extends State<HomeMapLayer>
               opacity: a,
               child: ScaleTransition(
                 scale: Tween(begin: 0.85, end: 1.0).animate(a),
-                alignment: Alignment.topCenter,
+                alignment: widget.cityAbove
+                    ? Alignment.bottomCenter
+                    : Alignment.topCenter,
                 child: child,
               ),
             ),
