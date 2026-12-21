@@ -158,3 +158,37 @@ AETHONE — during reconnects, core crashes and AETHONE crashes.
    by provider GUID; a watchdog in the elevated runner as last resort.
 3. Needs the elevated helper path the TUN already uses; tested first in a
    VM with a scripted "remove all by provider" escape hatch.
+
+---
+
+# Phase 3 (2026-12-21) — network watcher shipped; Kill Switch + Data Manager designed
+
+* **Network-change watcher (implemented):** `windows_net_watch.cpp` —
+  `NotifyIpInterfaceChange` + `NotifyRouteChange2` (default routes only) wake
+  a worker; after 1.5 s of quiet it snapshots the underlying network (our
+  Wintun adapter excluded) and `net_watch_text.cpp` classifies
+  available / lost / switched / validated (Windows NCSI via
+  INetworkListManager) / link-changed. Sent as `onNetworkEvent`, the exact
+  Android NetworkWatch contract that `network_recovery.dart` already
+  consumes: AHRE recovery now waits for a usable network instead of burning
+  failover on a dead uplink, and wakes at once on a switch. Captive portals
+  are reported `captive:false` (Windows gives a desktop app no reliable
+  portal flag); the probe decides. Rate gate: 6 events / 10 s.
+* **Kill Switch:** design for review in `docs/windows-killswitch.md`
+  (nothing installed).
+* **Smart Data Manager (design):**
+  * Accounting: the Traffic Analytics ledger (in-AETHONE traffic per app —
+    tunnel + System Proxy front) is the enforcement-exact source, like the
+    Android fallback "Aethone tunnel only". Whole-machine per-app numbers
+    (Settings › Network › Data usage) come from SRUM, which has no public
+    per-app API for desktop apps; `ConnectionProfile.GetAttributedNetworkUsageAsync`
+    (WinRT) is the candidate and must be verified on Windows (package
+    identity may be required) before it is relied on.
+  * Enforcement: the route callback answers REJECT for an over-limit app's
+    new flows (TUN), the front refuses its requests (System Proxy), open
+    flows end through `zeptun_revalidate_flows` (already in the patch) and
+    the front's per-app socket set.
+  * Per-network limits: metered / Wi-Fi / Ethernet / cellular from
+    `networkContext` (phase 2); alerts through the existing tray balloon.
+  * Port order: rules + windows (pure, host-tested) → enforcement → channel
+    (`dm*` contract) → enable `DmClient.supported` on Windows.
