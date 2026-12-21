@@ -2,6 +2,7 @@
 #include "traffic_ledger.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <set>
 #include <sstream>
@@ -129,7 +130,7 @@ void Ledger::FlowOpen(int proto, uint16_t sport, const std::string& app,
   FlowInfo f;
   f.app = app.empty() ? kUnattributed : app;
   std::string d = domain;
-  std::transform(d.begin(), d.end(), d.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::transform(d.begin(), d.end(), d.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   while (!d.empty() && d.back() == '.') d.pop_back();
   f.domain = d;
   f.lastSeen = nowMs;
@@ -175,7 +176,7 @@ void Ledger::Add(const std::string& app, const std::string& routeId, const std::
   std::lock_guard<std::mutex> lock(mu_);
   if (!running_ || (up == 0 && down == 0 && !newFlow)) return;
   std::string d = domain;
-  std::transform(d.begin(), d.end(), d.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::transform(d.begin(), d.end(), d.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   BookLocked(app.empty() ? kUnattributed : app, routeId.empty() ? profile_ : routeId, d, up,
              down, newFlow, nowMs);
   // Front bytes never touch the TUN counters: no unmeasured share.
