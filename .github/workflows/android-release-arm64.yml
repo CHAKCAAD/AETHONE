@@ -43,8 +43,8 @@ env:
 
   # ---------- exact tool pins — identical to native-ci.yml ----------
   RUST_VERSION:       "1.99.1"
-  GO_VERSION:         "1.26.3"
-  LANTERN_GO_VERSION: "1.26.10"
+  GO_VERSION:         "1.26.12"
+  LANTERN_GO_VERSION: "1.26.12"
   ZIG_VERSION:        "0.16.0"
   ZIG_SHA256_X86_64:  70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
   NDK_VERSION:        "r26d"

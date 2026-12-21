@@ -58,13 +58,13 @@ env:
   PSIPHON_FORK_SHA:  2956a96b56fe09b99e72a8eb4bed3e79d29e3543
   # ---------- exact tool pins — identical to native-ci.yml ----------
   RUST_VERSION: "1.99.1"
-  GO_VERSION:   "1.26.3"
+  GO_VERSION:   "1.26.12"
   ZIG_VERSION:  "0.16.0"
   ZIG_SHA256_X86_64_WINDOWS: 68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e
   FLUTTER_VERSION: "3.47.9"
   # r32 Lantern — the sidecar's own pin (native/lanternbridge go.mod
-  # `go 1.26.10`), identical to native-ci.yml / android-release-arm64.yml.
-  LANTERN_GO_VERSION: "1.26.10"
+  # `go 1.26.12`), identical to native-ci.yml / android-release-arm64.yml.
+  LANTERN_GO_VERSION: "1.26.12"
   # «Tor over WARP» on Windows — the official C Tor from the Tor Expert
   # Bundle (latest stable at pin time: https://dist.torproject.org/torbrowser/
   # 16.0.4/). The sha256 is the bundle's line in that directory's

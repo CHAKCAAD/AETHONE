@@ -356,8 +356,8 @@ env:
 
   # ---------- exact tool pins (directive 3 of report v3) ----------
   RUST_VERSION:      "1.99.1"     # stable channel 2026-10-15; Aether ships no rust-toolchain, CI pins it
-  GO_VERSION:        "1.26.3"     # fork go.mod: `toolchain go1.26.3`; GOTOOLCHAIN=local forbids silent switches
-  LANTERN_GO_VERSION: "1.26.10"   # native/lanternbridge go.mod `go 1.26.10` (Radiance pin needs it)
+  GO_VERSION:        "1.26.12"    # upgrade round 2026-12 (was 1.26.3; fork go.mod `toolchain go1.26.3` is a MINIMUM): stdlib security fixes 1.26.4–1.26.12, lyrebird 0.10.2 needs >= 1.26.10; GOTOOLCHAIN=local forbids silent switches
+  LANTERN_GO_VERSION: "1.26.12"   # native/lanternbridge go.mod `go 1.26.12` (Radiance f31be2df requires it)
   ZIG_VERSION:       "0.16.0"     # zeptun 1.1.3 requirement (README: "Zig 0.16.0 is the only requirement")
   ZIG_SHA256_X86_64: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
   # v4.36 desktop round — the same Zig pin for the WINDOWS runner (zip form);
