@@ -38,6 +38,20 @@ import 'bottom_panel.dart' show BottomPanel;
 import 'connect_core.dart' show connectGlyphFor;
 import 'glow_pill.dart' show SpeedTestButton;
 
+/// 2026-12-21 (owner) — the protocol disc's glyph size, optically
+/// balanced: the wide WireGuard / MASQUE marks and the solid Auto crown set
+/// the visual weight at 20px; the narrower or lighter marks are scaled up
+/// until they read as the same size (measured on the rendered sheet).
+double look3ProtocolGlyphSize(ProtocolId id) =>
+    20 *
+    switch (id) {
+      ProtocolId.auto || ProtocolId.masque || ProtocolId.wireguard => 1.0,
+      ProtocolId.mim => 1.2,
+      ProtocolId.psiphonOnly || ProtocolId.psiphonReverse => 1.45,
+      ProtocolId.lantern || ProtocolId.lanternReverse => 1.5,
+      _ => 1.35, // Gool / Gool classic, the Tor marks, the Chain marks
+    };
+
 /// The engine is walking toward a session.
 bool look3Walking(VpnState s) =>
     s == VpnState.starting ||
@@ -426,7 +440,10 @@ class Look3BottomRow extends StatelessWidget {
                       color: AethColors.topTile,
                       shape: BoxShape.circle,
                     ),
-                    child: ProtocolGlyph(id: protocol, size: 20 * s),
+                    child: ProtocolGlyph(
+                      id: protocol,
+                      size: look3ProtocolGlyphSize(protocol) * s,
+                    ),
                   ),
                 ),
               ),
@@ -599,8 +616,10 @@ class _Look3SlideState extends State<Look3Slide>
         // small inset all round, so the track reads as a rail around it.
         final inset = 6 * s;
         final knob = h - 2 * inset;
-        final travel =
-            (box.maxWidth - knob - 2 * inset).clamp(0.0, double.infinity);
+        final travel = (box.maxWidth - knob - 2 * inset).clamp(
+          0.0,
+          double.infinity,
+        );
         return Semantics(
           button: true,
           label: label,

@@ -18,6 +18,7 @@ import 'package:aethone/core/accent.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/core/app_assets.dart';
 import 'package:aethone/features/shared/protocol_glyph.dart';
+import 'package:aethone/features/home/widgets/look_three.dart';
 import 'package:aethone/core/design_tokens.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/map/ip_location_provider.dart';
@@ -282,7 +283,7 @@ void main() {
                         color: AethColors.topTile,
                         shape: BoxShape.circle,
                       ),
-                      child: ProtocolGlyph(id: id, size: 20),
+                      child: ProtocolGlyph(id: id, size: look3ProtocolGlyphSize(id)),
                     ),
                     const SizedBox(height: 4),
                     Text(id.name, style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 10, color: AethColors.textPrimary)),
