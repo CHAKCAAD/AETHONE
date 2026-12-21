@@ -600,6 +600,22 @@ abstract final class AethGeometry {
   static const double topTileIcon = 32;
   static const double topTileRadius = 16;
 
+  // -------------------------------------------------------------------
+  // 2026-12-21 — «نمای ۳ (سایفون)», the owner's wireframes (402×874):
+  // the status orb Ø192 (Ø224 connected) centred at y 370; the stats row
+  // 53 tall at y 548 (the speed circle 53², the stat chips 53²); the flag
+  // wheel as look 2; the bottom row 62 tall at y 775 (protocol disc 62²
+  // at x 33 · status disc 62² at x 110 · the slide track 259 → 182 wide,
+  // its knob 62²) with the 37px bottom margin.
+  // -------------------------------------------------------------------
+  static const double look3OrbSize = 192;
+  static const double look3OrbSizeConnected = 224;
+  static const double look3SpeedSize = 53;
+  static const double look3StatChip = 53;
+  static const double look3RowHeight = 62;
+  static const double look3RowGap = 15;
+  static const double look3OrbShadowBlur = 34;
+
   /// Brand mark behind the wordmark (آیکون اپ/2.svg) — measured on the
   /// reference frames: 37×39 px centered on the wordmark center.
   static const double brandMarkSize = 38;
@@ -1537,4 +1553,35 @@ abstract final class AethSurface {
     AethThemeSync.palette.accent,
     0.18 + (0.10 - 0.18) * _t,
   )!;
+}
+
+/// 2026-12-21 (owner) — «نمای ۳ (سایفون)»: the shape language follows the
+/// home look. While look 3 is picked, the small round controls (the top
+/// tiles, the settings search field) reach their FULL rounding (a circle /
+/// a pill) and the cards only get a little rounder — the owner's rule:
+/// «اگه گرد کردن گوشه های یک کارت باعث زشتی اون میشه نباید … به گرد ترین
+/// حالت برسه». [ConnectionStore.homeLook] keeps [rounder] in sync; every
+/// reader runs at build time, so the next rebuild (the store notifies)
+/// picks the new shape up.
+abstract final class AethShape {
+  static bool rounder = false;
+
+  /// A square control of side [side] (already scaled): a circle under look
+  /// 3, else the standing [baseRadius] (already scaled).
+  static double tile(double side, double baseRadius) =>
+      rounder ? side / 2 : baseRadius;
+
+  /// A single-line field / bar of height [height] (already scaled): a pill
+  /// under look 3, else [baseRadius].
+  static double field(double height, double baseRadius) =>
+      rounder ? height / 2 : baseRadius;
+
+  /// A card: a little rounder under look 3 (×1.3, never a pill).
+  static double card(double baseRadius) =>
+      rounder ? baseRadius * 1.3 : baseRadius;
+
+  /// The flag clip's corner as a fraction of its side: circles under look
+  /// 3 (the owner: «گردی گوشه ها به بیشترین حالت»), else the round-27 0.30.
+  static double get flagRadiusFactor =>
+      rounder ? 0.5 : AethGeometry.flagRadiusFactor;
 }

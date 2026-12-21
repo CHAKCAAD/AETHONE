@@ -402,6 +402,11 @@ class AppStrings {
   String get secHomeLook => _v['secHomeLook']!;
   String get lookOne => _v['lookOne']!;
   String get lookTwo => _v['lookTwo']!;
+  String get lookThree => _v['lookThree']!;
+  String get swipeToConnect => _v['swipeToConnect']!;
+  String get swipeStop => _v['swipeStop']!;
+  String get swipeDisconnect => _v['swipeDisconnect']!;
+  String get swipeHint => _v['swipeHint']!;
 
   // v4.40 — the display mode (night / light / AUTO — owner round 15)
   String get secThemeMode => _v['secThemeMode']!;
@@ -987,6 +992,11 @@ class AppStrings {
       'secHomeLook': 'نمای صفحهٔ اصلی',
       'lookOne': 'نمای ۱',
       'lookTwo': 'نمای ۲',
+      'lookThree': 'سایفون',
+      'swipeToConnect': 'برای اتصال بکشید',
+      'swipeStop': 'توقف',
+      'swipeDisconnect': 'قطع اتصال',
+      'swipeHint': 'بکشید',
       'secMotion': 'انیمیشن',
       'motionStandard': 'استاندارد',
       'motionSmooth': 'نرم',
@@ -1415,6 +1425,11 @@ class AppStrings {
       'secHomeLook': 'Home screen look',
       'lookOne': 'Look 1',
       'lookTwo': 'Look 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Slide to connect',
+      'swipeStop': 'Stop',
+      'swipeDisconnect': 'Disconnect',
+      'swipeHint': 'Slide',
       'secMotion': 'Animation',
       'motionStandard': 'Standard',
       'motionSmooth': 'Smooth',
@@ -1839,6 +1854,11 @@ class AppStrings {
       'secHomeLook': 'Вид главного экрана',
       'lookOne': 'Вид 1',
       'lookTwo': 'Вид 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Сдвиньте для подключения',
+      'swipeStop': 'Стоп',
+      'swipeDisconnect': 'Отключить',
+      'swipeHint': 'Сдвиньте',
       'secMotion': 'Анимация',
       'motionStandard': 'Стандартная',
       'motionSmooth': 'Плавная',
@@ -2263,6 +2283,11 @@ class AppStrings {
       'secHomeLook': '主屏样式',
       'lookOne': '样式一',
       'lookTwo': '样式二',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': '滑动以连接',
+      'swipeStop': '停止',
+      'swipeDisconnect': '断开连接',
+      'swipeHint': '滑动',
       'secMotion': '动画',
       'motionStandard': '标准',
       'motionSmooth': '柔和',
@@ -2697,6 +2722,11 @@ class AppStrings {
       'secHomeLook': 'Esasy ekranyň görnüşi',
       'lookOne': 'Görnüş 1',
       'lookTwo': 'Görnüş 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Birikmek üçin süýşüriň',
+      'swipeStop': 'Bes et',
+      'swipeDisconnect': 'Birikmäni kes',
+      'swipeHint': 'Süýşüriň',
       'secMotion': 'Animasiýa',
       'motionStandard': 'Standart',
       'motionSmooth': 'Ýumşak',

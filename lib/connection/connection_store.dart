@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import '../core/app_assets.dart';
 import '../core/accent.dart';
 import '../core/app_theme.dart';
+import '../core/design_tokens.dart' show AethShape;
 import '../core/motion.dart';
 import 'connection_state.dart';
 import 'core_log.dart';
@@ -37,7 +38,8 @@ import 'protection_channel.dart';
 
 /// The two selectable home-screen looks (owner: identical logic, different
 /// layout — report §11.2).
-enum HomeLook { one, two }
+/// 2026-12-21 — [psiphon] is «نمای ۳ (سایفون)» (persisted as `psiphon`).
+enum HomeLook { one, two, psiphon }
 
 /// Owner round 25 (item 7) — the protocol picker's layout: [tiles] is the
 /// standing 2-column compact tile grid (default); [gallery] the
@@ -938,7 +940,14 @@ class ConnectionStore extends ChangeNotifier
     notifyListeners();
   }
 
-  HomeLook homeLook = HomeLook.one;
+  HomeLook _homeLook = HomeLook.one;
+
+  /// The home look; look 3 also rounds the shape language ([AethShape]).
+  HomeLook get homeLook => _homeLook;
+  set homeLook(HomeLook look) {
+    _homeLook = look;
+    AethShape.rounder = look == HomeLook.psiphon;
+  }
   /// Round 27 — the fresh-install (and corrupt-value) default is Dynamic
   /// (پویا); a saved pick is restored untouched.
   MotionStyle animationStyle = MotionStyle.dynamic;

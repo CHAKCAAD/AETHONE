@@ -293,7 +293,7 @@ void main() {
     }
   });
 
-  testWidgets('home look tiles sit side by side, not full width', (
+  testWidgets('home look tiles sit side by side (three since look 3)', (
     tester,
   ) async {
     _phone(tester, h: 2400);
@@ -306,7 +306,9 @@ void main() {
     });
     final look = tiles('home-look');
     final theme = tiles('theme-pick');
-    expect(look, findsNWidgets(2));
+    // 2026-12-21 — look 3 («سایفون») makes it three tiles, a full row like
+    // the theme picker.
+    expect(look, findsNWidgets(3));
     expect(theme, findsNWidgets(3));
     Rect span(Finder f) {
       final rects = [for (final e in f.evaluate()) tester.getRect(find.byWidget(e.widget))];
@@ -320,8 +322,8 @@ void main() {
     final a = tester.getSize(find.byWidget(look.evaluate().first.widget));
     final b = tester.getSize(find.byWidget(theme.evaluate().first.widget));
     expect(a.width, closeTo(b.width, 0.5));
-    // …but the pair is narrower than the card's content and centred.
-    expect(lookSpan.width, lessThan(themeSpan.width * 0.8));
+    // …side by side and centred like the theme row.
+    expect(lookSpan.width, closeTo(themeSpan.width, 1.0));
     expect(lookSpan.center.dx, closeTo(card.center.dx, 1.0));
   });
 
