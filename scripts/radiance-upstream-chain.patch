@@ -290,10 +290,11 @@ diff -ruN a/vpn/aethone_upstream.go b/vpn/aethone_upstream.go
 diff -ruN a/vpn/aethone_upstream_test.go b/vpn/aethone_upstream_test.go
 --- a/vpn/aethone_upstream_test.go
 +++ b/vpn/aethone_upstream_test.go
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,184 @@
 +package vpn
 +
 +import (
++	"strings"
 +	"testing"
 +
 +	lbC "github.com/getlantern/lantern-box/constant"
@@ -384,14 +385,23 @@ diff -ruN a/vpn/aethone_upstream_test.go b/vpn/aethone_upstream_test.go
 +	// the server's input options are not modified (copy semantics)
 +	assert.Equal(t, "", server.Options.(*O.ShadowsocksOutboundOptions).Detour)
 +
++	// Radiance #805: dns_local is a pool (lantern-box TypeDNSPool, no dialer
++	// of its own) over one DoH server per locale resolver, tagged
++	// dns_local_<name>. Every member dials, so every member is chained.
++	members := 0
 +	for _, s := range opts.DNS.Servers {
-+		switch s.Tag {
-+		case "dns_local":
-+			assert.Equal(t, AethoneUpstreamTag, detourOf(t, s.Options), "the locale DoH resolver is chained")
-+		case "dns_remote":
++		switch {
++		case s.Tag == "dns_local":
++			_, isPool := s.Options.(*lbO.DNSPoolServerOptions)
++			assert.True(t, isPool, "dns_local is the resolver pool")
++		case strings.HasPrefix(s.Tag, "dns_local_"):
++			members++
++			assert.Equal(t, AethoneUpstreamTag, detourOf(t, s.Options), "locale DoH resolver %s is chained", s.Tag)
++		case s.Tag == "dns_remote":
 +			assert.Equal(t, "auto", detourOf(t, s.Options), "an existing detour (through Lantern) is kept")
 +		}
 +	}
++	assert.Positive(t, members, "the dns_local pool has resolvers to chain")
 +}
 +
 +func TestAethoneChainFailsClosed(t *testing.T) {
