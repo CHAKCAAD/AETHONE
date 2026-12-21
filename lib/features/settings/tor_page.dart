@@ -24,7 +24,6 @@ import 'family_base_mode.dart';
 import 'core_pro_pages.dart' show proTorSection;
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
-import 'telegram_proxy_row.dart';
 
 class TorSettingsPage extends StatelessWidget {
   const TorSettingsPage({super.key, required this.store});
@@ -227,24 +226,6 @@ class TorSettingsPage extends StatelessWidget {
         // ---- Pro mode — the core options this page lacked (Aether 2.5.0
         // cli.rs; core_pro_pages.dart renders them with flags + scopes) ----
         ...proTorSection(context, store),
-        // ---- Section: Telegram (v1.0.2) — the listener of the tor mode
-        // the user runs (the selected tor tile, else tor-only) ----
-        SizedBox(height: 24 * s),
-        SubSectionHeading(
-          icon: AppAssets.iconSend,
-          title: strings.secTelegram,
-        ),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: TelegramProxyRow(
-            keyId: 'tor-telegram',
-            mode: TransportModes.byId(
-              store.selectedProtocol.isTor
-                  ? store.selectedProtocol
-                  : ProtocolId.torOnly,
-            ),
-          ),
-        ),
         SizedBox(height: 16 * s),
         SettingInfoText(strings.appliesNextConnect),
       ],

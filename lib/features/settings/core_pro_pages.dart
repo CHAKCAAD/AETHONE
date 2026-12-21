@@ -6,7 +6,7 @@
 ///  * HUB — a summary («N settings differ» + reset-all with confirm and
 ///    undo), a search over every setting in the current language, the
 ///    category rows (icon, one-line description, a changed-count badge),
-///    «elsewhere in the app» links for what other pages already own, the
+///    (the «elsewhere in the app» links were removed 2026-12-21), the
 ///    read-only «managed by the app» list and a masked command preview;
 ///  * CATEGORY PAGES — every control says what it does, its default, the
 ///    real core flag, where it applies (amber when the current protocol
@@ -30,9 +30,7 @@ import '../../l10n/app_strings.dart';
 import 'core_pro_registry.dart';
 import 'pro_controls.dart';
 import 'psiphon_page.dart';
-import 'routing_page.dart';
 import 'settings_controls.dart';
-import 'sni_page.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
 
@@ -129,7 +127,6 @@ class _CoreProHubState extends State<CoreProHub> {
     final s = _sc(context);
     final core = store.coreSettings;
     final changed = proChangedCount(core);
-    final ctx = ProContext.of(store);
     final results = proSearch(strings, _query);
 
     return Column(
@@ -175,10 +172,6 @@ class _CoreProHubState extends State<CoreProHub> {
                   ],
                 ),
               ),
-              if (!ctx.aether) ...[
-                SizedBox(height: 10 * s),
-                ProNote(strings.pro('notAether'), tone: ProNoteTone.warn),
-              ],
               SizedBox(height: 12 * s),
               ProQuietButton(
                 keyId: 'pro-reset-all',
@@ -247,61 +240,16 @@ class _CoreProHubState extends State<CoreProHub> {
             ),
           ),
 
-          // ---- elsewhere in the app ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(
-            icon: AppAssets.iconMap,
-            title: strings.pro('catElsewhere'),
-          ),
-          const SubSectionGap.headingToCard(),
+          // ---- what the app manages (the «elsewhere in the app» links
+          // above it were removed 2026-12-21; this row stays) ----
+          SizedBox(height: 16 * s),
           SubSectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SettingInfoText(strings.pro('elsewhereMain')),
-                const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'pro-go-sni',
-                  icon: AppAssets.iconSearch,
-                  title: strings.sniRowTitle,
-                  description: '\u2066--masque-sni\u2069',
-                  onTap: () => _push(context, store, SniSettingsPage(store: store)),
-                ),
-                const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'pro-go-routing',
-                  icon: AppAssets.iconFilter1,
-                  title: strings.settingsRouting,
-                  description: strings.pro('elsewhereRouting'),
-                  onTap: () =>
-                      _push(context, store, RoutingSettingsPage(store: store)),
-                ),
-                const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'pro-go-tor',
-                  icon: AppAssets.iconShieldPlus,
-                  title: strings.settingsTor,
-                  description: strings.pro('elsewhereTor'),
-                  onTap: () => _push(context, store, TorSettingsPage(store: store)),
-                ),
-                const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'pro-go-psiphon',
-                  icon: AppAssets.iconDiscovery1,
-                  title: strings.settingsPsiphon,
-                  description: strings.pro('elsewherePsiphon'),
-                  onTap: () =>
-                      _push(context, store, PsiphonSettingsPage(store: store)),
-                ),
-                const SubSectionDivider(),
-                SettingNavRow(
-                  keyId: 'pro-managed',
-                  icon: AppAssets.iconUnlock1,
-                  title: strings.pro('catManaged'),
-                  description: strings.pro('catManagedD'),
-                  onTap: () => _push(context, store, ProManagedPage(store: store)),
-                ),
-              ],
+            child: SettingNavRow(
+              keyId: 'pro-managed',
+              icon: AppAssets.iconUnlock1,
+              title: strings.pro('catManaged'),
+              description: strings.pro('catManagedD'),
+              onTap: () => _push(context, store, ProManagedPage(store: store)),
             ),
           ),
 
@@ -543,7 +491,7 @@ class _CommandPreviewCard extends StatelessWidget {
     final strings = AppStrings.of(context);
     final preview = proCommandPreview(store);
     if (preview == null) {
-      return SubSectionCard(child: SettingInfoText(strings.pro('notAether')));
+      return const SizedBox.shrink();
     }
     final command = 'aether ${preview.args.join(' ')}';
     final env = preview.env.entries.map((e) => '${e.key}=${e.value}').join('\n');
@@ -888,7 +836,6 @@ class ProCategoryPage extends StatelessWidget {
         ];
         final changed = proChangedCount(store.coreSettings, specs);
         return [
-          if (!b.ctx.aether) ProNote(strings.pro('notAether'), tone: ProNoteTone.warn),
           ...switch (cat) {
             ProCat.net => _net(b),
             ProCat.hops => _hops(b),
@@ -1018,12 +965,6 @@ class ProCategoryPage extends StatelessWidget {
   List<Widget> _hops(_B b) {
     final st = b.strings;
     final p = b.pro;
-    final nat64Desc = switch (p.nat64Mode) {
-      Nat64ProMode.follow => st.pro('nat64FollowDesc'),
-      Nat64ProMode.off => st.pro('nat64OffDesc'),
-      Nat64ProMode.countries => st.pro('nat64CountriesDesc'),
-      Nat64ProMode.prefixes => st.pro('nat64PrefixesDesc'),
-    };
     String? hopError(String o, String i) => switch (hopPairError(o, i)) {
       null => null,
       HopPairError.sameAddress => st.pro('errSameHop'),
@@ -1046,9 +987,6 @@ class ProCategoryPage extends StatelessWidget {
         );
     final wiwErr = hopError(p.wiwOuter, p.wiwInner);
     final mimErr = hopError(p.mimOuter, p.mimInner);
-    final prefixesBad = p.nat64Mode == Nat64ProMode.prefixes &&
-        p.nat64Prefixes.trim().isNotEmpty &&
-        !isValidNat64PrefixList(p.nat64Prefixes);
     return [
       b.section(AppAssets.iconLocation, st.pro('goolHead'), [
         b.field(
@@ -1059,45 +997,6 @@ class ProCategoryPage extends StatelessWidget {
           valid: isValidEndpoint,
           error: st.pro('errEndpoint'),
           defaultText: st.pro('auto'),
-        ),
-        b.pills<Nat64ProMode>(
-          'nat64',
-          [
-            (Nat64ProMode.follow, st.pro('nat64Follow')),
-            (Nat64ProMode.off, st.pro('nat64Off')),
-            (Nat64ProMode.countries, st.pro('nat64Countries')),
-            (Nat64ProMode.prefixes, st.pro('nat64Prefixes')),
-          ],
-          p.nat64Mode,
-          (v) => b.set((c) => c.pro.nat64Mode = v),
-          defaultText: st.pro('nat64Follow'),
-          error: prefixesBad
-              ? st.pro('errPrefix')
-              : (p.nat64Mode == Nat64ProMode.countries &&
-                      p.nat64Countries.isEmpty)
-                  ? st.pro('errPickOne')
-                  : null,
-          extra: [
-            SettingInfoText(nat64Desc),
-            if (p.nat64Mode == Nat64ProMode.countries)
-              ProChips(
-                keyId: 'nat64',
-                options: kNat64Countries,
-                selected: p.nat64Countries,
-                onChanged: (v) => b.set((c) => c.pro.nat64Countries = v),
-              ),
-            if (p.nat64Mode == Nat64ProMode.prefixes)
-              ProTextField(
-                keyId: 'nat64-prefixes',
-                value: p.nat64Prefixes,
-                hint: '2a00:1098:2b::1:0:0/96',
-                maxLines: 3,
-                invalid: prefixesBad,
-                onChanged: (v) => b.set((c) => c.pro.nat64Prefixes = v),
-              ),
-            if (p.nat64Mode != Nat64ProMode.follow)
-              ProNote(st.pro('nat64Overrides')),
-          ],
         ),
       ]),
       b.section(AppAssets.iconShuffle1, st.pro('wiwHead'), [
@@ -1150,8 +1049,6 @@ class ProCategoryPage extends StatelessWidget {
     };
     return [
       b.section(AppAssets.iconShuffle1, st.pro('scopeH3'), [
-        b.toggle('quic-v2', b.core.quicV2, (v) => b.set((c) => c.quicV2 = v),
-            defaultOn: true),
         b.pills<MasqueOpener>(
           'opener',
           [
