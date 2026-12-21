@@ -3,7 +3,7 @@
 <img src="design/brand/readme-banner.svg" width="100%" alt="ایتن — کلاینت چندپروتکلی تونل و پروکسی">
 
 
-**ایتن — چند هسته، یک دکمه. کلاینت چندپروتکلی تونل و پروکسی برای اندروید**
+**ایتن — چند هسته، یک دکمه. کلاینت چندپروتکلی تونل و پروکسی برای اندروید و ویندوز**
 
 *Many cores, one button. A multi-protocol tunnel and proxy client for Android.*
 
