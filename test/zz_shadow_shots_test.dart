@@ -70,7 +70,7 @@ void main() {
       for (final light in [false, true]) {
         AethThemeSync.palette = light ? AethPal.light : AethPal.night;
         AethThemeSync.light = light;
-        t.view.physicalSize = const Size(402, 2300);
+        t.view.physicalSize = const Size(402, 2050);
         final store = ConnectionStore(engine: EngineNotWiredAdapter());
         final hub = demoHub();
         await t.pumpWidget(_booth(

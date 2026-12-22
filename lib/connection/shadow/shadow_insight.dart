@@ -464,3 +464,36 @@ abstract final class ShadowSummaryBuilder {
     return StabilityVerdict.stable;
   }
 }
+
+/// v2 — phase timing through a SOCKS route (docs §14.3). Through SOCKS the
+/// ENGINE resolves the name and dials the destination, so DNS and TCP are
+/// one remote phase («setup» = CONNECT → reply); «response» = request →
+/// first byte. No TLS phase is measured (plain-HTTP endpoints; a TLS
+/// handshake inside the tunnel is end-to-end encrypted and adds ≈ one RTT
+/// that the response time already carries).
+abstract final class ShadowPhases {
+  static const Duration window = Duration(minutes: 60);
+
+  static ({int? setupMs, int? responseMs}) medians(
+    String routeKey,
+    Iterable<ShadowSample> all, {
+    required int nowMs,
+    required String networkKey,
+  }) {
+    final setup = <int>[], resp = <int>[];
+    for (final s in all) {
+      if (s.routeKey != routeKey ||
+          s.networkKey != networkKey ||
+          !s.validity.isValid ||
+          !s.ok ||
+          s.latencyMs == null ||
+          nowMs - s.atMs > window.inMilliseconds) {
+        continue;
+      }
+      if (s.kind == MeasurementKind.destinationConnect) setup.add(s.latencyMs!);
+      if (s.kind == MeasurementKind.pathQuality) resp.add(s.latencyMs!);
+    }
+    int? med(List<int> l) => l.isEmpty ? null : (l..sort())[l.length ~/ 2];
+    return (setupMs: med(setup), responseMs: med(resp));
+  }
+}

@@ -43,7 +43,7 @@ ShadowHub demoHub({bool enabled = true, bool data = true}) {
     );
   if (data) {
     ShadowSample x(String r, String d, MeasurementKind k, int ago,
-            {bool ok = true, int? lat}) =>
+            {bool ok = true, int? lat, int? round}) =>
         ShadowSample(
             routeKey: r,
             destinationId: d,
@@ -53,21 +53,33 @@ ShadowHub demoHub({bool enabled = true, bool data = true}) {
             failure: ok ? FailureClass.none : FailureClass.timeout,
             validity: const Validity.valid(),
             networkKey: 'n:demo',
-            latencyMs: lat);
+            latencyMs: lat,
+            round: round);
     final list = <ShadowSample>[];
-    for (var i = 0; i < 6; i++) {
+    // v2: 12 rounds over ~2 h (rounds pair the two routes; the chart and
+    // the trend read them).
+    for (var i = 0; i < 12; i++) {
+      final ago = i * 10;
+      final round = 100 - i;
       for (final d in ['cf-trace', 'gstatic-204', 'msft-ncsi']) {
         list
-          ..add(x('active:psiphonChain', d, MeasurementKind.experience, i * 2,
-              ok: i != 3))
-          ..add(x('active:psiphonChain', d, MeasurementKind.pathQuality, i * 2,
-              lat: 420 + i * 30))
-          ..add(x('leg:warp', d, MeasurementKind.experience, i * 2))
-          ..add(x('leg:warp', d, MeasurementKind.pathQuality, i * 2,
-              lat: 140 + (i % 2) * 20));
+          ..add(x('active:psiphonChain', d, MeasurementKind.experience, ago,
+              ok: i != 3, round: round))
+          ..add(x('active:psiphonChain', d, MeasurementKind.pathQuality, ago,
+              lat: 420 + (11 - i) * 25 + (i % 3) * 15, round: round))
+          ..add(x('leg:warp', d, MeasurementKind.experience, ago,
+              round: round))
+          ..add(x('leg:warp', d, MeasurementKind.pathQuality, ago,
+              lat: 140 + (i % 2) * 20, round: round));
       }
     }
     hub.history.addAll(list, nowMs: now);
+    for (var i = 0; i < 20; i++) {
+      hub.history.memory.observe('n:demo', 'active:psiphonChain',
+          okShare: i % 7 == 0 ? 0 : 1, latencyMs: 460, nowMs: now - i * 3600000);
+      hub.history.memory.observe('n:demo', 'leg:warp',
+          okShare: 1, latencyMs: 150, nowMs: now - i * 3600000);
+    }
   }
   if (enabled) hub.setEnabled(true);
   hub.debugSetNetworkKey('n:demo');
@@ -122,13 +134,26 @@ void main() {
         booth(ShadowModeSettingsPage(store: store, hub: hub), locale: 'en'));
     await tester.pumpAndSettle();
     final t = AppStrings.forLocale('en');
-    expect(find.byKey(const ValueKey('shadow-route-active:psiphonChain')),
-        findsOneWidget);
+    // v2: the summary answers «stable? trend? cause? how sure?» first.
+    expect(find.byKey(const ValueKey('shadow-summary')), findsOneWidget);
+    expect(find.byKey(const ValueKey('shadow-sparkline')), findsOneWidget);
+    expect(find.textContaining(t.shadowTrendDegrading(1).split('—').first),
+        findsWidgets);
     expect(find.byKey(const ValueKey('shadow-route-leg:warp')), findsOneWidget);
     expect(find.textContaining(t.shadowLimitShared), findsWidgets);
     expect(find.textContaining(t.shadowLimitSidecar), findsOneWidget);
     expect(find.textContaining('Confidence'), findsWidgets);
     expect(find.text(t.shadowSecVerdict), findsOneWidget);
+    expect(find.byKey(const ValueKey('shadow-network-memory')), findsOneWidget);
+    // numbers stay behind «technical details»
+    expect(find.byKey(const ValueKey('shadow-route-detail-active:psiphonChain')),
+        findsNothing);
+    await tester.tap(find.byKey(const ValueKey('nav-shadow-advanced')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('shadow-route-detail-active:psiphonChain')),
+        findsOneWidget);
+    expect(find.textContaining('setup'), findsNothing); // no connect samples
+    expect(find.text(t.shadowPhaseNote), findsOneWidget);
     // the active route is Psiphon (not Tor) and WARP is clearly faster, but
     // the hysteresis needs several rounds over minutes: no recommendation
     // from one snapshot.
@@ -148,6 +173,23 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('toggle-shadow-enabled')));
     await tester.pumpAndSettle();
     expect(hub.enabled, isTrue);
+    await hub.setEnabled(false);
+  });
+
+  testWidgets('Auto-feed toggle drives the hub (v2)', (tester) async {
+    tester.view.physicalSize = const Size(402 * 3, 3200 * 3);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final hub = demoHub();
+    final store = ConnectionStore(engine: EngineNotWiredAdapter());
+    await tester.pumpWidget(
+        booth(ShadowModeSettingsPage(store: store, hub: hub)));
+    await tester.pumpAndSettle();
+    expect(hub.autoFeedEnabled, isTrue);
+    await tester.tap(find.byKey(const ValueKey('toggle-shadow-autofeed')));
+    await tester.pumpAndSettle();
+    expect(hub.autoFeedEnabled, isFalse);
+    expect(hub.autoFeedActive(flag: true), isFalse);
     await hub.setEnabled(false);
   });
 }
