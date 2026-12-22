@@ -58,6 +58,24 @@ enum IapeReason {
   exploring,
 }
 
+/// Shadow Mode v2 (docs/shadow-mode.md §14.6) — WEAK external evidence for
+/// ONE plan. IAPE does not depend on Shadow: any source implementing this
+/// may be passed. An observation is a success share [p] worth [weight]
+/// pseudo-attempts; it is folded into the success posterior next to the
+/// prior (strength 2) and the real attempts (weight 1 each), capped at
+/// [maxWeight] — real experience always dominates. Never persisted.
+abstract interface class IapeExternalEvidence {
+  /// The network the evidence was measured on (IAPE's context key).
+  String get networkKey;
+
+  /// The observation for [c], or null.
+  ({double p, double weight})? observe(IapeCandidate c);
+
+  /// A fresh verdict that the NETWORK (not a protocol) failed: switching
+  /// protocols cannot help, so a degraded session retries the same one.
+  bool get networkWide;
+}
+
 class IapeWeights {
   const IapeWeights({
     required this.success,
@@ -257,7 +275,11 @@ class IntelligentProtocolEngine {
     return _View(local, cls, glob);
   }
 
-  IapeScore score(NetworkContext ctx, IapeCandidate cand, {double totalN = 0}) {
+  /// Cap on the pseudo-attempts one external observation may add.
+  static const double maxExternalWeight = 0.5;
+
+  IapeScore score(NetworkContext ctx, IapeCandidate cand,
+      {double totalN = 0, IapeExternalEvidence? external}) {
     final v = _view(ctx, cand);
     final w = IapeWeights.of(policy);
     final nowMs = _nowMs;
@@ -266,7 +288,16 @@ class IntelligentProtocolEngine {
     final priorP = v.broaderSuccessP() ?? 0.6;
     const priorStrength = 2.0;
     final ls = v.local?.successes ?? 0, lf = v.local?.failures ?? 0;
-    final successP = (ls + priorStrength * priorP) / (ls + lf + priorStrength);
+    // Shadow v2: a weak observation of THIS network only.
+    final ext = external != null && external.networkKey == ctx.key
+        ? external.observe(cand)
+        : null;
+    final xw = ext == null
+        ? 0.0
+        : ext.weight.clamp(0.0, maxExternalWeight).toDouble();
+    final xp = ext == null ? 0.0 : ext.p.clamp(0.0, 1.0).toDouble();
+    final successP = (ls + priorStrength * priorP + xw * xp) /
+        (ls + lf + priorStrength + xw);
 
     double? pick(double? Function(ProtocolStats s) f) => v.blend(f);
 
@@ -335,14 +366,24 @@ class IntelligentProtocolEngine {
   /// The ordered plan for a connect on [ctx]. [demote] puts one
   /// candidate (the one that just failed/dropped) right behind the best
   /// alternative.
-  IapePlan plan(NetworkContext ctx, {List<IapeCandidate>? only, String? demote}) {
+  /// [external] (Shadow v2): weak evidence for this plan only. It never
+  /// changes the COLD-START ladder (no history anywhere): with every other
+  /// candidate neutral, any nudge would reorder the whole ladder by its
+  /// energy priors instead of by evidence.
+  IapePlan plan(NetworkContext ctx,
+      {List<IapeCandidate>? only,
+      String? demote,
+      IapeExternalEvidence? external}) {
     final sw = Stopwatch()..start();
     final pool = only ?? candidates;
     final ctxStats = store.contexts[ctx.key];
     final totalN = ctxStats == null
         ? 0.0
         : ctxStats.protocols.values.fold<double>(0, (a, s) => a + s.evidence);
-    final scored = [for (final c in pool) score(ctx, c, totalN: totalN)];
+    final scored = [
+      for (final c in pool)
+        score(ctx, c, totalN: totalN, external: external),
+    ];
     final anyHistory = scored.any((s) =>
         _view(ctx, s.candidate).sum((x) => x.evidence) > 0);
 
@@ -598,8 +639,15 @@ class IntelligentProtocolEngine {
 
   /// The policy when a live Auto session degrades past the transient
   /// grace. [uptime] = how long it had been connected.
+  ///
+  /// [external] (Shadow v2): a fresh NETWORK-WIDE verdict on this network
+  /// turns a would-be switch into a retry of the same candidate — another
+  /// protocol cannot fix the network, and a needless switch costs the user
+  /// their working choice. It never ADDS an action: the switch budget and
+  /// give-up rule apply first, and the walk still falls through to the
+  /// other candidates if the retry fails.
   FailoverAction onDegraded(NetworkContext ctx, IapeCandidate current,
-      {required Duration uptime}) {
+      {required Duration uptime, IapeExternalEvidence? external}) {
     final now = _nowMs;
     _recentSwitches.removeWhere(
         (t) => now - t > tuning.switchWindow.inMilliseconds);
@@ -607,6 +655,11 @@ class IntelligentProtocolEngine {
       return FailoverAction.giveUp;
     }
     _recentSwitches.add(now);
+    if (external != null &&
+        external.networkKey == ctx.key &&
+        external.networkWide) {
+      return FailoverAction.retrySame;
+    }
     // A session that held a while and is still the clear best gets one
     // reconnect on the same candidate before anything moves.
     if (uptime >= tuning.minStable) {

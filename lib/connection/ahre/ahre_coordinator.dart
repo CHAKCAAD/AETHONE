@@ -194,6 +194,7 @@ class AhreCoordinator {
     NetworkGate? awaitNetwork,
     bool Function()? networkUsable,
     Duration Function(RouteCandidate route)? windowFor,
+    RouteEvidenceSource? shadow,
   }) async {
     await load();
     final profile = intelligence.profile(
@@ -211,6 +212,7 @@ class AhreCoordinator {
       preflight: AhreFlags.preflight ? prober : null,
       networkUsable: networkUsable,
       windowFor: windowFor,
+      shadow: shadow,
     );
     if (store.dirty) {
       store.prune();
