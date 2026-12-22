@@ -32,6 +32,7 @@ part 'app_strings_revoke_notice.dart';
 part 'app_strings_lantern_hybrid.dart';
 part 'app_strings_ahre.dart';
 part 'app_strings_conn_details.dart';
+part 'app_strings_shadow.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -682,6 +683,7 @@ class AppStrings {
       ..._revokeNoticeFa,
       ..._cdFa,
       ..._iapeFa,
+      ..._shadowFa,
       ..._ahreFa,
       ..._polishFa,
       ..._updFa,
@@ -1129,6 +1131,7 @@ class AppStrings {
       ..._revokeNoticeEn,
       ..._cdEn,
       ..._iapeEn,
+      ..._shadowEn,
       ..._ahreEn,
       ..._polishEn,
       ..._updEn,
@@ -1563,6 +1566,7 @@ class AppStrings {
       ..._revokeNoticeRu,
       ..._cdRu,
       ..._iapeRu,
+      ..._shadowRu,
       ..._ahreRu,
       ..._polishRu,
       ..._updRu,
@@ -1993,6 +1997,7 @@ class AppStrings {
       ..._revokeNoticeZh,
       ..._cdZh,
       ..._iapeZh,
+      ..._shadowZh,
       ..._ahreZh,
       ..._polishZh,
       ..._updZh,
@@ -2429,6 +2434,7 @@ class AppStrings {
       ..._revokeNoticeTk,
       ..._cdTk,
       ..._iapeTk,
+      ..._shadowTk,
       ..._ahreTk,
       ..._polishTk,
       ..._updTk,
