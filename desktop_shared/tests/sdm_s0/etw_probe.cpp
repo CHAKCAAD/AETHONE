@@ -865,12 +865,17 @@ std::set<NET_IFINDEX> DefaultRouteIfs() {
 }
 // Interfaces that sit BELOW another interface in the NDIS stack (an SR-IOV
 // VF under its synthetic NIC, a LWF's lower miniport, ...): never counted.
-std::set<NET_IFINDEX> LowerLayerIfs() {
+// Filter modules (LWFs) sit ABOVE their miniport in the stack table: a
+// miniport under only filters is still the real interface (run 51011441953
+// excluded the Hyper-V NIC that way), so a row counts only when its higher
+// layer is not a filter.
+std::set<NET_IFINDEX> LowerLayerIfs(const std::set<NET_IFINDEX>& filters) {
   std::set<NET_IFINDEX> out;
   PMIB_IFSTACK_TABLE t = nullptr;
   if (GetIfStackTable(&t) == NO_ERROR && t != nullptr) {
     for (ULONG i = 0; i < t->NumEntries; ++i) {
-      if (t->Table[i].HigherLayerInterfaceIndex != 0 && t->Table[i].LowerLayerInterfaceIndex != 0) {
+      if (t->Table[i].HigherLayerInterfaceIndex != 0 && t->Table[i].LowerLayerInterfaceIndex != 0 &&
+          filters.count(t->Table[i].HigherLayerInterfaceIndex) == 0) {
         out.insert(t->Table[i].LowerLayerInterfaceIndex);
       }
     }
@@ -955,7 +960,11 @@ int RunMain(const std::string& reportPath) {
       uint64_t selIn = 0, selOut = 0, sel2In = 0, sel2Out = 0;
       int nsel = 0, nsel2 = 0;
       const auto defaults = DefaultRouteIfs();
-      const auto lowers = LowerLayerIfs();
+      std::set<NET_IFINDEX> filters;
+      for (const auto& r : ifB) {
+        if (r.filter) filters.insert(r.index);
+      }
+      const auto lowers = LowerLayerIfs(filters);
       for (size_t i = 0; i < ifB.size(); ++i) {
         const IfRow& r = ifB[i];
         uint64_t din = 0, dout = 0;
