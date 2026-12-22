@@ -773,7 +773,11 @@ int main(int argc, char** argv) {
                               plain.find("q=at-least") != std::string::npos && plain.find("ledger-fallback") != std::string::npos;
     const bool groupWorks = group.find("etw=1") != std::string::npos && group.find("src=etw") != std::string::npos;
     Report("E15a-standard-user", plain.empty() ? "BLOCKED" : deniedHonest ? "PASS" : "FAILED", "expect access-denied + Ledger lower bound");
-    Report("E15b-perf-log-users", group.empty() ? "BLOCKED" : groupWorks ? "PASS" : "FAILED", "expect ETW running without admin");
+    // a hypothesis check, not a code check: S2.5 run 1 showed StartTrace
+    // succeeds for the group but EnableTraceEx2(Kernel-Network) is denied
+    const bool groupDeniedHonest = group.find("etw=0") != std::string::npos && group.find("q=at-least") != std::string::npos;
+    Report("E15b-perf-log-users", group.empty() ? "BLOCKED" : groupWorks ? "PASS" : groupDeniedHonest ? "PASS" : "FAILED",
+           groupWorks ? "the group is enough for ETW" : "the group is NOT enough (Kernel-Network enable denied); degraded honestly");
   }
 
   // ---- E16 apps that go around a System Proxy (suggestion list) ----

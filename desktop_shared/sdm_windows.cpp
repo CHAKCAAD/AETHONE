@@ -528,7 +528,9 @@ struct Service::Impl {
       } else {
         // rows already decoded before ETW stopped still belong to the store;
         // the span after it is NOT covered (a gap, never «exact»)
-        meter.Flush(&store, lastCover, lastCover + 1, false, "etw-stopped");
+        // book rows decoded before ETW stopped, but add NO ETW coverage: a
+        // span ETW did not watch must fall to the Ledger / stay a gap
+        meter.Flush(&store, lastCover, lastCover, false, "etw-stopped");
       }
       lastCover = to;
     }
@@ -670,7 +672,7 @@ void Service::Stop() {
   d.StopEtw();
   std::lock_guard<std::mutex> l(d.mu);
   d.meter.RetryPending(now, LookupProcess, true);  // nothing waits past the end
-  d.meter.Flush(&d.store, now, now + 1, false, "etw-stopped");  // events delivered during the stop
+  d.meter.Flush(&d.store, now, now, false, "etw-stopped");  // rows delivered during the stop; no coverage
   d.SaveLocked(NowMs());
 }
 
