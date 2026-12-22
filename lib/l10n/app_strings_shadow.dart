@@ -66,6 +66,10 @@ extension ShadowStrings on AppStrings {
   String get shadowCheckNow => _v['shadowCheckNow']!;
   String get shadowClear => _v['shadowClear']!;
   String get shadowClearDone => _v['shadowClearDone']!;
+  String get shadowSelfTest => _v['shadowSelfTest']!;
+  String get shadowSelfTestPass => _v['shadowSelfTestPass']!;
+  String get shadowSelfTestWarn => _v['shadowSelfTestWarn']!;
+  String get shadowSelfTestFail => _v['shadowSelfTestFail']!;
   String get shadowPrivacy => _v['shadowPrivacy']!;
   String get shadowAutoNote => _v['shadowAutoNote']!;
   String get shadowFailListener => _v['shadowFailListener']!;
@@ -183,6 +187,10 @@ extension ShadowStrings on AppStrings {
     'shadowCheckNow',
     'shadowClear',
     'shadowClearDone',
+    'shadowSelfTest',
+    'shadowSelfTestPass',
+    'shadowSelfTestWarn',
+    'shadowSelfTestFail',
     'shadowPrivacy',
     'shadowAutoNote',
     'shadowFailListener',
@@ -296,6 +304,10 @@ const Map<String, String> _shadowFa = {
   'shadowCheckNow': 'سنجش همین حالا',
   'shadowClear': 'پاک‌کردن سوابق حالت سایه',
   'shadowClearDone': 'سوابق حالت سایه پاک شد',
+  'shadowSelfTest': 'آزمون خودکار حالت سایه (کپی گزارش)',
+  'shadowSelfTestPass': 'آزمون سالم بود — گزارش بدون اطلاعات شخصی کپی شد',
+  'shadowSelfTestWarn': 'آزمون با هشدار تمام شد — گزارش بدون اطلاعات شخصی کپی شد',
+  'shadowSelfTestFail': 'آزمون خطا پیدا کرد — گزارش بدون اطلاعات شخصی کپی شد',
   'shadowPrivacy': 'فقط درخواست‌های چندبایتی به مقصدهای عمومی بررسی اتصال (گوگل، کلادفلر، مایکروسافت، اپل) فرستاده می‌شود، آن هم فقط از راه مسیرهایی که همین حالا فعال‌اند. تاریخچهٔ وب، دامنه‌ها و محتوای ترافیک شما هرگز استفاده یا ذخیره نمی‌شود؛ نتایج فقط روی همین دستگاه می‌ماند: جزئیات حداکثر ۲۴ ساعت و خلاصهٔ هر شبکه (فقط با شناسهٔ درهم‌سازی‌شده) حداکثر سه هفته. Kill Switch، محافظ خانواده و قوانین مسیریابی دست نمی‌خورند.',
   'shadowAutoNote': 'حالت سایه فقط مشاهده می‌کند و پیشنهاد می‌دهد و هرگز خودش پروتکل را عوض نمی‌کند. اگر «استفادهٔ حالت خودکار» روشن باشد، حالت خودکار هنگام انتخاب بعدی این شواهد را با وزن کم در نظر می‌گیرد.',
   'shadowFailListener': 'موتور پاسخ نمی‌دهد',
@@ -408,6 +420,10 @@ const Map<String, String> _shadowEn = {
   'shadowCheckNow': 'Check now',
   'shadowClear': 'Clear Shadow history',
   'shadowClearDone': 'Shadow history cleared',
+  'shadowSelfTest': 'Run Shadow self-test (copy report)',
+  'shadowSelfTestPass': 'Self-test passed — privacy-safe report copied',
+  'shadowSelfTestWarn': 'Self-test finished with warnings — privacy-safe report copied',
+  'shadowSelfTestFail': 'Self-test found a problem — privacy-safe report copied',
   'shadowPrivacy': 'Only a few-byte request goes to public connectivity-check endpoints (Google, Cloudflare, Microsoft, Apple), and only through routes that are already running. Your browsing history, domains and traffic are never used or stored; results stay on this device only: details for at most 24 hours, a per-network summary (keyed by a hashed id only) for at most three weeks. Kill Switch, Family Shield and routing rules are left untouched.',
   'shadowAutoNote': 'Shadow Mode only observes and suggests and never switches anything by itself. With “Let Auto use these measurements” on, Auto weighs this evidence lightly in its next choice.',
   'shadowFailListener': 'Engine not answering',
@@ -520,6 +536,10 @@ const Map<String, String> _shadowRu = {
   'shadowCheckNow': 'Проверить сейчас',
   'shadowClear': 'Очистить историю',
   'shadowClearDone': 'История очищена',
+  'shadowSelfTest': 'Самопроверка (скопировать отчёт)',
+  'shadowSelfTestPass': 'Проверка пройдена — отчёт без личных данных скопирован',
+  'shadowSelfTestWarn': 'Проверка с предупреждениями — отчёт без личных данных скопирован',
+  'shadowSelfTestFail': 'Проверка нашла проблему — отчёт без личных данных скопирован',
   'shadowPrivacy': 'Отправляются лишь крошечные запросы к публичным адресам проверки связи (Google, Cloudflare, Microsoft, Apple) и только через уже работающие маршруты. История, домены и трафик не используются и не сохраняются; результаты хранятся только на устройстве: подробности до 24 часов, сводка по сети (только по хешированному идентификатору) до трёх недель. Kill Switch, семейный фильтр и правила маршрутизации не затрагиваются.',
   'shadowAutoNote': 'Теневой режим только наблюдает и советует и никогда ничего не переключает сам. Если «Разрешить Auto…» включено, Auto слабо учитывает эти данные при следующем выборе.',
   'shadowFailListener': 'Движок не отвечает',
@@ -632,6 +652,10 @@ const Map<String, String> _shadowZh = {
   'shadowCheckNow': '立即测量',
   'shadowClear': '清除影子记录',
   'shadowClearDone': '影子记录已清除',
+  'shadowSelfTest': '运行影子自检（复制报告）',
+  'shadowSelfTestPass': '自检通过 — 已复制不含隐私的报告',
+  'shadowSelfTestWarn': '自检有警告 — 已复制不含隐私的报告',
+  'shadowSelfTestFail': '自检发现问题 — 已复制不含隐私的报告',
   'shadowPrivacy': '仅通过已在运行的线路，向公共连通性检测地址（Google、Cloudflare、Microsoft、Apple）发送极小的请求。绝不使用或保存您的浏览记录、域名和流量内容；结果仅保存在本设备上：明细最多 24 小时，每个网络的摘要（仅以哈希标识）最多三周。Kill Switch、家庭防护和路由规则均不受影响。',
   'shadowAutoNote': '影子模式只观察和建议，绝不自行切换。开启“允许 Auto 使用这些测量”后，Auto 会在下一次选择时轻度参考这些依据。',
   'shadowFailListener': '引擎无响应',
@@ -744,6 +768,10 @@ const Map<String, String> _shadowTk = {
   'shadowCheckNow': 'Häzir barla',
   'shadowClear': 'Kölege taryhyny arassala',
   'shadowClearDone': 'Kölege taryhy arassalandy',
+  'shadowSelfTest': 'Kölege öz-barlagy (hasabaty göçür)',
+  'shadowSelfTestPass': 'Barlag geçdi — şahsy maglumatsyz hasabat göçürildi',
+  'shadowSelfTestWarn': 'Barlag duýduryşlar bilen tamamlandy — hasabat göçürildi',
+  'shadowSelfTestFail': 'Barlag mesele tapdy — şahsy maglumatsyz hasabat göçürildi',
   'shadowPrivacy': 'Diňe birnäçe baýtlyk sorag jemgyýetçilik birikme barlag salgylaryna (Google, Cloudflare, Microsoft, Apple) we diňe eýýäm işleýän ýollar arkaly iberilýär. Taryhyňyz, domenleriňiz we trafigiňiz hiç haçan ulanylmaýar ýa-da saklanmaýar; netijeler diňe şu enjamda galýar: jikme-jiklikler iň köp 24 sagat, her toruň gysgaça maglumaty (diňe heşlenen belgi bilen) iň köp üç hepde. Kill Switch, Maşgala goragy we ugrukdyryş düzgünlerine degilmeýär.',
   'shadowAutoNote': 'Kölege tertibi diňe syn edýär we teklip berýär, hiç zady özbaşdak çalyşmaýar. “Auto bu ölçegleri ulansyn” açyk bolsa, Auto indiki saýlawda bu subutnamany ýeňil hasaba alýar.',
   'shadowFailListener': 'Hereketlendiriji jogap bermeýär',

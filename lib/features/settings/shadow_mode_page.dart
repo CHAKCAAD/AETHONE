@@ -21,9 +21,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../connection/connection_store.dart';
 import '../../connection/shadow/shadow_hub.dart';
+import '../../connection/shadow/shadow_selftest.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart' show appContentDirection;
@@ -251,6 +253,29 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // docs §15.6 — repeatable on-device check; the report is
+              // privacy-safe (counts, states, route keys only).
+              SettingActionButton(
+                keyId: 'shadow-selftest',
+                label: t.shadowSelfTest,
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  final dir = await FileShadowKv.platformDirectory();
+                  final r = await ShadowSelfTest.run(
+                    hub.selfTestInputs(),
+                    nowMs: DateTime.now().millisecondsSinceEpoch,
+                    storageDirectory: dir,
+                  );
+                  await Clipboard.setData(ClipboardData(text: r.toText()));
+                  final msg = switch (r.worst) {
+                    SelfCheckStatus.fail => t.shadowSelfTestFail,
+                    SelfCheckStatus.warn => t.shadowSelfTestWarn,
+                    _ => t.shadowSelfTestPass,
+                  };
+                  messenger?.showSnackBar(SnackBar(content: Text(msg)));
+                },
+              ),
+              const SubSectionDivider(),
               SettingActionButton(
                 keyId: 'shadow-clear',
                 label: t.shadowClear,
