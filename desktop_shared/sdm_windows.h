@@ -44,6 +44,9 @@ struct ServiceConfig {
   int saveSeconds = 300;
   int retentionDays = 70;
   unsigned bufferKB = 64, minBuffers = 8, maxBuffers = 64;
+  // test only: the event callback sleeps 1 ms per traffic event (starves
+  // the session so ETW loss can be proven)
+  bool testSlowConsumer = false;
 };
 
 struct ServiceStats {
@@ -97,8 +100,23 @@ class Service {
 // the OS lookup the ProcessTable uses (OpenProcess + GetProcessTimes +
 // QueryFullProcessImageNameW), exposed for the probe
 bool LookupProcess(uint32_t pid, ProcInfo* out);
-// the system zone as a WinTz (years y-1 .. y+2 asked from Windows)
+// the system zone as a WinTz (years y-1 .. y+2 asked from Windows): the
+// pure model of the rules, used to notice a zone / rule change
 WinTz ReadSystemTz(int64_t nowMs);
+// the zone the service computes periods with: Windows' own conversion
+// (SystemTimeToTzSpecificLocalTimeEx) for one dynamic zone, so every quirk
+// of a zone (e.g. Morocco's Ramadan rules) is exactly the OS's
+class OsTz : public Tz {
+ public:
+  OsTz();                    // the current system zone
+  explicit OsTz(const void* dynamicTzInfo);  // a DYNAMIC_TIME_ZONE_INFORMATION*
+  int64_t OffsetMs(int64_t utcMs) const override;
+
+ private:
+  unsigned char dz_[512];
+};
+// own image path from a Kernel-Process "\Device\HarddiskVolumeN\..." path
+std::string DosPathFromDevice(const std::wstring& devicePath);
 // the interface table as sdm_net rows (+ own addresses)
 std::vector<IfRow> ReadInterfaces(const std::string& tunAliasPrefix, std::vector<std::vector<uint8_t>>* own);
 int64_t NowMs();

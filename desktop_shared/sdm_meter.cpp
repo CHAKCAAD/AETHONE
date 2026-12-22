@@ -90,7 +90,9 @@ void ProcessTable::Stopped(uint32_t pid, int64_t createMs, int64_t exitMs) {
   }
 }
 
-std::string ProcessTable::Resolve(uint32_t pid, int64_t ts, const std::function<bool(uint32_t, ProcInfo*)>& lookup) {
+std::string ProcessTable::Resolve(uint32_t pid, int64_t ts, const std::function<bool(uint32_t, ProcInfo*)>& lookup,
+                                  bool* final) {
+  if (final) *final = true;
   if (pid == 0 || pid == 4) return "";  // idle / System: not an app
   auto find = [&]() -> const Inst* {
     const auto it = by_.find(pid);
@@ -105,6 +107,7 @@ std::string ProcessTable::Resolve(uint32_t pid, int64_t ts, const std::function<
   ProcInfo info;
   if (!lookup || !lookup(pid, &info)) {
     ++unknownPid_;
+    if (final) *final = false;
     return "";
   }
   if (info.createMs > ts + kSlackMs) {
@@ -132,6 +135,23 @@ void ProcessTable::Prune(int64_t now) {
 }
 
 // ---- meter ---------------------------------------------------------------------
+void Meter::Book(const std::string& resolved, int64_t bucket, int kind, int cost, int64_t up, int64_t down) {
+  std::string app = resolved;
+  const uint64_t n = static_cast<uint64_t>(up + down);
+  if (app.empty() || IsReservedApp(app) || NormalizeAppId(app) != app) {
+    app = kUnattributedApp;
+    stats_.unattributedBytes += n;
+  } else if (overhead_.count(app)) {
+    app = kOverheadApp;
+    stats_.overheadBytes += n;
+  } else {
+    stats_.attributedBytes += n;
+  }
+  auto& r = rows_[Key{bucket, app, kind, cost}];
+  r.first += up;
+  r.second += down;
+}
+
 void Meter::OnEvent(const NetEvent& e, int64_t ts, const NetTag& tag, const LocalAddrs& local,
                     const std::function<bool(uint32_t, ProcInfo*)>& lookup) {
   ++stats_.events;
@@ -139,23 +159,47 @@ void Meter::OnEvent(const NetEvent& e, int64_t ts, const NetTag& tag, const Loca
     ++stats_.local;
     return;
   }
-  std::string app = procs_ ? procs_->Resolve(e.pid, ts, lookup) : "";
-  if (app.empty() || IsReservedApp(app) || NormalizeAppId(app) != app) {
-    app = kUnattributedApp;
-    stats_.unattributedBytes += e.bytes;
-  } else if (overhead_.count(app)) {
-    app = kOverheadApp;
-    stats_.overheadBytes += e.bytes;
-  } else {
-    stats_.attributedBytes += e.bytes;
-  }
+  bool final = true;
+  const std::string app = procs_ ? procs_->Resolve(e.pid, ts, lookup, &final) : "";
   const int64_t bucket = (ts / kBucketMs) * kBucketMs;
-  auto& r = rows_[Key{bucket, app, tag.kind, tag.cost}];
-  if (e.kind.send) r.first += e.bytes;
-  else r.second += e.bytes;
+  const int64_t up = e.kind.send ? e.bytes : 0, down = e.kind.send ? 0 : e.bytes;
+  if (app.empty() && !final) {
+    Pending& p = pending_[PKey{e.pid, bucket, tag.kind, tag.cost}];
+    if (p.seenAt == 0) { p.firstTs = ts; p.seenAt = ts; }
+    p.firstTs = std::min(p.firstTs, ts);
+    p.lastTs = std::max(p.lastTs, ts);
+    p.up += up;
+    p.down += down;
+    return;
+  }
+  Book(app, bucket, tag.kind, tag.cost, up, down);
+}
+
+void Meter::RetryPending(int64_t now, const std::function<bool(uint32_t, ProcInfo*)>& lookup, bool forceAll) {
+  for (auto it = pending_.begin(); it != pending_.end();) {
+    const uint32_t pid = std::get<0>(it->first);
+    const Pending& p = it->second;
+    bool f1 = true, f2 = true;
+    const std::string a = procs_ ? procs_->Resolve(pid, p.firstTs, lookup, &f1) : "";
+    const std::string b = procs_ ? procs_->Resolve(pid, p.lastTs, lookup, &f2) : "";
+    const bool known = !a.empty() && a == b;
+    const bool expired = forceAll || now - p.seenAt >= kPendingMs || (f1 && f2 && !known);
+    if (known || expired) {
+      if (known) ++stats_.pendingResolved;
+      else ++stats_.pendingExpired;
+      // two owners inside one aggregate (a reuse inside it) is never split
+      // by guess: the whole aggregate is unattributed
+      Book(known ? a : std::string(), std::get<1>(it->first), std::get<2>(it->first), std::get<3>(it->first), p.up,
+           p.down);
+      it = pending_.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 void Meter::Flush(UsageStore* store, int64_t from, int64_t to, bool complete, const std::string& why) {
+  RetryPending(to, nullptr);
   for (const auto& kv : rows_) {
     const NetTag tag{std::get<2>(kv.first), std::get<3>(kv.first)};
     // a row a store refuses (it should not happen: ids are checked above) is

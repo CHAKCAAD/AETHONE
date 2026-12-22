@@ -21,6 +21,7 @@
 #include "sdm_windows.h"
 
 #include <atomic>
+#include <cstring>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -186,7 +187,62 @@ WinTz ReadSystemTz(int64_t nowMs) {
   return tz;
 }
 
+OsTz::OsTz() {
+  static_assert(sizeof(DYNAMIC_TIME_ZONE_INFORMATION) <= sizeof(dz_), "dz_ too small");
+  DYNAMIC_TIME_ZONE_INFORMATION d{};
+  GetDynamicTimeZoneInformation(&d);
+  std::memcpy(dz_, &d, sizeof(d));
+}
+OsTz::OsTz(const void* p) {
+  std::memcpy(dz_, p, sizeof(DYNAMIC_TIME_ZONE_INFORMATION));
+}
+int64_t OsTz::OffsetMs(int64_t utcMs) const {
+  const int64_t ft = utcMs * 10000 + kEpochFt;
+  FILETIME f{static_cast<DWORD>(ft & 0xffffffff), static_cast<DWORD>(static_cast<uint64_t>(ft) >> 32)};
+  SYSTEMTIME su, sl;
+  if (!FileTimeToSystemTime(&f, &su)) return 0;
+  if (!SystemTimeToTzSpecificLocalTimeEx(reinterpret_cast<const DYNAMIC_TIME_ZONE_INFORMATION*>(dz_), &su, &sl))
+    return 0;
+  FILETIME lf;
+  if (!SystemTimeToFileTime(&sl, &lf)) return 0;
+  return FtToMs(lf) - FtToMs(f);
+}
+
+std::string DosPathFromDevice(const std::wstring& dev) {
+  static std::mutex mu;
+  static std::map<std::wstring, std::wstring> map;  // "\Device\HarddiskVolume3" -> "C:"
+  auto find = [&]() -> std::string {
+    for (const auto& kv : map) {
+      const size_t n = kv.first.size();
+      if (dev.size() > n && dev.compare(0, n, kv.first) == 0 && dev[n] == L'\\')
+        return Utf8((kv.second + dev.substr(n)).c_str());
+    }
+    return std::string();
+  };
+  std::lock_guard<std::mutex> l(mu);
+  std::string s = find();
+  if (!s.empty()) return s;
+  map.clear();
+  for (wchar_t d = L'A'; d <= L'Z'; ++d) {
+    const wchar_t drive[3] = {d, L':', 0};
+    wchar_t target[1024];
+    if (QueryDosDeviceW(drive, target, 1024)) map[target] = drive;
+  }
+  return find();
+}
+
 namespace {
+bool TdhString(PEVENT_RECORD ev, const wchar_t* name, std::wstring* out) {
+  PROPERTY_DATA_DESCRIPTOR d{};
+  d.PropertyName = reinterpret_cast<ULONGLONG>(name);
+  d.ArrayIndex = ULONG_MAX;
+  ULONG sz = 0;
+  if (TdhGetPropertySize(ev, 0, nullptr, 1, &d, &sz) != ERROR_SUCCESS || sz < 2 || sz > 65536) return false;
+  std::vector<wchar_t> b(sz / sizeof(wchar_t) + 1, 0);
+  if (TdhGetProperty(ev, 0, nullptr, 1, &d, sz, reinterpret_cast<PBYTE>(b.data())) != ERROR_SUCCESS) return false;
+  out->assign(b.data());
+  return true;
+}
 std::string GuidKey(const GUID& g) {
   char k[64];
   snprintf(k, sizeof(k), "%08lx-%04x-%04x", static_cast<unsigned long>(g.Data1), g.Data2, g.Data3);
@@ -311,7 +367,8 @@ struct Service::Impl {
   LocalAddrs local;
   NetVerdict net;
   NetTag tag;
-  WinTz tz;
+  WinTz tz;     // the rules (change detection)
+  OsTz ostz;    // the conversion periods use
   std::map<int, NetLayout> layouts;
   LossSample loss;
   int64_t lastCover = 0;        // wall ms the store's ETW coverage reaches
@@ -342,6 +399,7 @@ struct Service::Impl {
       std::lock_guard<std::mutex> l(mu);
       auto it = layouts.find(id);
       if (it == layouts.end()) it = layouts.emplace(id, LayoutOf(ev, k.family)).first;
+      if (cfg.testSlowConsumer) Sleep(1);
       NetEvent e;
       if (!DecodeNetEvent(id, static_cast<const uint8_t*>(ev->UserData), ev->UserDataLength, it->second, &e)) {
         meter.CountDecodeFailure();
@@ -362,6 +420,9 @@ struct Service::Impl {
         if (LookupProcess(pid, &info) && (info.createMs - createMs < 1000 && createMs - info.createMs < 1000)) {
           app = info.app;
         }
+        // a short-lived process may be gone already: the event's own image path
+        std::wstring image;
+        if (app.empty() && TdhString(ev, L"ImageName", &image)) app = NormalizeAppId(DosPathFromDevice(image));
         std::lock_guard<std::mutex> l(mu);
         procs.Started(pid, createMs, app);
       } else if (id == 2) {
@@ -513,6 +574,10 @@ struct Service::Impl {
       }
       wallBase = base;
       lastWall = wall;
+      {
+        std::lock_guard<std::mutex> l(mu);
+        meter.RetryPending(wall, LookupProcess);
+      }
       if (netDirty.exchange(false) || steady >= nextNet) {
         RefreshNet();
         nextNet = steady + 30000;
@@ -523,6 +588,7 @@ struct Service::Impl {
         if (!fresh.SameAs(tz)) {
           if (!tz.key().empty()) ++stats.tzChanges;
           tz = fresh;
+          ostz = OsTz();
         }
         FlushLocked(wall);
         nextFlush = steady + cfg.flushSeconds * 1000LL;
@@ -564,6 +630,7 @@ bool Service::Start(const ServiceConfig& cfg, std::string* err) {
     d.store.QuarantineFuture(now);  // the clock went back while AETHONE was closed
     d.meter.SetOverheadApps(cfg.overheadApps);
     d.tz = ReadSystemTz(now);
+    d.ostz = OsTz();
     d.lastCover = now;  // the closed time before this is a gap
     d.lastLedgerCover = now;
   }
@@ -598,6 +665,7 @@ void Service::Stop() {
   }
   d.StopEtw();
   std::lock_guard<std::mutex> l(d.mu);
+  d.meter.RetryPending(now, LookupProcess, true);  // nothing waits past the end
   d.meter.Flush(&d.store, now, now + 1, false, "etw-stopped");  // events delivered during the stop
   d.SaveLocked(NowMs());
 }
@@ -619,7 +687,7 @@ void Service::SetLedgerRunning(bool on) {
 
 Window Service::WindowFor(const Rule& r, int64_t nowMs) {
   std::lock_guard<std::mutex> l(d_->mu);
-  return r.Counted(periods::ForRule(r, nowMs, d_->tz));
+  return r.Counted(periods::ForRule(r, nowMs, d_->ostz));
 }
 
 Usage Service::Query(const Rule& r, int64_t nowMs) {
@@ -627,7 +695,7 @@ Usage Service::Query(const Rule& r, int64_t nowMs) {
   // figures are as of the last flush: the unflushed tail is neither a gap
   // nor counted yet
   const int64_t asOf = std::min(nowMs, std::max(d_->lastCover, d_->lastLedgerCover));
-  return d_->store.Query(r, r.Counted(periods::ForRule(r, asOf, d_->tz)), asOf);
+  return d_->store.Query(r, r.Counted(periods::ForRule(r, asOf, d_->ostz)), asOf);
 }
 
 ServiceStats Service::Stats() {
@@ -652,7 +720,11 @@ ServiceStats Service::Stats() {
 void Service::FlushNow() {
   const WinTz fresh = ReadSystemTz(NowMs());
   std::lock_guard<std::mutex> l(d_->mu);
-  if (!fresh.SameAs(d_->tz)) d_->tz = fresh;
+  if (!fresh.SameAs(d_->tz)) {
+    d_->tz = fresh;
+    d_->ostz = OsTz();
+  }
+  d_->meter.RetryPending(NowMs(), LookupProcess);
   d_->FlushLocked(NowMs());
 }
 

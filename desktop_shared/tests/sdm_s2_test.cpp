@@ -337,11 +337,56 @@ void MeterTests() {
     m.OnEvent(Ev(600, 100, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
     m.OnEvent(Ev(601, 100, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
     m.OnEvent(Ev(602, 100, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
+    m.RetryPending(t0 + Meter::kPendingMs, NoLookup);
     CHECK(m.stats().unattributedBytes == 300 && m.stats().attributedBytes == 0);
     UsageStore s;
     m.Flush(&s, t0 - kMinuteMs, t0 + kMinuteMs, true, "");
     const auto apps = s.AppsIn(Window{t0 - kHourMs, t0 + kHourMs});
     CHECK(apps.size() == 1 && apps[0] == kUnattributedApp);
+  }
+  {  // the start event after the first packets: bytes wait, then go to the right app
+    ProcessTable procs;
+    Meter m(&procs);
+    m.OnEvent(Ev(800, 1000, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
+    m.OnEvent(Ev(800, 500, true, kMe, kRemote), t0 + 10, NetTag{2, 2}, local, NoLookup);
+    CHECK(m.pendingCount() == 1 && m.stats().attributedBytes == 0 && m.stats().unattributedBytes == 0);
+    m.RetryPending(t0 + 100, NoLookup);  // still unknown, not expired
+    CHECK(m.pendingCount() == 1);
+    procs.Started(800, t0 - 30, kCurl);  // the (late) process start event
+    m.RetryPending(t0 + 200, NoLookup);
+    CHECK(m.pendingCount() == 0 && m.stats().pendingResolved == 1 && m.stats().attributedBytes == 1500);
+    UsageStore s;
+    m.Flush(&s, t0 - kMinuteMs, t0 + kMinuteMs, true, "");
+    Rule r;
+    r.id = "c";
+    r.app = kCurl;
+    r.limitBytes = kMB;
+    const Usage u = s.Query(r, Window{(t0 / kBucketMs) * kBucketMs, t0 + kMinuteMs}, t0 + kMinuteMs);
+    CHECK(u.up == 500 && u.down == 1000);
+  }
+  {  // never named: expires to ~unattributed; a pending aggregate spanning two owners is not split
+    ProcessTable procs;
+    Meter m(&procs);
+    m.OnEvent(Ev(801, 700, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
+    m.RetryPending(t0 + Meter::kPendingMs - 1, NoLookup);
+    CHECK(m.pendingCount() == 1);
+    m.RetryPending(t0 + Meter::kPendingMs, NoLookup);
+    CHECK(m.pendingCount() == 0 && m.stats().unattributedBytes == 700 && m.stats().pendingExpired == 1);
+    m.OnEvent(Ev(802, 100, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
+    m.OnEvent(Ev(802, 100, false, kRemote, kMe), t0 + 5000, NetTag{2, 2}, local, NoLookup);
+    procs.Started(802, t0 - 10, kCurl);
+    procs.Stopped(802, t0 - 10, t0 + 1000);
+    procs.Started(802, t0 + 2000, kChrome);
+    m.RetryPending(t0 + 6000, NoLookup);
+    CHECK(m.pendingCount() == 0 && m.stats().unattributedBytes == 900 && m.stats().attributedBytes == 0);
+  }
+  {  // a flush keeps young pending bytes waiting (they keep their own bucket)
+    ProcessTable procs;
+    Meter m(&procs);
+    m.OnEvent(Ev(803, 100, false, kRemote, kMe), t0, NetTag{2, 2}, local, NoLookup);
+    UsageStore s;
+    m.Flush(&s, t0 - kMinuteMs, t0 + 1000, true, "");
+    CHECK(m.pendingCount() == 1 && s.bucketCount() == 0);
   }
   {  // prune keeps live and recent instances only
     ProcessTable procs;

@@ -85,7 +85,12 @@ class ProcessTable {
   // the app that owned pid at tsMs, "" when it cannot be known. lookup asks
   // the OS about the pid NOW (OpenProcess: creation time + image path);
   // false = no such process (exited, access denied)
-  std::string Resolve(uint32_t pid, int64_t tsMs, const std::function<bool(uint32_t, ProcInfo*)>& lookup);
+  // *final (optional) = false when the answer may still change: no
+  // instance is known yet and the OS lookup failed (the process start event
+  // can arrive after the process's first packets, and a short-lived process
+  // may already be gone when the lookup runs)
+  std::string Resolve(uint32_t pid, int64_t tsMs, const std::function<bool(uint32_t, ProcInfo*)>& lookup,
+                      bool* final = nullptr);
   void Prune(int64_t nowMs);
   size_t size() const { return count_; }
   uint64_t reuseRejected() const { return reuseRejected_; }
@@ -105,6 +110,7 @@ class ProcessTable {
 struct MeterStats {
   uint64_t events = 0, local = 0, decodeFail = 0;
   uint64_t unattributedBytes = 0, overheadBytes = 0, attributedBytes = 0;
+  uint64_t pendingResolved = 0, pendingExpired = 0;
 };
 
 class Meter {
@@ -115,6 +121,12 @@ class Meter {
   void OnEvent(const NetEvent& e, int64_t tsMs, const NetTag& tag, const LocalAddrs& local,
                const std::function<bool(uint32_t, ProcInfo*)>& lookup);
   void CountDecodeFailure() { ++stats_.decodeFail; }
+  // bytes whose owner is not known YET wait here (per pid / bucket / tag,
+  // not per event) until a process start event names the owner or
+  // kPendingMs passes; then they are "~unattributed". Flush calls it too.
+  static constexpr int64_t kPendingMs = 10000;
+  void RetryPending(int64_t nowMs, const std::function<bool(uint32_t, ProcInfo*)>& lookup, bool forceAll = false);
+  size_t pendingCount() const { return pending_.size(); }
   // hand everything to the store; [from, to) is the span this meter watched
   // and complete=false when ETW reported lost events / buffers in it
   void Flush(UsageStore* store, int64_t from, int64_t to, bool complete, const std::string& why);
@@ -126,6 +138,12 @@ class Meter {
   ProcessTable* procs_;
   std::set<std::string> overhead_;
   std::map<Key, std::pair<int64_t, int64_t>> rows_;
+  struct Pending {
+    int64_t up = 0, down = 0, firstTs = 0, lastTs = 0, seenAt = 0;
+  };
+  using PKey = std::tuple<uint32_t, int64_t, int, int>;  // pid, bucket, kind, cost
+  std::map<PKey, Pending> pending_;
+  void Book(const std::string& app, int64_t bucket, int kind, int cost, int64_t up, int64_t down);
   MeterStats stats_;
 };
 

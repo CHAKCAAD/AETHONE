@@ -26,7 +26,9 @@
 #include <windows.h>
 #include <psapi.h>
 
+#include <algorithm>
 #include <atomic>
+#include <initializer_list>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -109,6 +111,24 @@ Rule AppRule(const std::string& app, int64_t from, int64_t to) {
   r.customFrom = from;
   r.customTo = to;
   return r;
+}
+
+int64_t FloorB(int64_t t) { return t / kBucketMs * kBucketMs; }
+// everything since the bucket of `a` (bucket-aligned: no partial bucket)
+Usage Q(Service& s, const std::string& app, int64_t a) { return s.Query(AppRule(app, FloorB(a), NowMs() + kDayMs), NowMs()); }
+Usage Minus(Usage x, const Usage& b) {
+  x.up -= b.up;
+  x.down -= b.down;
+  return x;
+}
+// no reason other than the gap before the service started (or an expected one)
+bool OnlyReasons(const Usage& u, std::initializer_list<const char*> ok) {
+  for (const auto& r : u.reasons) {
+    bool fine = false;
+    for (const char* o : ok) fine = fine || r == o;
+    if (!fine) return false;
+  }
+  return true;
 }
 
 std::string Fmt(const Usage& u) {
@@ -296,29 +316,31 @@ int main(int argc, char** argv) {
     bool ok = false;
     DWORD pid = 0;
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     const uint64_t truth = CurlDownload(curl, std::string("http://") + kHost4 + "/10MB.zip", &ok, &pid);
     Sleep(2500);
     svc.FlushNow();
-    const Usage u = svc.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, curlApp, a), bc);
     if (!ok) Report("E1", "BLOCKED", "curl failed");
     else {
       const double p = Pct(u.down, truth);
       // ETW counts TCP payload: body + headers, no TLS (http)
-      const bool pass = p > -0.5 && p < 0.5 && u.up > 0;
+      const bool pass = p > -0.5 && p < 0.5 && u.up > 0 && OnlyReasons(u, {"coverage-gap"});
       Report("E1", pass ? "PASS" : "FAILED", "truth=" + std::to_string(truth) + " " + Fmt(u) + " delta%=" + std::to_string(p));
     }
   }
   // ---- E2 UDP/IPv4 ----
   {
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     uint64_t s = 0, r = 0;
     const bool ok = Dns(AF_INET, 200, &s, &r);
     Sleep(2500);
     svc.FlushNow();
-    const Usage u = svc.Query(AppRule(selfApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, selfApp, a), bs);
     if (!ok) Report("E2", "BLOCKED", "no DNS answer");
     else {
-      const bool pass = static_cast<uint64_t>(u.up) == s && static_cast<uint64_t>(u.down) == r;
+      const bool pass = static_cast<uint64_t>(u.up) == s && static_cast<uint64_t>(u.down) == r && OnlyReasons(u, {"coverage-gap"});
       Report("E2", pass ? "PASS" : "FAILED", "sent=" + std::to_string(s) + " recv=" + std::to_string(r) + " " + Fmt(u));
     }
   }
@@ -326,6 +348,7 @@ int main(int argc, char** argv) {
   {
     uint64_t s = 0, r = 0;
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     const bool udp = Dns(AF_INET6, 20, &s, &r);
     bool ok = false;
     const uint64_t truth = CurlDownload(curl, std::string("-6 http://") + kHost6 + "/5MB.zip", &ok, nullptr);
@@ -334,8 +357,8 @@ int main(int argc, char** argv) {
     if (!udp && !ok) {
       Report("E3", "BLOCKED", "no IPv6 path on this machine (udp and tcp both failed)");
     } else {
-      const Usage uu = svc.Query(AppRule(selfApp, a - 1000, NowMs() + kHourMs), NowMs());
-      const Usage tu = svc.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+      const Usage uu = Minus(Q(svc, selfApp, a), bs);
+      const Usage tu = Minus(Q(svc, curlApp, a), bc);
       const bool pu = !udp || (static_cast<uint64_t>(uu.up) == s && static_cast<uint64_t>(uu.down) == r);
       const double p = Pct(tu.down, truth);
       const bool pt = !ok || (p > -0.5 && p < 0.5);
@@ -346,10 +369,11 @@ int main(int argc, char** argv) {
   // ---- E4 loopback ----
   {
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     const uint64_t moved = Loopback(200ull * kMB);
     Sleep(2500);
     svc.FlushNow();
-    const Usage u = svc.Query(AppRule(selfApp, a - 1, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, selfApp, a), bs);
     Report("E4", u.total() < 65536 && moved >= 200ull * kMB ? "PASS" : "FAILED",
            "moved=" + std::to_string(moved) + " " + Fmt(u));
   }
@@ -357,10 +381,11 @@ int main(int argc, char** argv) {
   {
     bool ok = false;
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     const uint64_t truth = CurlDownload(coreExe, std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);
     Sleep(2500);
     svc.FlushNow();
-    const Usage app = svc.Query(AppRule(coreApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage app = Minus(Q(svc, coreApp, a), bo);
     const ServiceStats s = svc.Stats();
     if (!ok) Report("E5", "BLOCKED", "curl copy failed");
     else
@@ -371,6 +396,7 @@ int main(int argc, char** argv) {
   {
     const ServiceStats before = svc.Stats();
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     uint64_t truth = 0;
     int okRuns = 0;
     for (int i = 0; i < 25; ++i) {
@@ -381,7 +407,7 @@ int main(int argc, char** argv) {
     }
     Sleep(2500);
     svc.FlushNow();
-    const Usage u = svc.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, curlApp, a), bc);
     const ServiceStats after = svc.Stats();
     const uint64_t unattr = after.meter.unattributedBytes - before.meter.unattributedBytes;
     const double p = Pct(u.down, truth);
@@ -394,6 +420,7 @@ int main(int argc, char** argv) {
   // ---- E8 Ledger tap ----
   {
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     bool ok = false;
     const uint64_t truth = CurlDownload(curl, std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);
     svc.LedgerTap(false, curl, 0, truth, NowMs());          // the TUN meter saw the same flow
@@ -401,7 +428,7 @@ int main(int argc, char** argv) {
     svc.LedgerTap(true, "", 1, 1, NowMs());                 // an unknown app: never charged
     Sleep(2500);
     svc.FlushNow();
-    const Usage u = svc.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, curlApp, a), bc);
     const double p = Pct(u.down - 4096, truth);
     Report("E8", ok && p > -0.5 && p < 0.5 && u.up >= 100 && u.source.find("+front") != std::string::npos ? "PASS" : ok ? "FAILED" : "BLOCKED",
            "truth=" + std::to_string(truth) + " " + Fmt(u));
@@ -422,6 +449,7 @@ int main(int argc, char** argv) {
     const ServiceStats s0 = svc.Stats();
     const double c0 = CpuSec();
     const int64_t a = NowMs();
+    const Usage bc = Q(svc, curlApp, a), bs = Q(svc, selfApp, a), bo = Q(svc, coreApp, a);
     std::vector<std::thread> th;
     std::atomic<uint64_t> truth{0};
     for (int i = 0; i < 4; ++i)
@@ -437,11 +465,12 @@ int main(int argc, char** argv) {
     const double dur = static_cast<double>(NowMs() - a) / 1000.0;
     const ServiceStats s1 = svc.Stats();
     const uint64_t ev = s1.meter.events - s0.meter.events;
-    const Usage u = svc.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Minus(Q(svc, curlApp, a), bc);
     const double p = Pct(u.down, truth);
     const bool lossFree = s1.eventsLost == s0.eventsLost && s1.rtBuffersLost == s0.rtBuffersLost;
     // the probe's CPU includes the loopback blaster itself; the store figure must be exact or flagged
-    const bool honest = lossFree ? (u.quality == Quality::kExact && p > -0.5 && p < 0.5) : u.quality == Quality::kLowerBound;
+    const bool honest = lossFree ? (OnlyReasons(u, {"coverage-gap"}) && p > -0.5 && p < 0.5)
+                                  : std::find(u.reasons.begin(), u.reasons.end(), "etw-loss") != u.reasons.end();
     Report("E12", honest ? "PASS" : "FAILED",
            "events=" + std::to_string(ev) + " ev/s=" + std::to_string(static_cast<uint64_t>(ev / dur)) + " cpu=" +
                std::to_string(cpu) + "s/" + std::to_string(dur) + "s (incl. blaster) peakWS=" + std::to_string(PeakWs() / 1024) +
@@ -462,6 +491,7 @@ int main(int argc, char** argv) {
     c2.bufferKB = 4;
     c2.minBuffers = 2;
     c2.maxBuffers = 2;
+    c2.testSlowConsumer = true;
     c2.flushSeconds = 3600;
     tiny.Start(c2, &err);
     Sleep(1000);
@@ -473,11 +503,11 @@ int main(int argc, char** argv) {
     for (auto& t : th) t.join();
     Sleep(2000);
     tiny.FlushNow();
-    const Usage u = tiny.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Q(tiny, curlApp, a);
     const ServiceStats s = tiny.Stats();
     tiny.Stop();
     const bool lost = s.eventsLost + s.rtBuffersLost > 0;
-    Report("E7", !lost ? "BLOCKED" : (u.quality == Quality::kLowerBound ? "PASS" : "FAILED"),
+    Report("E7", !lost ? "BLOCKED" : (u.quality == Quality::kLowerBound && std::find(u.reasons.begin(), u.reasons.end(), "etw-loss") != u.reasons.end() ? "PASS" : "FAILED"),
            "lost=" + std::to_string(s.eventsLost) + "/" + std::to_string(s.rtBuffersLost) + " " + Fmt(u));
     DeleteFileA(p2.c_str());
   }
@@ -542,8 +572,38 @@ int main(int argc, char** argv) {
         prevOff = off;
       }
     }
-    Report("E10", zones > 50 && bad == 0 ? "PASS" : "FAILED",
-           "zones=" + std::to_string(zones) + " checks=" + std::to_string(checked) + " mismatches=" + std::to_string(bad) + " " + firstBad);
+    std::printf("INFO E10 pure WinTz vs Windows: zones=%d checks=%d mismatches=%d %s\n", zones, checked, bad, firstBad.c_str());
+    // what the service really uses: OsTz (Windows' own conversion); its
+    // local days must tile 2020..2030 in every zone and start at (or, when a
+    // zone springs forward at midnight, just after) local midnight
+    int tzones = 0, days = 0, badDays = 0;
+    std::string firstBadDay;
+    DYNAMIC_TIME_ZONE_INFORMATION z{};
+    for (DWORD i = 0; EnumDynamicTimeZoneInformation(i, &z) == ERROR_SUCCESS; ++i) {
+      ++tzones;
+      const OsTz otz(&z);
+      Window d = periods::Day(LocalToUtc(FixedTz(0), 2020, 1, 2, 0, 0), otz);
+      for (int k = 0; k < 3650; ++k) {
+        const Window n = periods::Day(d.end, otz);
+        ++days;
+        const int64_t localStart = n.start + otz.OffsetMs(n.start);
+        const int64_t intoDay = ((localStart % kDayMs) + kDayMs) % kDayMs;
+        const bool ok = n.start == d.end && n.length() >= 22 * kHourMs && n.length() <= 26 * kHourMs && intoDay <= kHourMs &&
+                        n.start % kBucketMs == 0;
+        if (!ok) {
+          ++badDays;
+          if (firstBadDay.empty()) {
+            char key[128];
+            WideCharToMultiByte(CP_UTF8, 0, z.TimeZoneKeyName, -1, key, sizeof(key), nullptr, nullptr);
+            firstBadDay = std::string(key) + " start=" + std::to_string(n.start) + " len=" + std::to_string(n.length());
+          }
+        }
+        d = n;
+      }
+    }
+    Report("E10", tzones > 50 && badDays == 0 ? "PASS" : "FAILED",
+           "zones=" + std::to_string(tzones) + " days=" + std::to_string(days) + " badDays=" + std::to_string(badDays) + " " + firstBadDay);
+
     const WinTz sys = ReadSystemTz(NowMs());
     std::printf("INFO system tz=%s offset_now=%lld\n", sys.key().c_str(), static_cast<long long>(sys.OffsetMs(NowMs())));
   }
@@ -564,7 +624,7 @@ int main(int argc, char** argv) {
     again.Start(c3, &err);
     Sleep(1000);
     again.FlushNow();
-    const Usage u = again.Query(AppRule(curlApp, a - 1000, NowMs() + kHourMs), NowMs());
+    const Usage u = Q(again, curlApp, a);
     const ServiceStats s = again.Stats();
     again.Stop();
     const bool saved = c.out.find("CHILD saved ok=1") != std::string::npos;
