@@ -165,7 +165,7 @@ abstract final class ShadowAutoPolicy {
                 s.networkKey == networkKey &&
                 s.validity.isValid &&
                 s.round != null &&
-                nowMs - s.atMs <= maxAge.inMilliseconds)
+                ShadowScorer.withinAge(nowMs, s.atMs, maxAge))
               s.round,
         }.length;
 
@@ -176,7 +176,7 @@ abstract final class ShadowAutoPolicy {
       final sc = e.score;
       if (tile == null || sc == null || sc.successRate == null) continue;
       if (sc.newestAtMs == null ||
-          nowMs - sc.newestAtMs! > maxAge.inMilliseconds) {
+          !ShadowScorer.withinAge(nowMs, sc.newestAtMs!, maxAge)) {
         continue;
       }
       if (sc.nEff < minNEff || sc.confidence < ShadowScorer.minConfidence) {
@@ -204,7 +204,7 @@ abstract final class ShadowAutoPolicy {
             s.destinationId != destId ||
             s.networkKey != networkKey ||
             !s.validity.isValid ||
-            nowMs - s.atMs > maxAge.inMilliseconds) {
+            !ShadowScorer.withinAge(nowMs, s.atMs, maxAge)) {
           continue;
         }
         if (!s.ok && !s.failure.countsAgainstRoute) continue; // inconclusive
@@ -264,8 +264,7 @@ abstract final class ShadowAutoPolicy {
       for (final s in samples)
         if (s.networkKey == networkKey &&
             s.validity.isValid &&
-            nowMs - s.atMs <= wideWindow.inMilliseconds &&
-            nowMs >= s.atMs &&
+            ShadowScorer.withinAge(nowMs, s.atMs, wideWindow) &&
             (s.kind == MeasurementKind.experience ||
                 s.kind == MeasurementKind.wireReachability))
           s,

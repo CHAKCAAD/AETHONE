@@ -207,6 +207,10 @@ class FileShadowKv implements ShadowKv {
   Future<String?> read() async {
     final f = await _resolve();
     if (f == null) return _memory ?? await _migrate(null);
+    // v3 (docs §15.4): a write that failed on disk (full / read-only
+    // storage) left the newest history in memory — it wins over the older
+    // file for the rest of this process.
+    if (_memory != null) return _memory;
     String? good(File x) {
       try {
         if (!x.existsSync()) return null;
@@ -224,6 +228,19 @@ class FileShadowKv implements ShadowKv {
       try {
         f.renameSync(_sibling(f, '.corrupt').path);
       } catch (_) {}
+    }
+    // v3: a crash BETWEEN the two renames of [write] leaves no main file,
+    // the previous one as .bak and the NEWER, fully flushed one as .tmp.
+    // v2 returned the older .bak; the complete .tmp is newer. Promote it.
+    if (!f.existsSync()) {
+      final tmp = _sibling(f, '.tmp');
+      final t = good(tmp);
+      if (t != null) {
+        try {
+          tmp.renameSync(f.path);
+        } catch (_) {}
+        return t;
+      }
     }
     final bak = good(_sibling(f, '.bak'));
     if (bak != null) return bak;

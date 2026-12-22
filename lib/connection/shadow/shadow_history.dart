@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'shadow_capability.dart' show ShadowTarget;
 import 'shadow_memory.dart';
 import 'shadow_model.dart';
+import 'shadow_scorer.dart';
 import 'shadow_store.dart' show ShadowCodec;
 
 /// Storage seam (prefs in the app, memory in tests).
@@ -101,7 +102,9 @@ class ShadowHistory {
   }
 
   void _prune(int nowMs) {
-    _samples.removeWhere((s) => nowMs - s.atMs > ttl.inMilliseconds);
+    // v3: also drop samples from the future (a wall clock that jumped
+    // back) — they would otherwise outlive the TTL by the size of the jump.
+    _samples.removeWhere((s) => !ShadowScorer.withinAge(nowMs, s.atMs, ttl));
     _samples.sort((a, b) => a.atMs.compareTo(b.atMs));
     final perRoute = <String, int>{};
     for (var i = _samples.length - 1; i >= 0; i--) {
