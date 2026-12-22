@@ -558,10 +558,12 @@ class ShadowHub extends ChangeNotifier {
         targets: {for (final t in targets) t.route.key: t},
         control: control,
       );
-      final offline = filed.isNotEmpty &&
-          filed
-              .where((s) => s.kind == MeasurementKind.experience)
-              .every((s) => s.failure == FailureClass.networkOffline);
+      // v2 fix: `every` on an EMPTY list is true — v1 counted a round
+      // with no experience verdict at all as «offline».
+      final verdicts =
+          filed.where((s) => s.kind == MeasurementKind.experience).toList();
+      final offline = verdicts.isNotEmpty &&
+          verdicts.every((s) => s.failure == FailureClass.networkOffline);
       _offlineRounds = offline ? _offlineRounds + 1 : 0;
     }
     if (invalid == null) _learnFromRound(filed, env.networkKey);
