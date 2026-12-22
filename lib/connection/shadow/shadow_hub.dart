@@ -137,6 +137,19 @@ class ShadowHub extends ChangeNotifier {
   // ---------------------------------------------------------------- state
 
   bool get enabled => _enabled;
+
+  /// The live session as Shadow sees it (read-only).
+  ShadowSessionSnapshot get session => _session();
+
+  /// Test seam: the network key evidence is scored under before any round.
+  @visibleForTesting
+  void debugSetNetworkKey(String key) {
+    _lastNetworkKey = key;
+    _rebuild();
+  }
+
+  /// Test/UI seam: re-derive the advisory now.
+  void refresh() => _rebuild();
   ShadowActivity get activity => _activity;
   bool get running => _inFlight != null;
   ShadowPlan? get plan => _plan;
