@@ -13,6 +13,8 @@ import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
 import 'connection/iape/iape_hub.dart';
+import 'connection/shadow/shadow_environment.dart';
+import 'connection/shadow/shadow_hub.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
 
@@ -55,6 +57,17 @@ Future<void> main() async {
   // key, engine truth like the scorecard). Never blocks the first frame
   // for long: a missing/corrupt store loads empty.
   await IapeHub.instance.load();
+  // Shadow Mode (docs/shadow-mode.md) — background, read-only evaluation of
+  // the routes the live session exposes. OFF unless the user turned it on;
+  // bound to the adapter's read-only session view and the IAPE sensors.
+  final shadowEngine = store.engineAdapter;
+  if (shadowEngine is PlatformEngineAdapter) {
+    ShadowHub.instance.bind(
+      session: shadowEngine.shadowSnapshot,
+      environment: readShadowEnvironment,
+    );
+  }
+  await ShadowHub.instance.load();
   final cachedScorecard = await loadCachedScorecard();
   if (cachedScorecard != null) {
     store.smartScorecard.loadFrom(cachedScorecard.toJson());
