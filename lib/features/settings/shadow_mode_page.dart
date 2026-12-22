@@ -238,6 +238,9 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
   String _stateText(AppStrings t, ShadowHub hub) {
     if (!hub.enabled) return t.shadowPauseDisabled;
     if (hub.running) return t.shadowRunning;
+    if (hub.offlineRounds > 0 && hub.session.connected) {
+      return t.shadowPauseOffline;
+    }
     return switch (hub.plan?.pause) {
       ShadowPause.notConnected => t.shadowPauseNotConnected,
       ShadowPause.recovering => t.shadowPauseRecovering,

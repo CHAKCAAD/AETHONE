@@ -157,6 +157,9 @@ class ShadowHub extends ChangeNotifier {
   int? get nextRoundAtMs => _nextRoundAtMs;
   int get roundsRun => _round;
 
+  /// Consecutive rounds that looked like a network-wide outage.
+  int get offlineRounds => _offlineRounds;
+
   /// Upper-bound estimate of the bytes Shadow moved since the app started.
   int get bytesEstimate => _bytesEstimate;
   List<ShadowSample> get samples => _history.samples;

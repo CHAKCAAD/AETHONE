@@ -384,7 +384,7 @@ void main() {
     });
 
     test('port offset applies to the legs (test displacement)', () {
-      final s = ShadowSessionSnapshot(
+      const s = ShadowSessionSnapshot(
         connected: true,
         modeId: ProtocolId.psiphonChain,
         activePort: 1821 + 7,

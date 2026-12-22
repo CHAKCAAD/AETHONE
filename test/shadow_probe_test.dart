@@ -1,7 +1,6 @@
 // Shadow Mode — the SOCKS probe through a (fake) engine listener:
 // staged metrics, the failure taxonomy, attestation, timeout, cancel,
 // resource release, loopback-only dialing, Family Shield credentials.
-import 'dart:async';
 import 'dart:io';
 
 import 'package:aethone/connection/shadow/shadow_destinations.dart';

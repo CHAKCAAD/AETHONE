@@ -4,7 +4,6 @@
 // engine crash, dedupe, metered/battery gating, no platform calls (Kill
 // Switch / Family Shield / VpnService untouched), no direct sockets on an
 // unproven path, resource release, Auto feed gating.
-import 'dart:async';
 
 import 'package:aethone/connection/ahre/preflight.dart';
 import 'package:aethone/connection/connection_state.dart';
