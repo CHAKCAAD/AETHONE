@@ -2460,6 +2460,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // route; the session still runs it — say so again.
           final resolved = _lastResolved;
           if (resolved != null) _controller.add(resolved);
+          // 2026-12-22 — the same edge cleared the store's details; the
+          // session is the same one, so its details are re-sent quietly
+          // (no «show on connect» sheet) with the fresh ping.
+          _reemitConnectionDetails(pingMs: r.pingMs);
           return;
         }
       } catch (_) {
@@ -4023,6 +4027,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   Future<void> _markConnectionDetailsStart(int gen, String filesDir) async {
     _detailsGen = gen;
+    _lastDetails = null;
     _detailsStartedAt = DateTime.now();
     _detailsFilesDir = filesDir;
     _detailsLogStart = null;
@@ -4064,10 +4069,59 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       exitCountryCode: probe.countryIsPseudo ? null : probe.exitCountryCode,
       pingMs: probe.pingMs,
     );
+    _lastDetails = details;
     _emit(EngineConnectionDetails(details));
   }
 
-  Future<ConnectionDetails?> _readConnectionDetails(int gen) async {
+  /// The details last sent for the live session (re-sent when a transient
+  /// recovery re-lands the same session).
+  ConnectionDetails? _lastDetails;
+
+  void _reemitConnectionDetails({int? pingMs}) {
+    final d = _lastDetails;
+    if (d == null) return;
+    final next = (pingMs != null && pingMs >= 0) ? d.withExit(pingMs: pingMs) : d;
+    _lastDetails = next;
+    _emit(EngineConnectionDetails(next, announce: false));
+  }
+
+  /// A session adopted after the isolate restarted: no walk marks exist,
+  /// so read the newest session slice of the capture and the newest
+  /// lastconn, then emit quietly (the user did not just connect).
+  Future<void> _harvestResumedConnectionDetails(
+    int gen,
+    TunnelProbeResult probe,
+  ) async {
+    ConnectionDetails? found;
+    try {
+      if (_detailsFilesDir == null || _detailsFilesDir!.isEmpty) {
+        _detailsFilesDir = (await _paths()).filesDir;
+      }
+      if (_stale(gen)) return;
+      _detailsGen = gen;
+      _detailsLogStart = null;
+      _detailsStartedAt = null;
+      found = await _readConnectionDetails(gen, resumed: true);
+    } catch (_) {
+      found = null;
+    }
+    if (_stale(gen)) return;
+    final details = (found ??
+            const ConnectionDetails(hops: <ConnectionHop>[], source: null))
+        .withExit(
+      exitIp: probe.exitIp,
+      exitColo: probe.colo,
+      exitCountryCode: probe.countryIsPseudo ? null : probe.exitCountryCode,
+      pingMs: probe.pingMs,
+    );
+    _lastDetails = details;
+    _emit(EngineConnectionDetails(details, announce: false));
+  }
+
+  Future<ConnectionDetails?> _readConnectionDetails(
+    int gen, {
+    bool resumed = false,
+  }) async {
     // Marks from another walk (a Lantern session never starts the core)
     // say nothing about this one.
     if (_detailsGen != gen) return null;
@@ -4079,21 +4133,23 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     );
     return ConnectionDetailsParser.resolve(
       sessionLog: sessionLog,
-      lastconnToml: await _freshLastconn(),
+      lastconnToml: await _freshLastconn(resumed: resumed),
     );
   }
 
   /// The newest `*lastconn.toml` the core wrote since this walk started
   /// (the name varies: `warp-masque-lastconn.toml`, `warp-lastconn.toml`,
   /// `warp-team-<team>-lastconn.toml`…); null when none was written.
-  Future<String?> _freshLastconn() async {
+  Future<String?> _freshLastconn({bool resumed = false}) async {
     final filesDir = _detailsFilesDir;
     final startedAt = _detailsStartedAt;
-    if (filesDir == null || filesDir.isEmpty || startedAt == null) return null;
+    if (filesDir == null || filesDir.isEmpty) return null;
+    if (startedAt == null && !resumed) return null;
     final dir = Directory('$filesDir/aether');
     if (!await dir.exists()) return null;
-    // A little slack for file-system timestamp granularity.
-    final since = startedAt.subtract(const Duration(seconds: 2));
+    // A little slack for file-system timestamp granularity. A resumed
+    // session has no start mark: the newest file is the live one's.
+    final since = startedAt?.subtract(const Duration(seconds: 2));
     File? newest;
     DateTime? newestAt;
     await for (final entity in dir.list(followLinks: false)) {
@@ -4101,7 +4157,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       final name = entity.uri.pathSegments.last;
       if (!name.endsWith('lastconn.toml')) continue;
       final at = await entity.lastModified();
-      if (at.isBefore(since)) continue;
+      if (since != null && at.isBefore(since)) continue;
       if (newestAt == null || at.isAfter(newestAt)) {
         newest = entity;
         newestAt = at;
@@ -6243,6 +6299,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (result.countryIsPseudo && result.exitIp != null) {
         unawaited(_resolveExitCountry(gen, port, result.exitIp!));
       }
+      // 2026-12-22 (owner) — a resumed session gets its details too (the
+      // panel sat on «reading connection details…» forever after the app
+      // was reopened: only the fresh walk harvested them). The resumed
+      // isolate has no walk marks, so the harvest reads the newest
+      // session of the capture and the newest lastconn.
+      unawaited(_harvestResumedConnectionDetails(gen, result));
       _startTicker(gen);
     } catch (_) {
       if (_stale(gen)) return;

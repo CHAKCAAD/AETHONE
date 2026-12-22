@@ -28,12 +28,13 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../connection/connection_store.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
+import '../../l10n/app_strings.dart';
+import '../settings/preview_picker.dart';
 
 // ---------------------------------------------------------------------------
 // The staggered entrance every step body shares.
@@ -514,214 +515,33 @@ class LoginRoutingBody extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// The look step — the two home previews.
+// The look step — the home-look picker.
 // ---------------------------------------------------------------------------
 
-/// The frame's «Group 45» at the 0.75 scale: the three crisp squircles
-/// (120 r43 rgba(47,248,177,.16) · 99 r32 rgba(47,248,177,.45) · 81.12
-/// r27 the standing 180° green gradient) with the white Off glyph —
-/// drawn from the ورود4 CSS itself so the preview never depends on the
-/// live button's theme-tinted state machinery.
-class _LoginGlowPreview extends StatelessWidget {
-  const _LoginGlowPreview();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final outer = AethGeometry.loginLookGroupSize * s;
-    return SizedBox(
-      width: outer,
-      height: outer,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: outer,
-            height: outer,
-            decoration: BoxDecoration(
-              color: AethColors.accentLight.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(43 * s),
-            ),
-          ),
-          Container(
-            width: 99 * s,
-            height: 99 * s,
-            decoration: BoxDecoration(
-              color: AethColors.accentLight.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(32 * s),
-            ),
-          ),
-          Container(
-            width: 81.12 * s,
-            height: 81.12 * s,
-            decoration: BoxDecoration(
-              gradient: AethColors.accentConnectedGradient,
-              borderRadius: BorderRadius.circular(27 * s),
-            ),
-          ),
-          SvgPicture.asset(
-            AppAssets.iconOff,
-            width: 36 * s,
-            height: 36 * s,
-            colorFilter:
-                const ColorFilter.mode(Color(0xFFFFFFFF), BlendMode.srcIn),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The look-1 preview — the hero's OWN artwork (3.svg, the two clean
-/// white polygons): the standing green gradient shader when selected
-/// (the connected hero's own recipe), the frames' flat #787878 when not.
-class _LoginLogoMark extends StatelessWidget {
-  const _LoginLogoMark({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final box = AethGeometry.loginLookGlyphBox * s;
-    if (!selected) {
-      return SvgPicture.asset(
-        AppAssets.appLogoNeutralWhite,
-        width: box,
-        height: box,
-        colorFilter: const ColorFilter.mode(
-          AethColors.loginLookGray,
-          BlendMode.srcIn,
-        ),
-      );
-    }
-    return ShaderMask(
-      blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: AethColors.accentStops,
-      ).createShader(bounds),
-      child: SvgPicture.asset(
-        AppAssets.appLogoNeutralWhite,
-        width: box,
-        height: box,
-      ),
-    );
-  }
-}
-
-/// The frames' plain luminance matrix — the unselected look-2 preview's
-/// B&W face (the look-1 gray is a FLAT tint, per its frame's vectors).
-const ColorFilter _loginGrayMatrix = ColorFilter.matrix(<double>[
-  0.299, 0.587, 0.114, 0, 0,
-  0.299, 0.587, 0.114, 0, 0,
-  0.299, 0.587, 0.114, 0, 0,
-  0, 0, 0, 1, 0,
-]);
-
-/// One look option zone: the preview centred in its 120-tall band, the
-/// tap committing the pick, a one-shot scale bump landing it.
-class _LoginLookOption extends StatefulWidget {
-  const _LoginLookOption({
-    required this.keyId,
-    required this.selected,
-    required this.onTap,
-    required this.child,
-  });
-
-  final String keyId;
-  final bool selected;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  State<_LoginLookOption> createState() => _LoginLookOptionState();
-}
-
-class _LoginLookOptionState extends State<_LoginLookOption>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: MotionDurations.onboardingPulse),
-  );
-  MotionStyle? _style;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _style ??= MotionScope.of(context);
-  }
-
-  @override
-  void didUpdateWidget(_LoginLookOption oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selected != widget.selected) {
-      final style = _style ?? MotionStyle.standard;
-      _pulse.duration = motionDuration(style, MotionDurations.onboardingPulse);
-      if (style != MotionStyle.off) _pulse.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: widget.keyId,
-      button: true,
-      selected: widget.selected,
-      child: GestureDetector(
-        key: ValueKey(widget.keyId),
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          AethHaptics.tap();
-          widget.onTap();
-        },
-        child: AnimatedBuilder(
-          animation: _pulse,
-          builder: (context, child) {
-            final bump = 0.06 * math.sin(math.pi * _pulse.value);
-            return bump == 0
-                ? child!
-                : Transform.scale(scale: 1 + bump, child: child!);
-          },
-          child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
-/// The look step («ضاهر برنامه»): the look-2 glow composition at x 120
-/// and the look-1 hero artwork at x 272, both centred on y 684, bound
-/// LIVE to [ConnectionStore.homeLook].
+/// The look step («ضاهر برنامه»). 2026-12-22 (owner) — the step offers
+/// the SAME home-look picker as Settings → Appearance & language (all
+/// three looks, look 3 «سایفون» included: the old two-preview row did not
+/// have it), bound LIVE to [ConnectionStore.homeLook]. The picker sits in
+/// the band between the title (y 574) and the nav pills (y 795).
 class LoginLookBody extends StatelessWidget {
   const LoginLookBody({super.key, required this.store, required this.title});
 
   final ConnectionStore store;
   final String title;
 
+  /// The picker's band on the 402×874 frame.
+  static const double _pickerTop = 612;
+  static const double _pickerH = 170;
+
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
-    final zoneH = AethGeometry.loginLookGroupSize * s;
-    final zoneTop = (AethGeometry.loginLookCenterY * s) - zoneH / 2;
-    // The band spans the look-2 group's left edge (60) to the look-1
-    // glyph box's right edge (272 + 51 = 323) — 263 wide on the frame.
-    const rowLeft =
-        (AethGeometry.loginLook2CenterX - AethGeometry.loginLookGroupSize / 2);
-    const midGap = (AethGeometry.loginLook1CenterX -
-        AethGeometry.loginLook2CenterX -
-        AethGeometry.loginLookGroupSize / 2 -
-        AethGeometry.loginLookGlyphBox / 2);
-    const rowW = AethGeometry.loginLookGroupSize +
-        midGap +
-        AethGeometry.loginLookGlyphBox;
+    final strings = AppStrings.of(context);
+    // The picker's own art box is 902 × 542 units (see preview_picker).
+    final pickerW = math.min(
+      (AethGeometry.refWidth - 2 * AethGeometry.pageHPadding),
+      _pickerH * 902 / 542,
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -732,45 +552,35 @@ class LoginLookBody extends StatelessWidget {
           child: _StepBlock(index: 0, child: Center(child: _LoginTitle(title))),
         ),
         Positioned(
-          top: zoneTop,
-          left: rowLeft * s,
-          width: rowW * s,
-          height: zoneH,
+          top: _pickerTop * s,
+          left: 0,
+          right: 0,
           child: _StepBlock(
             index: 1,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: AethGeometry.loginLookGroupSize * s,
-                  child: Center(
-                    child: _LoginLookOption(
-                      keyId: 'login-look-two',
-                      selected: store.homeLook == HomeLook.two,
-                      onTap: () => store.setHomeLook(HomeLook.two),
-                      child: store.homeLook == HomeLook.two
-                          ? const _LoginGlowPreview()
-                          : const ColorFiltered(
-                              colorFilter: _loginGrayMatrix,
-                              child: _LoginGlowPreview(),
-                            ),
-                    ),
+            child: Center(
+              child: SizedBox(
+                width: pickerW * s,
+                child: ListenableBuilder(
+                  listenable: store,
+                  builder: (context, _) => SettingPreviewPicker<HomeLook>(
+                    keyId: 'login-look',
+                    options: [
+                      for (final l in HomeLook.values)
+                        PreviewOption(
+                          value: l,
+                          label: switch (l) {
+                            HomeLook.one => strings.lookOne,
+                            HomeLook.two => strings.lookTwo,
+                            HomeLook.psiphon => strings.lookThree,
+                          },
+                          preview: (u) => HomeLookStylePreview(look: l, u: u),
+                        ),
+                    ],
+                    selected: store.homeLook,
+                    onSelect: store.setHomeLook,
                   ),
                 ),
-                SizedBox(width: midGap * s),
-                SizedBox(
-                  width: AethGeometry.loginLookGlyphBox * s,
-                  child: Center(
-                    child: _LoginLookOption(
-                      keyId: 'login-look-one',
-                      selected: store.homeLook == HomeLook.one,
-                      onTap: () => store.setHomeLook(HomeLook.one),
-                      child: _LoginLogoMark(
-                        selected: store.homeLook == HomeLook.one,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
