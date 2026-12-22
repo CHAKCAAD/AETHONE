@@ -1,8 +1,12 @@
 # Shadow Mode («حالت سایه») — design, audit and capability map
 
-Branch `feature/shadow-mode-2026-12` (from `ci-bootstrap/v4.4` @ `16eba9aa`).
-Status: **v1 — small but valid**. Off by default. Observes and suggests;
-never connects, switches or reconfigures anything.
+Branch `feature/shadow-mode-2026-12` (from `ci-bootstrap/v4.4` @ `16eba9aa`);
+v2 on `feature/shadow-mode-v2-2026-12` (stacked on v1).
+Status: **v2** — §1–§12 describe v1 as built; §13–§14 record what v2
+found, fixed and changed (where they differ, §14 wins). Shadow Mode is
+still **off by default**. It observes and suggests; it never connects,
+switches or reconfigures anything. With v2, Auto (IAPE/AHRE) may use its
+evidence as a weak, gated input (§14.6).
 
 > خلاصه: حالت سایه در پس‌زمینه و فقط‌خواندنی، مسیرهایی را که *واقعاً و بدون
 > دست زدن به اتصال فعلی* قابل سنجش‌اند از راه موتور خودشان می‌سنجد، نتیجه را با
@@ -309,3 +313,245 @@ Out-of-process shadow engines (§3 mitigations), per-family opt-in with
 disclosure, Auto consuming the advisory (behind the flag, AHRE prior at
 weak weight first), HTTPS/TLS-handshake timing, throughput sampling from
 passive counters, home-screen indicator, export of diagnostics.
+
+---
+
+## 13. v2 at a glance
+
+v2 is an audit of v1 against its own data plus the first, bounded Auto
+consumer. Nothing in §1's non-negotiables changed: Shadow still never
+starts, stops or reconfigures an engine, and it never touches the
+VpnService/TUN, Kill Switch, Family Shield or routing.
+
+| Area | v1 | v2 |
+|---|---|---|
+| Passive active-route traces | every adapter health trace filed (~20× the leg's density) | thinned to 1 per 2 min unless the outcome flips (§14.1, §14.3) |
+| Failed SOCKS connect/greeting/listener | no `experience` sample → route «unknown» | one failed `experience` verdict per finished probe (§14.1) |
+| Round with no verdict | counted as «offline» (`every` on an empty list) | not offline (§14.1) |
+| «Network down» | any two failing routes | OS control (validated/usable) or two **independent** failure domains (§14.4) |
+| Mid-round network disruption | not seen if the network key stayed equal | adapter network-sensor outage counter invalidates the round (§14.3) |
+| «Which is better?» | scores from different moments | same-round paired comparison required (§14.5) |
+| Confidence | sample count × freshness × coverage | × Brier-based calibration factor that can only lower it (§14.5) |
+| Memory | 24 h samples | + per-network decayed memory, 21-day TTL, hashed ids (§14.5) |
+| Auto | flag off, no consumer | weak gated evidence for IAPE/AHRE; AHRE preflight skip (§14.6) |
+| Storage | one `shared_preferences` string (~200 KB) | own atomic file, compact codec, one-time migration (§14.7) |
+
+## 14. Shadow Mode v2
+
+### 14.1 Findings (audit of v1)
+
+1. **Active-route oversampling (~20×).** The adapter's periodic health
+   trace was filed in full via `recordActiveTrace()`. On a composite
+   session the active route therefore had ~20× the samples of the leg it
+   is compared with: its score looked more certain than the leg's for no
+   reason, the comparison was skewed, and it filled the per-route cap
+   (400) so older valid rounds were evicted. Fix: `ShadowHub.passiveEvery`
+   = 2 min — one passive sample per 2 min per route, a flip of the
+   outcome is always kept (detection stays timely).
+2. **Bug: failed early stages produced no verdict.** `samplesOf()` emitted
+   the `experience` sample only past the CONNECT stage, so a dead
+   listener, a refused greeting or a SOCKS failure reply never reached the
+   success rate (the route stayed «unknown» instead of «failing»). Fix:
+   every finished, non-cancelled probe yields exactly one `experience`
+   verdict (`shadow_probe.dart`); a cancelled probe says nothing.
+3. **Bug: an empty-verdict round was «offline».** `filed.where(experience)
+   .every(...)` is `true` for an empty list, so a round with no verdict
+   (e.g. only a dead leg) bumped the offline back-off. Fix: offline only
+   when there is at least one verdict and all are `networkOffline`
+   (`shadow_hub.dart`).
+4. **Wrong «network down» for WARP-dependent hybrids.** v1 accepted any
+   two failing routes as proof that the network was down. «Tor over WARP»
+   and its own WARP leg fail *together* when WARP fails: that is a WARP
+   fault, and v1 filed it as `networkOffline` — so the failure was never
+   counted against WARP. Fix: failure domains (§14.4).
+5. **The adapter's network sensor is usable.** The adapter already keeps
+   `_net.known / validated / usable` (Android `NET_CAPABILITY_VALIDATED`,
+   usable/captive) and a disruption counter `_net.disruptions`. v2 passes
+   them through `ShadowSessionSnapshot` (`netKnown`, `netValidated`,
+   `netUsable`, `netEpoch`) as the OS control for the network verdict and
+   as a validity check (epoch changed mid-round → round invalid).
+6. **IAPE's network id is already private.** It is computed on the
+   platform side (`NetworkContextProbe.kt`): first 16 hex of
+   SHA-256(per-install random salt ‖ gateway/DNS material); no SSID/BSSID
+   is read, and the salt makes ids unlinkable across installs. Shadow
+   stores only this id (or the coarse class `c:wifi:v4`), so per-network
+   memory needs no new identifier.
+7. **Windows `shared_preferences` rewrite cost.** v1 stored the history as
+   one prefs string (~105 KB at 800 samples, ~200 KB at the 1500 cap).
+   `shared_preferences` is the app's settings file: on Windows every
+   setting change rewrites the whole JSON, on Android the XML is parsed on
+   every cold start — so every setting write and every start paid for a
+   measurement log. Fix: own file (§14.7).
+
+### 14.2 Decisions
+
+**No separate-process shadow engines in v2.** §3 lists them as the way to
+measure Tor/Psiphon/Lantern while the user is on something else. v2 still
+does not build them, because:
+
+* **Fingerprinting / exposure.** A shadow Tor/Psiphon/Lantern bootstrap
+  from the physical network reveals to the local network (and to anyone
+  watching it) that the device uses those tools — even when the user
+  chose WARP precisely to avoid that. AHRE's preflight deliberately
+  touches only the WARP edge for the same reason.
+* **Bootstrap cost.** Tor consensus/descriptors, Psiphon server lists and
+  Lantern config are megabytes per bootstrap — far beyond Shadow's data
+  budget (§8), repeated per network.
+* **Native work.** Android would need a `:shadow` process with a new JNI
+  bridge (`libaether.so` with its own env/state dir, the in-process core
+  cannot be reused, §2.3); Windows `tor.exe` would need a separate bypass
+  relay so a shadow Tor does not ride the active TUN.
+* **Unverifiable without a device.** Process lifetime, Doze, memory and
+  Wintun/WFP behaviour cannot be validated in CI or on the host.
+
+**WARP-edge side probe.** Beside a session whose WARP is already measured
+end-to-end, the direct wire check (WARP edge: TCP 443 + QUIC VN) runs as a
+*supplement* only every 3rd round (`round % 3 == 1`), and only where its
+path is proven (`wirePathProven`: Android, or desktop proxy mode — never a
+Windows tunnel session). It exists to give Auto per-wire (UDP vs TCP)
+evidence; it is never compared with end-to-end scores.
+
+### 14.3 Measurement validity
+
+* Passive thinning (§14.1-1).
+* A round is invalid (`sessionChanged`) if the session stamp changed, and
+  (`networkChanged`) if the network key **or the network-sensor outage
+  counter `netEpoch`** changed between start and end of the round.
+* Exact leg identity: the WARP leg is filed under the plain route Auto
+  knows (`leg:warp:<candidate>` with its MASQUE transport, from the
+  adapter's `_activeLegId` / `_activeH2`), so evidence maps 1:1 to an IAPE
+  candidate / AHRE route.
+* Phase timing through SOCKS: the engine resolves and dials, so DNS + TCP
+  are one remote «set-up» phase (CONNECT → reply), «response» = request →
+  first byte. Shown separately; never summed into a fake DNS/TCP split.
+
+### 14.4 Failure domains and the network verdict
+
+Each target carries `dependsOn` = the families its path traverses
+(`domainOf`: `torChain/torReverse` → {tor, warp}, `psiphon*` → {psiphon,
+warp}, `lantern*` hybrids → {lantern, warp}, plain modes → their own
+family). Two routes are independent evidence about the device network only
+when these sets are disjoint. `ShadowRoundAnalysis.classifyNetwork`:
+
+* OS says **validated** → never «network»: a failing route is a route fault;
+* OS says **down** / not usable (captive) → every failure of the round is
+  `networkOffline` (not counted);
+* no OS verdict (desktop, sensor unknown) → `networkOffline` only when every
+  probed route failed every check, an engine still answered locally, and
+  at least two of the failing routes are **independent**.
+
+### 14.5 Insight: pairing, trend, diagnosis, calibration, memory
+
+* **Same-round paired comparison** (`ShadowPairing`, 3 h window): only
+  Shadow's own rounds pair (passive traces have no round). An alternative
+  is «clearly better» when it is faster in ≥ 75 % of ≥ 4 latency pairs
+  with a median lead ≥ 20 ms, or it passed in ≥ 2 rounds where the active
+  route failed and never the reverse. The recommender (§9 rules) now also
+  requires this — scores measured at different moments are not comparable.
+* **Trend**: Theil–Sen slope over round medians (90 min window, ≥ 6
+  points over ≥ 20 min) → steady / degrading / improving / volatile;
+  never from two points; one outlier cannot fake a trend.
+* **Diagnosis** (20 min): healthy / route fault / network fault /
+  destination outage / DNS / measurement (mostly invalid) / unknown.
+* **Confidence calibration**: per route, the success estimate before a
+  round vs. that round's pass share (last 30 rounds, memory only). Excess
+  Brier = mean (p−o)² − mean p(1−p); factor = 1 − 2·excess, clamped to
+  [0.6, 1]; no effect below 10 predictions. It **only lowers** confidence,
+  never raises it above what the sample count earns.
+* **Per-network memory** (`shadow_memory.dart`): per (network × route)
+  decayed aggregates — decayed round count, pass share, latency EWMA of
+  round medians, first/last seen — updated once per valid round, never raw
+  samples. Half-life 3 days, TTL 21 days, ≤ 24 networks (LRU) × ≤ 12
+  routes, keys = IAPE's hashed id or coarse class only, cleared with the
+  history. Display/context only («usually works here»); **not fed to
+  Auto** (IAPE/AHRE keep their own long-term per-network learning from
+  real sessions; a second copy would double count).
+
+### 14.6 Auto feed (IAPE / AHRE)
+
+Shadow provides evidence; Auto decides. Implemented in
+`shadow_auto_feed.dart` (`ShadowAutoPolicy`) against two Shadow-agnostic
+seams: `IapeExternalEvidence` (`iape_engine.dart`) and
+`RouteEvidenceSource` (`route_scorer.dart`).
+
+* **Weight**: an observation is worth ≤ **0.5 pseudo-attempt ×
+  confidence**, folded into the success posterior next to the prior
+  (strength **2**) and real attempts (**1** each) — real experience always
+  dominates. IAPE: `(ls + 2·prior + w·p) / (ls + lf + 2 + w)`. AHRE: on the
+  route's bootstrap stage only, like the preflight's evidence. Both cap
+  the weight themselves (`maxExternalWeight = 0.5`).
+* **Gates**: newest valid sample ≤ **30 min** old; ≥ **3** distinct
+  rounds, decayed **n_eff ≥ 3**, **confidence ≥ 0.45**; category-1
+  (independent) targets only; **same network key** as the walk, else
+  ignored (checked on both sides).
+* **Scope**: per plan / per walk; nothing is written to IAPE's or AHRE's
+  stores, nothing persisted.
+* **Never fed**: the **active route** (Auto already learns it from the
+  real session — feeding Shadow's copy would count it twice), health-only
+  rows, family placeholders, invalid/cancelled samples, other networks,
+  per-network memory.
+* **Cold start**: IAPE's exploration ladder is not reordered when no
+  candidate has history (a nudge would reorder by energy priors, not by
+  evidence).
+* **Per-wire evidence**: from the WARP-edge checks, with AHRE's control
+  rule — a wire counts as blocked only when the other wire passed in the
+  same window; both failing → the network is the likelier cause → nothing.
+  Applies to WARP-outer candidates only.
+* **AHRE preflight skip**: when fresh Shadow UDP/TCP evidence exists, the
+  walk skips its own preflight (`PreflightSkip.hasEvidence`, journalled) —
+  no duplicate probes; a preflight the walk does run wins over Shadow's.
+* **Network-wide failure**: a fresh (≤ 10 min) network-wide verdict on
+  the same network makes IAPE's `onDegraded` return `retrySame` instead
+  of a protocol switch — only **after** the switch-budget / give-up rules
+  (it never adds an action), and a failed retry still falls through.
+
+### 14.7 Storage
+
+* Own file `<filesDir>/shadow/history.json` (filesDir from the existing
+  `paths` platform call — no new dependency or permission), written
+  atomically: temp file flushed → previous file kept as `.bak` → rename.
+  Corrupt file → `.bak` → empty; never guessed.
+* Compact codec (schema 2): string tables for route/network/destination,
+  positional rows, seconds since `t0`; ~30 B instead of ~110 B per sample
+  (≥ 3× smaller, tested). Unknown enum names / malformed rows are dropped.
+* One-time migration: the v1 prefs key `aethone.shadow.history.v1` is read
+  once, re-encoded into the file and **removed** from the settings file.
+* No writable directory (tests, failed platform call) → memory only; it
+  never falls back to the settings file.
+* Writes stay throttled to one per 5 min (v1 rule).
+
+### 14.8 Defaults
+
+| Switch | Default | Meaning |
+|---|---|---|
+| Shadow Mode (`aethone.shadow.enabled`) | **off** | opens no socket, records nothing |
+| «Let Auto use these measurements» (`aethone.shadow.autoFeed`) | on | user opt-out; acts only while Shadow is on |
+| `AETHONE_SHADOW_AUTO_FEED` (build flag) | **on** (v1: off) | build-time kill switch; `--dart-define=AETHONE_SHADOW_AUTO_FEED=false` removes the path |
+
+v1 shipped the flag off because nothing consumed it. With the bounded
+consumer above it is on, but Auto receives nothing unless the user turned
+Shadow on — so a default install behaves exactly as without Shadow.
+
+### 14.9 Excluded (and why)
+
+* Separate-process shadow engines for Tor/Psiphon/Lantern (§14.2).
+* Probing Tor/Psiphon/Lantern servers directly from the physical network —
+  discloses their use.
+* Feeding the active route or per-network memory to Auto — double count.
+* Persisting Shadow evidence inside IAPE/AHRE stores — Shadow stays a
+  per-walk input that the user can switch off without residue.
+* Loss %, DNS/TCP split through SOCKS, throughput — not measurable
+  honestly from user space through a proxy (§6, §14.3).
+* Reverse-mode carriers — port still not reported by the core.
+* Device-only aspects (battery/CPU/RAM/data on device, Doze, Wintun/WFP
+  with a live session) — **NOT MEASURED**.
+
+### 14.10 Tests (v2)
+
+`test/shadow_v2_logic_test.dart` (failure domains, trend, diagnosis,
+pairing, calibration, memory, codec/store/migration, Auto gates) and
+`test/shadow_v2_integration_test.dart` (hub against fake loopback engines:
+thinning, sensor invalidation, exact leg identity, crash/timeout cleanup,
+failure domains, network/protocol change, Auto-feed gating; IAPE plan /
+failover and AHRE scorer / walk with the evidence, incl. the preflight
+skip). v1 suites updated for the two bug fixes.
