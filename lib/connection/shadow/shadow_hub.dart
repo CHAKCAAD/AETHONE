@@ -41,6 +41,7 @@ import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_probe.dart';
 import 'shadow_scorer.dart';
+import 'shadow_selftest.dart';
 import 'shadow_store.dart';
 
 export 'shadow_auto_feed.dart';
@@ -203,6 +204,22 @@ class ShadowHub extends ChangeNotifier {
   /// [networkKey]: null unless [autoFeedActive], the evidence belongs to
   /// that network and is not empty. Built fresh from the history (pure;
   /// microseconds). See shadow_auto_feed.dart for every gate.
+  /// docs §15.6 — inputs for the on-device self-test (privacy-safe report).
+  ShadowSelfInputs selfTestInputs({
+    List<Map<String, Object?>> failoverDecisions = const [],
+  }) => ShadowSelfInputs(
+    enabled: _enabled,
+    autoFeedFlag: ShadowFlags.autoFeed,
+    autoFeedToggle: _autoFeedEnabled,
+    samples: List.unmodifiable(_history.samples),
+    memory: _history.memory,
+    evidenceFor: autoEvidence,
+    currentNetworkKey: _lastNetworkKey,
+    bytesEstimate: _bytesEstimate,
+    roundsRun: _round,
+    failoverDecisions: failoverDecisions,
+  );
+
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
