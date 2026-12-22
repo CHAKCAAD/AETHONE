@@ -31,7 +31,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tunnel_probe.dart' show SocksCredentials, TunnelProbe;
-import '../ahre/preflight.dart' show PreflightProbeKind;
+import '../ahre/preflight.dart' show PreflightProbeKind, ProbeVerdict;
 import 'shadow_auto_feed.dart';
 import 'shadow_capability.dart';
 import 'shadow_destinations.dart';
@@ -650,7 +650,13 @@ class ShadowHub extends ChangeNotifier {
         atMs: _clock(),
         ok: f == FailureClass.none,
         failure: f,
-        validity: const Validity.valid(),
+        // v3 (docs §15.3): an INCONCLUSIVE wire probe (budget hit, probe
+        // error) is unknown, not «network offline». v2 filed it as a valid
+        // networkOffline sample, which alone raised the network-wide verdict
+        // for 10 minutes and made IAPE retry instead of switching.
+        validity: r.verdict == ProbeVerdict.inconclusive
+            ? const Validity.invalid(InvalidReason.pathUncertain)
+            : const Validity.valid(),
         networkKey: net,
         latencyMs: f == FailureClass.none ? r.ms : null,
         round: round,
