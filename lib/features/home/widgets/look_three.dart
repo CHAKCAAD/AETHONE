@@ -21,8 +21,6 @@
 ///    (the owner's left/right are physical).
 library;
 
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -715,11 +713,10 @@ class _Look3SlideState extends State<Look3Slide>
                     final fade = on ? _pos.value : 1 - _pos.value;
                     return Stack(
                       children: [
-                        // 2026-12-22 (owner) — the words sit in the
-                        // CENTRE of the whole track; only a label too
-                        // long to clear the resting knob there slides
-                        // over into the free part (never under the knob,
-                        // never cut while it fits the free part).
+                        // 2026-12-22 (owner, 2nd pass) — the words are
+                        // centred in the EMPTY part of the track beside
+                        // the resting knob (knob edge → far end of the
+                        // track), not on the whole track.
                         Builder(
                           builder: (context) {
                             final textStyle = TextStyle(
@@ -729,24 +726,11 @@ class _Look3SlideState extends State<Look3Slide>
                               color: AethColors.textPrimary,
                             );
                             final dir = appContentDirection(context);
-                            final tp = TextPainter(
-                              text: TextSpan(text: label, style: textStyle),
-                              textDirection: dir,
-                              maxLines: 1,
-                              textScaler: MediaQuery.textScalerOf(context),
-                            )..layout();
                             final width = box.maxWidth;
-                            final gap = 8 * s;
-                            // The part the RESTING knob leaves free.
-                            final freeL = on ? inset + knob + gap : gap;
-                            final freeR =
-                                on ? width - gap : width - inset - knob - gap;
-                            final double freeW = (freeR - freeL).clamp(0.0, width).toDouble();
-                            final w = math.min(tp.width + 1, freeW);
-                            final double left = (width / 2 - w / 2).clamp(
-                              freeL,
-                              math.max(freeL, freeR - w),
-                            ).toDouble();
+                            final knobEdge = inset + knob;
+                            final double left = on ? knobEdge : 0.0;
+                            final double w =
+                                (width - knobEdge).clamp(0.0, width).toDouble();
                             return Positioned(
                               left: left,
                               width: w,
