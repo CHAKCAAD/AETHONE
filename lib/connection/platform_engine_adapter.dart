@@ -172,6 +172,30 @@ class AetherArguments {
   }) =>
       windows && overlay == ProtocolId.torChain;
 
+  /// Windows Kill Switch stage 2 — the child cores a Tunnel session REALLY
+  /// runs beside aethone.exe, by their fixed names (the runner resolves
+  /// them to the bundled binaries and permits exactly those images in the
+  /// guard). Mirrors [build]: lyrebird for the in-process Tor PT, tor.exe
+  /// for «Tor over WARP», psiphon for the psiphon family or a
+  /// `--handshake-via` region, lantern.exe for Lantern and its hybrids.
+  static List<String> windowsGuardCores({
+    required ProtocolId? overlay,
+    required bool externalTor,
+    required bool lantern,
+    required ProtocolId? lanternHybrid,
+    required bool psiphonHandshake,
+  }) {
+    final inProcessTor = overlay != null &&
+        overlay.isTor &&
+        !(externalTor && overlay == ProtocolId.torChain);
+    return <String>[
+      if ((overlay != null && overlay.isPsiphon) || psiphonHandshake) 'psiphon',
+      if (inProcessTor) 'lyrebird',
+      if (lantern || lanternHybrid != null) 'lantern',
+      if (externalTor) 'tor',
+    ];
+  }
+
   /// `args` without the core's tor-family bridge switches (each
   /// `--tor-bridge` with its line, and `--no-tor-bridges`) — the external
   /// tor.exe takes no bridges when chained over WARP.
@@ -2791,9 +2815,33 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           ? await composeDirectRoutes(config)
           : null;
       if (_stale(gen)) return false;
+      // Windows Kill Switch stage 2 — the child cores this session runs
+      // (the guard permits exactly their images); null off Windows, so the
+      // Android startVpn arguments stay byte-identical.
+      final List<String>? guardCores;
+      if (_windowsRouting) {
+        // The same core layer [AetherArguments.build] receives below.
+        final guardCore = lanternHybrid != null
+            ? AetherArguments.lanternHybridCore(
+                coreOverride ?? config.coreSettings, lanternHybrid)
+            : (coreOverride ?? config.coreSettings);
+        final via =
+            AetherArguments.handshakeViaValue(guardCore, leg, overlay);
+        guardCores = AetherArguments.windowsGuardCores(
+          overlay: overlay,
+          externalTor: externalTor,
+          lantern: lantern,
+          lanternHybrid: lanternHybrid,
+          psiphonHandshake:
+              via != null && RegExp(r'^[A-Z]{2}$').hasMatch(via),
+        );
+      } else {
+        guardCores = null;
+      }
       try {
         await _channel.invokeMethod<void>('startVpn', {
           'directRoutes': ?directRoutes,
+          'guardCores': ?guardCores,
           'port': _activePort,
           'session': _tunnelSession,
           // Security Phase 1.2 × IAPE — the intent this start belongs to:

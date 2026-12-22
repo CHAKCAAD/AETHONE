@@ -26,6 +26,9 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/net_watch_text.cpp"
   "../../desktop_shared/windows_net_watch.cpp"
   "../../desktop_shared/windows_env.cpp"
+  "../../desktop_shared/guard_plan.cpp"
+  "../../desktop_shared/windows_guard.cpp"
+  "../../desktop_shared/guard_lifecycle.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -85,6 +88,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE "version.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 # Phase 2 — the Traffic Analytics export «Save as» picker.
 target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
+# Kill Switch stage 2 (option D) — the dynamic WFP guard
+# (desktop_shared/windows_guard.cpp: FwpmEngineOpen0 … FwpmFilterAdd0).
+target_link_libraries(${BINARY_NAME} PRIVATE "fwpuclnt.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

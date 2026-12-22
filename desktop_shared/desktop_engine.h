@@ -120,7 +120,12 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
 
 // The hardened stop (requestStop twin): generation bump + synchronous
 // teardown. Returns the session id the `down` event should echo.
-int StopTunnel();
+// Kill Switch stage 2 (Windows): `reason` is the Dart `_stopArgs` reason
+// (user | reconnect | failure | …, absent = reconnect on the channel). A
+// reconnect / failure stop HOLDS an armed guard (TUN permit removed, every
+// other app blocked); user / revoked / destroy release it. The default
+// ("user") keeps the old full teardown for every other caller.
+int StopTunnel(const std::string& reason = "user");
 
 // ---- v4.37: the Linux privilege bring-up (Polkit helper) ----------------
 //
@@ -301,6 +306,40 @@ void TrafficClear();
 std::string TrafficExport(const std::string& format);
 // The display label of an executable path (FileDescription, else its name).
 std::string AppLabelOf(const std::string& path);
+
+// ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --
+// The guard (windows_guard.h) follows the Tunnel-mode session, driven by the
+// pure lifecycle in guard_lifecycle.h. Off Windows every call is a no-op and
+// the status says "off".
+//
+// The child cores this session really runs (startVpn `guardCores`: psiphon /
+// lyrebird / lantern / tor — fixed names, resolved to the bundled binaries).
+// declared=false = an older Dart half: every bundled core on disk.
+void SetGuardCores(const std::vector<std::string>& names, bool declared);
+// setProtectionConfig(killSwitch): on arms at the next connect (or now, for
+// a live TUN session); off releases. "" on success, else why the live arm
+// failed (the status then reports error, never protected).
+std::string SetKillSwitch(bool on);
+// vpnTerminalFailure: a reconnect hold becomes a failure hold.
+void GuardTerminalFailure();
+// A System Proxy session starts: the Kill Switch is Tunnel-only, so a held
+// guard is released (the proxy mode never stops through stopVpn).
+void GuardSystemProxySession();
+
+struct ProtectionInfo {
+  std::string state = "off";  // protected | blocking | error | starting | off
+  std::string level = "none";  // app-kill-switch | none
+  bool killSwitch = false;
+  std::string killSwitchSource = "default";  // stored | default
+  std::string guard = "off";  // off | armed | holding | lost | failed
+  std::string holdReason;     // "" = none
+  std::string error;
+  bool tunSession = false;
+  bool tunHold = false;
+  bool blocking = false;
+  bool lost = false;
+};
+ProtectionInfo ReadProtection();
 
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,

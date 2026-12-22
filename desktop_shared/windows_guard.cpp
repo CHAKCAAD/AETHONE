@@ -12,6 +12,7 @@
 #include <iphlpapi.h>
 #include <netioapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -369,7 +370,58 @@ bool SetTun(uint64_t luid, std::string* err) {
     return false;  // the previous rows stay (the hold is intact)
   }
   g_config = next;
+  // Keep the full id list exact (Reconfigure deletes by it; the status
+  // counts it): the old TUN rows are gone, the fresh ones are live.
+  std::vector<UINT64> kept;
+  for (UINT64 id : g_all_ids) {
+    if (std::find(g_tun_ids.begin(), g_tun_ids.end(), id) == g_tun_ids.end()) kept.push_back(id);
+  }
+  kept.insert(kept.end(), fresh.begin(), fresh.end());
+  g_all_ids = kept;
   g_tun_ids = fresh;
+  return true;
+}
+
+bool Reconfigure(const guard::Config& config, std::string* err) {
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (!g_want || g_engine == nullptr) {
+    if (err) *err = "guard not armed";
+    return false;
+  }
+  const guard::Plan plan = guard::Build(config);
+  if (!plan.errors.empty()) {
+    if (err) *err = "plan: " + plan.errors.front();
+    return false;
+  }
+  DWORD rc = FwpmTransactionBegin0(g_engine, 0);
+  std::string why = rc == ERROR_SUCCESS ? std::string() : "transaction (" + Hex(rc) + ")";
+  std::vector<UINT64> all, tun;
+  for (size_t i = 0; rc == ERROR_SUCCESS && i < plan.rows.size(); ++i) {
+    UINT64 id = 0;
+    rc = AddRow(g_engine, plan.rows[i], &id, &why);
+    if (rc == ERROR_SUCCESS) {
+      all.push_back(id);
+      if (guard::IsTunRow(plan.rows[i])) tun.push_back(id);
+    }
+  }
+  for (size_t i = 0; rc == ERROR_SUCCESS && i < g_all_ids.size(); ++i) {
+    rc = FwpmFilterDeleteById0(g_engine, g_all_ids[i]);
+    if (rc != ERROR_SUCCESS) why = "delete old row (" + Hex(rc) + ")";
+  }
+  if (rc == ERROR_SUCCESS) {
+    rc = FwpmTransactionCommit0(g_engine);
+    if (rc != ERROR_SUCCESS) why = "commit (" + Hex(rc) + ")";
+  } else {
+    FwpmTransactionAbort0(g_engine);
+  }
+  if (rc != ERROR_SUCCESS) {
+    g_last_error = why;
+    if (err) *err = why;
+    return false;  // the previous rows stay (an existing hold is intact)
+  }
+  g_config = config;
+  g_all_ids = all;
+  g_tun_ids = tun;
   return true;
 }
 
@@ -395,6 +447,13 @@ void Release() {
 bool Armed() {
   std::lock_guard<std::mutex> lock(g_mu);
   return g_want && g_engine != nullptr && !g_lost;
+}
+
+void Snapshot(bool* installed, bool* lost, std::string* lastError) {
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (installed) *installed = g_want && g_engine != nullptr && !g_lost;
+  if (lost) *lost = g_want && g_lost;
+  if (lastError) *lastError = g_last_error;
 }
 
 std::string StatusJson() {

@@ -25,8 +25,17 @@ namespace winguard {
 
 bool Arm(const guard::Config& config, std::string* err);
 bool SetTun(uint64_t luid, std::string* err);  // 0 = hold (no TUN permit)
+// Stage 2 — replaces EVERY row of the live session with the plan of
+// `config` in one transaction (new rows added before the old are deleted:
+// no gap). Used when a reconnect under a held guard runs other child cores
+// or another [direct] list. A failure leaves the previous rows in force.
+bool Reconfigure(const guard::Config& config, std::string* err);
 void Release();
 bool Armed();
+// Stage 2 — the guard's own view for the lifecycle status: installed
+// (armed, session alive, not lost), lost (BFE dropped the session; the
+// watchdog re-arms), the last error.
+void Snapshot(bool* installed, bool* lost, std::string* lastError);
 // {"armed","lost","tun","filters","rearms","lastError","bfe"}
 std::string StatusJson();
 

@@ -61,6 +61,8 @@ extern char** environ;
 #include "desktop_routing.h"     // Windows parity — the per-flow routing engine
 #include "flow_owner_windows.h"  // Windows parity — flow -> owning process
 #include "traffic_ledger.h"      // Windows parity phase 2 — Traffic Analytics
+#include "guard_lifecycle.h"     // Kill Switch stage 2 — the pure lifecycle
+#include "windows_guard.h"       // Kill Switch option D — the dynamic WFP guard
 #endif
 
 namespace aethone {
@@ -1793,6 +1795,132 @@ TunnelStartResult BringUpZeptun(const std::string& toml,
 
 }  // namespace
 
+#ifdef _WIN32
+// ---- Kill Switch stage 2 (option D) — the guard follows the TUN session ----
+// guard_lifecycle.h decides; this block only executes its steps against
+// windows_guard (one DYNAMIC WFP session: it dies with aethone.exe, so it
+// can never outlive the app). Lock order: g_tunnel_mutex, then g_guard_mutex.
+namespace {
+
+std::mutex g_guard_mutex;
+guardlife::Lifecycle g_guard_life;
+std::vector<std::string> g_guard_cores;
+bool g_guard_cores_declared = false;
+bool g_kill_switch_stored = false;
+
+bool FileExistsUtf8(const std::string& path) {
+  if (path.empty()) return false;
+  const DWORD a = GetFileAttributesW(Utf8ToWide(path).c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+// The guard config of the session about to start (caller holds g_guard_mutex).
+guardlife::ConfigResult GuardConfigLocked() {
+  const DesktopPaths& p = Paths();
+  guardlife::ConfigInputs in;
+  in.exePath = ExePath();
+  in.bundled["psiphon"] = {p.psiphonBin, FileExistsUtf8(p.psiphonBin)};
+  in.bundled["lyrebird"] = {p.lyrebirdBin, FileExistsUtf8(p.lyrebirdBin)};
+  in.bundled["lantern"] = {p.lanternBin, FileExistsUtf8(p.lanternBin)};
+  in.bundled["tor"] = {p.torBin, FileExistsUtf8(p.torBin)};
+  in.coresDeclared = g_guard_cores_declared;
+  in.cores = g_guard_cores;
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    in.routesText = g_routes_text;
+  }
+  in.directBudget = DirectExcludeBudget();
+  in.allowLan = false;  // "Allow local network": not offered yet (default OFF)
+  return guardlife::BuildConfig(in);
+}
+
+// Executes one lifecycle step (caller holds g_guard_mutex). false = the
+// step failed (*err says why); the lifecycle already recorded the outcome.
+bool RunGuardStep(guardlife::Step step, std::string* err) {
+  using guardlife::Step;
+  std::string e;
+  bool ok = true;
+  switch (step) {
+    case Step::kNone:
+    case Step::kKeep:
+      return true;
+    case Step::kArm:
+      // The relay serves only aethone.exe's own clients while guarded, so
+      // no other program can escape through its loopback port.
+      winnet::SetRelayOwnProcessOnly(true);
+      ok = winguard::Arm(g_guard_life.pending(), &e);
+      if (!ok) winnet::SetRelayOwnProcessOnly(false);
+      g_guard_life.ArmResult(step, ok, e);
+      break;
+    case Step::kReconfigure:
+      ok = winguard::Reconfigure(g_guard_life.pending(), &e);
+      g_guard_life.ArmResult(step, ok, e);
+      break;
+    case Step::kSetTunZero:
+      ok = winguard::SetTun(0, &e);
+      break;
+    case Step::kRelease:
+      winguard::Release();  // dynamic session closed: BFE deletes everything
+      winnet::SetRelayOwnProcessOnly(false);
+      g_guard_life.Released();
+      break;
+  }
+  fprintf(stderr, "guard: %s %s%s\n", guardlife::StepName(step),
+          ok ? "ok" : "FAILED: ", ok ? "" : e.c_str());
+  if (!ok && err) *err = e;
+  return ok;
+}
+
+// Before zeptun / any core starts (caller holds g_tunnel_mutex). false =
+// the connection is refused with *err: nothing starts, nothing is claimed.
+bool GuardBeforeStart(std::string* err) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::ConfigResult cfg = GuardConfigLocked();
+  if (!cfg.error.empty()) {
+    if (!g_guard_life.killSwitch()) return true;  // no guard wanted
+    *err = cfg.error;
+    g_guard_life.ArmResult(guardlife::Step::kArm, false, cfg.error);
+    fprintf(stderr, "guard: config refused: %s — connection refused\n", cfg.error.c_str());
+    return false;
+  }
+  // A live TUN (re-entry / restart of the same session) keeps its permit.
+  const uint64_t live = g_tunnel.up ? winnet::TunAdapterLuid() : 0;
+  const guardlife::Step step = g_guard_life.BeforeStart(cfg.config, live);
+  return RunGuardStep(step, err);
+}
+
+// zeptun is up (caller holds g_tunnel_mutex): install the TUN permit.
+bool GuardAfterTunUp(std::string* err) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  if (!g_guard_life.NeedsTunPermit()) return true;
+  const uint64_t luid = winnet::TunAdapterLuid();
+  std::string e = luid == 0 ? std::string("the Wintun adapter was not found") : std::string();
+  const bool ok = luid != 0 && winguard::SetTun(luid, &e);
+  g_guard_life.TunResult(ok, luid, e);
+  fprintf(stderr, "guard: TUN permit %s%s\n", ok ? "installed" : "FAILED: ", ok ? "" : e.c_str());
+  if (!ok) *err = e;
+  return ok;
+}
+
+void GuardStartFailed() {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  RunGuardStep(g_guard_life.StartFailedAfterArm(), nullptr);
+}
+
+void GuardOnStop(const std::string& reason) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::StopKind kind = guardlife::ParseStopKind(reason);
+  const guardlife::Step step = g_guard_life.OnStop(kind);
+  if (step != guardlife::Step::kNone) {
+    fprintf(stderr, "guard: stop (%s) -> %s\n", guardlife::StopKindWire(kind),
+            guardlife::StepName(step));
+  }
+  RunGuardStep(step, nullptr);
+}
+
+}  // namespace
+#endif  // _WIN32
+
 TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
                                bool socksStrict) {
   std::lock_guard<std::mutex> lock(g_tunnel_mutex);
@@ -1805,6 +1933,20 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
     res.reason = "stale-start";
     return res;
   }
+
+#ifdef _WIN32
+  // Kill Switch stage 2 — with the switch on the guard is armed HERE, before
+  // zeptun and before any core (the Dart walk starts the core only after
+  // startVpn answered). An arm failure refuses the connection outright.
+  {
+    std::string guard_err;
+    if (!GuardBeforeStart(&guard_err)) {
+      res.kind = TunnelStartKind::kError;
+      res.reason = "kill-switch-arm-failed: " + guard_err;
+      return res;
+    }
+  }
+#endif
 
   // A different target (port / udp mode) is a full restart, exactly like the
   // Kotlin port-change branch; the same target is the plain re-entry.
@@ -1830,6 +1972,31 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
 
   res = BringUpZeptun(BuildZeptunToml(port, tcpOnly, socksStrict),
                       /*routed=*/true);
+#ifdef _WIN32
+  if (res.kind != TunnelStartKind::kOk) {
+    GuardStartFailed();  // an armed guard stays as a failure hold
+  } else {
+    // The TUN is up: permit its interface. Without that permit nothing
+    // could pass, so a failure tears the TUN down and keeps the hold.
+    std::string guard_err;
+    if (!GuardAfterTunUp(&guard_err)) {
+      Zeptun* failed = g_tunnel.engine;
+      g_tunnel.engine = nullptr;
+      g_tunnel.up = false;
+      if (failed) {
+        if (g_zeptun.stop) g_zeptun.stop(failed);
+        if (g_zeptun.destroy) g_zeptun.destroy(failed);
+      }
+      // The same routing / analytics teardown StopTunnel does.
+      g_routing_on_tun.store(false);
+      routing::Clear();
+      TrafficSessionEnd();
+      res.kind = TunnelStartKind::kError;
+      res.reason = "kill-switch-tun-permit-failed: " + guard_err;
+      return res;
+    }
+  }
+#endif
   if (res.kind == TunnelStartKind::kOk) {
     g_tunnel.port = port;
     g_tunnel.tcpOnly = tcpOnly;
@@ -2054,11 +2221,19 @@ TunnelPathProbe VerifyTunnelPath() {
 
 #endif  // !_WIN32
 
-int StopTunnel() {
+int StopTunnel(const std::string& reason) {
   std::lock_guard<std::mutex> lock(g_tunnel_mutex);
   if (g_tunnel.liveSession > g_tunnel.stopGeneration) {
     g_tunnel.stopGeneration = g_tunnel.liveSession;
   }
+#ifdef _WIN32
+  // Kill Switch stage 2 — the hold is taken BEFORE the TUN goes away
+  // (reconnect / failure: TUN permit removed, the guard stays) or the guard
+  // is released (user / revoked / destroy). No guard: nothing happens.
+  GuardOnStop(reason);
+#else
+  (void)reason;
+#endif
 #ifndef _WIN32
   g_async_stop_gen.store(g_tunnel.stopGeneration);  // cancel an in-flight bring-up
 #endif
@@ -3464,13 +3639,102 @@ std::vector<DesktopAppInfo> ListInstalledApps() {
   return out;
 }
 
+// ---- Kill Switch stage 2 — the protection surface -----------------------
+
+void SetGuardCores(const std::vector<std::string>& names, bool declared) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_guard_cores = names;
+  g_guard_cores_declared = declared;
+#else
+  (void)names;
+  (void)declared;
+#endif
+}
+
+std::string SetKillSwitch(bool on) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> tunnel_lock(g_tunnel_mutex);
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_kill_switch_stored = true;
+  const bool up = g_tunnel.up;
+  const uint64_t luid = up ? winnet::TunAdapterLuid() : 0;
+  const guardlife::Step step = g_guard_life.OnKillSwitch(on, up, luid);
+  fprintf(stderr, "guard: kill switch %s -> %s\n", on ? "on" : "off",
+          guardlife::StepName(step));
+  std::string err;
+  if (!RunGuardStep(step, &err)) return err;
+  if (step == guardlife::Step::kArm) {
+    // Armed for a live session: its TUN permit was part of the arm.
+    g_guard_life.TunResult(true, luid, "");
+  }
+  return g_guard_life.lastError();
+#else
+  (void)on;
+  return "the Kill Switch guard is Windows-only on desktop";
+#endif
+}
+
+void GuardTerminalFailure() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_guard_life.OnTerminalFailure();
+#endif
+}
+
+void GuardSystemProxySession() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::Step step = g_guard_life.OnSystemProxySession();
+  if (step != guardlife::Step::kNone) {
+    fprintf(stderr, "guard: System Proxy session — the Kill Switch is Tunnel-only, guard released\n");
+  }
+  RunGuardStep(step, nullptr);
+#endif
+}
+
+ProtectionInfo ReadProtection() {
+  ProtectionInfo out;
+#ifdef _WIN32
+  bool running = false;
+  {
+    std::lock_guard<std::mutex> lock(g_tunnel_mutex);
+    running = g_tunnel.up && g_tunnel.engine != nullptr;
+  }
+  guardlife::GuardReport g;
+  winguard::Snapshot(&g.installed, &g.lost, &g.lastError);
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::Status st = g_guard_life.Derive(g, running);
+  out.state = st.state;
+  out.level = st.level;
+  out.killSwitch = st.killSwitch;
+  out.killSwitchSource = g_kill_switch_stored ? "stored" : "default";
+  out.guard = st.guard;
+  out.holdReason = st.holdReason;
+  out.error = st.error;
+  out.tunSession = running;
+  out.tunHold = st.tunHold;
+  out.blocking = st.blocking;
+  out.lost = st.guard == "lost";
+#endif
+  return out;
+}
+
 // ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
 
 void ShutdownCleanup() {
   // The tunnel (routes, the adapter's DNS, the WFP filters) and the OS proxy
   // go down BEFORE the process does: a quit while connected used to leave
   // the proxy pointing at a dead listener until the next launch.
-  StopTunnel();
+  StopTunnel("destroy");
+#ifdef _WIN32
+  // Kill Switch stage 2 — the guard never outlives a clean quit (and a
+  // crash removes it anyway: the WFP session is dynamic).
+  {
+    std::lock_guard<std::mutex> lock(g_guard_mutex);
+    RunGuardStep(g_guard_life.OnShutdown(), nullptr);
+  }
+#endif
   if (SystemProxyBackupExists()) ClearSystemProxy();
 #ifdef _WIN32
   winnet::BypassRelayStop();

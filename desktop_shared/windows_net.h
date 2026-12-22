@@ -94,6 +94,9 @@ void ProxyFrontCounters(int64_t* up, int64_t* down);
 // Kill Switch: while on, the bypass relay accepts only this process's own
 // clients (zeptun's in-process direct dials); others are closed at accept.
 void SetRelayOwnProcessOnly(bool on);
+// Kill Switch stage 2 — the Wintun adapter's LUID (the fixed kTunGuid),
+// 0 when the adapter is not present.
+uint64_t TunAdapterLuid();
 int BypassRelayStart(std::string* err);
 void BypassRelayStop();
 int BypassRelayPort();

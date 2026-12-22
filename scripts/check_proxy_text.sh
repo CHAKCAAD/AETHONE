@@ -29,3 +29,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. net_watch_text_test.cpp ../net_watch_
 # Windows Kill Switch option D — the pure filter plan (guard_plan.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. guard_plan_test.cpp ../guard_plan.cpp -o /tmp/aethone_guard_plan_test
 /tmp/aethone_guard_plan_test
+# Windows Kill Switch stage 2 — the pure guard lifecycle (guard_lifecycle.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. guard_lifecycle_test.cpp ../guard_lifecycle.cpp ../guard_plan.cpp ../proxy_text.cpp -o /tmp/aethone_guard_lifecycle_test
+/tmp/aethone_guard_lifecycle_test

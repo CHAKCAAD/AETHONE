@@ -276,6 +276,38 @@ void RunOffPlatformThread(std::function<std::function<void()>()> work) {
   }).detach();
 }
 
+// Kill Switch stage 2 — the protectionStatus map (the Android
+// AethoneVpnService.protection() keys; lib/connection/protection_channel.dart
+// ProtectionStatus.fromMap). alwaysOn / lockdown do not exist on Windows:
+// null = unknown, never guessed.
+flutter::EncodableValue ProtectionMap() {
+  const aethone::ProtectionInfo p = aethone::ReadProtection();
+  flutter::EncodableMap out;
+  SetStr(out, "state", p.state);
+  SetBool(out, "killSwitch", p.killSwitch);
+  SetStr(out, "killSwitchSource", p.killSwitchSource);
+  SetBool(out, "tunSession", p.tunSession);
+  SetBool(out, "tunHold", p.tunHold);
+  SetBool(out, "tunHoldUnverified", false);
+  SetBool(out, "consentLost", false);
+  SetInt(out, "holdAdoptions", 0);
+  SetStr(out, "systemExclusions", "off");
+  out[flutter::EncodableValue("alwaysOn")] = flutter::EncodableValue();
+  out[flutter::EncodableValue("lockdown")] = flutter::EncodableValue();
+  SetStr(out, "level", p.level);
+  if (p.holdReason.empty()) {
+    out[flutter::EncodableValue("holdReason")] = flutter::EncodableValue();
+  } else {
+    SetStr(out, "holdReason", p.holdReason);
+  }
+  // Windows-only extras: the guard's own state and the honest error.
+  SetStr(out, "guard", p.guard);
+  SetBool(out, "guardLost", p.lost);
+  if (!p.error.empty()) SetStr(out, "error", p.error);
+  SetStr(out, "platform", "windows");
+  return flutter::EncodableValue(out);
+}
+
 void HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -399,6 +431,11 @@ void HandleMethodCall(
     ApplyRoutingArgs(args, port);
     // Phase 2 — Traffic Analytics books this session under its protocol.
     aethone::SetAnalyticsProfile(ArgString(args, "analyticsProfile"));
+    // Kill Switch stage 2 — the child cores this session really runs (fixed
+    // names; the engine resolves them to the bundled binaries). Absent = an
+    // older Dart half: every bundled core on disk is permitted.
+    aethone::SetGuardCores(ArgStringList(args, "guardCores"),
+                           ArgValue(args, "guardCores") != nullptr);
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -413,19 +450,34 @@ void HandleMethodCall(
         Emit("down", 0, res.reason.c_str(), session);
         return;
       case aethone::TunnelStartKind::kError:
-        result->Error("tunnelStartFailed", res.reason);
+        // Kill Switch stage 2 — a guard that could not be armed (or could
+        // not permit the TUN) refuses the connection with its own code.
+        result->Error(res.reason.rfind("kill-switch-", 0) == 0
+                          ? "killSwitchArmFailed"
+                          : "tunnelStartFailed",
+                      res.reason);
         return;
     }
     return;
   }
   if (name == "stopVpn") {
-    const int session = aethone::StopTunnel();
-    result->Success();
+    // Kill Switch stage 2 — the Dart `_stopArgs` reason decides: reconnect /
+    // failure (absent = reconnect, the Android StopKind.parse rule) HOLD an
+    // armed guard; user / revoked / destroy release it.
+    const std::string reason = ArgString(args, "reason");
+    const int session =
+        aethone::StopTunnel(reason.empty() ? std::string("reconnect") : reason);
+    const aethone::ProtectionInfo p = aethone::ReadProtection();
+    flutter::EncodableMap out;
+    SetStr(out, "outcome", "stopped");
+    SetStr(out, "guard", p.guard);
+    result->Success(flutter::EncodableValue(out));
     Emit("down", 0, "destroy", session);
     return;
   }
   if (name == "vpnStatus") {
     const aethone::TunnelCounters c = aethone::ReadTunnelCounters();
+    const aethone::ProtectionInfo p = aethone::ReadProtection();
     flutter::EncodableMap out;
     SetBool(out, "running", c.running);
     if (c.running) {
@@ -433,7 +485,43 @@ void HandleMethodCall(
     } else {
       out[flutter::EncodableValue("port")] = flutter::EncodableValue();
     }
+    // Kill Switch stage 2 — the Android statusOf() fields: a protection
+    // hold is NOT a session (running=false, blocking=true + holdReason).
+    // A lost guard (BFE dropped it) is an error: never blocking, and never
+    // a protected connection.
+    SetBool(out, "blocking", p.blocking);
+    if (p.blocking) SetStr(out, "holdReason", p.holdReason);
+    if (p.state == "error") {
+      SetStr(out, "error", p.error);
+      SetBool(out, "guardLost", p.lost);
+    }
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- Kill Switch stage 2: the Android protection contract ----
+  if (name == "protectionStatus") {
+    result->Success(ProtectionMap());
+    return;
+  }
+  if (name == "setProtectionConfig") {
+    // Only the kill switch exists on Windows (systemExclusions is an
+    // Android VpnService concept and is ignored). The answer carries the
+    // AUTHORITATIVE native state, as on Android.
+    std::string err;
+    const flutter::EncodableValue* ks = ArgValue(args, "killSwitch");
+    if (ks != nullptr && std::holds_alternative<bool>(*ks)) {
+      err = aethone::SetKillSwitch(std::get<bool>(*ks));
+    }
+    flutter::EncodableValue status = ProtectionMap();
+    auto& m = std::get<flutter::EncodableMap>(status);
+    SetBool(m, "saved", true);
+    if (!err.empty()) SetStr(m, "applyError", err);
+    result->Success(status);
+    return;
+  }
+  if (name == "vpnTerminalFailure") {
+    aethone::GuardTerminalFailure();
+    result->Success();
     return;
   }
   if (name == "zeptunCounters") {
@@ -608,6 +696,11 @@ void HandleMethodCall(
     // start carries the routing keys; a bare call (the v4.40 companion
     // shape) keeps whatever policy is live.
     if (ArgBool(args, "routing", false)) {
+      // Kill Switch stage 2 — the System Proxy MODE is not covered by the
+      // Kill Switch (it would cut every app that ignores the proxy), and
+      // that mode never stops through stopVpn: a guard still held from a
+      // Tunnel session is released here.
+      aethone::GuardSystemProxySession();
       if (ArgValue(args, "directRoutes") != nullptr) {
         aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
       }

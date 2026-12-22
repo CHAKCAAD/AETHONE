@@ -13,6 +13,7 @@ on:
     paths:
       - "desktop_shared/guard_plan.*"
       - "desktop_shared/windows_guard.*"
+      - "desktop_shared/guard_lifecycle.*"
       - "desktop_shared/tests/guard_*"
       - ".github/workflows/windows-guard-test.yml"
 
@@ -32,6 +33,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Wconversion -Werror -fsanitize=address,undefined \
             -I.. guard_plan_test.cpp ../guard_plan.cpp -o /tmp/guard_plan_test
           /tmp/guard_plan_test
+      - name: guard_lifecycle_test (Kill Switch stage 2 — hold / release by reason)
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Werror -fsanitize=address,undefined \
+            -I.. guard_lifecycle_test.cpp ../guard_lifecycle.cpp ../guard_plan.cpp ../proxy_text.cpp \
+            -o /tmp/guard_lifecycle_test
+          /tmp/guard_lifecycle_test
 
   wfp-scoped:
     name: WFP scoped integration (windows-latest, admin, ephemeral)
@@ -45,13 +53,21 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
-          cl /nologo /std:c++17 /EHsc /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX /c desktop_shared\windows_guard.cpp desktop_shared\guard_plan.cpp /Foout\ || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX /c desktop_shared\windows_guard.cpp desktop_shared\guard_plan.cpp desktop_shared\guard_lifecycle.cpp /Foout\ || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W3 /DNOMINMAX /c desktop_shared\proxy_text.cpp /Foout\ || exit /b 1
           cl /nologo /std:c++17 /EHsc /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /c desktop_shared\tests\guard_win_test.cpp /Foout\ || exit /b 1
-          link /nologo out\guard_win_test.obj out\windows_guard.obj out\guard_plan.obj fwpuclnt.lib ws2_32.lib iphlpapi.lib advapi32.lib /OUT:out\guard_win_test.exe || exit /b 1
+          link /nologo out\guard_win_test.obj out\windows_guard.obj out\guard_plan.obj out\guard_lifecycle.obj out\proxy_text.obj fwpuclnt.lib ws2_32.lib iphlpapi.lib advapi32.lib /OUT:out\guard_win_test.exe || exit /b 1
       - name: Scoped WFP test (block, own-image permit, TUN permit + hold, atomic failure, release, crash, normal exit)
         shell: pwsh
         run: |
           .\out\guard_win_test.exe test
+          $rc = $LASTEXITCODE
+          if ($rc -eq 2) { Write-Host "::warning::BLOCKED — the runner could not reach the test target" }
+          exit $rc
+      - name: Lifecycle scenario (stage 2 — arm before start, TUN permit, reconnect / failure hold, keep, reconfigure, user release, switch off, shutdown)
+        shell: pwsh
+        run: |
+          .\out\guard_win_test.exe lifecycle
           $rc = $LASTEXITCODE
           if ($rc -eq 2) { Write-Host "::warning::BLOCKED — the runner could not reach the test target" }
           exit $rc

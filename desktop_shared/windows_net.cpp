@@ -1394,6 +1394,12 @@ int BypassRelayPort() {
   return g_relay_port;
 }
 
+uint64_t TunAdapterLuid() {
+  NET_LUID luid{};
+  if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) return 0;
+  return luid.Value;
+}
+
 std::string SetTunInterfaceMetric() {
   NET_LUID luid{};
   if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) {
