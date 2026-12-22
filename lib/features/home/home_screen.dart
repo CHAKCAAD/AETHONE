@@ -504,6 +504,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       showCity: !isLookOne,
                       // Look 3 (owner): the city sits ABOVE the marker.
                       cityAbove: isLookThree,
+                      // Look 3 (owner 2026-12-22): cover the whole screen
+                      // in every state, connecting included.
+                      fillHeight: isLookThree,
                     ),
                   ),
                 SafeArea(
