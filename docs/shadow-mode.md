@@ -575,6 +575,7 @@ below claims it.
 | F6 | «X over WARP» vs «WARP over X»: only the chain shape puts the WARP edge on the physical network; a locally blocked WARP edge says nothing about reverse routes. Any shared-dependency logic must exclude reverse. | design | encoded in `FailoverRanker.warpDependency` |
 | F7 | Network identity (Wi-Fi) = salted hash of gateway + DNS + search domain. Two consumer Wi-Fis with factory-default addressing (e.g. gateway = DNS = 192.168.1.1) hash to the SAME id. Mitigated in practice by the 30-min freshness gate and by the supervisor never reading evidence after a network change inside a session; not fixed (changing the material resets IAPE learning; an IPv6-prefix ingredient rotates on many ISPs). | low/medium | documented; needs device data |
 | F8 | Same-route retries on a failover target look wasteful, but the simulator showed that skipping them LOSES recovery in an outage the OS cannot see (Windows; upstream ISP outage): retries are the only thing that buys time. Kept. | design | decided by simulation |
+| F10 | (found while implementing) Correlating real failures without a time bound would call two failures on one WARP leg hours apart a «shared outage». Correlation now only counts failures inside 10 min. | design | fixed |
 | F9 | Shadow evidence about routes Auto can measure depends on which route Auto chose (Shadow probes inner legs through the active session): selection bias, not a feedback loop — Shadow never measures the active route and never feeds it. | design | documented |
 
 ### 15.2 Failover intelligence (design)

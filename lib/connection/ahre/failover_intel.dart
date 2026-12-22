@@ -73,6 +73,7 @@ class FailoverTuning {
     this.quarantine = const Duration(minutes: 3),
     this.wideHoldRetries = 3,
     this.wideHoldDelay = const Duration(seconds: 10),
+    this.correlationWindow = const Duration(minutes: 10),
   });
 
   /// A Shadow observation at or below this success share is «fails here».
@@ -91,6 +92,10 @@ class FailoverTuning {
   /// (spaced by [wideHoldDelay]) instead of switching; then the normal rule.
   final int wideHoldRetries;
   final Duration wideHoldDelay;
+
+  /// Two real failures on one WARP leg count as correlated only when both
+  /// happened inside this window.
+  final Duration correlationWindow;
 }
 
 /// One auditable failover decision. Privacy: route keys and coarse reasons

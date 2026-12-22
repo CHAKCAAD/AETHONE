@@ -229,6 +229,24 @@ void main() {
       expect(a.any((x) => x.kind == A.failover), isTrue);
     });
 
+    test('correlation is time-bounded: failures hours apart are not shared',
+        () {
+      final s = SessionSupervisor(failoverRoutes: base, intel: true);
+      s.on(SupervisorEvent(K.connected, 0, route: torChain));
+      // Tor over WARP dies at t=0 … recovered on Psiphon over WARP.
+      s.on(const SupervisorEvent(K.tunDown, 1000));
+      s.on(SupervisorEvent(K.recoveryOk, 2000, route: psiChain));
+      // Hours later Psiphon over WARP dies: NOT a WARP outage by itself.
+      const later = 4 * 3600 * 1000;
+      var a = s.on(const SupervisorEvent(K.tunDown, later));
+      var t = later;
+      while (!a.any((x) => x.kind == A.failover)) {
+        a = s.on(SupervisorEvent(K.recoveryFailed, t += 1000));
+      }
+      expect(s.lastDecision!.attribution, FailureAttribution.unknown);
+      expect(a.firstWhere((x) => x.kind == A.failover).route, torChain);
+    });
+
     test('intel off: v2 behaviour, evidence ignored', () {
       final s = up(SimEvidence({warp.key: (p: 0.0, weight: 0.5)}), intel: false);
       final a = exhaust(s, 100000);

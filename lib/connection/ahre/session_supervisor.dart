@@ -160,7 +160,10 @@ class SessionSupervisor {
   static const int maxDecisions = 16;
 
   final Map<String, int> _realFailureAt = {};
-  final List<RouteCandidate> _failedInSession = [];
+  /// Real failures (route, time) for correlation — only those inside
+  /// [FailoverTuning.correlationWindow] count: two routes on one WARP leg
+  /// that failed hours apart are not a shared-dependency outage.
+  final List<({RouteCandidate route, int at})> _failedInSession = [];
   bool _evidenceBlocked = false;
   int _wideHolds = 0;
 
@@ -181,7 +184,7 @@ class SessionSupervisor {
   void _noteRealFailure(RouteCandidate? r, int now, {bool quarantine = true}) {
     if (!intel || r == null) return;
     if (quarantine) _realFailureAt[r.key] = now;
-    _failedInSession.add(r);
+    _failedInSession.add((route: r, at: now));
     if (_failedInSession.length > 8) _failedInSession.removeAt(0);
   }
 
@@ -373,7 +376,11 @@ class SessionSupervisor {
       evidence: ev,
       pinnedKey: pinnedKey,
       realFailureAt: _realFailureAt,
-      failedInSession: _failedInSession,
+      failedInSession: [
+        for (final f in _failedInSession)
+          if (now - f.at <= failoverTuning.correlationWindow.inMilliseconds)
+            f.route,
+      ],
       tuning: failoverTuning,
       intel: intel,
     );
