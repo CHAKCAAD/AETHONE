@@ -30,6 +30,7 @@
 #include <atomic>
 #include <initializer_list>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -272,12 +273,56 @@ int CrashChild(const std::string& store) {
   return 0;
 }
 
+// ---- child mode for E15: a STANDARD user (no admin) runs the service ----
+int LimitedChild(const std::string& out) {
+  const std::string dir = "C:\\Users\\Public\\";
+  Service svc;
+  ServiceConfig cfg;
+  cfg.storePath = dir + "sdm_limited_store.tsv";
+  cfg.sessionName = "AETHONE-SDM-S2-LIMITED";
+  cfg.flushSeconds = 3600;
+  std::string err;
+  svc.Start(cfg, &err);
+  Sleep(1000);
+  const std::string curlApp = NormalizeAppId(SysCurl());
+  const int64_t a = NowMs();
+  svc.SetLedgerRunning(true);
+  bool ok = false;
+  const uint64_t truth = CurlDownload(SysCurl(), std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);
+  svc.LedgerTap(false, SysCurl(), 0, truth, NowMs());  // what the TUN meter would report
+  Sleep(2500);
+  svc.FlushNow();
+  const Usage u = Q(svc, curlApp, a);
+  const ServiceStats st = svc.Stats();
+  svc.Stop();
+  FILE* f = std::fopen(out.c_str(), "wb");
+  if (f) {
+    std::fprintf(f, "etw=%d reason=%s err=%s truth=%llu %s\n", st.etwRunning ? 1 : 0, st.etwReason.c_str(),
+                 st.etwError.c_str(), static_cast<unsigned long long>(truth), Fmt(u).c_str());
+    std::fclose(f);
+  }
+  DeleteFileA(cfg.storePath.c_str());
+  return 0;
+}
+
+std::string ReadText(const std::string& p) {
+  std::string t;
+  if (FILE* f = std::fopen(p.c_str(), "rb")) {
+    char b[1024];
+    size_t n;
+    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) t.append(b, n);
+    std::fclose(f);
+  }
+  return t;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
   if (argc == 3 && std::string(argv[1]) == "--crash-child") return CrashChild(argv[2]);
+  if (argc == 3 && std::string(argv[1]) == "--limited-child") return LimitedChild(argv[2]);
 
   const std::string dir = TempDir();
   const std::string storePath = dir + "aethone_sdm_s2_store.tsv";
@@ -689,6 +734,69 @@ int main(int argc, char** argv) {
                  " queryAfterBack " + Fmt(u));
     }
     DeleteFileA(p4.c_str());
+  }
+
+  // ---- E15 least privilege: a standard user, then + Performance Log Users ----
+  {
+    // the probe binary must be readable by the test user
+    const std::string pub = "C:\\Users\\Public\\sdm_s2_probe.exe";
+    CopyFileA(SelfPath().c_str(), pub.c_str(), FALSE);
+    char pw[64];
+    std::snprintf(pw, sizeof(pw), "Sdm!%08lxaA9", static_cast<unsigned long>(GetTickCount() ^ GetCurrentProcessId()));
+    Run(std::string("net user sdmtest ") + pw + " /add /y", 30000, true);
+    const std::wstring wpw(pw, pw + std::strlen(pw));
+    auto runOnce = [&](const char* tag) {
+      const std::string out = std::string("C:\\Users\\Public\\sdm_limited_") + tag + ".txt";
+      DeleteFileA(out.c_str());
+      // run the copy as the test user
+      STARTUPINFOW si{};
+      si.cb = sizeof(si);
+      PROCESS_INFORMATION pi{};
+      std::wstring cmd = L"\"C:\\Users\\Public\\sdm_s2_probe.exe\" --limited-child " + std::wstring(out.begin(), out.end());
+      if (!CreateProcessWithLogonW(L"sdmtest", L".", wpw.c_str(), LOGON_WITH_PROFILE, nullptr, &cmd[0], 0, nullptr,
+                                   L"C:\\Users\\Public", &si, &pi)) {
+        return std::string("RunAs failed ") + std::to_string(GetLastError());
+      }
+      WaitForSingleObject(pi.hProcess, 240000);
+      CloseHandle(pi.hProcess);
+      CloseHandle(pi.hThread);
+      return ReadText(out);
+    };
+    const std::string plain = runOnce("plain");
+    Run("net localgroup \"Performance Log Users\" sdmtest /add", 30000, true);
+    const std::string group = runOnce("group");
+    Run("net user sdmtest /delete", 30000, true);
+    DeleteFileA(pub.c_str());
+    std::printf("INFO E15 standard user: %s", plain.c_str());
+    std::printf("INFO E15 + Performance Log Users: %s", group.c_str());
+    const bool deniedHonest = plain.find("etw=0 reason=access-denied") != std::string::npos &&
+                              plain.find("q=at-least") != std::string::npos && plain.find("ledger-fallback") != std::string::npos;
+    const bool groupWorks = group.find("etw=1") != std::string::npos && group.find("src=etw") != std::string::npos;
+    Report("E15a-standard-user", plain.empty() ? "BLOCKED" : deniedHonest ? "PASS" : "FAILED", "expect access-denied + Ledger lower bound");
+    Report("E15b-perf-log-users", group.empty() ? "BLOCKED" : groupWorks ? "PASS" : "FAILED", "expect ETW running without admin");
+  }
+
+  // ---- E16 apps that go around a System Proxy (suggestion list) ----
+  {
+    Service px;
+    ServiceConfig c5;
+    c5.storePath = dir + "aethone_sdm_s2_direct.tsv";
+    DeleteFileA(c5.storePath.c_str());
+    c5.sessionName = "AETHONE-SDM-S2-DIRECT";
+    c5.flushSeconds = 3600;
+    px.Start(c5, &err);
+    Sleep(1000);
+    const int64_t since = NowMs();
+    bool ok = false;
+    CurlDownload(curl, std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);  // direct, not via any proxy
+    Sleep(2500);
+    px.FlushNow();
+    const auto apps = px.DirectApps(since, 256 * 1024);
+    px.Stop();
+    bool found = false;
+    for (const auto& a : apps) found = found || a.first == curlApp;
+    Report("E16-direct-apps", ok ? (found ? "PASS" : "FAILED") : "BLOCKED", "apps=" + std::to_string(apps.size()));
+    DeleteFileA(c5.storePath.c_str());
   }
 
   // leftover sessions

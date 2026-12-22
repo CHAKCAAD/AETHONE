@@ -307,6 +307,19 @@ std::string TrafficExport(const std::string& format);
 // The display label of an executable path (FileDescription, else its name).
 std::string AppLabelOf(const std::string& path);
 
+// ---- Smart Data Manager S2.5 (Windows; desktop_shared/sdm_windows.h) -----
+// The measurement service runs for the whole life of the app process (not
+// only while connected): a closed AETHONE is a coverage gap, never zero.
+// It measures only — no route, rule or connection changes. Off Windows
+// every call is a no-op and the status says {"running":false}.
+void SdmStart();
+void SdmStop();
+// Read-only diagnostics: ETW state and why it is not measuring, the network
+// verdict, time zone, store state, meter counters, CPU / RAM of this process,
+// and (during a System Proxy session) the apps that reached the network
+// around the proxy. App paths only: no domain, address or SSID.
+std::string SdmStatusJson();
+
 // ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --
 // The guard (windows_guard.h) follows the Tunnel-mode session, driven by the
 // pure lifecycle in guard_lifecycle.h. Off Windows every call is a no-op and

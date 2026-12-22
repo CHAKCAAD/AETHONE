@@ -56,6 +56,8 @@ extern char** environ;
 #ifdef _WIN32
 #include <tlhelp32.h>     // r32 — the orphaned child-core reaper
 #include "proxy_text.h"   // r32 — PAC/bypass text, routes-file parsing
+#include "sdm_windows.h"  // SDM S2.5 — the measurement service
+#include <psapi.h>
 #include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
 #include "lantern_windows.h"  // r32 — the Lantern sidecar (ShutdownCleanup)
 #include "desktop_routing.h"     // Windows parity — the per-flow routing engine
@@ -401,6 +403,16 @@ void TrafficSampler() {
   }
 }
 
+// ---- SDM S2.5 ----------------------------------------------------------------
+std::mutex g_sdm_mutex;
+std::unique_ptr<sdm::win::Service> g_sdm;  // guarded by g_sdm_mutex (pointer only)
+std::atomic<sdm::win::Service*> g_sdm_live{nullptr};
+std::atomic<int64_t> g_sdm_proxy_since{0};  // a System Proxy session's start, 0 = none
+
+void SdmLedgerTap(bool front, const std::string& app, uint64_t up, uint64_t down, int64_t nowMs) {
+  if (sdm::win::Service* s = g_sdm_live.load()) s->LedgerTap(front, app, up, down, nowMs);
+}
+
 void FrontMeterHook(const std::string& app, const std::string& route,
                     const std::string& domain, uint64_t up, uint64_t down, bool newFlow) {
   g_traffic.Add(app, route, domain, up, down, newFlow, NowMs());
@@ -418,6 +430,8 @@ void TrafficSessionEnd() {
     g_traffic_thread.join();
   }
   g_traffic_on_tun.store(false);
+  g_sdm_proxy_since.store(0);
+  if (sdm::win::Service* s = g_sdm_live.load()) s->SetLedgerRunning(false);
   if (g_traffic.running()) {
     g_traffic.End(NowMs());
     g_traffic.Prune(NowMs());
@@ -437,7 +451,11 @@ void TrafficSessionBegin(const routing::Policy& p, bool relay, bool tun) {
   const std::string profile =
       !g_analytics_profile.empty() ? g_analytics_profile : (p.profile().empty() ? "unknown" : p.profile());
   g_traffic.Begin(profile, ids, NowMs());
+  g_sdm_proxy_since.store(tun ? 0 : NowMs());
   if (!g_traffic.running()) return;  // recording switched off by the user
+  // the TUN meter covers this session as the SDM fallback source (ETW
+  // stays the primary; the front's reports are additive, not coverage)
+  if (sdm::win::Service* s = g_sdm_live.load()) s->SetLedgerRunning(tun);
   // TUN: the sampler's first read is the counter base (this runs inside
   // the bring-up, under the tunnel lock — no counter read here).
   g_traffic_on_tun.store(tun);
@@ -3722,11 +3740,123 @@ ProtectionInfo ReadProtection() {
 
 // ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
 
+void SdmStart() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (g_sdm) return;
+  sdm::win::ServiceConfig cfg;
+  cfg.storePath = Paths().filesDir + "\\sdm_usage.tsv";
+  cfg.tunAliasPrefix = "";  // Wintun is a software adapter: never an uplink
+  // AETHONE's own processes: this exe and every bundled exe beside it (the
+  // cores). Their upstream bytes carry other apps' traffic: overhead.
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) cfg.overheadApps.insert(sdm::NormalizeAppId(WideToUtf8(self, n)));
+  WIN32_FIND_DATAW fd;
+  const std::wstring pattern = Utf8ToWide(Paths().exeDir + "\\*.exe");
+  HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      const std::string id = sdm::NormalizeAppId(Paths().exeDir + "\\" + WideToUtf8(fd.cFileName, wcslen(fd.cFileName)));
+      if (!id.empty()) cfg.overheadApps.insert(id);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
+  g_sdm.reset(new sdm::win::Service());
+  std::string err;
+  g_sdm->Start(cfg, &err);
+  if (!err.empty()) fprintf(stderr, "sdm: measuring without ETW (%s): Ledger lower bound only\n", err.c_str());
+  g_traffic.sdmTap = &SdmLedgerTap;
+  g_sdm_live.store(g_sdm.get());
+  if (g_traffic_on_tun.load()) g_sdm->SetLedgerRunning(true);
+#endif
+}
+
+void SdmStop() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (!g_sdm) return;
+  g_sdm_live.store(nullptr);
+  // the tap stays set (it reads g_sdm_live, now null): no race with a
+  // report in flight on the ledger thread
+  g_sdm->Stop();
+  g_sdm.reset();
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+std::string SdmJs(const std::string& s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+    else o += static_cast<char>(c);
+  }
+  return o + "\"";
+}
+}  // namespace
+#endif
+
+std::string SdmStatusJson() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (!g_sdm) return "{\"running\":false}";
+  const sdm::win::ServiceStats s = g_sdm->Stats();
+  FILETIME c, e, k, u;
+  GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+  auto sec = [](const FILETIME& t) {
+    return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 1e7;
+  };
+  PROCESS_MEMORY_COUNTERS pmc{};
+  GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+  std::string j = "{\"running\":true";
+  j += ",\"etw\":" + std::string(s.etwRunning ? "true" : "false");
+  j += ",\"etwReason\":" + SdmJs(s.etwRunning ? "" : (s.etwReason.empty() ? "stopped" : s.etwReason));
+  // what the figures are without ETW: never exact
+  j += ",\"quality\":" + SdmJs(s.etwRunning ? "per-window" : "lower-bound");
+  j += ",\"net\":{\"known\":" + std::string(s.net.known ? "true" : "false") + ",\"kind\":" +
+       SdmJs(s.net.known ? sdm::ToString(s.net.kind) : "UNKNOWN") + ",\"metered\":" +
+       SdmJs(!s.net.costKnown ? "unknown" : s.net.metered ? "yes" : "no") + ",\"why\":" +
+       SdmJs(s.netKindWhy.empty() ? s.netCostWhy : s.netKindWhy) + "}";
+  j += ",\"tz\":" + SdmJs(s.tzKey);
+  j += ",\"store\":{\"buckets\":" + std::to_string(s.storeBuckets) + ",\"degraded\":" +
+       (s.storeDegraded ? "true" : "false") + ",\"load\":" + SdmJs(s.loadReason) + ",\"saves\":" +
+       std::to_string(s.saves) + ",\"saveFailures\":" + std::to_string(s.saveFailures) + "}";
+  j += ",\"meter\":{\"events\":" + std::to_string(s.meter.events) + ",\"local\":" + std::to_string(s.meter.local) +
+       ",\"decodeFail\":" + std::to_string(s.meter.decodeFail) + ",\"attributed\":" +
+       std::to_string(s.meter.attributedBytes) + ",\"unattributed\":" + std::to_string(s.meter.unattributedBytes) +
+       ",\"overhead\":" + std::to_string(s.meter.overheadBytes) + ",\"eventsLost\":" + std::to_string(s.eventsLost) +
+       ",\"buffersLost\":" + std::to_string(s.rtBuffersLost) + ",\"clockJumps\":" + std::to_string(s.clockJumps) +
+       ",\"tzChanges\":" + std::to_string(s.tzChanges) + "}";
+  char perf[96];
+  snprintf(perf, sizeof(perf), ",\"process\":{\"cpuSec\":%.3f,\"workingSetKB\":%llu}", sec(k) + sec(u),
+           static_cast<unsigned long long>(pmc.WorkingSetSize / 1024));
+  j += perf;
+  j += ",\"directApps\":[";
+  const int64_t since = g_sdm_proxy_since.load();
+  if (since > 0 && s.etwRunning) {
+    bool first = true;
+    for (const auto& a : g_sdm->DirectApps(since, 256 * 1024)) {
+      if (!first) j += ",";
+      first = false;
+      j += "{\"app\":" + SdmJs(a.first) + ",\"bytes\":" + std::to_string(a.second) + "}";
+    }
+  }
+  return j + "]}";
+#else
+  return "{\"running\":false}";
+#endif
+}
+
 void ShutdownCleanup() {
   // The tunnel (routes, the adapter's DNS, the WFP filters) and the OS proxy
   // go down BEFORE the process does: a quit while connected used to leave
   // the proxy pointing at a dead listener until the next launch.
   StopTunnel("destroy");
+  // the session's last bytes are booked by StopTunnel's ledger end; the
+  // measurement service saves and ends its ETW session last
+  SdmStop();
 #ifdef _WIN32
   // Kill Switch stage 2 — the guard never outlives a clean quit (and a
   // crash removes it anyway: the WFP session is dynamic).

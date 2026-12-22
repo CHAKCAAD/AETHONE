@@ -299,6 +299,16 @@ std::vector<std::string> UsageStore::AppsIn(const Window& w) const {
   return std::vector<std::string>(apps.begin(), apps.end());
 }
 
+std::map<std::string, int64_t> UsageStore::SourceTotals(Source src, int64_t from, int64_t to) const {
+  std::map<std::string, int64_t> out;
+  for (const auto& kv : buckets_) {
+    const int64_t b = std::get<0>(kv.first);
+    if (std::get<1>(kv.first) != static_cast<int>(src) || b < from || b >= to) continue;
+    out[std::get<2>(kv.first)] += kv.second.up + kv.second.down;
+  }
+  return out;
+}
+
 int UsageStore::QuarantineFuture(int64_t now) {
   const int64_t limit = FloorBucket(now) + kBucketMs;  // the current bucket is fine
   int moved = 0;

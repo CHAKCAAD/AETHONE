@@ -20,6 +20,7 @@
 
 #include "sdm_windows.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <chrono>
@@ -638,6 +639,9 @@ bool Service::Start(const ServiceConfig& cfg, std::string* err) {
   std::string etwErr;
   if (!d.StartEtw(&etwErr)) {
     d.stats.etwError = etwErr;
+    // StartTrace 5: not an administrator and not in Performance Log Users.
+    // The service keeps running on the Ledger (lower bound) + front.
+    d.stats.etwReason = etwErr == "StartTrace 5" ? "access-denied" : "etw-error";
   } else {
     std::lock_guard<std::mutex> l(d.mu);
     d.loss = d.QueryLoss();
@@ -696,6 +700,17 @@ Usage Service::Query(const Rule& r, int64_t nowMs) {
   // nor counted yet
   const int64_t asOf = std::min(nowMs, std::max(d_->lastCover, d_->lastLedgerCover));
   return d_->store.Query(r, r.Counted(periods::ForRule(r, asOf, d_->ostz)), asOf);
+}
+
+std::vector<std::pair<std::string, int64_t>> Service::DirectApps(int64_t since, int64_t minBytes) {
+  std::lock_guard<std::mutex> l(d_->mu);
+  std::vector<std::pair<std::string, int64_t>> out;
+  for (const auto& kv : d_->store.SourceTotals(Source::kEtw, since - since % kBucketMs, INT64_MAX)) {
+    if (IsReservedApp(kv.first) || kv.second < minBytes) continue;
+    out.emplace_back(kv.first, kv.second);
+  }
+  std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+  return out;
 }
 
 ServiceStats Service::Stats() {

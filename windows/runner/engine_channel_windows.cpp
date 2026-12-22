@@ -774,6 +774,10 @@ void HandleMethodCall(
     });
     return;
   }
+  if (name == "sdmStatus") {  // read-only diagnostics (SDM S2.5)
+    result->Success(flutter::EncodableValue(JsonMap(aethone::SdmStatusJson())));
+    return;
+  }
   if (name == "trafficLive") {
     result->Success(flutter::EncodableValue(JsonMap(aethone::TrafficLiveJson())));
     return;

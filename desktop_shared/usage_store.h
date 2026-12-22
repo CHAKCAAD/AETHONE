@@ -100,6 +100,8 @@ class UsageStore {
   // apps with any bytes of any source in [w.start, w.end) (reserved ids
   // included, so totals stay honest)
   std::vector<std::string> AppsIn(const Window& w) const;
+  // bytes per app of one source over the buckets that START in [from, to)
+  std::map<std::string, int64_t> SourceTotals(Source src, int64_t from, int64_t to) const;
 
   // ---- housekeeping ----
   void Prune(int64_t now, int retentionDays);

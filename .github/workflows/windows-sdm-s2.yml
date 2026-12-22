@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - ci/sdm-s2
+      - feature/windows-parity
 
 permissions:
   contents: read

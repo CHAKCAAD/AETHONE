@@ -29,6 +29,12 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/guard_plan.cpp"
   "../../desktop_shared/windows_guard.cpp"
   "../../desktop_shared/guard_lifecycle.cpp"
+  "../../desktop_shared/sdm_model.cpp"
+  "../../desktop_shared/usage_store.cpp"
+  "../../desktop_shared/sdm_net.cpp"
+  "../../desktop_shared/sdm_tz.cpp"
+  "../../desktop_shared/sdm_meter.cpp"
+  "../../desktop_shared/sdm_windows.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -91,6 +97,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
 # Kill Switch stage 2 (option D) — the dynamic WFP guard
 # (desktop_shared/windows_guard.cpp: FwpmEngineOpen0 … FwpmFilterAdd0).
 target_link_libraries(${BINARY_NAME} PRIVATE "fwpuclnt.lib")
+# SDM S2.5 — ETW consumer + TDH decode, process memory (desktop_shared/sdm_windows.cpp)
+target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "tdh.lib" "oleaut32.lib" "psapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

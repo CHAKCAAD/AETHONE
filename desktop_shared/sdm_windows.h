@@ -52,6 +52,8 @@ struct ServiceConfig {
 struct ServiceStats {
   bool etwRunning = false;
   std::string etwError;
+  // why ETW is not measuring: "" | access-denied | etw-error
+  std::string etwReason;
   MeterStats meter;
   uint64_t eventsLost = 0, rtBuffersLost = 0;
   uint64_t procInstances = 0, reuseRejected = 0, unknownPid = 0;
@@ -81,6 +83,12 @@ class Service {
   void LedgerTap(bool proxyFront, const std::string& app, uint64_t up, uint64_t down, int64_t nowMs);
   // whether the Ledger is metering now (its coverage is booked while true)
   void SetLedgerRunning(bool on);
+
+  // apps whose OWN non-local bytes (ETW, not overhead, not unattributed)
+  // reached the network since sinceMs, >= minBytes, largest first. During a
+  // System Proxy session these went around the proxy (direct TCP / QUIC);
+  // a suggestion only — nothing is re-routed.
+  std::vector<std::pair<std::string, int64_t>> DirectApps(int64_t sinceMs, int64_t minBytes);
 
   // reads (any thread)
   Usage Query(const Rule& r, int64_t nowMs);
