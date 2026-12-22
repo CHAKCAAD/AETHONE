@@ -24,8 +24,19 @@
 ///    stays; recovery resumes on the sensor's «usable again».
 ///  * Revoked / user stop: terminal, no retries, nothing scheduled.
 ///  * Idle and Stopped want no timers ([wantsTimers] false).
+///  * Failover intelligence ([intel], docs §15, kill switch
+///    [FailoverIntelFlags.enabled]): the failover target is ranked by
+///    [FailoverRanker] — shared-dependency attribution, a short quarantine
+///    of routes whose real dial failed, bounded use of fresh Shadow
+///    evidence of THIS network (never after a network change in the
+///    session), no protocol switch on a network-wide verdict (bounded extra
+///    same-route retries instead). Same-route retries are kept for every
+///    route (the simulator showed that skipping them loses recovery in an
+///    outage the OS cannot see, docs §15.5). Every failover writes an
+///    auditable [FailoverDecision].
 library;
 
+import 'failover_intel.dart';
 import 'route_model.dart';
 
 enum SupervisorState {
@@ -124,9 +135,63 @@ class SessionSupervisor {
   SessionSupervisor({
     this.tuning = const SupervisorTuning(),
     List<RouteCandidate> failoverRoutes = const [],
+    this.intel = false,
+    this.failoverTuning = const FailoverTuning(),
+    this.evidence,
+    this.pinnedKey,
   }) : _failover = List.of(failoverRoutes);
 
   final SupervisorTuning tuning;
+
+  /// Failover intelligence on (the adapter passes
+  /// [FailoverIntelFlags.enabled]); off = the v2 rule exactly.
+  final bool intel;
+  final FailoverTuning failoverTuning;
+
+  /// Fresh evidence for the session's network, read at decision time. The
+  /// supervisor stops asking after a network change in the session.
+  final FailoverEvidenceSource? Function()? evidence;
+
+  /// The user's own pick (the anchor) — never demoted on Shadow evidence.
+  final String? pinnedKey;
+
+  /// Bounded audit trail of failover decisions (newest last, ≤ 16).
+  final List<FailoverDecision> decisions = [];
+  static const int maxDecisions = 16;
+
+  final Map<String, int> _realFailureAt = {};
+  final List<RouteCandidate> _failedInSession = [];
+  bool _evidenceBlocked = false;
+  int _wideHolds = 0;
+
+  FailoverEvidenceSource? _evidenceNow() {
+    if (!intel || _evidenceBlocked || evidence == null) return null;
+    try {
+      return evidence!();
+    } catch (_) {
+      return null; // evidence is a bonus: never fail recovery over it
+    }
+  }
+
+  void _record(FailoverDecision d) {
+    decisions.add(d);
+    if (decisions.length > maxDecisions) decisions.removeAt(0);
+  }
+
+  void _noteRealFailure(RouteCandidate? r, int now, {bool quarantine = true}) {
+    if (!intel || r == null) return;
+    if (quarantine) _realFailureAt[r.key] = now;
+    _failedInSession.add(r);
+    if (_failedInSession.length > 8) _failedInSession.removeAt(0);
+  }
+
+  void _forgetNetworkFacts() {
+    // Failures and evidence belong to the network they were seen on.
+    _evidenceBlocked = true;
+    _realFailureAt.clear();
+    _failedInSession.clear();
+    _wideHolds = 0;
+  }
 
   /// Routes the Policy Gate admitted for this session, in scorer order
   /// (empty under Fixed scope).
@@ -164,6 +229,8 @@ class SessionSupervisor {
         _connectedAt = e.atMs;
         _strikes = 0;
         _retries = 0;
+        _wideHolds = 0;
+        if (route != null) _realFailureAt.remove(route!.key);
         return const [SupervisorAction(SupervisorActionKind.cancelGrace)];
 
       case SupervisorEventKind.healthOk:
@@ -189,6 +256,9 @@ class SessionSupervisor {
 
       case SupervisorEventKind.graceExpired:
         if (state != SupervisorState.degraded) return const [];
+        // The live route failed for real (it had worked: no quarantine —
+        // the return cooldown covers it — but it counts for correlation).
+        _noteRealFailure(route, e.atMs, quarantine: false);
         return _recover(e.atMs);
 
       case SupervisorEventKind.coreDied:
@@ -197,10 +267,15 @@ class SessionSupervisor {
             state == SupervisorState.waitingNetwork) {
           return const [];
         }
+        if (state == SupervisorState.connected ||
+            state == SupervisorState.degraded) {
+          _noteRealFailure(route, e.atMs, quarantine: false);
+        }
         return _recover(e.atMs);
 
       case SupervisorEventKind.networkLost:
         if (state == SupervisorState.idle) return const [];
+        _forgetNetworkFacts();
         state = SupervisorState.waitingNetwork;
         return const [
           SupervisorAction(SupervisorActionKind.cancelGrace),
@@ -216,6 +291,7 @@ class SessionSupervisor {
         }
         // A new network is a new situation: the retry budget restarts.
         _retries = 0;
+        if (e.kind == SupervisorEventKind.networkSwitched) _forgetNetworkFacts();
         state = SupervisorState.recovering;
         return [
           const SupervisorAction(SupervisorActionKind.holdFailClosed),
@@ -224,6 +300,7 @@ class SessionSupervisor {
 
       case SupervisorEventKind.recoveryFailed:
         if (state != SupervisorState.recovering) return const [];
+        _noteRealFailure(route, e.atMs);
         return _recover(e.atMs);
     }
   }
@@ -235,7 +312,35 @@ class SessionSupervisor {
       final d = tuning.retryBackoff[_retries++];
       return [hold, SupervisorAction(SupervisorActionKind.retrySame, delay: d)];
     }
-    final next = _nextFailover(now);
+    final ev = _evidenceNow();
+    if (ev != null &&
+        ev.networkWide &&
+        _wideHolds < failoverTuning.wideHoldRetries) {
+      // The network is down: a protocol switch cannot help and would cost
+      // the user their working choice. Bounded extra same-route dials.
+      _wideHolds++;
+      _record(
+        FailoverDecision(
+          atMs: now,
+          failedKey: route?.key,
+          attribution: FailureAttribution.network,
+          baseOrder: const [],
+          finalOrder: const [],
+          notes: const {},
+          chosenKey: route?.key,
+          evidenceUsed: true,
+          intel: true,
+        ),
+      );
+      return [
+        hold,
+        SupervisorAction(
+          SupervisorActionKind.retrySame,
+          delay: failoverTuning.wideHoldDelay,
+        ),
+      ];
+    }
+    final next = _nextFailover(now, ev);
     if (next != null) {
       _switches.add(now);
       _retries = 0;
@@ -251,7 +356,7 @@ class SessionSupervisor {
     return const [hold, SupervisorAction(SupervisorActionKind.giveUp)];
   }
 
-  RouteCandidate? _nextFailover(int now) {
+  RouteCandidate? _nextFailover(int now, [FailoverEvidenceSource? ev]) {
     _switches.removeWhere((t) => now - t > tuning.switchWindow.inMilliseconds);
     if (_switches.length >= tuning.maxSwitches) return null;
     // Minimum dwell: a route that just came up is retried, not abandoned
@@ -261,16 +366,34 @@ class SessionSupervisor {
         _switches.isNotEmpty) {
       return null;
     }
-    for (final r in _failover) {
+    final ranked = FailoverRanker.rank(
+      base: _failover,
+      failed: route,
+      nowMs: now,
+      evidence: ev,
+      pinnedKey: pinnedKey,
+      realFailureAt: _realFailureAt,
+      failedInSession: _failedInSession,
+      tuning: failoverTuning,
+      intel: intel,
+    );
+    RouteCandidate? chosen;
+    for (final r in ranked.order) {
       if (r == route) continue;
       final left = _leftAt[r.key];
       if (left != null && now - left < tuning.returnCooldown.inMilliseconds) {
         continue;
       }
-      return r;
+      chosen = r;
+      break;
     }
-    return null;
+    _record(ranked.decision.withChosen(chosen?.key));
+    return chosen;
   }
+
+  /// The newest decision's attribution (UI / diagnostics), null if none.
+  FailoverDecision? get lastDecision =>
+      decisions.isEmpty ? null : decisions.last;
 
   /// Bounded, monotone total wait of the same-route retries (for docs and
   /// tests: recovery never spins).
