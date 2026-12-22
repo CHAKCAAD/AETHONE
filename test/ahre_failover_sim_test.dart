@@ -125,7 +125,7 @@ void main() {
   test('S5 stale evidence after a network change is never used', () {
     // Evidence from the OLD network claims B (psiphon over WARP) fails and
     // D works; on the new network Tor fails and B works.
-    final lie = (int t, _) => SimEvidence({
+    SimEvidence lie(int t, _) => SimEvidence({
           b.key: (p: 0.0, weight: 0.5),
           d.key: (p: 1.0, weight: 0.5),
         });
@@ -173,7 +173,7 @@ void main() {
             evidence: shadowModel(t, [b, c], lagMs: 30 * s))));
   });
   test('S9 pinned route is never demoted on Shadow evidence', () {
-    final ev = (int t, _) => SimEvidence({b.key: (p: 0.0, weight: 0.5)});
+    SimEvidence ev(int t, _) => SimEvidence({b.key: (p: 0.0, weight: 0.5)});
     final sim = FailoverSim(routes: routes, truth: torDown, evidence: ev,
         pinnedKey: b.key);
     final r = sim.run(intel: true);
