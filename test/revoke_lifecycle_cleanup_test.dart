@@ -33,10 +33,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/android_vpn_model.dart';
+import 'support/test_ports.dart';
 
 /// This file's walks run off their own port offset (no other file binds it).
-const int _offset = 49000;
-const int _port = 1819 + _offset;
+/// Drawn per test process (test/support/test_ports.dart): fixed offsets
+/// collided across files running in parallel.
+late final int _offset;
+int get _port => 1819 + _offset;
 
 const MethodChannel _noticeChannel = MethodChannel('test/revoke_lifecycle');
 
@@ -189,6 +192,9 @@ class _Rig {
 }
 
 void main() {
+  setUpAll(() async {
+    _offset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   tearDown(() {

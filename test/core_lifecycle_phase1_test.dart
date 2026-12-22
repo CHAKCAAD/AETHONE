@@ -23,9 +23,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/android_vpn_model.dart';
+import 'support/test_ports.dart';
 
-const int _offset = 48000;
-const int _port = 1819 + _offset;
+/// Drawn per test process (test/support/test_ports.dart): fixed offsets
+/// collided across files running in parallel.
+late final int _offset;
+int get _port => 1819 + _offset;
 
 class _Config implements EngineConfigSource {
   _Config({this.mode = ConnectionMode.tunnel});
@@ -124,6 +127,9 @@ Future<bool> _portOpen() async {
 }
 
 void main() {
+  setUpAll(() async {
+    _offset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   tearDown(() {

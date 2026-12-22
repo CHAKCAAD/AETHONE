@@ -34,13 +34,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/test_ports.dart';
+
 const _channelName = 'aethone/engine';
 
 /// v4.34 — the displaced port the SMART TOUR test binds exclusively
 /// (1819 + 41000; nothing else in the suite ever binds 42819).
-const int _tourPortOffset = 41000;
+late final int _tourPortOffset; // drawn in main(): see test_ports.dart
 
 void main() {
+  setUpAll(() async {
+    _tourPortOffset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   _lanternHybridWalks();
 
@@ -1284,7 +1289,7 @@ void main() {
       'Windows torChain: aether runs WARP only (no --tor), tor.exe rides '
       'the WARP SOCKS port and serves the Tor port; disconnect kills it',
       () async {
-        const off = 43000; // displaced: 44819 = WARP, 44820 = Tor
+        final off = await reservePortOffset(); // displaced: 44819 = WARP, 44820 = Tor
         final warp = await _FakeSocks5Server().startOn(1819 + off);
         _FakeSocks5Server? torListener;
         final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
@@ -1383,7 +1388,7 @@ void main() {
       'Windows torChain: a tor.exe that never bootstraps fails the walk '
       'honestly (torBootstrapFailed) after its stall retry',
       () async {
-        const off = 43100;
+        final off = await reservePortOffset();
         final warp = await _FakeSocks5Server().startOn(1819 + off);
         final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
         final torExe = File('${tmp.path}/tor.exe')..writeAsStringSync('');
@@ -3633,7 +3638,7 @@ void _lanternHybridWalks() {
     test('Lantern over WARP: WARP job first and proven, THEN the sidecar '
         'with --upstream 127.0.0.1:1819; connected on 1822; disconnect '
         'stops the sidecar BEFORE the WARP job', () async {
-      const off = 45000;
+      final off = await reservePortOffset();
       final warp = await _FakeSocks5Server().startOn(1819 + off);
       final log = <String>[];
       final fake = sidecar(log);
@@ -3684,7 +3689,7 @@ void _lanternHybridWalks() {
     test('WARP over Lantern: the sidecar first (standalone, proven), THEN '
         'the core with AETHER_UPSTREAM → 1822 and MASQUE for a WireGuard '
         'pick; disconnect stops the core first and clears the env', () async {
-      const off = 45100;
+      final off = await reservePortOffset();
       final warp = await _FakeSocks5Server().startOn(1819 + off);
       final log = <String>[];
       final fake = sidecar(log);
@@ -3732,7 +3737,7 @@ void _lanternHybridWalks() {
 
     test('WARP over Lantern under the Family Shield gate: the upstream '
         'carries the session secret in the ENV only', () async {
-      const off = 45200;
+      final off = await reservePortOffset();
       final warp = await _FakeSocks5Server().startOn(1819 + off);
       final log = <String>[];
       final fake = sidecar(log, gate: (_) => <Object?, Object?>{
@@ -3767,7 +3772,7 @@ void _lanternHybridWalks() {
 
     test('WARP over Lantern: a Lantern that dies fails the walk and the '
         'core is NEVER started (no direct WARP fallback)', () async {
-      const off = 45300;
+      final off = await reservePortOffset();
       final log = <String>[];
       final fake = sidecar(log, dies: true);
       try {
@@ -3791,7 +3796,7 @@ void _lanternHybridWalks() {
 
     test('Lantern over WARP: a WARP core that fails never starts Lantern',
         () async {
-      const off = 45400;
+      final off = await reservePortOffset();
       final log = <String>[];
       final fake = sidecar(log);
       try {
@@ -3815,7 +3820,7 @@ void _lanternHybridWalks() {
 
     test('Lantern over WARP: the sidecar dying mid-session takes the WARP '
         'job down too (no half chain left running)', () async {
-      const off = 45500;
+      final off = await reservePortOffset();
       final warp = await _FakeSocks5Server().startOn(1819 + off);
       final log = <String>[];
       final fake = sidecar(log);
