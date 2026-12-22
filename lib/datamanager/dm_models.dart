@@ -52,7 +52,8 @@ const kDmAndroidNets = [DmNet.any, DmNet.mobile, DmNet.wifi, DmNet.roaming];
 enum DmAction { notify, block, guide }
 
 T _enum<T extends Enum>(List<T> values, Object? raw, T fallback) {
-  final s = (raw as String?)?.toLowerCase();
+  // a non-string value (a newer / broken native document) is not a crash
+  final s = raw is String ? raw.toLowerCase() : null;
   return values.where((v) => v.name == s).firstOrNull ?? fallback;
 }
 
