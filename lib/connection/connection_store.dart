@@ -328,6 +328,31 @@ class ConnectionStore extends ChangeNotifier
   /// show them once per connect (the «show on connect» setting).
   int connectionDetailsSerial = 0;
 
+  /// 2026-12-22 (owner) — the details panel never waits forever: when no
+  /// details arrive within [detailsFallbackWait] of landing (an adapter
+  /// that never harvests, a lost event), the store fills the exit part
+  /// from what it really measured (country, ping) and says the entry is
+  /// unknown. Never fabricated: only the store's own measured fields.
+  Timer? _detailsFallbackTimer;
+
+  @visibleForTesting
+  static Duration detailsFallbackWait = const Duration(seconds: 10);
+
+  void _armDetailsFallback() {
+    _detailsFallbackTimer?.cancel();
+    _detailsFallbackTimer = Timer(detailsFallbackWait, () {
+      if (_machine.current != VpnState.connected ||
+          connectionDetails != null) {
+        return;
+      }
+      connectionDetails = const ConnectionDetails(
+        hops: <ConnectionHop>[],
+        source: null,
+      ).withExit(exitCountryCode: exitCountryCode, pingMs: pingMs);
+      notifyListeners();
+    });
+  }
+
   /// v1.0.2 — set once the Lantern sidecar reported the country of the
   /// server it holds; later GeoIP stats then no longer override it.
   bool _lanternExitPinned = false;
@@ -1379,12 +1404,15 @@ class ConnectionStore extends ChangeNotifier
             _machine.current != VpnState.disconnecting) {
           exitLocation = location;
         }
-      case EngineConnectionDetails(:final details):
+      case EngineConnectionDetails(:final details, :final announce):
         // Same lifetime as the other post-connect resolutions: a late
         // harvest from a superseded walk never parks stale details.
+        // 2026-12-22 — a quiet re-send (adopted session, transient
+        // recovery) fills the panel without re-opening it.
         if (_machine.current == VpnState.connected) {
+          _detailsFallbackTimer?.cancel();
           connectionDetails = details;
-          connectionDetailsSerial++;
+          if (announce) connectionDetailsSerial++;
         }
       case EngineExitCountryResolved(:final code):
         // v4.31 — the REAL country behind a Tor exit (the trace only says
@@ -1464,7 +1492,13 @@ class ConnectionStore extends ChangeNotifier
     sessionClock.onTransition(from, next);
     if (next == VpnState.connected) {
       _startPingSession();
+      // The real adapter only (preview / scripted engines in tests and
+      // the UI preview report their own details or none on purpose).
+      if (connectionDetails == null && _engine is PlatformEngineAdapter) {
+        _armDetailsFallback();
+      }
     } else if (from == VpnState.connected) {
+      _detailsFallbackTimer?.cancel();
       // reconnecting keeps the last value on record (the header hides it
       // anyway); every other exit already cleared it above.
       _stopPingSession(clear: next != VpnState.reconnecting);
@@ -1501,6 +1535,7 @@ class ConnectionStore extends ChangeNotifier
   void dispose() {
     _subscription.cancel();
     _pingTimer?.cancel();
+    _detailsFallbackTimer?.cancel();
     super.dispose();
   }
 }

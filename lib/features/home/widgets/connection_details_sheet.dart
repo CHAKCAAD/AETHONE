@@ -62,10 +62,26 @@ class ConnectionDetailsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 2026-12-22 (owner) — the panel listens to the store itself: details
+    // that land (or are re-sent) while it is open replace the «reading…»
+    // card at once, and a fresh tap-to-refresh ping replaces the first.
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final strings = AppStrings.of(context);
     final protocol = store.smartDisplayProtocol;
-    final d = store.connectionDetails;
+    final raw = store.connectionDetails;
+    // The ping shown is the store's LATEST measured one (the home
+    // readout, refreshed on tap), not the harvest's first sample.
+    final live = store.pingMs;
+    final d = (raw != null && live != null && live >= 0)
+        ? raw.withExit(pingMs: live)
+        : raw;
     return Container(
       key: const ValueKey('connection-details-panel'),
       decoration: BoxDecoration(

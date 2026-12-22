@@ -125,8 +125,13 @@ class EngineExitLocationResolved extends EngineEvent {
 /// after Connected (see [ConnectionDetailsParser]). The store keeps it
 /// only while connected.
 class EngineConnectionDetails extends EngineEvent {
-  const EngineConnectionDetails(this.details);
+  const EngineConnectionDetails(this.details, {this.announce = true});
   final ConnectionDetails details;
+
+  /// False for a quiet re-send of a session the user did not just connect
+  /// (an adopted session after a restart, a transient recovery): the store
+  /// keeps the details but the «show on connect» sheet does not open.
+  final bool announce;
 }
 
 class EngineExitCountryResolved extends EngineEvent {
