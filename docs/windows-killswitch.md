@@ -261,6 +261,10 @@ option D only: one dynamic WFP session, never persistent, never BOOTTIME.
 | mingw-w64 g++ 14 `-Wall -Wextra -Werror` compile of every changed / guard Windows TU, `engine_channel_windows.cpp` with the pinned 3.47.9 wrapper headers (`scripts/check_windows_mingw.sh`) | PASS |
 | mingw link of `guard_win_test.exe` (with the lifecycle scenario) | PASS (not executed) |
 | Linux `desktop_engine.cpp` full-TU syntax | PASS |
+| Dart `test/windows_killswitch_stage2_test.dart` (channel off on Windows unless the override, status parse, `guardCores`) | PASS 8/8 |
+| Dart regression: security_phase1 / 1_1 / 1_2 (both), ahre_m3_adapter, m2_engine, protection_section, windows_parity, round31_windows, round32_tor_windows, windows_parity_phase2 (Flutter 3.47.9, linux-arm64 host) | PASS 239 + 38 |
+| `dart analyze` of the changed Dart files | PASS (no issues) |
+| mingw `-Werror` of the untouched template files `main.cpp` / `win32_window.cpp` (MSVC-only idioms: unused `wWinMain` params, FARPROC cast) | FAILED — pre-existing, not changed in this stage; `flutter_window.cpp` BLOCKED (needs the generated plugin registrant) |
 | `guard_win_test.exe lifecycle` on windows-latest (new CI step) | NOT TESTED — needs GitHub access + a runner |
 | MSVC /W4 /WX of the new code | NOT TESTED — CI only |
 | BFE loss | NOT TESTED (as in stage 1: the runner refuses `net stop BFE`) |
