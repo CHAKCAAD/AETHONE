@@ -32,40 +32,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tunnel_probe.dart' show SocksCredentials, TunnelProbe;
 import '../ahre/preflight.dart' show PreflightProbeKind;
+import 'shadow_auto_feed.dart';
 import 'shadow_capability.dart';
 import 'shadow_destinations.dart';
 import 'shadow_history.dart';
+import 'shadow_insight.dart';
 import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_probe.dart';
 import 'shadow_scorer.dart';
+import 'shadow_store.dart';
 
+export 'shadow_auto_feed.dart';
 export 'shadow_capability.dart';
 export 'shadow_destinations.dart';
 export 'shadow_history.dart';
+export 'shadow_insight.dart';
+export 'shadow_memory.dart';
 export 'shadow_model.dart';
 export 'shadow_policy.dart';
 export 'shadow_scorer.dart';
+export 'shadow_store.dart';
 
-/// Feature flags. [autoFeed] gates whether Auto may READ the advisory at
-/// all; v1 ships it OFF (no Auto engine consumes it yet).
+/// Feature flags.
+///
+/// [autoFeed] is the BUILD-TIME KILL SWITCH of the Auto evidence path
+/// (docs §14.6). v1 shipped it off because nothing consumed it; v2 has a
+/// bounded, gated consumer in IAPE and AHRE, so it defaults ON — but it
+/// only ever acts while the user has turned Shadow ON (itself off by
+/// default) AND left «let Auto use these measurements» on. A build with
+/// `--dart-define=AETHONE_SHADOW_AUTO_FEED=false` removes the path.
 abstract final class ShadowFlags {
   static const bool autoFeed =
-      bool.fromEnvironment('AETHONE_SHADOW_AUTO_FEED', defaultValue: false);
+      bool.fromEnvironment('AETHONE_SHADOW_AUTO_FEED', defaultValue: true);
 }
 
-class PrefsShadowKv implements ShadowKv {
-  static const key = 'aethone.shadow.history.v1';
-  @override
-  Future<String?> read() async =>
-      (await SharedPreferences.getInstance()).getString(key);
-  @override
-  Future<void> write(String value) async =>
-      (await SharedPreferences.getInstance()).setString(key, value);
-  @override
-  Future<void> clear() async =>
-      (await SharedPreferences.getInstance()).remove(key);
-}
+/// v1 name of the legacy prefs location (kept for the migration seam).
+typedef PrefsShadowKv = LegacyPrefsShadowKv;
 
 /// Reads the device conditions (network key, metered, power, visibility).
 typedef ShadowEnvironmentReader = Future<ShadowEnvironment> Function();
@@ -83,7 +86,11 @@ class ShadowHub extends ChangeNotifier {
     this.autoSchedule = true,
     this.probeTimeout = const Duration(seconds: 12),
     this.persistPrefs = true,
-  })  : _history = ShadowHistory(kv ?? PrefsShadowKv()),
+  })  : _history = ShadowHistory(kv ??
+            FileShadowKv(
+              directory: FileShadowKv.platformDirectory,
+              legacy: LegacyPrefsShadowKv(),
+            )),
         _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
         _socks = socksProbe,
         _wire = wireProbe,
@@ -93,6 +100,7 @@ class ShadowHub extends ChangeNotifier {
 
   static const String _enabledKey = 'aethone.shadow.enabled';
   static const String _activityKey = 'aethone.shadow.activity';
+  static const String _autoFeedKey = 'aethone.shadow.autoFeed';
   static const int maxParallelTargets = 2;
 
   final ShadowHistory _history;
@@ -107,6 +115,9 @@ class ShadowHub extends ChangeNotifier {
   final ShadowAnomalyTracker anomalies = ShadowAnomalyTracker();
   final ShadowRecommender recommender = ShadowRecommender();
 
+  /// v2 — confidence learning (how well scores predict the next round).
+  final ShadowCalibration calibration = ShadowCalibration();
+
   ShadowSessionReader _session = () => ShadowSessionSnapshot.idle;
   ShadowEnvironmentReader _env = () async =>
       const ShadowEnvironment(networkKey: 'c:unknown:v4');
@@ -117,7 +128,17 @@ class ShadowHub extends ChangeNotifier {
       () => TunnelProbe.sessionCredentials;
 
   bool _enabled = false;
+  bool _autoFeedEnabled = true;
   ShadowActivity _activity = ShadowActivity.balanced;
+  final Map<String, ({int atMs, bool ok})> _lastPassive = {};
+
+  /// v2 — at most one passive (adapter health-trace) sample per route per
+  /// this window unless the outcome flips. v1 filed every trace (~every
+  /// 30 s healthy, every 5 s degraded): the active route then had ~20× the
+  /// samples of a leg probed by rounds — its score, confidence and EWMA
+  /// were on a different footing from the alternatives it was compared
+  /// with, and it crowded the 400-per-route cap to ~1.5 h.
+  static const Duration passiveEvery = Duration(minutes: 2);
   bool _disposed = false;
   Timer? _timer;
   Future<void>? _inFlight;
@@ -170,10 +191,35 @@ class ShadowHub extends ChangeNotifier {
   /// The read-only feed. Empty while Shadow is off.
   ShadowAdvisory get advisory => _enabled ? _advisory : ShadowAdvisory.empty;
 
+  /// v2 — «let Auto use these measurements» (default on; only matters
+  /// while Shadow itself is on).
+  bool get autoFeedEnabled => _autoFeedEnabled;
+
+  /// Whether Auto may read Shadow evidence right now.
+  bool autoFeedActive({bool? flag}) =>
+      (flag ?? ShadowFlags.autoFeed) && _enabled && _autoFeedEnabled;
+
+  /// v2 — the evidence Auto (IAPE/AHRE) may use for a walk on
+  /// [networkKey]: null unless [autoFeedActive], the evidence belongs to
+  /// that network and is not empty. Built fresh from the history (pure;
+  /// microseconds). See shadow_auto_feed.dart for every gate.
+  ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
+    if (!autoFeedActive(flag: flag) || _disposed) return null;
+    if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
+    final e = ShadowAutoPolicy.build(
+      entries: _advisory.entries,
+      samples: _history.samples,
+      nowMs: _clock(),
+      networkKey: networkKey,
+      scorer: scorer,
+    );
+    return e.isEmpty ? null : e;
+  }
+
   /// What Auto may consume: null unless [ShadowFlags.autoFeed] is on and
   /// the advisory is fresh and belongs to the current session.
   ShadowAdvisory? advisoryForAuto({bool? flag}) {
-    if (!(flag ?? ShadowFlags.autoFeed) || !_enabled) return null;
+    if (!autoFeedActive(flag: flag)) return null;
     final s = _session();
     if (!s.connected || _advisory.sessionStamp != s.stamp) return null;
     if (_clock() - _advisory.atMs > scorer.staleAfter.inMilliseconds) {
@@ -198,6 +244,7 @@ class ShadowHub extends ChangeNotifier {
       try {
         final p = await SharedPreferences.getInstance();
         _enabled = p.getBool(_enabledKey) ?? false;
+        _autoFeedEnabled = p.getBool(_autoFeedKey) ?? true;
         final a = p.getString(_activityKey);
         _activity = ShadowActivity.values.firstWhere(
           (x) => x.name == a,
@@ -229,6 +276,17 @@ class ShadowHub extends ChangeNotifier {
     }
   }
 
+  Future<void> setAutoFeed(bool v) async {
+    if (_autoFeedEnabled == v) return;
+    _autoFeedEnabled = v;
+    _rebuild();
+    if (persistPrefs) {
+      try {
+        await (await SharedPreferences.getInstance()).setBool(_autoFeedKey, v);
+      } catch (_) {}
+    }
+  }
+
   Future<void> setActivity(ShadowActivity a) async {
     if (_activity == a) return;
     _activity = a;
@@ -247,6 +305,8 @@ class ShadowHub extends ChangeNotifier {
     await _history.clear();
     anomalies.reset();
     recommender.reset();
+    calibration.reset();
+    _lastPassive.clear();
     _listenerDownStreak.clear();
     _rebuild();
   }
@@ -290,6 +350,16 @@ class ShadowHub extends ChangeNotifier {
         exitExpectation(s.modeId!) == TraceExpectation.warp) {
       validity = const Validity.invalid(InvalidReason.attestationMismatch);
     }
+    // v2 thinning: one passive sample per [passiveEvery] unless the
+    // outcome flipped (a transition is always kept — detection stays
+    // timely).
+    final last = _lastPassive[key];
+    if (last != null &&
+        last.ok == ok &&
+        now - last.atMs < passiveEvery.inMilliseconds) {
+      return;
+    }
+    _lastPassive[key] = (atMs: now, ok: ok);
     final failure = ok
         ? FailureClass.none
         : listenerAlive
@@ -405,6 +475,9 @@ class ShadowHub extends ChangeNotifier {
 
     final targets = ShadowCapability.map(session).where((t) {
       if (!t.probeable) return false;
+      // v2: the wire check beside an already-measured WARP route is a
+      // supplement for Auto's per-wire evidence — every 3rd round only.
+      if (t.supplement && round % 3 != 1) return false;
       if (t.method == ShadowProbeMethod.wire && !plan.includeWire) return false;
       if (!t.isActive && t.method == ShadowProbeMethod.socks && !plan.includeLegs) {
         return false;
@@ -442,7 +515,12 @@ class ShadowHub extends ChangeNotifier {
     var invalid = cancel.isCancelled && !_disposed && _enabled
         ? InvalidReason.sessionChanged
         : null;
-    if (_session().stamp != session.stamp) invalid = InvalidReason.sessionChanged;
+    final after0 = _session();
+    if (after0.stamp != session.stamp) invalid = InvalidReason.sessionChanged;
+    // v2: the adapter's network sensor saw a disruption mid-round.
+    if (invalid == null && after0.netEpoch != session.netEpoch) {
+      invalid = InvalidReason.networkChanged;
+    }
     if (invalid == null) {
       try {
         final after = await _env();
@@ -465,15 +543,28 @@ class ShadowHub extends ChangeNotifier {
       for (final s in roundSamples) {
         byRoute.putIfAbsent(s.routeKey, () => []).add(s);
       }
-      filed = ShadowRoundAnalysis.classifyNetwork([
-        for (final l in byRoute.values) ...ShadowRoundAnalysis.classifyRoute(l),
-      ]);
+      final control = !session.netKnown
+          ? NetControl.unknown
+          : !session.netUsable
+              ? NetControl.down
+              : session.netValidated
+                  ? NetControl.validated
+                  : NetControl.unknown;
+      filed = ShadowRoundAnalysis.classifyNetwork(
+        [
+          for (final l in byRoute.values)
+            ...ShadowRoundAnalysis.classifyRoute(l),
+        ],
+        targets: {for (final t in targets) t.route.key: t},
+        control: control,
+      );
       final offline = filed.isNotEmpty &&
           filed
               .where((s) => s.kind == MeasurementKind.experience)
               .every((s) => s.failure == FailureClass.networkOffline);
       _offlineRounds = offline ? _offlineRounds + 1 : 0;
     }
+    if (invalid == null) _learnFromRound(filed, env.networkKey);
     _history.addAll(filed, nowMs: _clock());
     // Disk writes are throttled (the store is ~100-200 KB at its cap): at
     // most one every [persistEvery]; a kill loses at most that window.
@@ -566,6 +657,32 @@ class ShadowHub extends ChangeNotifier {
     return out;
   }
 
+  /// v2 — per valid round: confidence calibration (did the score before
+  /// the round predict it?) and the per-network memory.
+  void _learnFromRound(List<ShadowSample> filed, String net) {
+    final byRoute = <String, List<ShadowSample>>{};
+    for (final s in filed) {
+      byRoute.putIfAbsent(s.routeKey, () => []).add(s);
+    }
+    final now = _clock();
+    byRoute.forEach((key, l) {
+      final pts = ShadowRounds.of(key, l, networkKey: net, sinceMs: 0);
+      if (pts.isEmpty) return;
+      final p = pts.last;
+      if (p.ok == null) return;
+      for (final e in _advisory.entries) {
+        if (e.target.route.key == key &&
+            _advisory.networkKey == net &&
+            e.score?.successRate != null &&
+            e.score!.known) {
+          calibration.observe(key, e.score!.successRate!, p.ok!);
+        }
+      }
+      _history.memory
+          .observe(net, key, okShare: p.ok!, latencyMs: p.latencyMs, nowMs: now);
+    });
+  }
+
   // -------------------------------------------------------------- views
 
   void _rebuild({bool observeAnomalies = false}) {
@@ -585,7 +702,9 @@ class ShadowHub extends ChangeNotifier {
         continue;
       }
       final sc = scorer.score(t.route.key, _history.samples,
-          nowMs: now, networkKey: net);
+          nowMs: now,
+          networkKey: net,
+          confidenceFactor: calibration.factor(t.route.key));
       var anomaly = RouteAnomaly.none;
       final raw = anomalies.detect(t.route.key, _history.samples,
           nowMs: now, networkKey: net);
@@ -599,10 +718,33 @@ class ShadowHub extends ChangeNotifier {
         score: sc,
         status: _statusOf(t, sc, now),
         anomaly: anomaly,
+        trend: ShadowTrendAnalyzer.analyze(t.route.key, _history.samples,
+            nowMs: now, networkKey: net),
+        diagnosis: ShadowDiagnoser.diagnose(t.route.key, _history.samples,
+            nowMs: now, networkKey: net),
       ));
     }
+    // v2: same-conditions (same-round) comparison of every independent
+    // alternative against the active route.
+    String? activeKey;
+    for (final e in entries) {
+      if (e.target.isActive) activeKey = e.target.route.key;
+    }
+    final paired = <String, PairedComparison>{};
+    if (activeKey != null) {
+      for (final e in entries) {
+        if (e.target.isActive ||
+            e.target.category != ShadowCategory.independent ||
+            !e.target.probeable) {
+          continue;
+        }
+        paired[e.target.route.key] = ShadowPairing.compare(
+            activeKey, e.target.route.key, _history.samples,
+            nowMs: now, networkKey: net);
+      }
+    }
     final rec = _enabled && session.connected
-        ? recommender.evaluate(entries, nowMs: now)
+        ? recommender.evaluate(entries, nowMs: now, paired: paired)
         : null;
     _advisory = ShadowAdvisory(
       atMs: now,
@@ -610,6 +752,7 @@ class ShadowHub extends ChangeNotifier {
       sessionStamp: session.stamp,
       entries: entries,
       recommendation: rec,
+      paired: paired,
     );
     notifyListeners();
   }
@@ -640,6 +783,9 @@ class ShadowHub extends ChangeNotifier {
         'bytes': _bytesEstimate,
         'platform': Platform.operatingSystem,
         'samples': _history.length,
+        'storeBytes': _history.lastPersistBytes,
+        'networks': _history.memory.networks,
+        'autoFeed': autoFeedActive(),
       });
 
   @override

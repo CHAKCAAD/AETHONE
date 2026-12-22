@@ -14,7 +14,10 @@ library;
 
 import 'dart:convert';
 
+import 'shadow_capability.dart' show ShadowTarget;
+import 'shadow_memory.dart';
 import 'shadow_model.dart';
+import 'shadow_store.dart' show ShadowCodec;
 
 /// Storage seam (prefs in the app, memory in tests).
 abstract interface class ShadowKv {
@@ -44,29 +47,37 @@ class ShadowHistory {
   final ShadowKv _kv;
   final List<ShadowSample> _samples = <ShadowSample>[];
 
+  /// v2 — the per-network memory, persisted in the same document.
+  final ShadowNetworkMemory memory = ShadowNetworkMemory();
+
   static const int maxSamples = 1500;
   static const int maxPerRoute = 400;
   static const Duration ttl = Duration(hours: 24);
-  static const int schema = 1;
+  static const int schema = ShadowCodec.schema;
+
+  /// Size of the last persisted document in bytes (resource reporting).
+  int lastPersistBytes = 0;
 
   List<ShadowSample> get samples => List.unmodifiable(_samples);
   int get length => _samples.length;
 
   Future<void> load({required int nowMs}) async {
     _samples.clear();
-    final raw = await _kv.read();
+    memory.clear();
+    String? raw;
+    try {
+      raw = await _kv.read();
+    } catch (_) {
+      raw = null;
+    }
     if (raw == null) return;
     try {
-      final doc = jsonDecode(raw);
-      if (doc is! Map || doc['v'] != schema) return;
-      final list = doc['s'];
-      if (list is! List) return;
-      for (final e in list) {
-        final s = ShadowSample.fromJson(e);
-        if (s != null) _samples.add(s);
-      }
+      final dec = ShadowCodec.decode(jsonDecode(raw));
+      _samples.addAll(dec.samples);
+      memory.loadJson(dec.memory, nowMs: nowMs);
     } catch (_) {
       _samples.clear(); // corrupt → start empty, never guess
+      memory.clear();
     }
     _prune(nowMs);
   }
@@ -76,13 +87,16 @@ class ShadowHistory {
     _prune(nowMs);
   }
 
-  Future<void> persist() async => _kv.write(jsonEncode({
-        'v': schema,
-        's': [for (final s in _samples) s.toJson()],
-      }));
+  Future<void> persist() async {
+    final doc = jsonEncode(ShadowCodec.encode(_samples,
+        memory: memory.isEmpty ? null : memory.toJson()));
+    lastPersistBytes = doc.length;
+    await _kv.write(doc);
+  }
 
   Future<void> clear() async {
     _samples.clear();
+    memory.clear();
     await _kv.clear();
   }
 
@@ -138,25 +152,58 @@ abstract final class ShadowRoundAnalysis {
     ];
   }
 
-  /// Network-level rule: when EVERY probed route failed every destination
-  /// in the same round (and the direct wire check, if any, was
-  /// inconclusive or failed too), the likelier cause is the device's
-  /// network, not any one protocol: the failures are re-filed as
-  /// [FailureClass.networkOffline] (not counted against any route).
-  static List<ShadowSample> classifyNetwork(List<ShadowSample> round) {
+  /// Network-level rule (v2, docs §14.4). Failures are re-filed as
+  /// [FailureClass.networkOffline] (not counted against any route) only
+  /// when the evidence really points at the DEVICE NETWORK:
+  ///
+  ///  * the OS sensor says the underlying network is gone / behind a
+  ///    captive portal ([NetControl.down]) → every failure of the round;
+  ///  * the OS VALIDATED the network ([NetControl.validated]) → never: the
+  ///    internet works, so a failing route is a route fault;
+  ///  * no OS verdict ([NetControl.unknown], e.g. desktop) → only when every
+  ///    probed route failed every check AND at least two of them are
+  ///    INDEPENDENT (disjoint failure domains, [ShadowTarget.independentOf])
+  ///    AND an engine still answered locally. v1 accepted any two routes —
+  ///    «Tor over WARP» and its own WARP leg fail together when WARP fails,
+  ///    which v1 mis-filed as «network down» and so never counted.
+  static List<ShadowSample> classifyNetwork(
+    List<ShadowSample> round, {
+    Map<String, ShadowTarget> targets = const {},
+    NetControl control = NetControl.unknown,
+  }) {
+    if (control == NetControl.validated) return round;
     final byRoute = <String, List<ShadowSample>>{};
     for (final s in round) {
       byRoute.putIfAbsent(s.routeKey, () => []).add(s);
     }
-    if (byRoute.length < 2) return round;
-    final allDown = byRoute.values.every((l) => l
-        .where((s) =>
-            s.kind == MeasurementKind.experience ||
-            s.kind == MeasurementKind.wireReachability)
-        .every((s) => !s.ok));
-    final engineAnswered = round.any((s) =>
-        s.kind == MeasurementKind.engineHealth && s.ok);
-    if (!allDown || !engineAnswered) return round;
+    bool offline;
+    if (control == NetControl.down) {
+      offline = round.any((s) => !s.ok);
+    } else {
+      if (byRoute.length < 2) return round;
+      final allDown = byRoute.values.every((l) => l
+          .where((s) =>
+              s.kind == MeasurementKind.experience ||
+              s.kind == MeasurementKind.wireReachability)
+          .every((s) => !s.ok));
+      final engineAnswered = round.any((s) =>
+          s.kind == MeasurementKind.engineHealth && s.ok);
+      final ts = [
+        for (final k in byRoute.keys)
+          if (targets[k] != null) targets[k]!,
+      ];
+      var independent = false;
+      for (var i = 0; i < ts.length && !independent; i++) {
+        for (var j = i + 1; j < ts.length; j++) {
+          if (ts[i].independentOf(ts[j])) {
+            independent = true;
+            break;
+          }
+        }
+      }
+      offline = allDown && engineAnswered && independent;
+    }
+    if (!offline) return round;
     return [
       for (final s in round)
         if (!s.ok &&
@@ -169,6 +216,9 @@ abstract final class ShadowRoundAnalysis {
     ];
   }
 }
+
+/// The OS's verdict on the underlying network (docs §14.4).
+enum NetControl { unknown, validated, down }
 
 enum AnomalyKind { none, successDrop, latencySpike }
 

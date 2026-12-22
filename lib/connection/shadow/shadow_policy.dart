@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'shadow_capability.dart';
 import 'shadow_history.dart';
+import 'shadow_insight.dart';
 import 'shadow_model.dart';
 import 'shadow_scorer.dart';
 
@@ -135,11 +136,19 @@ class ShadowAdvisoryEntry {
     required this.score,
     required this.status,
     required this.anomaly,
+    this.trend = TrendResult.unknown,
+    this.diagnosis = ShadowDiagnosis.unknown,
   });
   final ShadowTarget target;
   final ShadowScore? score;
   final ShadowRouteStatus status;
   final RouteAnomaly anomaly;
+
+  /// v2 — degradation trend over the last 90 min.
+  final TrendResult trend;
+
+  /// v2 — where recent trouble comes from.
+  final ShadowDiagnosis diagnosis;
 }
 
 class ShadowRecommendation {
@@ -166,12 +175,23 @@ class ShadowAdvisory {
     required this.sessionStamp,
     required this.entries,
     this.recommendation,
+    this.paired = const {},
   });
   final int atMs;
   final String networkKey;
   final String sessionStamp;
   final List<ShadowAdvisoryEntry> entries;
   final ShadowRecommendation? recommendation;
+
+  /// v2 — same-round comparison of each alternative with the active route.
+  final Map<String, PairedComparison> paired;
+
+  ShadowAdvisoryEntry? get active {
+    for (final e in entries) {
+      if (e.target.isActive) return e;
+    }
+    return null;
+  }
 
   static const empty = ShadowAdvisory(
       atMs: 0, networkKey: '', sessionStamp: '', entries: []);
@@ -216,9 +236,14 @@ class ShadowRecommender {
   /// rule «privacy never drops»).
   static int privacyRank(ShadowFamily? f) => f == ShadowFamily.tor ? 2 : 1;
 
+  /// [paired] (v2): when given, an alternative must ALSO be clearly better
+  /// in the same-round comparison ([PairedComparison.altClearlyBetter]) —
+  /// separately-averaged scores can differ just because the two routes
+  /// were measured at different moments. Absent (null) = v1 behaviour.
   ShadowRecommendation? evaluate(
     List<ShadowAdvisoryEntry> entries, {
     required int nowMs,
+    Map<String, PairedComparison>? paired,
   }) {
     ShadowAdvisoryEntry? active;
     for (final e in entries) {
@@ -246,6 +271,10 @@ class ShadowRecommender {
       final lead = q - aq;
       if (lead < margin) continue;
       if ((e.score!.successLower ?? 0) < (active.score!.successLower ?? 0)) {
+        continue;
+      }
+      if (paired != null &&
+          !(paired[e.target.route.key]?.altClearlyBetter ?? false)) {
         continue;
       }
       if (best == null || q > best.score!.quality!) best = e;

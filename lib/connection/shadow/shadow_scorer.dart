@@ -144,6 +144,7 @@ class ShadowScorer {
     Iterable<ShadowSample> all, {
     required int nowMs,
     required String networkKey,
+    double confidenceFactor = 1.0,
   }) {
     final samples = all
         .where((x) =>
@@ -214,8 +215,11 @@ class ShadowScorer {
             .pow(0.5, (nowMs - newest) / freshHalfLife.inMilliseconds)
             .toDouble();
     final coverage = math.min(1.0, dest.length / 3);
-    final confidence =
-        (1 - math.exp(-sN / 6)) * freshness * math.max(coverage, 1 / 3);
+    // v2: × the route's calibration factor (≤ 1; ShadowCalibration).
+    final confidence = (1 - math.exp(-sN / 6)) *
+        freshness *
+        math.max(coverage, 1 / 3) *
+        confidenceFactor.clamp(0.0, 1.0);
 
     final rate = sN > 0 ? sOk / sN : null;
     final lower = sN > 0 ? wilsonLower(sOk, sN) : null;

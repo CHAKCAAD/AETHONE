@@ -36,6 +36,8 @@ library;
 
 import '../../core/app_assets.dart' show ProtocolId;
 import '../connection_state.dart' show ConnectionMode;
+import '../iape/iape_model.dart' show IapeCandidate;
+import '../iape/iape_hub.dart' show IapeCandidates;
 import 'shadow_model.dart';
 import 'shadow_probe.dart' show TraceExpectation;
 
@@ -55,6 +57,12 @@ class ShadowSessionSnapshot {
     this.windows = false,
     this.android = false,
     this.recovering = false,
+    this.legId,
+    this.h2 = false,
+    this.netKnown = false,
+    this.netValidated = false,
+    this.netUsable = true,
+    this.netEpoch = 0,
   });
 
   /// True only while the adapter's last emitted state is Connected.
@@ -73,8 +81,37 @@ class ShadowSessionSnapshot {
   /// A recovery/failover/protection hold is in progress.
   final bool recovering;
 
+  /// v2 — the WARP leg a combined session REALLY runs (wireguard / masque /
+  /// gool / goolClassic / mim tile), null for a plain mode. Lets Shadow file
+  /// the leg's evidence under the exact route Auto knows (IAPE candidate /
+  /// AHRE route), instead of a generic «WARP».
+  final ProtocolId? legId;
+
+  /// v2 — the MASQUE transport the session runs (HTTP/2 when true).
+  final bool h2;
+
+  /// v2 — the adapter's network sensor (Android: ConnectivityManager on the
+  /// UNDERLYING network, no address read). [netKnown] false = no event yet
+  /// (desktop): the control is unavailable, never assumed.
+  final bool netKnown;
+
+  /// The OS validated the underlying network (its own connectivity check
+  /// passed) — the network-vs-route control (docs §14.4).
+  final bool netValidated;
+
+  /// Present and not behind a captive portal.
+  final bool netUsable;
+
+  /// The sensor's disruption counter (lost / switched / captive). A round
+  /// that spans a change of it ran across a network change → invalid.
+  final int netEpoch;
+
   String get stamp =>
       '$generation/$tunnelSession/${modeId?.name}/$activePort/${connectionMode.name}';
+
+  /// The IAPE candidate the WARP leg counts as (null for a plain mode).
+  IapeCandidate? get legCandidate =>
+      legId == null ? null : IapeCandidates.ofTile(legId!, h2: h2);
 
   static const ShadowSessionSnapshot idle = ShadowSessionSnapshot(
     connected: false,
@@ -134,7 +171,15 @@ class ShadowTarget {
     this.family,
     this.isActive = false,
     this.sharesActiveEngine = false,
+    this.dependsOn = const {},
+    this.tile,
+    this.h2 = false,
+    this.supplement = false,
   });
+
+  /// v2 — a wire check beside an already measured WARP route: data for
+  /// Auto's per-wire evidence, not a row of its own in the alternatives.
+  final bool supplement;
 
   final ShadowRouteId route;
   final ShadowCategory category;
@@ -153,8 +198,49 @@ class ShadowTarget {
   /// measured under the active traffic's contention; noted in the UI).
   final bool sharesActiveEngine;
 
+  /// v2 — the families whose servers this route's path traverses (its
+  /// FAILURE DOMAIN). Two routes are independent evidence about the device
+  /// network only when these sets are disjoint: «Tor over WARP» and its own
+  /// WARP leg both fail when WARP fails — that is a WARP fault, not «the
+  /// network is down» (the v1 round analysis treated them as independent).
+  final Set<ShadowFamily> dependsOn;
+
+  /// v2 — the plain route this target is evidence for (a leg's own tile),
+  /// used to map evidence to Auto's identities. Null for the active route
+  /// and family placeholders.
+  final ProtocolId? tile;
+
+  /// MASQUE transport of [tile] (HTTP/2 when true).
+  final bool h2;
+
   bool get probeable => method != ShadowProbeMethod.none;
+
+  /// Disjoint failure domains (see [dependsOn]).
+  bool independentOf(ShadowTarget o) =>
+      dependsOn.isNotEmpty &&
+      o.dependsOn.isNotEmpty &&
+      dependsOn.intersection(o.dependsOn).isEmpty;
 }
+
+/// The failure domain of a resolved mode (docs §14.4).
+Set<ShadowFamily> domainOf(ProtocolId p) => switch (p) {
+      ProtocolId.torChain || ProtocolId.torReverse => const {
+          ShadowFamily.tor,
+          ShadowFamily.warp,
+        },
+      ProtocolId.psiphonChain || ProtocolId.psiphonReverse => const {
+          ShadowFamily.psiphon,
+          ShadowFamily.warp,
+        },
+      ProtocolId.lanternChain || ProtocolId.lanternReverse => const {
+          ShadowFamily.lantern,
+          ShadowFamily.warp,
+        },
+      ProtocolId.torOnly => const {ShadowFamily.tor},
+      ProtocolId.psiphonOnly => const {ShadowFamily.psiphon},
+      ProtocolId.lantern => const {ShadowFamily.lantern},
+      _ => const {ShadowFamily.warp},
+    };
 
 abstract final class ShadowCapability {
   /// The fixed listener map (transport_modes.dart, evidence-locked).
@@ -203,6 +289,7 @@ abstract final class ShadowCapability {
       expectation: exitExpectation(mode),
       family: activeFamily,
       isActive: true,
+      dependsOn: domainOf(mode),
     ));
 
     // (1) component legs of a composite session.
@@ -214,15 +301,24 @@ abstract final class ShadowCapability {
     if (mode == ProtocolId.torChain ||
         mode == ProtocolId.psiphonChain ||
         mode == ProtocolId.lanternChain) {
+      // v2: the leg is filed under the EXACT route it is (e.g.
+      // `leg:warp:wireguard`), so Auto can use it as evidence for that
+      // route; `leg:warp` only when the adapter did not say which leg.
+      final cand = s.legCandidate;
       out.add(ShadowTarget(
-        route: ShadowRouteId('leg:warp',
-            protocol: ProtocolId.masque, component: mode),
+        route: ShadowRouteId(
+            cand == null ? 'leg:warp' : 'leg:warp:${cand.key}',
+            protocol: s.legId ?? ProtocolId.masque,
+            component: mode),
         category: ShadowCategory.independent,
         method: ShadowProbeMethod.socks,
         port: warpPort + s.portOffset,
         expectation: TraceExpectation.warp,
         family: ShadowFamily.warp,
         sharesActiveEngine: true,
+        dependsOn: const {ShadowFamily.warp},
+        tile: s.legId,
+        h2: s.h2,
       ));
       covered.add(ShadowFamily.warp);
     }
@@ -235,14 +331,22 @@ abstract final class ShadowCapability {
         port: lanternPort + s.portOffset,
         family: ShadowFamily.lantern,
         sharesActiveEngine: true,
+        dependsOn: const {ShadowFamily.lantern},
+        tile: ProtocolId.lantern,
       ));
       covered.add(ShadowFamily.lantern);
     }
 
-    // (2) WARP outer-wire health check — when WARP alone is not already
-    // measured end to end.
+    // (2) WARP outer-wire health check (TCP 443 + QUIC VN to a WARP edge).
+    // v1: only when WARP alone was not already measured end to end. v2:
+    // ALSO beside a WARP session wherever the path is proven — it is the
+    // only per-WIRE evidence (UDP vs TCP) Auto can get without a second
+    // engine, and it discloses nothing new (the device already talks to
+    // WARP). Beside a measured WARP route it is a SUPPLEMENT
+    // ([ShadowTarget.sharesActiveEngine] false, category 2, never compared
+    // with a category-1 route) and runs on a sparser rhythm (hub).
+    final proven = wirePathProven(s);
     if (!covered.contains(ShadowFamily.warp)) {
-      final proven = wirePathProven(s);
       out.add(ShadowTarget(
         route: const ShadowRouteId('wire:warp', protocol: ProtocolId.masque),
         category: proven
@@ -251,8 +355,18 @@ abstract final class ShadowCapability {
         method: proven ? ShadowProbeMethod.wire : ShadowProbeMethod.none,
         limit: proven ? ShadowLimit.none : ShadowLimit.platformPath,
         family: ShadowFamily.warp,
+        dependsOn: const {ShadowFamily.warp},
       ));
       covered.add(ShadowFamily.warp);
+    } else if (proven) {
+      out.add(const ShadowTarget(
+        route: ShadowRouteId('wire:warp', protocol: ProtocolId.masque),
+        category: ShadowCategory.healthCheckOnly,
+        method: ShadowProbeMethod.wire,
+        family: ShadowFamily.warp,
+        dependsOn: {ShadowFamily.warp},
+        supplement: true,
+      ));
     }
 
     // (3) every other family: not evaluable now, with the reason.

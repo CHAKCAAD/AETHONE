@@ -256,13 +256,22 @@ void main() {
       expect(out.single.failure, FailureClass.listenerDown);
     });
 
-    test('all routes fail every destination → network, not protocol', () {
+    test('all INDEPENDENT routes fail every destination → network, not '
+        'protocol (v2: disjoint failure domains required)', () {
+      ShadowTarget t(String k, Set<ShadowFamily> d) => ShadowTarget(
+          route: ShadowRouteId(k, protocol: ProtocolId.masque),
+          category: ShadowCategory.independent,
+          method: ShadowProbeMethod.socks,
+          dependsOn: d);
       final out = ShadowRoundAnalysis.classifyNetwork([
         s(MeasurementKind.engineHealth, true, FailureClass.none, r: 'a'),
         s(MeasurementKind.experience, false, FailureClass.timeout, r: 'a'),
         s(MeasurementKind.engineHealth, true, FailureClass.none, r: 'b'),
         s(MeasurementKind.experience, false, FailureClass.timeout, r: 'b'),
-      ]);
+      ], targets: {
+        'a': t('a', {ShadowFamily.psiphon}),
+        'b': t('b', {ShadowFamily.warp}),
+      });
       expect(
           out
               .where((e) => e.kind == MeasurementKind.experience)
@@ -339,7 +348,12 @@ void main() {
           ShadowLimit.sharedInProcessCore);
       expect(m.firstWhere((t) => t.family == ShadowFamily.lantern).limit,
           ShadowLimit.singleInstanceSidecar);
-      expect(m.where((t) => t.method == ShadowProbeMethod.wire), isEmpty);
+      // v2: beside a measured WARP route the wire check is only a
+      // supplement (Auto's per-wire evidence), never its own row.
+      expect(
+          m.where((t) => t.method == ShadowProbeMethod.wire)
+              .every((t) => t.supplement),
+          isTrue);
     });
 
     test('WARP over Lantern exposes the Lantern leg on 1822', () {
@@ -371,9 +385,15 @@ void main() {
           ShadowProbeMethod.wire);
     });
 
-    test('plain WARP: no wire check (WARP measured end to end)', () {
+    test('plain WARP: the wire check is only a supplement (v2)', () {
       final m = ShadowCapability.map(snap(ProtocolId.masque, android: true));
-      expect(m.where((t) => t.route.key == 'wire:warp'), isEmpty);
+      expect(m.where((t) => t.route.key == 'wire:warp').single.supplement,
+          isTrue);
+      // Windows tunnel: the path is not proven → no supplement at all.
+      expect(
+          ShadowCapability.map(snap(ProtocolId.masque, windows: true))
+              .where((t) => t.route.key == 'wire:warp'),
+          isEmpty);
       expect(m.firstWhere((t) => t.isActive).expectation, TraceExpectation.warp);
     });
 

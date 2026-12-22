@@ -104,7 +104,8 @@ void main() {
     expect(active.accepted, greaterThan(0));
     expect(leg.accepted, greaterThan(0));
     final keys = hub.samples.map((s) => s.routeKey).toSet();
-    expect(keys, {'active:torChain', 'leg:warp'});
+    // v2: round 1 also carries the wire supplement (every 3rd round).
+    expect(keys, {'active:torChain', 'leg:warp', 'wire:warp'});
     expect(hub.samples.every((s) => s.validity.isValid), isTrue);
     expect(hub.samples.every((s) => s.networkKey == 'n:home'), isTrue);
     final unavailable = hub.advisory.entries
@@ -118,7 +119,12 @@ void main() {
     for (final h in [...active.connectHosts, ...leg.connectHosts]) {
       expect(ShadowDestinations.all.map((d) => d.host), contains(h));
     }
-    // no wire probe: WARP is measured end to end here
+    // v2: the wire supplement (WARP edge only — never a Tor/Psiphon/
+    // Lantern server) runs on round 1 (then every 3rd round).
+    expect(prober.seen.map((t) => t.address).toSet(),
+        ShadowWireProbe.targets.map((t) => t.address).toSet());
+    prober.seen.clear();
+    await hub.runRoundNow(); // round 2: no supplement
     expect(prober.seen, isEmpty);
   });
 
@@ -323,6 +329,7 @@ void main() {
   test('bounded data: a round stays within a few KB', () async {
     await hub.setEnabled(true);
     await hub.runRoundNow();
-    expect(hub.bytesEstimate, lessThanOrEqualTo(6 * 2048));
+    // 6 probes ≤ 2 KB each + (round 1) the 1.6 KB wire supplement.
+    expect(hub.bytesEstimate, lessThanOrEqualTo(6 * 2048 + 1600));
   });
 }
