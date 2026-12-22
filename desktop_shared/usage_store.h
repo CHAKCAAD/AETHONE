@@ -43,9 +43,15 @@ namespace aethone {
 namespace sdm {
 
 constexpr int64_t kBucketMs = 15 * kMinuteMs;
-constexpr int kStoreVersion = 1;
+constexpr int kStoreVersion = 2;  // 2: + the proxy-front source (v1 files load)
 
-enum class Source { kEtw = 0, kLedger = 1 };
+// kEtw: Kernel-Network, every process, non-local traffic.
+// kLedger: AETHONE's TUN meter — the SAME traffic ETW sees on the TUN path,
+//   so it is a fallback only (a bucket ETW covered never reads it).
+// kProxyFront: the System Proxy front — app -> 127.0.0.1 hops that ETW
+//   rightly drops as local; DISJOINT from ETW, so it is added, never
+//   instead (the front's upstream is AETHONE overhead in ETW).
+enum class Source { kEtw = 0, kLedger = 1, kProxyFront = 2 };
 
 // a flow's network as the meter saw it (S2 fills this from the net watcher)
 struct NetTag {
@@ -90,6 +96,10 @@ class UsageStore {
   // the number of buckets moved
   int QuarantineFuture(int64_t now);
   int64_t QuarantinedBytes(const std::string& app) const;
+
+  // apps with any bytes of any source in [w.start, w.end) (reserved ids
+  // included, so totals stay honest)
+  std::vector<std::string> AppsIn(const Window& w) const;
 
   // ---- housekeeping ----
   void Prune(int64_t now, int retentionDays);

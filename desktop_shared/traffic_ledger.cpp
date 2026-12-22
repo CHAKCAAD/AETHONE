@@ -166,6 +166,7 @@ void Ledger::Meter(int proto, uint16_t sport, int route, uint64_t up, uint64_t d
   }
   if (known) it->second.lastSeen = nowMs;
   BookLocked(app, routeId, known ? info.domain : "", up, down, newFlow, nowMs);
+  if (sdmTap) sdmTap(false, app, up, down, nowMs);
   meteredUp_ += static_cast<int64_t>(up);
   meteredDown_ += static_cast<int64_t>(down);
   if (closed && known) flows_.erase(key);
@@ -179,6 +180,7 @@ void Ledger::Add(const std::string& app, const std::string& routeId, const std::
   std::transform(d.begin(), d.end(), d.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   BookLocked(app.empty() ? kUnattributed : app, routeId.empty() ? profile_ : routeId, d, up,
              down, newFlow, nowMs);
+  if (sdmTap && (up > 0 || down > 0)) sdmTap(true, app, up, down, nowMs);
   // Front bytes never touch the TUN counters: no unmeasured share.
 }
 

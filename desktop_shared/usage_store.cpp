@@ -22,6 +22,24 @@ namespace aethone {
 namespace sdm {
 
 namespace {
+// paths are UTF-8; on Windows they go through the wide API so a user folder
+// with non-ASCII letters works
+#ifdef _WIN32
+std::wstring W(const std::string& s) {
+  if (s.empty()) return std::wstring();
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+  std::wstring w(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
+  return w;
+}
+FILE* OpenU8(const std::string& p, const char* mode) { return _wfopen(W(p).c_str(), mode[0] == 'r' ? L"rb" : L"wb"); }
+int RemoveU8(const std::string& p) { return _wremove(W(p).c_str()); }
+int RenameU8(const std::string& a, const std::string& b) { return MoveFileExW(W(a).c_str(), W(b).c_str(), MOVEFILE_REPLACE_EXISTING) ? 0 : -1; }
+#else
+FILE* OpenU8(const std::string& p, const char* mode) { return std::fopen(p.c_str(), mode); }
+int RemoveU8(const std::string& p) { return std::remove(p.c_str()); }
+int RenameU8(const std::string& a, const std::string& b) { return std::rename(a.c_str(), b.c_str()); }
+#endif
 int64_t FloorBucket(int64_t t) {
   int64_t q = t / kBucketMs;
   if (t % kBucketMs != 0 && t < 0) --q;
@@ -38,7 +56,7 @@ uint64_t Fnv1a(const std::string& s) {
 bool ValidApp(const std::string& app) {
   if (app.empty()) return false;
   if (app.find_first_of("\t\r\n") != std::string::npos) return false;
-  if (IsReservedApp(app)) return app == kUnattributedApp || app == kUnmeasuredApp;
+  if (IsReservedApp(app)) return app == kUnattributedApp || app == kUnmeasuredApp || app == "~aethone-overhead";
   return NormalizeAppId(app) == app;
 }
 Match TagMatches(const Rule& r, int kind, int cost) {
@@ -152,7 +170,7 @@ Usage UsageStore::Query(const Rule& r, const Window& w, int64_t now) const {
     u.source = "none";
     return u;
   }
-  bool usedEtw = false, usedLedger = false, anyCovered = false;
+  bool usedEtw = false, usedLedger = false, usedFront = false, anyCovered = false;
   const int64_t firstBucket = FloorBucket(start);
   for (int64_t b = firstBucket; b < end; b += kBucketMs) {
     const int64_t bEnd = b + kBucketMs;
@@ -214,6 +232,20 @@ Usage UsageStore::Query(const Rule& r, const Window& w, int64_t now) const {
         AddReason(&u.reasons, std::get<3>(it->first) == 0 ? "network-unknown" : "cost-unknown");
       }
     }
+    // the proxy front's local hops: disjoint from ETW / Ledger, added
+    for (auto it = buckets_.lower_bound(Key{b, static_cast<int>(Source::kProxyFront), r.app, 0, 0});
+         it != buckets_.end() && std::get<0>(it->first) == b &&
+         std::get<1>(it->first) == static_cast<int>(Source::kProxyFront) && std::get<2>(it->first) == r.app;
+         ++it) {
+      const Match m = TagMatches(r, std::get<3>(it->first), std::get<4>(it->first));
+      if (m == Match::kYes) {
+        bUp += it->second.up;
+        bDown += it->second.down;
+        usedFront = true;
+      } else if (m == Match::kUnknown && (it->second.up > 0 || it->second.down > 0)) {
+        AddReason(&u.reasons, std::get<3>(it->first) == 0 ? "network-unknown" : "cost-unknown");
+      }
+    }
     if (useBase) {
       bUp = std::max<int64_t>(0, bUp - r.baseUp);
       bDown = std::max<int64_t>(0, bDown - r.baseDown);
@@ -233,6 +265,7 @@ Usage UsageStore::Query(const Rule& r, const Window& w, int64_t now) const {
     return none;
   }
   u.source = usedEtw && usedLedger ? "mixed" : usedEtw ? "etw" : usedLedger ? "ledger" : "none";
+  if (usedFront) u.source += "+front";
   if (!u.reasons.empty()) u.quality = Quality::kLowerBound;
   return u;
 }
@@ -255,6 +288,15 @@ std::pair<int64_t, int64_t> UsageStore::BucketBytes(Source src, const std::strin
     }
   }
   return {up, down};
+}
+
+std::vector<std::string> UsageStore::AppsIn(const Window& w) const {
+  std::set<std::string> apps;
+  for (const auto& kv : buckets_) {
+    const int64_t b = std::get<0>(kv.first);
+    if (b + kBucketMs > w.start && b < w.end) apps.insert(std::get<2>(kv.first));
+  }
+  return std::vector<std::string>(apps.begin(), apps.end());
 }
 
 int UsageStore::QuarantineFuture(int64_t now) {
@@ -364,7 +406,7 @@ bool UsageStore::Deserialize(const std::string& text, bool* newer) {
       if (!ParseI64(f[1], &t) || !ParseI64(f[2], &src) || !ParseI64(f[3], &kind) || !ParseI64(f[4], &cost) ||
           !ParseI64(f[5], &up) || !ParseI64(f[6], &down))
         return false;
-      if (src < 0 || src > 1 || kind < 0 || kind > 3 || cost < 0 || cost > 2 || up < 0 || down < 0 ||
+      if (src < 0 || src > 2 || kind < 0 || kind > 3 || cost < 0 || cost > 2 || up < 0 || down < 0 ||
           t % kBucketMs != 0 || !ValidApp(f[7]))
         return false;
       Bytes& x = b[Key{t, static_cast<int>(src), f[7], static_cast<int>(kind), static_cast<int>(cost)}];
@@ -373,7 +415,7 @@ bool UsageStore::Deserialize(const std::string& text, bool* newer) {
     } else if (f[0] == "C" && f.size() == 6) {
       int64_t s, e, src, comp;
       if (!ParseI64(f[1], &s) || !ParseI64(f[2], &e) || !ParseI64(f[3], &src) || !ParseI64(f[4], &comp)) return false;
-      if (e <= s || src < 0 || src > 1 || (comp != 0 && comp != 1)) return false;
+      if (e <= s || src < 0 || src > 2 || (comp != 0 && comp != 1)) return false;
       c.push_back(CoverageSeg{s, e, static_cast<Source>(src), comp == 1, f[5]});
     } else if (f[0] == "Q" && f.size() == 5) {
       int64_t up, down, at;
@@ -404,7 +446,7 @@ LoadReport UsageStore::Load(const std::string& path, int64_t now) {
   *this = UsageStore();
   const std::string tmp = path + ".tmp";
   if (FileExists(tmp)) {  // a crash between write and rename: the main file is intact
-    std::remove(tmp.c_str());
+    RemoveU8(tmp);
     rep.removedTmp = true;
   }
   std::string text;
@@ -421,21 +463,21 @@ LoadReport UsageStore::Load(const std::string& path, int64_t now) {
   rep.degraded = true;
   rep.reason = newer ? "newer-version" : "corrupt";
   rep.setAside = path + (newer ? ".newer-" : ".corrupt-") + std::to_string(now);
-  if (std::rename(path.c_str(), rep.setAside.c_str()) != 0) rep.setAside.clear();
+  if (RenameU8(path, rep.setAside) != 0) rep.setAside.clear();
   MarkDegraded(now, rep.reason);
   return rep;
 }
 
 // ---- files ------------------------------------------------------------------------
 bool FileExists(const std::string& path) {
-  FILE* f = std::fopen(path.c_str(), "rb");
+  FILE* f = OpenU8(path, "rb");
   if (f == nullptr) return false;
   std::fclose(f);
   return true;
 }
 
 bool ReadWholeFile(const std::string& path, std::string* out) {
-  FILE* f = std::fopen(path.c_str(), "rb");
+  FILE* f = OpenU8(path, "rb");
   if (f == nullptr) return false;
   std::string s;
   char buf[65536];
@@ -449,7 +491,7 @@ bool ReadWholeFile(const std::string& path, std::string* out) {
 
 bool WriteFileAtomic(const std::string& path, const std::string& data, std::string* err) {
   const std::string tmp = path + ".tmp";
-  FILE* f = std::fopen(tmp.c_str(), "wb");
+  FILE* f = OpenU8(tmp, "wb");
   if (f == nullptr) { *err = "open tmp"; return false; }
   const bool wrote = std::fwrite(data.data(), 1, data.size(), f) == data.size();
   bool flushed = std::fflush(f) == 0;
@@ -460,19 +502,19 @@ bool WriteFileAtomic(const std::string& path, const std::string& data, std::stri
 #endif
   const bool closed = std::fclose(f) == 0;
   if (!wrote || !flushed || !closed) {
-    std::remove(tmp.c_str());
+    RemoveU8(tmp);
     *err = "write tmp";
     return false;
   }
 #ifdef _WIN32
-  if (!MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    std::remove(tmp.c_str());
+  if (!MoveFileExW(W(tmp).c_str(), W(path).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    RemoveU8(tmp);
     *err = "replace " + std::to_string(GetLastError());
     return false;
   }
 #else
   if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    std::remove(tmp.c_str());
+    RemoveU8(tmp);
     *err = "rename";
     return false;
   }

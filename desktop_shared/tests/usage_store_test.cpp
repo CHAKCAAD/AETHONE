@@ -286,7 +286,7 @@ void Persistence() {
   }
   {  // a newer schema is recognised as such
     std::string nv = text;
-    nv.replace(nv.find("\t1\n"), 3, "\t2\n");
+    nv.replace(nv.find("\t2\n"), 3, "\t3\n");
     UsageStore b;
     bool newer = false;
     CHECK(!b.Deserialize(nv, &newer) && newer);
@@ -304,7 +304,7 @@ void Persistence() {
   }
   {  // a crash between write and rename: the old file wins, the tmp goes
     FILE* f = std::fopen((path + ".tmp").c_str(), "wb");
-    std::fputs("AETHONE-SDM-USAGE\t1\nB\t0\t0", f);
+    std::fputs("AETHONE-SDM-USAGE\t2\nB\t0\t0", f);
     std::fclose(f);
     UsageStore b;
     const LoadReport rep = b.Load(path, kNow);
@@ -337,7 +337,7 @@ void Persistence() {
   }
   {  // a newer schema on disk is kept intact (set aside), never overwritten in place
     std::string nv = text;
-    nv.replace(nv.find("\t1\n"), 3, "\t2\n");
+    nv.replace(nv.find("\t2\n"), 3, "\t3\n");
     FILE* f = std::fopen(path.c_str(), "wb");
     std::fwrite(nv.data(), 1, nv.size(), f);
     std::fclose(f);

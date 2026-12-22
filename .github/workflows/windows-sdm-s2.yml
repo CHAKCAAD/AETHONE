@@ -1,0 +1,83 @@
+# Smart Data Manager (Windows) — stage S2: the measurement infrastructure.
+# Runs only for the CI branch ci/sdm-s2 (and by hand). Test-only: nothing is
+# published, the app is not built or released here.
+#   host  : pure layer under ASan/UBSan (model, store, S2 net/tz/meter, ledger)
+#   msvc  : the same tests + the Windows service built with MSVC /W4 /WX
+#   probe : the real service on windows-latest (admin): ETW, processes,
+#           network, every Windows time zone, crash + restart, clock, cost
+name: Windows SDM S2 (measurement)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/sdm-s2
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: pure layer (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: tests
+        working-directory: desktop_shared/tests
+        run: |
+          set -e
+          F="-std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.."
+          g++ $F sdm_model_test.cpp ../sdm_model.cpp -o /tmp/t1 && /tmp/t1
+          g++ $F usage_store_test.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t2 && /tmp/t2
+          g++ $F sdm_s2_test.cpp ../sdm_meter.cpp ../sdm_net.cpp ../sdm_tz.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t3 && /tmp/t3
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I.. traffic_ledger_test.cpp ../traffic_ledger.cpp ../route_policy.cpp ../proxy_text.cpp -o /tmp/t4 && /tmp/t4
+
+  msvc:
+    name: MSVC /W4 /WX tests + service build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build and run
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          set CF=/nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
+          cl %CF% desktop_shared\tests\sdm_model_test.cpp desktop_shared\sdm_model.cpp /Feout\t1.exe || exit /b 1
+          cl %CF% desktop_shared\tests\usage_store_test.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\t2.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_s2_test.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\t3.exe || exit /b 1
+          cl %CF% /c desktop_shared\sdm_windows.cpp || exit /b 1
+          out\t1.exe || exit /b 1
+          out\t2.exe || exit /b 1
+          out\t3.exe || exit /b 1
+
+  probe:
+    name: real service on windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build probe
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
+      - name: run probe
+        shell: pwsh
+        run: |
+          & .\out\sdm_s2_probe.exe 2>&1 | Tee-Object -FilePath sdm_s2_probe.log
+          $code = $LASTEXITCODE
+          Get-Content sdm_s2_probe.log | Select-String '^(RESULT|INFO|SUMMARY)'
+          exit $code
+      - name: upload log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdm-s2-probe-log
+          path: sdm_s2_probe.log
+          retention-days: 14

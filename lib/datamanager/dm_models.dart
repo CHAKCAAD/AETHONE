@@ -38,7 +38,16 @@ int bytesOf(double value, String unit) {
 
 enum DmPeriod { daily, weekly, monthly, billing, custom }
 
-enum DmNet { any, mobile, wifi, roaming }
+/// Networks of a rule. any / mobile / wifi / roaming are the Android set;
+/// ethernet / cellular are the Windows contract (a separate METERED cost
+/// attribute lives on the native side). [unknown] is what a value this build
+/// does not know becomes: it is NEVER read as [any] (that would silently
+/// widen a rule), the rule is not editable and [DmRule.problem] says 'net'.
+enum DmNet { any, mobile, wifi, roaming, ethernet, cellular, unknown }
+
+/// The networks the Android rule editor offers (Windows values never appear
+/// there; the native Android store refuses them).
+const kDmAndroidNets = [DmNet.any, DmNet.mobile, DmNet.wifi, DmNet.roaming];
 
 enum DmAction { notify, block, guide }
 
@@ -84,6 +93,7 @@ class DmRule {
   /// null = valid; else the field at fault (mirrors QuotaRule.problem()).
   String? problem() {
     if (app.isEmpty) return 'app';
+    if (net == DmNet.unknown) return 'net';
     if (limitBytes <= 0) return 'limit';
     if (period == DmPeriod.billing && (startDay < 1 || startDay > 31)) return 'startDay';
     if (period == DmPeriod.custom && (customFrom <= 0 || customTo <= customFrom)) return 'custom';
@@ -139,7 +149,7 @@ class DmRule {
     app: j['app'] as String? ?? '',
     limitBytes: _i(j['limit']),
     period: _enum(DmPeriod.values, j['period'], DmPeriod.daily),
-    net: _enum(DmNet.values, j['net'], DmNet.any),
+    net: _enum(DmNet.values.where((n) => n != DmNet.unknown).toList(), j['net'], DmNet.unknown),
     action: _enum(DmAction.values, j['action'], DmAction.notify),
     enabled: j['enabled'] as bool? ?? true,
     startDay: _i(j['startDay'] ?? 1),
@@ -263,7 +273,7 @@ class DmBudget {
   Map<String, Object?> toJson() => {'net': net.name.toUpperCase(), 'limit': limitBytes, 'startDay': startDay, 'enabled': enabled, 'thresholds': thresholds};
 
   factory DmBudget.fromJson(Map<String, dynamic> j) => DmBudget(
-    net: _enum(DmNet.values, j['net'], DmNet.mobile),
+    net: _enum(DmNet.values.where((n) => n != DmNet.unknown).toList(), j['net'], DmNet.unknown),
     limitBytes: _i(j['limit']),
     startDay: _i(j['startDay'] ?? 1),
     enabled: j['enabled'] as bool? ?? true,
@@ -471,7 +481,12 @@ class DmState {
       enforcementError: t['error'] as String?,
       rules: st(j['rules']),
       budgets: st(j['budgets']),
-      budgetConfig: [for (final b in (j['budgetConfig'] as List? ?? const [])) DmBudget.fromJson((b as Map).cast<String, dynamic>())],
+      budgetConfig: [
+        for (final b in (j['budgetConfig'] as List? ?? const []))
+          // a budget on a network this build does not know is dropped, never
+          // shown as (or saved back as) another network's budget
+          if (DmBudget.fromJson((b as Map).cast<String, dynamic>()) case final x when x.net != DmNet.unknown) x,
+      ],
       saver: DmSaver.fromJson((j['saver'] as Map? ?? const {}).cast<String, dynamic>()),
       exempt: [for (final e in (j['exempt'] as List? ?? const [])) e as String],
       grants: [for (final g in (j['grants'] as List? ?? const [])) DmGrant.fromJson((g as Map).cast<String, dynamic>())],
@@ -505,6 +520,8 @@ class DmUsage {
     DmNet.mobile => mobile,
     DmNet.wifi => wifi,
     DmNet.roaming => roam,
+    // the Android overview has no such split: nothing is reported
+    DmNet.ethernet || DmNet.cellular || DmNet.unknown => 0,
   };
 
   factory DmUsage.fromJson(Map<String, dynamic> j) => DmUsage(

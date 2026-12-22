@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -69,6 +70,13 @@ class Ledger {
   // ---- the sampler: every ~1-2 s while running ----
   // tunUp / tunDown: the TUN's cumulative upstream counters (< 0 = none).
   void Tick(int64_t nowMs, int64_t tunUp, int64_t tunDown);
+
+  // ---- Smart Data Manager tap (S2) ----
+  // Called (under the ledger lock: keep it cheap) for every booked TUN
+  // (proxyFront=false) or System Proxy front (proxyFront=true) report with
+  // bytes. The SDM keeps TUN reports as a fallback only (ETW sees the same
+  // flows) and adds the front's (ETW sees them as local). Unset = no cost.
+  std::function<void(bool proxyFront, const std::string& app, uint64_t up, uint64_t down, int64_t nowMs)> sdmTap;
 
   // ---- reads ----
   std::string QueryJson(const std::string& queryJson) const;
