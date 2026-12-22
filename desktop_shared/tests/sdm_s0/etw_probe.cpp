@@ -816,6 +816,7 @@ const int kSettleMs = 3000;  // > FlushTimer + consumer latency
 // ---------------------------------------------------------------------------
 struct IfRow {
   NET_LUID luid;
+  NET_IFINDEX index;
   std::string desc, alias;
   ULONG type;
   bool hw, filter, endpoint, connector, up;
@@ -830,6 +831,7 @@ std::vector<IfRow> ReadIfs() {
     const MIB_IF_ROW2& r = t->Table[i];
     IfRow x{};
     x.luid = r.InterfaceLuid;
+    x.index = r.InterfaceIndex;
     char d[512];
     WideCharToMultiByte(CP_UTF8, 0, r.Description, -1, d, sizeof(d), nullptr, nullptr);
     x.desc = d;
@@ -849,7 +851,43 @@ std::vector<IfRow> ReadIfs() {
   return v;
 }
 
-// The proposed rule for whole-network budgets: a real uplink only.
+// Interfaces that carry a default route (IPv4 or IPv6).
+std::set<NET_IFINDEX> DefaultRouteIfs() {
+  std::set<NET_IFINDEX> out;
+  PMIB_IPFORWARD_TABLE2 t = nullptr;
+  if (GetIpForwardTable2(AF_UNSPEC, &t) == NO_ERROR && t != nullptr) {
+    for (ULONG i = 0; i < t->NumEntries; ++i) {
+      if (t->Table[i].DestinationPrefix.PrefixLength == 0) out.insert(t->Table[i].InterfaceIndex);
+    }
+    FreeMibTable(t);
+  }
+  return out;
+}
+// Interfaces that sit BELOW another interface in the NDIS stack (an SR-IOV
+// VF under its synthetic NIC, a LWF's lower miniport, ...): never counted.
+std::set<NET_IFINDEX> LowerLayerIfs() {
+  std::set<NET_IFINDEX> out;
+  PMIB_IFSTACK_TABLE t = nullptr;
+  if (GetIfStackTable(&t) == NO_ERROR && t != nullptr) {
+    for (ULONG i = 0; i < t->NumEntries; ++i) {
+      if (t->Table[i].HigherLayerInterfaceIndex != 0 && t->Table[i].LowerLayerInterfaceIndex != 0) {
+        out.insert(t->Table[i].LowerLayerInterfaceIndex);
+      }
+    }
+    FreeMibTable(t);
+  }
+  return out;
+}
+
+// v2 rule (after run 51010224459 double-counted the Azure accelerated-
+// networking VF + its Hyper-V NIC): v1 AND carries a default route AND is
+// not a lower layer of another interface.
+bool SelectedV2(const IfRow& r, bool v1, const std::set<NET_IFINDEX>& defaults,
+                const std::set<NET_IFINDEX>& lowers) {
+  return v1 && defaults.count(r.index) != 0 && lowers.count(r.index) == 0;
+}
+
+// The first proposed rule for whole-network budgets: a real uplink only.
 bool Selected(const IfRow& r) {
   const bool kind = r.type == IF_TYPE_ETHERNET_CSMACD || r.type == IF_TYPE_IEEE80211 ||
                     r.type == 243 /* WWANPP */ || r.type == 244 /* WWANPP2 */;
@@ -914,8 +952,10 @@ int RunMain(const std::string& reportPath) {
                  PctStr(s.recv, h.recvd) + "%), sent " + std::to_string(h.sent) + " / " + std::to_string(s.send));
       // interfaces
       std::string rows = "[";
-      uint64_t selIn = 0, selOut = 0;
-      int nsel = 0;
+      uint64_t selIn = 0, selOut = 0, sel2In = 0, sel2Out = 0;
+      int nsel = 0, nsel2 = 0;
+      const auto defaults = DefaultRouteIfs();
+      const auto lowers = LowerLayerIfs();
       for (size_t i = 0; i < ifB.size(); ++i) {
         const IfRow& r = ifB[i];
         uint64_t din = 0, dout = 0;
@@ -924,18 +964,30 @@ int RunMain(const std::string& reportPath) {
         }
         const bool sel = Selected(r);
         if (sel) { selIn += din; selOut += dout; nsel++; }
+        const bool sel2 = SelectedV2(r, sel, defaults, lowers);
+        if (sel2) { sel2In += din; sel2Out += dout; nsel2++; }
         if (i) rows += ",";
         rows += "{\"desc\":\"" + JsonEsc(r.desc) + "\",\"alias\":\"" + JsonEsc(r.alias) + "\",\"type\":" +
                 std::to_string(r.type) + ",\"hw\":" + (r.hw ? "true" : "false") + ",\"filter\":" +
                 (r.filter ? "true" : "false") + ",\"endpoint\":" + (r.endpoint ? "true" : "false") +
                 ",\"connector\":" + (r.connector ? "true" : "false") + ",\"up\":" + (r.up ? "true" : "false") +
                 ",\"dIn\":" + std::to_string(din) + ",\"dOut\":" + std::to_string(dout) + ",\"selected\":" +
-                (sel ? "true" : "false") + "}";
+                (sel ? "true" : "false") + ",\"defaultRoute\":" + (defaults.count(r.index) ? "true" : "false") +
+                ",\"lowerLayer\":" + (lowers.count(r.index) ? "true" : "false") + ",\"selectedV2\":" +
+                (sel2 ? "true" : "false") + "}";
       }
       rows += "]";
       // wire bytes >= payload; header overhead for a bulk TCP download is ~2-6 %
       const double over = Pct(selIn, h.recvd);
       const std::string iv = nsel == 1 && over >= 0.0 && over <= 8.0 ? "PASS" : "FAILED";
+      const double over2 = Pct(sel2In, h.recvd);
+      const std::string iv2 = nsel2 == 1 && over2 >= 0.0 && over2 <= 8.0 ? "PASS" : "FAILED";
+      Record("IF2 getiftable2-stack-aware", iv2,
+             "\"selectedCount\":" + std::to_string(nsel2) + ",\"selectedIn\":" + std::to_string(sel2In) +
+                 ",\"selectedOut\":" + std::to_string(sel2Out) + ",\"truthRecv\":" + std::to_string(h.recvd) +
+                 ",\"wireOverPayloadPct\":" + PctStr(sel2In, h.recvd),
+             std::to_string(nsel2) + " selected, wire in " + std::to_string(sel2In) + " vs payload " +
+                 std::to_string(h.recvd) + " (+" + PctStr(sel2In, h.recvd) + "%)");
       Record("IF getiftable2", iv,
              "\"selectedCount\":" + std::to_string(nsel) + ",\"selectedIn\":" + std::to_string(selIn) +
                  ",\"selectedOut\":" + std::to_string(selOut) + ",\"truthRecv\":" + std::to_string(h.recvd) +
@@ -948,11 +1000,11 @@ int RunMain(const std::string& reportPath) {
   // ---- T2 tcp4 upload ----
   {
     HttpResult h;
-    const char* upHost = "httpbin.org";
-    auto w = window("t2", [&] { h = Http(upHost, "/post", AF_INET, "POST", 5ull << 20); });
+    const char* upHost = "speed.cloudflare.com";  // httpbin.org refused 5 MB (run 51010224459)
+    auto w = window("t2", [&] { h = Http(upHost, "/__up", AF_INET, "POST", 10ull << 20); });
     const auto& [a, b, la, lb] = w;
     const Sum s = Diff(a, b, self, 6, 4, 0);
-    if (!h.ok && h.sent < (5ull << 20)) {
+    if (!h.ok && h.sent < (10ull << 20)) {
       Record("T2 tcp4-upload", "BLOCKED", "\"error\":\"" + JsonEsc(h.err) + "\"", h.err);
     } else {
       const std::string v = Judge(LostIn(la, lb), Pct(s.send, h.sent), Pct(s.recv, h.recvd), 0.5);
