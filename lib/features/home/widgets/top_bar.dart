@@ -66,6 +66,7 @@ class HomeTopBar extends StatelessWidget {
               size: tile,
               iconSize: AethGeometry.topTileIcon * s,
               tileKey: const ValueKey('home-theme-toggle'),
+              homeShape: true,
             ),
           ],
         ),

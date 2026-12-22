@@ -351,7 +351,7 @@ class _SettingsTopBar extends StatelessWidget {
           decoration: BoxDecoration(
             color: AethColors.topTile,
             borderRadius: BorderRadius.circular(
-              AethShape.tile(tile, AethGeometry.topTileRadius * s),
+              AethGeometry.topTileRadius * s,
             ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
@@ -427,7 +427,7 @@ class _SearchField extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: 14 * s),
         decoration: BoxDecoration(
           color: AethColors.cardDark,
-          borderRadius: BorderRadius.circular(AethShape.field(52 * s, 18 * s)),
+          borderRadius: BorderRadius.circular(18 * s),
         ),
         child: Row(
           children: [
@@ -569,7 +569,7 @@ class _GroupCard extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 4 * s),
       decoration: BoxDecoration(
         color: AethColors.cardDark,
-        borderRadius: BorderRadius.circular(AethShape.card(20 * s)),
+        borderRadius: BorderRadius.circular(20 * s),
         border: Border.all(color: AethColors.hairline),
       ),
       child: Column(
@@ -938,7 +938,7 @@ class _ProtocolTile extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: 14 * s),
           decoration: BoxDecoration(
             color: AethColors.cardDark,
-            borderRadius: BorderRadius.circular(AethShape.card(20 * s)),
+            borderRadius: BorderRadius.circular(20 * s),
             border: Border.all(color: AethColors.hairline),
           ),
           child: Row(
