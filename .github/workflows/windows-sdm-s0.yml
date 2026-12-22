@@ -1,0 +1,67 @@
+# Smart Data Manager (Windows) — stage S0: measurement-source validation.
+# TEST ONLY on the throwaway windows-latest runner (admin). Builds two probes
+# from desktop_shared/tests/sdm_s0 (not part of the product), measures ETW
+# Kernel-Network against controlled transfers, GetIfTable2 and WinRT, and
+# audits that no ETW session is left behind. No filter, route or setting of
+# the runner is changed.
+name: Windows SDM S0 (measurement probe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+    paths:
+      - "desktop_shared/tests/sdm_s0/**"
+      - ".github/workflows/windows-sdm-s0.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  s0:
+    name: ETW / GetIfTable2 / WinRT probe (windows-latest, admin, ephemeral)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build (MSVC /W4 /WX)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS desktop_shared\tests\sdm_s0\etw_probe.cpp /Foout\ /Feout\etw_probe.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W3 /DNOMINMAX desktop_shared\tests\sdm_s0\winrt_probe.cpp /Foout\ /Feout\winrt_probe.exe || exit /b 1
+      - name: Runner context
+        shell: pwsh
+        run: |
+          Get-NetAdapter | Format-Table -AutoSize Name, InterfaceDescription, Status, LinkSpeed
+          Get-NetIPAddress | Where-Object { $_.AddressState -eq 'Preferred' } | Format-Table -AutoSize InterfaceAlias, AddressFamily, IPAddress
+          Test-NetConnection ipv6.download.thinkbroadband.com -Port 80 -InformationLevel Quiet
+      - name: ETW probe (T1..T10, IF)
+        shell: pwsh
+        run: |
+          .\out\etw_probe.exe run s0-report.json
+          $rc = $LASTEXITCODE
+          Write-Host "probe exit $rc"
+          exit $rc
+      - name: WinRT probe (unpackaged exe)
+        if: always()
+        shell: pwsh
+        run: .\out\winrt_probe.exe | Tee-Object -FilePath s0-winrt.json
+      - name: Independent cleanup audit (no AETHONE ETW session left)
+        if: always()
+        shell: pwsh
+        run: |
+          $s = logman query -ets | Select-String -SimpleMatch "AETHONE"
+          if ($s) { Write-Host "::error::ETW session left: $s"; exit 1 }
+          Write-Host "no AETHONE ETW session"
+      - name: Report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdm-s0-report
+          path: |
+            s0-report.json
+            s0-winrt.json
