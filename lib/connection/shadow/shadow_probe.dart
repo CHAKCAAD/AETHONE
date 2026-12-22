@@ -387,6 +387,14 @@ class ShadowSocksProbe {
       // pathQuality: latency only when a first byte came back.
       out.add(s(MeasurementKind.pathQuality,
           reached >= ProbeStage.firstByte.index, o.failure, lat: o.ttfbMs));
+    }
+    // v2 fix: EVERY finished probe yields exactly one experience verdict —
+    // «would a user's request have worked through this route?». v1 emitted
+    // it only past the CONNECT stage, so a dead listener, a refused
+    // greeting or a SOCKS failure reply never reached the success rate
+    // (the route stayed «unknown» instead of «failing») and an all-refused
+    // round looked «offline». A cancelled probe says nothing.
+    if (o.failure != FailureClass.cancelled) {
       out.add(s(MeasurementKind.experience, o.ok, o.failure));
     }
     return out;

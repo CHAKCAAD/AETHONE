@@ -67,14 +67,31 @@ void main() {
     expect(req.toLowerCase(), isNot(contains('cookie')));
   });
 
-  test('dead listener → listenerDown, only reachability is sampled', () async {
+  test('dead listener → listenerDown: reachability + ONE failed experience '
+      'verdict (v2: a dead route counts against its success rate)', () async {
     final o = await run(ShadowDestinations.gstatic204, port: await deadPort());
     expect(o.failure, FailureClass.listenerDown);
     final s = ShadowSocksProbe.samplesOf(o,
         routeKey: 'r', networkKey: 'n', atMs: 1, round: 1,
         validity: const Validity.valid(), routeLevel: true);
-    expect(s.single.kind, MeasurementKind.proxyReachability);
-    expect(s.single.ok, isFalse);
+    expect(s.map((x) => x.kind), [
+      MeasurementKind.proxyReachability,
+      MeasurementKind.experience,
+    ]);
+    expect(s.every((x) => !x.ok && x.failure == FailureClass.listenerDown),
+        isTrue);
+    expect(FailureClass.listenerDown.countsAgainstRoute, isTrue);
+  });
+
+  test('a SOCKS failure reply is an experience failure too (v2)', () async {
+    engine.replyCode = 0x01;
+    final o = await run(ShadowDestinations.gstatic204);
+    final s = ShadowSocksProbe.samplesOf(o,
+        routeKey: 'r', networkKey: 'n', atMs: 1, round: 1,
+        validity: const Validity.valid(), routeLevel: false);
+    final e = s.where((x) => x.kind == MeasurementKind.experience).single;
+    expect(e.ok, isFalse);
+    expect(e.failure, FailureClass.protocolFailure);
   });
 
   test('engine that drops on accept → engine refused / protocol failure, '

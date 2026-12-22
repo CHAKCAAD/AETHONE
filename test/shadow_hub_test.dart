@@ -204,8 +204,9 @@ void main() {
     await hub.setEnabled(true);
     await hub.runRoundNow();
     final legS = hub.samples.where((s) => s.routeKey == 'leg:warp').toList();
-    expect(legS.single.kind, MeasurementKind.proxyReachability);
-    expect(legS.single.failure, FailureClass.listenerDown);
+    expect(legS.map((s) => s.kind),
+        [MeasurementKind.proxyReachability, MeasurementKind.experience]);
+    expect(legS.every((s) => s.failure == FailureClass.listenerDown), isTrue);
     // active route still measured fine (no cross-attribution)
     expect(
         hub.samples
@@ -218,7 +219,10 @@ void main() {
       await hub.runRoundNow();
     }
     // after 3 dead rounds the leg is probed only every 4th round
-    final dead = hub.samples.where((s) => s.routeKey == 'leg:warp').length;
+    final dead = hub.samples
+        .where((s) =>
+            s.routeKey == 'leg:warp' && s.kind == MeasurementKind.experience)
+        .length;
     expect(dead, lessThan(5));
   });
 
