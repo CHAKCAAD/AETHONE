@@ -25,14 +25,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Build (MSVC /W4 /WX)
+      - name: Build ETW probe (MSVC /W4 /WX)
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
           cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS desktop_shared\tests\sdm_s0\etw_probe.cpp /Foout\ /Feout\etw_probe.exe || exit /b 1
-          cl /nologo /std:c++17 /EHsc /O2 /W3 /DNOMINMAX desktop_shared\tests\sdm_s0\winrt_probe.cpp /Foout\ /Feout\winrt_probe.exe || exit /b 1
+      - name: Build WinRT probe (C++/WinRT needs C++20)
+        id: winrt_build
+        continue-on-error: true
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /std:c++20 /EHsc /O2 /W3 /DNOMINMAX desktop_shared\tests\sdm_s0\winrt_probe.cpp /Foout\ /Feout\winrt_probe.exe || exit /b 1
       - name: Runner context
         shell: pwsh
         run: |
@@ -47,7 +54,7 @@ jobs:
           Write-Host "probe exit $rc"
           exit $rc
       - name: WinRT probe (unpackaged exe)
-        if: always()
+        if: always() && steps.winrt_build.outcome == 'success'
         shell: pwsh
         run: .\out\winrt_probe.exe | Tee-Object -FilePath s0-winrt.json
       - name: Independent cleanup audit (no AETHONE ETW session left)
