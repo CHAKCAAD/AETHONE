@@ -88,6 +88,7 @@ import 'protection_channel.dart';
 import 'quick_connect.dart';
 import 'revoke_notice.dart';
 import 'session_descriptor.dart';
+import 'shadow/shadow_hub.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -1521,6 +1522,44 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   int _activePort = 1819;
   ConnectionMode _activeMode = ConnectionMode.proxy;
 
+  /// Shadow Mode — the resolved mode the live walk runs (composite id, e.g.
+  /// torChain), read by [shadowSnapshot]. Set together with [_activePort].
+  ProtocolId? _activeModeId;
+
+  /// Shadow Mode v2 — the WARP leg a combined session really runs (null for
+  /// a plain mode) and its MASQUE transport, read by [shadowSnapshot].
+  ProtocolId? _activeLegId;
+  bool _activeH2 = false;
+
+  /// Shadow Mode (docs/shadow-mode.md §2.6) — a READ-ONLY view of the live
+  /// session: which mode really runs, on which loopback port, in which
+  /// connection mode, and the stamp that changes with every walk / tunnel
+  /// session. Shadow binds every probe round to [ShadowSessionSnapshot.stamp]
+  /// and never writes anything back.
+  ShadowSessionSnapshot shadowSnapshot() {
+    final connected = _lastEmittedState == VpnState.connected &&
+        _tickerGeneration != null &&
+        !_stale(_tickerGeneration!);
+    return ShadowSessionSnapshot(
+      connected: connected,
+      modeId: connected ? _activeModeId : null,
+      activePort: _activePort,
+      portOffset: portOffset,
+      connectionMode: _activeMode,
+      generation: _walkGeneration,
+      tunnelSession: _tunnelSession,
+      windows: _windowsRouting,
+      android: !kIsWeb && Platform.isAndroid,
+      recovering: _connecting || _disconnecting,
+      legId: connected ? _activeLegId : null,
+      h2: _activeH2,
+      netKnown: _net.known,
+      netValidated: _net.validated,
+      netUsable: _net.usable,
+      netEpoch: _net.disruptions,
+    );
+  }
+
   @override
   Stream<EngineEvent> get events => _controller.stream;
 
@@ -1704,7 +1743,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       diag.event('cancelled');
       return;
     }
-    final plan = hub.engine.plan(ctx, demote: demote);
+    // Shadow Mode v2 — weak, gated evidence for THIS plan only (null unless
+    // the user turned Shadow on and left «Auto may use it» on; see
+    // shadow_auto_feed.dart). IAPE decides; nothing is written to its store.
+    final shadowEvidence = ShadowHub.instance.autoEvidence(ctx.key);
+    if (shadowEvidence != null) diag.event('shadow evidence: $shadowEvidence');
+    final plan =
+        hub.engine.plan(ctx, demote: demote, external: shadowEvidence);
     final budgetWatch = Stopwatch()..start();
     final entries = pinned == null
         ? plan.entries
@@ -2149,6 +2194,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       intent: intent,
       context: ctx,
       power: walkPower,
+      // Shadow Mode v2 — weak, gated evidence for this walk only.
+      shadow: ShadowHub.instance.autoEvidence(ctx.key),
       cancelled: () => _stale(gen),
       // M8: a preflight sends nothing while the device has no usable network.
       networkUsable: () => _net.usable && !_net.flapping,
@@ -2505,7 +2552,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return _ahreSupervise(s, config);
     }
     final action = s.auto
-        ? _iape.engine.onDegraded(s.ctx, s.cand, uptime: s.uptime)
+        ? _iape.engine.onDegraded(s.ctx, s.cand,
+            uptime: s.uptime,
+            // Shadow v2: a fresh network-wide verdict → retry, not switch.
+            external: ShadowHub.instance.autoEvidence(s.ctx.key))
         : FailoverAction.giveUp;
     _debugLog('IAPE failover: ${s.cand.key} → ${action.name} '
         '(auto=${s.auto}, up ${s.uptime.inSeconds}s, coreDied=$coreDied)');
@@ -2662,6 +2712,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _activeMode = config.connectionMode;
     _lanternHybridSession = lanternHybrid;
     _activePort = mode.socksEndpoint.port + portOffset;
+    _activeModeId = modeId;
+    _activeLegId = (overlay != null || lanternHybrid != null) ? leg : null;
+    _activeH2 = (coreOverride ?? config.coreSettings).h2Transport;
 
     // v4.36 — the `-only` family modes (tor-only / psiphon-only) dial the
     // internet DIRECTLY, and zeptun's Windows routing cannot exempt the
@@ -3796,6 +3849,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           to: event.state.name,
           reason: event.errorCode);
       _lastEmittedState = event.state;
+      // Shadow Mode: a state change may end/replace the session whose
+      // listeners a shadow round is probing — it re-checks its stamp.
+      ShadowHub.instance.onSessionChanged();
     }
     if (!_controller.isClosed) _controller.add(event);
   }
@@ -4530,6 +4586,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _probeStrikes = 0;
       _degradedTicks = 0;
       _iapeSession?.onPing(result.pingMs);
+      // Shadow Mode — dedupe: the health trace IS an active-route sample.
+      ShadowHub.instance.recordActiveTrace(
+        port: _activePort,
+        ok: true,
+        latencyMs: result.pingMs,
+        warp: result.warp,
+      );
       _exitPseudoPending = result.countryIsPseudo && !_exitResolved;
       // v4.31 — the tick strips pseudo-countries (loc=T1) to null so it
       // can never overwrite the resolved real exit with the raw «T1».
@@ -4571,6 +4634,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       } catch (_) {
         listenerAlive = false;
       }
+      ShadowHub.instance.recordActiveTrace(
+        port: _activePort,
+        ok: false,
+        listenerAlive: listenerAlive,
+      );
       if (!listenerAlive) {
         _probeStrikes++;
         _degradedTicks = 0;

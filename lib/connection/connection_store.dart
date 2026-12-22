@@ -210,6 +210,10 @@ class ConnectionStore extends ChangeNotifier
   // ---- state surface consumed by the UI ----
   VpnState get state => _machine.current;
 
+  /// Shadow Mode — the adapter, so the app can bind the read-only session
+  /// view (PlatformEngineAdapter.shadowSnapshot). Never used to drive it.
+  EngineAdapter get engineAdapter => _engine;
+
   bool get isConnected => state == VpnState.connected;
 
   /// v5.3 (the owner: «انیمیشن حاله سبز در حالت اتصال رو کلا حذف کن و فقط
