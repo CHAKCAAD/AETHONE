@@ -555,3 +555,206 @@ thinning, sensor invalidation, exact leg identity, crash/timeout cleanup,
 failure domains, network/protocol change, Auto-feed gating; IAPE plan /
 failover and AHRE scorer / walk with the evidence, incl. the preflight
 skip). v1 suites updated for the two bug fixes.
+
+## 15. v3 — Real-world validation & AHRE failover intelligence (2026-12)
+
+Labels used below: **simulated** (deterministic simulator), **local** (sandbox
+Linux, `flutter test`), **CI** (GitHub Actions), **physical** (a real
+device). No physical-device validation was done in this round; nothing
+below claims it.
+
+### 15.1 Findings
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| F1 | CI flake «flag ON, native keeps» (port 49819): **three** test files (`ahre_m3_adapter`, `core_lifecycle_phase1`, `security_phase1_2_revoke_notice`) used port offset 48000 and bound 127.0.0.1:49819 concurrently under `flutter test`'s parallel file runner; 45000/47000/49000 were also shared, and every offset sat inside the Linux ephemeral range (32768–60999). | test infra | fixed (`test/support/test_ports.dart`) |
+| F2 | AHRE supervisor failover = first admitted route not in cooldown, fixed at connect. After a shared WARP-leg failure it hopped to another route on the same dead leg and spent its 2-switch budget there → gave up (simulated: 0 % recovery). | high | fixed (§15.2) |
+| F3 | Network-wide verdict raised by ANY offline sample in 10 min — including ONE inconclusive WARP-edge probe (filed as valid `networkOffline`) — and not cleared by a later successful round. IAPE then answered «retry same» on a working network for up to 10 min. | medium | fixed |
+| F4 | Wall clock jumped back (NTP fix / manual change): samples stamped in the future had a negative age, passed every «age ≤ max» gate and pushed freshness > 1 → confidence inflation and «fresh» evidence for as long as the jump. | medium | fixed (2 min skew tolerance) |
+| F5 | Atomic write: a crash between its two renames left the newer, complete `.tmp` and the older `.bak`; `read()` returned the older `.bak`. A failed disk write kept the newest history in memory but `read()` preferred the older file. | low | fixed |
+| F6 | «X over WARP» vs «WARP over X»: only the chain shape puts the WARP edge on the physical network; a locally blocked WARP edge says nothing about reverse routes. Any shared-dependency logic must exclude reverse. | design | encoded in `FailoverRanker.warpDependency` |
+| F7 | Network identity (Wi-Fi) = salted hash of gateway + DNS + search domain. Two consumer Wi-Fis with factory-default addressing (e.g. gateway = DNS = 192.168.1.1) hash to the SAME id. Mitigated in practice by the 30-min freshness gate and by the supervisor never reading evidence after a network change inside a session; not fixed (changing the material resets IAPE learning; an IPv6-prefix ingredient rotates on many ISPs). | low/medium | documented; needs device data |
+| F8 | Same-route retries on a failover target look wasteful, but the simulator showed that skipping them LOSES recovery in an outage the OS cannot see (Windows; upstream ISP outage): retries are the only thing that buys time. Kept. | design | decided by simulation |
+| F9 | Shadow evidence about routes Auto can measure depends on which route Auto chose (Shadow probes inner legs through the active session): selection bias, not a feedback loop — Shadow never measures the active route and never feeds it. | design | documented |
+
+### 15.2 Failover intelligence (design)
+
+`lib/connection/ahre/failover_intel.dart` — a pure `FailoverRanker` the
+`SessionSupervisor` consults at failover time. Loose coupling: AHRE defines
+the `FailoverEvidenceSource` seam; Shadow's `ShadowAutoEvidence` implements
+it. AHRE never imports Shadow.
+
+1. **Attribution** (unknown stays unknown): `network` (fresh network-wide
+   verdict) › `sharedDependency` (plain WARP route failed for real; two
+   DIFFERENT routes on the same outer WARP leg failed for real; or Shadow's
+   gated plain-WARP observation p ≤ 0.2) › `route` (Shadow: WARP leg p ≥
+   0.8) › `unknown`. A single failure of a route with no shared leg is
+   `unknown`.
+2. **Ranking — bounded influence**: a stable permutation of the scorer's
+   admitted list. Demote (never remove) routes sharing an attributed dead
+   dependency, routes with a gated Shadow observation p ≤ 0.2, and routes
+   whose real dial failed in the last 3 min (quarantine). Promote a route
+   with Shadow p ≥ 0.8 by at most ONE place, and only past a neighbour with
+   no such evidence. Unproven routes are never promoted; the pinned route
+   is never demoted or passed on Shadow evidence; ties keep the scorer's
+   deterministic order. Real dial results outrank Shadow.
+3. **Network-wide verdict** → up to 3 extra same-route dials 10 s apart
+   instead of a protocol switch, then the normal rule (never stuck).
+4. **Stale evidence**: read at decision time, only for the session's own
+   network (hub returns null otherwise), and never after
+   `networkSwitched`/`networkLost` inside the session; quarantine and
+   correlation facts are also forgotten on a network change.
+5. **Audit**: every failover writes a `FailoverDecision` (attribution, base
+   and final order, reason codes per route, chosen route, whether Shadow
+   evidence was used). Route keys + reason codes only; ≤ 16 per session, in
+   memory, gone with the session; one `aethone/engine: AHRE failover(...)`
+   debug line per decision.
+6. **Kill switch**: `--dart-define=AETHONE_AHRE_FAILOVER_INTEL=false`
+   restores the v2 supervisor exactly (tested). Default **on**: every
+   simulated scenario is equal or better, the Shadow-dependent parts only
+   act when Shadow (default off) and its Auto feed are on, and the parts
+   that need no Shadow (real-failure correlation, quarantine) only reorder
+   an already-admitted list.
+
+### 15.3 Measurement fixes
+
+* Network-wide = the NEWEST valid end-to-end round on this network (same
+  round id, or ≤ 5 s apart without one) has an offline verdict and no
+  success; a WARP edge that answered in the same round is counter-evidence.
+* An inconclusive WARP-edge probe is `invalid(pathUncertain)`, not
+  `networkOffline`.
+* `ShadowScorer.withinAge` (age ≤ window AND not > 2 min in the future) is
+  the single gate used by scoring, Auto evidence, the network-wide verdict
+  and history pruning; freshness is clamped to ≤ 1.
+* Reviewed and kept: same-round paired comparison, failure domains
+  (shared-dependency failures are not counted as independent failures of
+  each dependent: `classifyNetwork` requires disjoint domains), Brier
+  calibration (only lowers), Theil–Sen trend, destination-specific failures
+  (`destinationRefused`/`destinationOutage` never count against a route).
+
+### 15.4 Storage recovery (local)
+
+`.tmp` newer than a missing main file → promoted; torn `.tmp` → `.bak`;
+corrupt main → `.corrupt` + `.bak`; disk write failure → newest copy kept
+in memory and returned; no directory → memory only (never the settings
+file). Migration prefs → file unchanged (v2 tests still pass).
+
+### 15.5 Simulation (simulated)
+
+`test/support/failover_sim.dart` drives the REAL `SessionSupervisor` over a
+virtual clock against scripted ground truth (network, outer WARP leg,
+family servers). Assumptions: health tick 5 s, successful dial 3 s, failed
+dial 15 s, Shadow evidence = ground truth delayed by «lag», with an
+optional error rate. Live route: Tor over WARP (h3); admitted order:
+Psiphon over WARP, plain WARP, Lantern, Psiphon. Horizon 15 min. Metrics:
+recovery rate, time to recover (TTR, from first failed health check),
+switches, oscillations (A→B→A), wrong attribution (switch during a network
+outage, or onto a route sharing a dead leg while an independent working
+route was admitted), dials.
+
+| scenario | baseline (v2) | failover intel |
+|---|---|---|
+| S1 Tor fails, no Shadow | rec 100% · TTR 55s · sw 1 · osc 0 · wrong 0 · dials 3 | identical |
+| S1b Tor fails, Shadow (lag 30 s) | rec 100% · TTR 55s · sw 1 · osc 0 · wrong 0 · dials 3 | identical |
+| S2 WARP leg fails, no Shadow | rec 0% · TTR 840s · sw 2 · wrong 2 · dials 8 | rec 100% · TTR 107s · sw 2 · wrong 1 · dials 6 |
+| S2b WARP leg fails, Shadow (lag 30 s) | rec 0% · TTR 840s · sw 2 · wrong 2 · dials 8 | rec 100% · TTR 55s · sw 1 · wrong 0 · dials 3 |
+| S2c WARP leg fails, Shadow (lag 180 s) | rec 0% · TTR 840s · sw 2 · wrong 2 · dials 8 | rec 100% · TTR 107s · sw 2 · wrong 1 · dials 6 |
+| S3 outage 120 s, OS blind, Shadow (lag 30 s) | rec 100% · TTR 124s · sw 2 · wrong 2 · dials 7 | rec 100% · TTR 127s · sw 0 · wrong 0 · dials 5 |
+| S3b outage 120 s, OS blind, no Shadow | rec 100% · TTR 124s · sw 2 · wrong 2 · dials 7 | identical |
+| S3c outage 120 s, OS sees it (Android validated) | rec 100% · TTR 123s · sw 0 · dials 1 | identical |
+| S4 flapping 20 s/60 s, OS blind, Shadow | rec 100% · TTR 32s · sw 0 · osc 0 · dials 14 | identical |
+| S5 stale evidence (old network) after network change | rec 100% · TTR 55s · sw 1 · dials 4 | identical (evidence never read) |
+| S6 under-weight noisy evidence (err 50 %, w 0.1), 100 seeds | rec 100% · TTR 55s · sw 1 | identical |
+| S6b Tor fails, gated evidence wrong 20 %, 200 seeds | rec 100% · TTR 55s · sw 1 | identical |
+| S6c WARP fails, gated evidence wrong 20 %, 200 seeds | rec 0% · TTR 840s · sw 2 · wrong 2 | rec 99% · TTR 77s · sw 1.22 · wrong 0.23 |
+| S7 nothing fails | no switches | identical |
+| S8 Tor + Psiphon servers down, Shadow saw Psiphon-over-WARP fail | rec 100% · TTR 107s · sw 2 · dials 6 | rec 100% · TTR 55s · sw 1 · dials 3 |
+
+**Answer to the question «can Shadow improve failover ordering without
+making Auto slower, less predictable or more oscillatory?»** — In the
+simulator, yes, within the bounds above: never fewer recoveries, never more
+switches or oscillations, TTR equal or lower in every scenario except S3,
+where holding the user's route through a network-wide outage costs +3 s
+(+2.4 %) and saves 2 needless protocol switches. The largest gain needs NO
+Shadow at all (real correlated failures, S2). Shadow's contribution is
+bounded by its lag: at 180 s lag (S2c) it adds nothing over real
+correlation, and wrong-but-gated evidence (S6c) still beats the baseline
+because demotion never removes a route. We did **not** increase Shadow's
+weight in IAPE's posterior (still ≤ 0.5 pseudo-attempt × confidence): the
+simulation supports bounded reordering, not stronger scoring. Absolute
+times are model outputs, not device measurements.
+
+### 15.6 Validation tooling
+
+* **On-device self-test** (`ShadowSelfTest`, `ShadowHub.selfTestInputs`):
+  Auto-feed gate (Shadow off ⇒ nothing fed; never another network), clock
+  jump detection, history/memory bounds, fresh evidence counts, private
+  storage round-trip (scratch file, deleted), data estimate, failover
+  decisions. Privacy-safe text report (counts, states, route keys; no
+  network id, path, host, address).
+* **Benchmark harness** (`test/shadow_bench_test.dart`, local): worst-case
+  history (1500 samples, 24 networks) = 48 KB on disk; encode 11 ms,
+  decode 14 ms (once per process); Auto evidence build 0.12 ms; scoring 12
+  routes 0.43 ms.
+* **Simulator** (§15.5) and unit suites `ahre_failover_intel_test`,
+  `ahre_failover_sim_test`, `shadow_v3_validation_test`,
+  `shadow_selftest_test`.
+
+### 15.7 On-device test protocol (to be run; not yet run)
+
+Record for each run: device, OS build, app build SHA, Shadow on/off, Auto
+feed on/off, self-test report before and after, `aethone/engine` log lines
+(`adb logcat -s flutter`), battery % and «App battery usage» after 1 h.
+
+1. **Gate**: Shadow off, Auto connect, self-test → `auto-feed-gate pass`;
+   log has no `shadow evidence:` line.
+2. **Network change**: connect on Wi-Fi A with Shadow on for ≥ 10 min, then
+   switch to cellular mid-session → no `+shadow` in any `AHRE failover`
+   line after the switch; self-test `other-networks=0`.
+3. **WARP leg failure**: on Tor over WARP, block the WARP edge (router
+   firewall: UDP 2408/500/1701/4500 + TCP 443 to 162.159.192.0/24 —
+   reversible) → expect `failover(sharedDependency …)` choosing a non-WARP
+   route; unblock → no flapping back within 5 min.
+4. **Whole-network outage the phone cannot see**: unplug the router's WAN
+   for 2 min while Wi-Fi stays associated → no protocol switch when Shadow
+   has a fresh verdict (`failover(network …)`), reconnect on the same route.
+5. **Doze / HyperOS**: screen off 60 min, battery saver off, AETHONE not
+   whitelisted, then whitelisted; compare `roundsRun`, data estimate, and
+   whether the VPN survived (Redmi Note 13 / HyperOS: autostart + «No
+   restrictions» battery setting matter).
+6. **Clock jump**: set the clock back 1 h with Shadow on → self-test
+   `clock warn`, Shadow card shows no fresh verdict until new rounds.
+7. **Storage**: fill storage to < 50 MB free → self-test `storage` result;
+   kill the app during a round 10× → history readable afterwards.
+8. **Windows** (proxy mode and tunnel mode separately): steps 1–4; note the
+   OS gives no validated signal, so step 4 relies on Shadow's verdict.
+
+### 15.8 Architecture review notes (no code change)
+
+* Android: Shadow timers live in the Flutter isolate kept alive by the VPN
+  foreground service; rounds stretch ×3 in background and pause under
+  battery saver. Doze maintenance windows can delay rounds; freshness is
+  wall-clock based, so delayed rounds only reduce evidence (fail-safe).
+  Network identity is read on demand (no callback); the supervisor's
+  network events come from the existing Network Sensor.
+* Windows: no OS «validated» signal → the network verdict depends on
+  independent-route agreement; the network-wide hold (S3) matters most
+  here. WFP/Wintun/proxy paths are untouched by this round. A separate
+  Tor process for Shadow on Windows remains deferred: it needs its own
+  bootstrap (MBs, minutes), a second Tor fingerprint on the network and a
+  loopback port outside WFP's allow-list review — evidence needed before
+  building: measured bootstrap cost on a real PC, a WFP rule audit showing
+  the shadow process cannot bypass the Kill Switch, and a user-visible
+  data budget.
+* Resource ownership: the ranker and simulator own nothing; decision logs
+  are bounded and session-scoped; the self-test deletes its scratch file
+  even on failure.
+
+### 15.9 Deferred
+
+* UI for the self-test and for «why Auto picked this fallback» (strings in
+  5 locales + screenshots) — the data is exposed
+  (`PlatformEngineAdapter.ahreFailoverDecisions`, `ShadowSelfTest`).
+* Network identity hardening (F7) — needs device data on id collisions.
+* Raising Shadow's weight in IAPE — not supported by the simulation.
+* Separate-process shadow engines — unchanged reasoning (§14.9, §15.8).
