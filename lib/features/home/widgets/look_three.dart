@@ -22,6 +22,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -62,14 +63,27 @@ bool look3Walking(VpnState s) =>
 /// The slide sits on its «on» (left) side.
 bool look3SlideOn(VpnState s) => look3Walking(s) || s == VpnState.connected;
 
-// The wireframes' own inks.
-const Color _idleTop = Color(0xFF363636);
-const Color _idleBottom = Color(0xFF9F9F9F);
-const Color _walkTop = Color(0xFF9F9F9F);
-const Color _blue = Color(0xFF1F57E0);
-const Color _blueTop = Color(0xFF4C8EF5);
-const Color _greyShadow = Color(0xFF9F9F9F);
-const Color _greyBlueShadow = Color(0xFF6E8BC9);
+/// 2026-12-22 (owner) — the orb and the slide knob follow the app's own
+/// inks instead of the wireframes' fixed blue: disconnected = the speed-
+/// test button's idle grey ([AethColors.homeIdleCore]); walking = a
+/// gradient from that grey to the chosen ACCENT; connected = the accent
+/// (the speed-test button's connected ink). Shadows take the colour of
+/// the surface they sit under. [k] is the one state axis: 0 idle ·
+/// 1 walking · 2 connected.
+({Color top, Color bottom, Color shadow}) look3Inks(double k) {
+  final grey = AethColors.homeIdleCore;
+  final accent = AethColors.accentConnected;
+  final warm = k.clamp(0.0, 1.0);
+  final grow = (k - 1).clamp(0.0, 1.0);
+  return (
+    // The top end stays grey while walking and turns accent on landing.
+    top: Color.lerp(grey, accent, grow)!,
+    // The bottom end leads: accent as soon as the walk starts.
+    bottom: Color.lerp(grey, accent, warm)!,
+    // Grey → the grey/accent mix → accent.
+    shadow: Color.lerp(grey, accent, 0.5 * warm + 0.5 * grow)!,
+  );
+}
 
 // ---------------------------------------------------------------------------
 // The status orb
@@ -170,7 +184,6 @@ class _Look3StatusOrbState extends State<Look3StatusOrb>
           builder: (context, _) {
             final b = _breath();
             final grow = (k - 1).clamp(0.0, 1.0);
-            final warm = k.clamp(0.0, 1.0);
             final side =
                 (AethGeometry.look3OrbSize +
                     (AethGeometry.look3OrbSizeConnected -
@@ -178,21 +191,10 @@ class _Look3StatusOrbState extends State<Look3StatusOrb>
                         grow) *
                 s *
                 (1 + 0.06 * b);
-            final top = Color.lerp(
-              Color.lerp(_idleTop, _walkTop, warm),
-              _blueTop,
-              grow,
-            )!;
-            final bottom = Color.lerp(
-              Color.lerp(_idleBottom, _blue, warm),
-              _blue,
-              grow,
-            )!;
-            final shadow = Color.lerp(
-              Color.lerp(_greyShadow, _greyBlueShadow, warm),
-              _blue,
-              grow,
-            )!;
+            final ink = look3Inks(k);
+            final top = ink.top;
+            final bottom = ink.bottom;
+            final shadow = ink.shadow;
             return Center(
               child: Container(
                 key: const ValueKey('look3-orb'),
@@ -292,6 +294,8 @@ class Look3StatsRow extends StatelessWidget {
                 connected: connected,
                 style: style,
                 onTap: onSpeedTap,
+                // 2026-12-22 (owner) — fully round in look 3.
+                circle: true,
               ),
               Expanded(
                 child: Align(
@@ -586,14 +590,28 @@ class _Look3SlideState extends State<Look3Slide>
     }
   }
 
-  void _settle() {
+  /// 2026-12-22 (owner: «کشیدن دکمه swip باید نرم تر باشه») — the knob
+  /// settles on a critically-damped SPRING that starts from the finger's
+  /// own release velocity, instead of a fixed-length tween that restarted
+  /// from rest (the visible «hitch» on release).
+  void _settle({double velocity = 0}) {
     final target = look3SlideOn(widget.state) ? 0.0 : 1.0;
-    final d = motionDuration(widget.style, MotionDurations.state);
-    if (d == Duration.zero) {
+    _springTo(target, velocity: velocity);
+  }
+
+  void _springTo(double target, {double velocity = 0}) {
+    if (widget.style == MotionStyle.off) {
       _pos.value = target;
-    } else {
-      _pos.animateTo(target, duration: d, curve: widget.style.curve);
+      return;
     }
+    _pos.animateWith(
+      SpringSimulation(
+        const SpringDescription(mass: 1, stiffness: 260, damping: 32),
+        _pos.value,
+        target,
+        velocity,
+      )..tolerance = const Tolerance(distance: 0.001, velocity: 0.01),
+    );
   }
 
   @override
@@ -655,20 +673,25 @@ class _Look3SlideState extends State<Look3Slide>
                     },
               onHorizontalDragEnd: _locked
                   ? null
-                  : (_) {
+                  : (d) {
                       _dragging = false;
                       final wasOn = look3SlideOn(widget.state);
-                      // A FULL slide to the far end acts (a hair of slack
-                      // for the finger); anything less springs back.
-                      final done = wasOn
-                          ? _pos.value >= 0.96
-                          : _pos.value <= 0.04;
+                      // Release velocity in track units per second.
+                      final v = travel > 0
+                          ? d.velocity.pixelsPerSecond.dx / travel
+                          : 0.0;
+                      // Past 80 % of the way — or a confident flick toward
+                      // the far end from past the middle — acts; the knob
+                      // glides the rest of the way on the spring.
+                      final p = wasOn ? _pos.value : 1 - _pos.value;
+                      final flick = wasOn ? v > 1.6 : v < -1.6;
+                      final done = p >= 0.8 || (flick && p >= 0.45);
                       if (done) {
                         HapticFeedback.mediumImpact();
-                        _pos.value = wasOn ? 1 : 0;
+                        _springTo(wasOn ? 1 : 0, velocity: v);
                         _act();
                       } else {
-                        _settle();
+                        _settle(velocity: v);
                       }
                     },
               onHorizontalDragCancel: () {
@@ -690,9 +713,13 @@ class _Look3SlideState extends State<Look3Slide>
                     final fade = on ? _pos.value : 1 - _pos.value;
                     return Stack(
                       children: [
+                        // 2026-12-22 (owner) — the words sit in the
+                        // CENTRE of the track (symmetric insets of one
+                        // knob each side), not the centre of the part the
+                        // knob leaves free.
                         Positioned(
-                          left: on ? h : 0,
-                          right: on ? 0 : h,
+                          left: h,
+                          right: h,
                           top: 0,
                           bottom: 0,
                           child: Center(
@@ -703,6 +730,7 @@ class _Look3SlideState extends State<Look3Slide>
                                 child: Text(
                                   label,
                                   key: const ValueKey('look3-slide-label'),
+                                  textAlign: TextAlign.center,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -721,11 +749,13 @@ class _Look3SlideState extends State<Look3Slide>
                           top: inset,
                           width: knob,
                           height: knob,
-                          child: _Knob(
-                            size: knob,
-                            on: on,
-                            connected: connected,
-                            style: widget.style,
+                          child: RepaintBoundary(
+                            child: _Knob(
+                              size: knob,
+                              on: on,
+                              state: widget.state,
+                              style: widget.style,
+                            ),
                           ),
                         ),
                       ],
@@ -745,41 +775,52 @@ class _Knob extends StatelessWidget {
   const _Knob({
     required this.size,
     required this.on,
-    required this.connected,
+    required this.state,
     required this.style,
   });
 
   final double size;
   final bool on;
-  final bool connected;
+  final VpnState state;
   final MotionStyle style;
 
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final duration = motionDuration(style, MotionDurations.state);
+    final connected = state == VpnState.connected;
+    final walking = look3Walking(state);
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: connected ? 1.0 : 0.0),
+      // The orb's axis: 0 idle (grey) · 1 walking (grey → accent) ·
+      // 2 connected (accent) — the knob wears the same inks.
+      tween: Tween(end: connected ? 2.0 : (walking ? 1.0 : 0.0)),
       duration: duration,
       curve: style.curve,
-      builder: (context, t, child) => Container(
-        key: const ValueKey('look3-knob'),
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color.lerp(AethColors.homeIdleCore, _blueTop, t)!,
-              Color.lerp(AethColors.homeIdleCore, _blue, t)!,
+      builder: (context, k, child) {
+        final ink = look3Inks(k);
+        return Container(
+          key: const ValueKey('look3-knob'),
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [ink.top, ink.bottom],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: ink.shadow.withValues(alpha: 0.35),
+                blurRadius: 12 * s,
+                offset: Offset(0, 3 * s),
+              ),
             ],
           ),
-        ),
-        child: child,
-      ),
+          child: child,
+        );
+      },
       child: AnimatedSwitcher(
         duration: duration,
         child: SvgPicture.asset(
