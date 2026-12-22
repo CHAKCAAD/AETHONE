@@ -555,7 +555,6 @@ class LoginLookBody extends StatelessWidget {
           top: _pickerTop * s,
           left: 0,
           right: 0,
-          height: _pickerH * s,
           child: _StepBlock(
             index: 1,
             child: Center(
