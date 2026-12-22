@@ -70,6 +70,17 @@ bool look3SlideOn(VpnState s) => look3Walking(s) || s == VpnState.connected;
 /// (the speed-test button's connected ink). Shadows take the colour of
 /// the surface they sit under. [k] is the one state axis: 0 idle ·
 /// 1 walking · 2 connected.
+/// The darker partner of the chosen accent for the connected orb's
+/// gradient: the palette's deep tone when it is darker than the accent,
+/// else the accent pulled 30 % toward black.
+Color look3AccentDark() {
+  final accent = AethColors.accentConnected;
+  final deep = AethColors.accentDeep;
+  return deep.computeLuminance() < accent.computeLuminance() - 0.02
+      ? deep
+      : Color.lerp(accent, const Color(0xFF000000), 0.3)!;
+}
+
 ({Color top, Color bottom, Color shadow}) look3Inks(double k) {
   final grey = AethColors.homeIdleCore;
   final accent = AethColors.accentConnected;
@@ -193,7 +204,14 @@ class _Look3StatusOrbState extends State<Look3StatusOrb>
                 (1 + 0.06 * b);
             final ink = look3Inks(k);
             final top = ink.top;
-            final bottom = ink.bottom;
+            // 2026-12-22 (owner) — connected, the orb is a GRADIENT: the
+            // accent on top, a darker shade of the same accent below
+            // (the palette's own deep tone). Walking keeps grey → accent.
+            final bottom = Color.lerp(
+              ink.bottom,
+              look3AccentDark(),
+              grow,
+            )!;
             final shadow = ink.shadow;
             return Center(
               child: Container(
