@@ -123,7 +123,14 @@ set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/windows_net.cpp"
   "../../desktop_shared/flow_owner_windows.cpp"
   "../../desktop_shared/windows_env.cpp"
-  "engine_channel_windows.cpp" PROPERTIES
+  "engine_channel_windows.cpp"
+  # SDM S2.5 (native-ci 51048929355: C4996 _wfopen in usage_store.cpp)
+  "../../desktop_shared/sdm_model.cpp"
+  "../../desktop_shared/usage_store.cpp"
+  "../../desktop_shared/sdm_net.cpp"
+  "../../desktop_shared/sdm_tz.cpp"
+  "../../desktop_shared/sdm_meter.cpp"
+  "../../desktop_shared/sdm_windows.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same

@@ -46,7 +46,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
-          set CF=/nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
+          set CF=/nologo /std:c++17 /EHsc /W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
           cl %CF% desktop_shared\tests\sdm_model_test.cpp desktop_shared\sdm_model.cpp /Feout\t1.exe || exit /b 1
           cl %CF% desktop_shared\tests\usage_store_test.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\t2.exe || exit /b 1
           cl %CF% desktop_shared\tests\sdm_s2_test.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\t3.exe || exit /b 1
