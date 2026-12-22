@@ -130,6 +130,8 @@ class ShadowHub extends ChangeNotifier {
   int? _lastRoundAtMs;
   int? _nextRoundAtMs;
   int _bytesEstimate = 0;
+  int? _lastPersistMs;
+  static const Duration persistEvery = Duration(minutes: 5);
   final Map<String, int> _listenerDownStreak = {};
   final Set<String> _checking = <String>{};
   ShadowAdvisory _advisory = ShadowAdvisory.empty;
@@ -473,9 +475,15 @@ class ShadowHub extends ChangeNotifier {
       _offlineRounds = offline ? _offlineRounds + 1 : 0;
     }
     _history.addAll(filed, nowMs: _clock());
-    try {
-      await _history.persist();
-    } catch (_) {}
+    // Disk writes are throttled (the store is ~100-200 KB at its cap): at
+    // most one every [persistEvery]; a kill loses at most that window.
+    final t = _clock();
+    if (_lastPersistMs == null || t - _lastPersistMs! >= persistEvery.inMilliseconds) {
+      _lastPersistMs = t;
+      try {
+        await _history.persist();
+      } catch (_) {}
+    }
     _rebuild(observeAnomalies: invalid == null);
   }
 

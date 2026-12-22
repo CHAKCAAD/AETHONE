@@ -252,8 +252,15 @@ a balanced round on a composite session = 6 probes ≈ ≤ 12 KB → ≤ 72 KB/h
 stable (≤ 24 KB/h in background), ≤ 360 KB/h while degraded. A plain
 single-route session: ≤ 6 KB + 1.6 KB wire per round. The adapter's own
 health trace is reused, so the active route costs Shadow little extra.
-CPU: a few socket connects per round, no polling loop. **Battery/CPU/RAM on
-a device: NOT MEASURED.**
+CPU: a few socket connects per round, no polling loop.
+
+**Host micro-benchmark** (Linux sandbox, JIT `flutter test`, fake engines on
+loopback — indicative only, not a device measurement): a full round on a
+composite session (active + leg, 6 probes) ≈ 18 ms wall time; re-deriving
+scores/advisory at the history cap ≈ 0.15 ms; persisted store ≈ 105 KB at
+800 samples (≈ 200 KB at the 1500 cap), written at most once per 5 min;
+estimated traffic 12 KB per round. **Battery/CPU/RAM/data on a real device:
+NOT MEASURED.**
 
 ## 9. Auto (AHRE/IAPE) integration
 Shadow exposes `ShadowHub.advisory` (always, for the UI) and
