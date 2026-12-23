@@ -103,3 +103,17 @@ set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
 # the merge has two identical entries. Elevation itself still comes from the
 # file (the flag is the agreement, not the source of truth).
 target_link_options(${BINARY_NAME} PRIVATE "/MANIFESTUAC:level='requireAdministrator'")
+
+# Shadow v4 (docs/shadow-mode.md §17.3) — the separate-process probe host.
+# A tiny C executable that LoadLibrary()s the SAME aether.dll in its OWN
+# process, so a Shadow probe engine never shares the active core's process
+# state. WIN32 subsystem + the console CRT entry point: no console window
+# ever flashes, stdin/stdout still work over the pipes the app hands it.
+enable_language(C)
+add_executable(aethone_probe_host WIN32
+  "../../native/probe_host/aethone_probe_host.c")
+target_compile_options(aethone_probe_host PRIVATE /W4)
+target_compile_definitions(aethone_probe_host PRIVATE
+  "_CRT_SECURE_NO_WARNINGS" "UNICODE" "_UNICODE")
+target_link_libraries(aethone_probe_host PRIVATE "shell32.lib")
+target_link_options(aethone_probe_host PRIVATE "/ENTRY:mainCRTStartup")

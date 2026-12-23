@@ -310,10 +310,13 @@ jobs:
             [ -d "$d" ] || { echo "::error::native artifact $d missing (native-cores leg failed?)"; exit 1; }
             abi="${d##*/native-}"
             mkdir -p "$JL/$abi"
-            for f in aether/libaether.so aether/pt/lyrebird aether/pt/psiphon-tunnel-core zeptun/libzeptun-jni.so; do
+            for f in aether/libaether.so aether/aethone-probe-host aether/pt/lyrebird aether/pt/psiphon-tunnel-core zeptun/libzeptun-jni.so; do
               [ -f "$d/$f" ] || { echo "::error::$abi/$f missing from the native artifact"; exit 1; }
             done
             cp "$d/aether/libaether.so"            "$JL/$abi/libaether.so"
+            # Shadow v4 (docs/shadow-mode.md §17.3): the separate-process
+            # probe host — dlopens libaether.so in its own process.
+            cp "$d/aether/aethone-probe-host"      "$JL/$abi/libaethoneprobe.so"
             cp "$d/aether/pt/lyrebird"             "$JL/$abi/liblyrebird.so"
             cp "$d/aether/pt/psiphon-tunnel-core"  "$JL/$abi/libpsiphon.so"
             cp "$d/zeptun/libzeptun-jni.so"        "$JL/$abi/libzeptun-jni.so"
@@ -481,7 +484,7 @@ jobs:
             ABIS="arm64-v8a armeabi-v7a x86_64"
           fi
           for abi in $ABIS; do
-            for so in libaether.so liblyrebird.so libpsiphon.so libzeptun-jni.so; do
+            for so in libaether.so libaethoneprobe.so liblyrebird.so libpsiphon.so libzeptun-jni.so; do
               grep -q "lib/$abi/$so" apk-contents.txt \
                 || { echo "::error::lib/$abi/$so missing from the APK"; exit 1; }
             done
