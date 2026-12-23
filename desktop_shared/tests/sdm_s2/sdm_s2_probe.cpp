@@ -191,6 +191,17 @@ bool Dns(int family, int n, uint64_t* sent, uint64_t* got) {
     const int g = recv(s, b, sizeof(b), 0);
     if (g > 0) { *got += static_cast<uint64_t>(g); ++okCount; }
   }
+  // S3 (E2 flake): an answer that arrives after its recv timed out is still
+  // received by the stack (and counted by ETW). Drain late answers before
+  // closing so the app-side truth matches what the stack delivered.
+  DWORD drainTmo = 1500;
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&drainTmo), sizeof(drainTmo));
+  for (;;) {
+    char b[1500];
+    const int g = recv(s, b, sizeof(b), 0);
+    if (g <= 0) break;
+    *got += static_cast<uint64_t>(g);
+  }
   closesocket(s);
   return okCount > 0;
 }
@@ -262,10 +273,18 @@ int CrashChild(const std::string& store) {
   Sleep(1500);
   bool ok = false;
   CurlDownload(SysCurl(), std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);
-  Sleep(2000);
+  // S3 (E11 flake): curl exits before its packets' events are processed; the
+  // bytes then wait (Meter::kPendingMs = 10 s) for the late Kernel-Process
+  // start event. A save after 2 s could miss them. Wait past the pending
+  // window so the save holds every byte that CAN be attributed.
+  Sleep(static_cast<DWORD>(Meter::kPendingMs + 1500));
   svc.FlushNow();
   svc.SaveNow();
-  std::printf("CHILD saved ok=%d\n", ok ? 1 : 0);
+  const ServiceStats cs = svc.Stats();
+  std::printf("CHILD saved ok=%d pendingResolved=%llu pendingExpired=%llu unattributed=%llu\n", ok ? 1 : 0,
+              static_cast<unsigned long long>(cs.meter.pendingResolved),
+              static_cast<unsigned long long>(cs.meter.pendingExpired),
+              static_cast<unsigned long long>(cs.meter.unattributedBytes));
   std::fflush(stdout);
   CurlDownload(SysCurl(), std::string("http://") + kHost4 + "/5MB.zip", &ok, nullptr);
   Sleep(1500);
