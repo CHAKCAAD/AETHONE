@@ -34,7 +34,7 @@ abstract final class ShadowCodec {
   static const int schema = 2;
 
   static Map<String, Object?> encode(List<ShadowSample> samples,
-      {Object? memory}) {
+      {Object? memory, Object? calibration, int? savedAtMs}) {
     final routes = <String, int>{};
     final nets = <String, int>{};
     final dests = <String, int>{};
@@ -65,6 +65,10 @@ abstract final class ShadowCodec {
       'n': nets.keys.toList(),
       'd': dests.keys.toList(),
       'm': ?memory,
+      // docs §17.9: the calibration window + when the document was written
+      // (a calibration older than the history TTL is not restored).
+      'c': ?calibration,
+      'w': ?(savedAtMs == null ? null : savedAtMs ~/ 1000),
     };
   }
 

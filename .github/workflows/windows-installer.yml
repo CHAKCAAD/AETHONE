@@ -418,9 +418,10 @@ jobs:
           audit "psiphon.exe"                    nofma
           audit "lantern.exe"                    report
           audit "tor.exe"                        report
+          audit "aethone_probe_host.exe"         report
           while IFS= read -r f; do
             case "$f" in
-              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|lantern.exe|tor.exe|data/app.so) ;;
+              aethone.exe|aethone_probe_host.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|lantern.exe|tor.exe|data/app.so) ;;
               *.dll)
                 # The app-local MSVC runtime (staged above) — report only.
                 case "$(basename "$f" | tr 'A-Z' 'a-z')" in
@@ -517,7 +518,7 @@ jobs:
           $dir = "C:\AethoneSmoke"
           $p = Start-Process $env:SETUP_EXE -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; Write-Host "::error::setup exit code $($p.ExitCode)"; exit 1 }
-          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "tor.exe", "tor\geoip", "tor\geoip6", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
+          foreach ($f in @("aethone.exe", "flutter_windows.dll", "aether.dll", "zeptun.dll", "wintun.dll", "psiphon.exe", "lyrebird.exe", "lantern.exe", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "tor.exe", "aethone_probe_host.exe", "tor\geoip", "tor\geoip6", "data\app.so", "data\icudtl.dat", "unins000.exe")) {
             if (-not (Test-Path "$dir\$f")) { Write-Host "::error::installed file missing: $f"; exit 1 }
           }
           $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AETHONE\AETHONE.lnk"

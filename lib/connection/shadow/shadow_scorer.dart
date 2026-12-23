@@ -198,6 +198,10 @@ class ShadowScorer {
           if (x.ok && x.latencyMs != null) lat.add(x);
         case MeasurementKind.engineHealth:
         case MeasurementKind.destinationConnect:
+        // v4: a tunnel that came up is handshake-level only — never an
+        // end-to-end success (a bring-up that FAILED is filed as a failed
+        // experience sample by the hub, so it does count against the route).
+        case MeasurementKind.tunnelEstablishment:
           break; // diagnostics; the experience metric carries the verdict
       }
     }
