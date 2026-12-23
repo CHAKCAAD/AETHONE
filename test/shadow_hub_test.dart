@@ -113,8 +113,20 @@ void main() {
         .map((e) => e.target.family)
         .toSet();
     // «Tor alone» is a different route from the active «Tor over WARP».
-    expect(unavailable,
-        {ShadowFamily.tor, ShadowFamily.psiphon, ShadowFamily.lantern});
+    // v4: + the probe-engine «why not» row (WARP family; no probe host in
+    // a test build → «needs an isolated engine»).
+    expect(unavailable, {
+      ShadowFamily.tor,
+      ShadowFamily.psiphon,
+      ShadowFamily.lantern,
+      ShadowFamily.warp,
+    });
+    expect(
+        hub.advisory.entries
+            .firstWhere((e) => e.target.route.key == 'probe:warp')
+            .target
+            .limit,
+        isNot(ShadowLimit.none));
     // only the catalog hosts were requested, nothing else
     for (final h in [...active.connectHosts, ...leg.connectHosts]) {
       expect(ShadowDestinations.all.map((d) => d.host), contains(h));
