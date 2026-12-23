@@ -231,19 +231,26 @@ class ProbeEngine {
   bool get busy => _busy;
 
   /// Stops a running host NOW (Shadow off, app exit). Idempotent.
-  Future<void> shutdown() async {
+  ///
+  /// Returns false when the host had to be killed (it did not exit by
+  /// itself within [stopGrace] after «stop» + stdin EOF).
+  Future<bool> shutdown() async {
     final p = _proc;
-    if (p == null) return;
+    if (p == null) return true;
     _proc = null;
     try {
       p.stdin.writeln('stop');
-      await p.stdin.close();
+    } catch (_) {}
+    try {
+      await p.stdin.close().timeout(stopGrace);
     } catch (_) {}
     try {
       await p.exitCode.timeout(stopGrace);
+      return true;
     } catch (_) {
       p.kill(ProcessSignal.sigkill);
       kills++;
+      return false;
     }
   }
 
@@ -485,6 +492,7 @@ class ProbeEngine {
         tile: tile, h2: h2, port: port, stateDir: dir.path, gateFile: gateFile);
 
     runs++;
+    final kills0 = kills;
     final watch = Stopwatch()..start();
     final Process p;
     try {
@@ -616,16 +624,18 @@ class ProbeEngine {
 
     // Stop and prove the cleanup: process gone, listener closed.
     final hadProc = _proc != null;
-    await shutdown();
-    var clean = true;
-    if (hadProc) {
+    var clean = await shutdown();
+    if (!hadProc) {
+      // Stopped earlier (cancel): make sure it is really gone.
       try {
         await p.exitCode.timeout(stopGrace);
       } catch (_) {
         p.kill(ProcessSignal.sigkill);
+        kills++;
         clean = false;
       }
     }
+    if (kills != kills0) clean = false; // killed, here or by a cancel
     if (await _portOpen(port)) {
       leaks++;
       clean = false;
