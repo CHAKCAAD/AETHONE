@@ -280,7 +280,8 @@ std::string ConfigStore::Serialize() const {
   std::ostringstream o;
   o << kHead << kConfigVersion << "\n";
   o << "S\t" << (switches_.enforce ? 1 : 0) << "\t" << (switches_.lowerBoundMayBlock ? 1 : 0) << "\t"
-    << (switches_.holdVerifiedVerdicts ? 1 : 0) << "\n";
+    << (switches_.holdVerifiedVerdicts ? 1 : 0) << "\t" << (switches_.ipv6Owner ? 1 : 0) << "\t"
+    << (switches_.endOpenFlows ? 1 : 0) << "\n";
   o << "P\t" << profile_.scalePct << "\t" << (profile_.enforce ? 1 : 0) << "\t" << (profile_.earlyAlerts ? 1 : 0) << "\t"
     << Clean(profile_.id) << "\n";
   o << "N\t" << nextGrant_ << "\n";
@@ -333,10 +334,13 @@ bool ConfigStore::Deserialize(const std::string& text, bool* newer) {
     if (line.empty()) continue;
     const auto f = Split(line, '\t');
     const std::string& t = f[0];
-    if (t == "S" && f.size() == 4) {
+    if (t == "S" && (f.size() == 4 || f.size() == 6)) {
+      // 4 fields: an S3 file (D5 / D6 absent = off)
       n.switches_.enforce = f[1] == "1";
       n.switches_.lowerBoundMayBlock = f[2] == "1";
       n.switches_.holdVerifiedVerdicts = f[3] == "1";
+      n.switches_.ipv6Owner = f.size() == 6 && f[4] == "1";
+      n.switches_.endOpenFlows = f.size() == 6 && f[5] == "1";
     } else if (t == "P" && f.size() == 5) {
       if (!Int(f[1], &n.profile_.scalePct)) return false;
       n.profile_.enforce = f[2] == "1";

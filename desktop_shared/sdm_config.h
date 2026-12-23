@@ -49,6 +49,13 @@ struct EnforceSwitches {
   bool enforce = false;              // D1
   bool lowerBoundMayBlock = true;    // D3
   bool holdVerifiedVerdicts = true;  // D2
+  // S3.5 — each OFF by default, each a separate owner decision:
+  // D5: refuse IPv6 TUN flows per app (IPv6 owner tables; needs a real
+  //     Windows confirmation of the owner match before it is trusted)
+  bool ipv6Owner = false;
+  // D6: when an app becomes blocked, end its OPEN TUN flows
+  //     (zeptun_revalidate_flows; owner-certain flows only)
+  bool endOpenFlows = false;
 };
 
 class ConfigStore {

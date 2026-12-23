@@ -127,6 +127,32 @@ void TestRoundTrip() {
   CHECK(d.verdicts().size() == 1 && d.verdicts()[0].quality == Quality::kLowerBound);
   CHECK(d.exempt().size() == 1);
   CHECK(d.switches().enforce && !d.switches().holdVerifiedVerdicts && d.switches().lowerBoundMayBlock);
+  CHECK(!d.switches().ipv6Owner && !d.switches().endOpenFlows);  // S3.5 switches default OFF
+  {
+    // S3.5: D5 / D6 round-trip; an S3 file (4-field S line) still loads
+    // with both OFF
+    ConfigStore x;
+    EnforceSwitches t;
+    t.ipv6Owner = true;
+    t.endOpenFlows = true;
+    x.SetSwitches(t);
+    ConfigStore y;
+    bool nw = true;
+    CHECK(y.Deserialize(x.Serialize(), &nw) && y.switches().ipv6Owner && y.switches().endOpenFlows);
+    std::string old = x.Serialize();
+    const size_t sp = old.find("\nS\t") + 1;
+    const size_t se = old.find('\n', sp);
+    old.replace(sp, se - sp, "S\t1\t1\t1");
+    const size_t end = old.rfind("END\t");
+    old.resize(end);
+    uint64_t h = 1469598103934665603ull;
+    for (char ch : old) { h ^= static_cast<unsigned char>(ch); h *= 1099511628211ull; }
+    char sum[40];
+    std::snprintf(sum, sizeof(sum), "END\t%016llx\n", static_cast<unsigned long long>(h));
+    old += sum;
+    ConfigStore z;
+    CHECK(z.Deserialize(old, &nw) && z.switches().enforce && !z.switches().ipv6Owner && !z.switches().endOpenFlows);
+  }
   CHECK(d.History("", 10)[0].detail == "verified exact");
   CHECK(d.AddGrant("a", "release-15m", 0, kNow, kTz) == 2);  // ids continue
   // a flipped byte: refused
