@@ -10,6 +10,7 @@ library;
 import 'dart:convert';
 
 import 'iape_model.dart';
+import 'network_identity.dart';
 
 /// The storage seam.
 abstract class IapeKv {
@@ -47,11 +48,34 @@ class NetworkContext {
     this.ipv4 = true,
     this.ipv6 = false,
     this.metered = false,
+    this.tier,
+    this.settled = true,
+    this.epoch,
+    this.reason,
   });
 
   /// 'wifi' | 'cellular' | 'ethernet' | 'other' | 'unknown'.
   final String transport;
   final String? id;
+
+  /// The tier the platform tracker decided (null = legacy read).
+  final NetIdQuality? tier;
+
+  /// docs §17 — the identity tier. Legacy (Android) reads carry no tier:
+  /// a platform id is strong (same key as before, no learning reset), no
+  /// id is none.
+  NetIdQuality get quality =>
+      tier ??
+      (id != null && id!.isNotEmpty ? NetIdQuality.strong : NetIdQuality.none);
+
+  /// docs §17.5 — a strong id that is not in flux (Windows tracker).
+  final bool settled;
+
+  /// The native change counter at the read (Windows), else null.
+  final int? epoch;
+
+  /// The tracker's reason code (privacy-safe), else null.
+  final String? reason;
   final bool ipv4;
   final bool ipv6;
   final bool metered;
@@ -69,7 +93,16 @@ class NetworkContext {
   /// one global bucket.
   String get key {
     final hashed = id;
-    if (hashed != null && hashed.isNotEmpty) return 'n:$hashed';
+    if (hashed != null && hashed.isNotEmpty) {
+      switch (quality) {
+        case NetIdQuality.strong:
+          return 'n:$hashed';
+        case NetIdQuality.weak:
+          return 'w:$hashed'; // docs §17.2: separates, never feeds
+        case NetIdQuality.none:
+          break;
+      }
+    }
     return 'c:$transport:$ipFamily';
   }
 
@@ -209,7 +242,11 @@ class IapeStore {
   /// Keeps the document bounded: the [maxNetworks] most recently seen
   /// concrete networks survive; class/global buckets always stay.
   void prune() {
-    final nets = contexts.entries.where((e) => e.key.startsWith('n:')).toList()
+    // docs §17: weak (`w:`) network buckets are bounded with the concrete
+    // ones (they would otherwise grow without limit).
+    final nets = contexts.entries
+        .where((e) => e.key.startsWith('n:') || e.key.startsWith('w:'))
+        .toList()
       ..sort((a, b) => b.value.lastSeenAt.compareTo(a.value.lastSeenAt));
     for (final e in nets.skip(maxNetworks)) {
       contexts.remove(e.key);

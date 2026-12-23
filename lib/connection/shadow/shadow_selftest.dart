@@ -17,6 +17,7 @@ import 'dart:io';
 
 import 'shadow_auto_feed.dart';
 import 'shadow_history.dart';
+import '../iape/network_identity.dart' show NetIdState, NetworkTrust;
 import 'shadow_memory.dart';
 import 'shadow_model.dart';
 import 'shadow_scorer.dart';
@@ -71,7 +72,11 @@ class ShadowSelfInputs {
     this.bytesEstimate = 0,
     this.roundsRun = 0,
     this.failoverDecisions = const [],
+    this.identity,
   });
+
+  /// docs §17 — the tracked network identity (Windows), tier + reason only.
+  final NetIdState? identity;
   final bool enabled;
   final bool autoFeedFlag;
   final bool autoFeedToggle;
@@ -115,6 +120,22 @@ abstract final class ShadowSelfTest {
             'fed-current=${fed.contains(i.currentNetworkKey)} other-networks=$other',
       ));
     }
+
+    // 1b. docs §17: only a concrete strong identity may ever be fed.
+    final unidentified = fed.where((k) => !NetworkTrust.identifiable(k)).length;
+    if (unidentified > 0) {
+      checks.add(SelfCheck('identity-gate', SelfCheckStatus.fail,
+          'evidence fed for $unidentified unidentified network key(s)'));
+    }
+    final id = i.identity;
+    checks.add(id == null
+        ? const SelfCheck('network-identity', SelfCheckStatus.skipped,
+            'platform id (no tier tracker)')
+        : SelfCheck(
+            'network-identity',
+            SelfCheckStatus.pass,
+            'tier=${id.quality.name} settled=${id.settled} reason=${id.reason}',
+          ));
 
     // 2. Clock: samples from the future mean the wall clock jumped back.
     final future = i.samples

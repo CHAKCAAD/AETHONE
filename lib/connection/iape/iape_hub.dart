@@ -8,6 +8,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -19,10 +20,63 @@ import 'iape_diagnostics.dart';
 import 'iape_engine.dart';
 import 'iape_model.dart';
 import 'iape_store.dart';
+import 'network_identity.dart';
 
 export 'iape_engine.dart';
+export 'network_identity.dart';
 export 'iape_model.dart';
 export 'iape_store.dart';
+
+/// docs §17 — one Windows identity read → the [NetworkContext] the app uses
+/// (and the [NetworkTrust] gate's record). Pure apart from the [trust]
+/// record; the test harness drives it directly.
+NetworkContext networkContextFromWindows(
+  NetworkIdentityTracker tracker,
+  WinNetRead read,
+  int nowMs, {
+  NetworkTrust? trust,
+}) {
+  final st = tracker.observe(read, nowMs);
+  final ctx = NetworkContext(
+    transport: read.transport,
+    id: st.id,
+    ipv4: read.ipv4 || !read.ipv6,
+    ipv6: read.ipv6,
+    metered: read.metered,
+    tier: st.quality,
+    settled: st.settled,
+    epoch: st.epoch,
+    reason: st.reason,
+  );
+  (trust ?? NetworkTrust.instance).record(ctx.key, st);
+  return ctx;
+}
+
+/// docs §17.6 — the per-install network-id salt: random, kept in the
+/// app's settings store, rotatable (rotation = every old id unmatchable).
+/// Native never persists it.
+class NetIdSaltStore {
+  static const prefsKey = 'aethone.netid.salt';
+  String? _salt;
+
+  Future<String> read() async {
+    final cached = _salt;
+    if (NetIdSalt.valid(cached)) return cached!;
+    final p = await SharedPreferences.getInstance();
+    var s = p.getString(prefsKey);
+    if (!NetIdSalt.valid(s)) {
+      s = NetIdSalt.generate();
+      await p.setString(prefsKey, s);
+    }
+    return _salt = s!;
+  }
+
+  Future<void> rotate() async {
+    _salt = null;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(prefsKey, NetIdSalt.generate());
+  }
+}
 
 class PrefsIapeKv implements IapeKv {
   static const key = 'aethone.iape.store.v1';
@@ -206,8 +260,18 @@ class IapeHub extends ChangeNotifier {
   }
 
   /// Wipes everything learned (settings › Auto › clear history).
+  ///
+  /// docs §17.6: the network-id salt is rotated with it — learning that
+  /// is gone must not be re-linkable to the networks it was about.
   Future<void> clearHistory() async {
     await store.reset();
+    if (_platformReads && _windowsReader) {
+      try {
+        await _salt.rotate();
+      } catch (_) {}
+      identity.reset();
+      NetworkTrust.instance.record('c:unknown', NetIdState.unknown);
+    }
     liveReason = null;
     livePick = null;
     notifyListeners();
@@ -216,17 +280,47 @@ class IapeHub extends ChangeNotifier {
   /// Reads the network the device is on (the UNDERLYING network, not our
   /// own VPN). Android only; elsewhere the coarse unknown bucket. Never
   /// throws, never blocks a connect for long.
+  ///
+  /// docs §17 — Windows: the native reader reports salted facts about the
+  /// physical uplink (never the TUN); [identity] turns them into a tiered
+  /// key and records it for the [NetworkTrust] gate. A failed/slow read is
+  /// recorded as unknown, so a stale strong record can never keep the gate
+  /// open.
   Future<NetworkContext> readContext() async {
     if (!_platformReads) return lastContext = NetworkContext.unknown;
     try {
+      final args = _windowsReader ? {'salt': await _salt.read()} : null;
       final m = await _channel
-          .invokeMethod<Map<Object?, Object?>>('networkContext')
+          .invokeMethod<Map<Object?, Object?>>('networkContext', args)
           .timeout(const Duration(milliseconds: 800));
-      lastContext = NetworkContext.fromPlatform(m);
+      if (WinNetRead.isWindowsShape(m)) {
+        lastContext = networkContextFromWindows(
+          identity,
+          WinNetRead.fromPlatform(m!),
+          _mono.elapsedMilliseconds,
+        );
+      } else {
+        lastContext = NetworkContext.fromPlatform(m);
+      }
     } catch (_) {
       lastContext = NetworkContext.unknown;
+      if (_windowsReader) {
+        NetworkTrust.instance.record('c:unknown', NetIdState.unknown);
+      }
     }
     return lastContext;
+  }
+
+  /// docs §17 — the Windows identity tracker (one per process).
+  final NetworkIdentityTracker identity = NetworkIdentityTracker();
+  final NetIdSaltStore _salt = NetIdSaltStore();
+  final Stopwatch _mono = Stopwatch()..start();
+  static bool get _windowsReader {
+    try {
+      return Platform.isWindows;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// AHRE M8: battery saver + charging, read once per walk and only while
