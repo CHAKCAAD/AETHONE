@@ -223,6 +223,10 @@ class ShadowHub extends ChangeNotifier {
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
+    // docs §16 (B4): an unidentified network ('c:unknown:*' — the platform
+    // read failed, or Windows, which has no network-context reader) is not
+    // ONE network: evidence filed under it may come from any network.
+    if (!ShadowAutoPolicy.identifiable(networkKey)) return null;
     final e = ShadowAutoPolicy.build(
       entries: _advisory.entries,
       samples: _history.samples,

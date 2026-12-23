@@ -143,6 +143,19 @@ void main() {
       expect(hub.autoEvidence('n:home', flag: true), isNull); // Shadow off
     });
 
+    test('docs §16 (B4): no Auto evidence for an UNIDENTIFIED network — '
+        'every unknown network shares one key', () async {
+      env = const ShadowEnvironment(networkKey: 'c:unknown:v4');
+      await hub.setEnabled(true);
+      for (var i = 0; i < 4; i++) {
+        clock += 60000;
+        await hub.runRoundNow();
+      }
+      expect(hub.samples, isNotEmpty); // still measured and shown
+      expect(hub.autoEvidence('c:unknown:v4', flag: true), isNull);
+      expect(hub.autoEvidence('c:unknown:dual', flag: true), isNull);
+    });
+
     test('passive traces are thinned: one per 2 min unless the outcome flips',
         () async {
       await hub.setEnabled(true);

@@ -1964,6 +1964,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (sup == null) return false;
     int now() => DateTime.now().millisecondsSinceEpoch;
     await _iapeEndSession(unexpected: true);
+    // docs §16 (B1): the supervisor gets no network events in this loop, so
+    // it is told which network the device is on before every decision —
+    // evidence and failure facts of another network are never used.
+    sup.observeNetwork(await _ahreNetworkKey());
+    if (_ahreSup != sup) return true;
     var acts = sup.on(SupervisorEvent(SupervisorEventKind.tunDown, now()));
     final h2 = config.coreSettings.h2Transport;
     for (var guard = 0; guard < 16; guard++) {
@@ -2005,6 +2010,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _probeStrikes = 0;
       _emitState(VpnState.connecting);
       var ok = false;
+      final netEpoch = _net.disruptions;
       final keep = _ahreKeepBudget(d, route, config);
       // Review closure (M6/M7): the attempt's OWN failure cleanups (inside
       // _connectInner) keep the TUN too, so a failed retry no longer drops
@@ -2037,11 +2043,35 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _emitResolved(route);
         return true;
       }
-      acts = sup.on(SupervisorEvent(SupervisorEventKind.recoveryFailed, now()));
+      // docs §16 (B9): a dial that failed while the network was disrupted
+      // or unusable is inconclusive about the route.
+      final inconclusive = _net.disruptions != netEpoch || !_net.usable;
+      sup.observeNetwork(await _ahreNetworkKey());
+      if (_disconnecting || !_intentLive(s.intent) || _ahreSup != sup) {
+        return true;
+      }
+      acts = sup.on(
+        SupervisorEvent(
+          SupervisorEventKind.recoveryFailed,
+          now(),
+          inconclusive: inconclusive,
+        ),
+      );
     }
     _ahreEnd();
     _emitFail('tunnelDown', 'AHRE recovery exhausted');
     return true;
+  }
+
+  /// docs §16 (B1): the device network's key for the supervisor, or null
+  /// when it cannot be identified (unknown transport / unreadable).
+  Future<String?> _ahreNetworkKey() async {
+    try {
+      final ctx = await _iape.readContext();
+      return ctx.transport == 'unknown' ? null : ctx.key;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// AHRE M6 — TUN level 1 (architecture §11): only a RETRY of the SAME
@@ -2320,7 +2350,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
               )
               .map((s) => s.route)
               .toList(),
-        )..on(
+        )
+          ..observeNetwork(ctx.transport == 'unknown' ? null : ctx.key)
+          ..on(
             SupervisorEvent(
               SupervisorEventKind.connected,
               ahre.now(),
