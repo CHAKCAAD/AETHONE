@@ -26,7 +26,10 @@ Widget booth(Widget child, {String locale = 'fa'}) => MaterialApp(
       home: child,
     );
 
-ShadowHub demoHub({bool enabled = true, bool data = true}) {
+ShadowHub demoHub(
+    {bool enabled = true,
+    bool data = true,
+    List<Map<String, Object?>> decisions = const []}) {
   final now = DateTime.now().millisecondsSinceEpoch;
   final hub = ShadowHub(
       kv: MemoryShadowKv(), autoSchedule: false, persistPrefs: false)
@@ -41,6 +44,7 @@ ShadowHub demoHub({bool enabled = true, bool data = true}) {
         tunnelSession: 1,
         android: true,
       ),
+      failoverDecisions: () => decisions,
     );
   if (data) {
     ShadowSample x(String r, String d, MeasurementKind k, int ago,
@@ -122,6 +126,37 @@ void main() {
     expect(find.text(t.shadowPrivacy), findsOneWidget);
     expect(find.text(t.shadowSecAlternatives), findsNothing);
     expect(find.text(t.shadowPauseDisabled), findsOneWidget);
+  });
+
+  testWidgets('docs §16: «why Auto switched» — one honest, private line',
+      (tester) async {
+    tester.view.physicalSize = const Size(402 * 3, 3200 * 3);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final store = ConnectionStore(engine: EngineNotWiredAdapter());
+    final t = AppStrings.forLocale('fa');
+    // No decision this session → nothing shown.
+    await tester.pumpWidget(booth(
+        ShadowModeSettingsPage(store: store, hub: demoHub(data: false))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(t.shadowWhyTitle), findsNothing);
+    final hub = demoHub(data: false, decisions: [
+      {
+        'attribution': 'sharedDependency',
+        'chosen': 'r1:lantern:alone:none',
+        'notes': {
+          'r1:psiphon:chain:h3': ['sharedDependency'],
+        },
+        'evidence': true,
+      },
+    ]);
+    await tester.pumpWidget(
+        booth(ShadowModeSettingsPage(store: store, hub: hub)));
+    await tester.pumpAndSettle();
+    final line = find.text('${t.shadowWhyTitle}\n${t.shadowWhySharedPart}');
+    expect(line, findsOneWidget);
+    // Privacy: no route key or other identifier reaches the screen.
+    expect(find.textContaining('r1:'), findsNothing);
   });
 
   testWidgets('on: current route, verdict, alternatives with reasons',

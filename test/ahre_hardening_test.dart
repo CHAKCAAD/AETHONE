@@ -296,6 +296,40 @@ void main() {
     });
   });
 
+  group('«why this fallback» (UI reason)', () {
+    test('precedence and privacy', () {
+      final base = [torChain, psiChain, warp, lantern];
+      Map<String, Object?> rec(RankResult r, RouteCandidate? chosen) =>
+          r.decision.withChosen(chosen?.key).toJson();
+      // Shared WARP leg (Shadow) → sharedPart.
+      var r = FailoverRanker.rank(base: base, failed: torChain, nowMs: 0,
+          evidence: SimEvidence({warp.key: (p: 0.0, weight: 0.5)}));
+      expect(FailoverWhy.of(rec(r, lantern)), FailoverWhy.sharedPart);
+      // Shadow saw the chosen route working AND that moved it up.
+      r = FailoverRanker.rank(base: [torChain, lantern, psiChain],
+          failed: torChain, nowMs: 0,
+          evidence: SimEvidence({psiChain.key: (p: 0.95, weight: 0.5)}));
+      expect(r.order.first, psiChain);
+      expect(FailoverWhy.of(rec(r, psiChain)), FailoverWhy.shadowSawWorking);
+      // Shadow agreed with the usual order: honest «usual order».
+      r = FailoverRanker.rank(base: base, failed: torChain, nowMs: 0,
+          evidence: SimEvidence({psiChain.key: (p: 0.95, weight: 0.5)}));
+      expect(FailoverWhy.of(rec(r, psiChain)), FailoverWhy.usualOrder);
+      // Real recent failure avoided.
+      r = FailoverRanker.rank(base: base, failed: torChain, nowMs: 60 * s,
+          realFailureAt: {psiChain.key: 0});
+      expect(FailoverWhy.of(rec(r, warp)), FailoverWhy.avoidedRecentFailure);
+      // Nothing special.
+      r = FailoverRanker.rank(base: base, failed: torChain, nowMs: 0);
+      expect(FailoverWhy.of(rec(r, psiChain)), FailoverWhy.usualOrder);
+      expect(FailoverWhy.of(rec(r, null)), FailoverWhy.noAlternative);
+      expect(FailoverWhy.of({'attribution': 'network', 'chosen': null}),
+          FailoverWhy.networkDown);
+      expect(FailoverWhy.of(null), isNull);
+      expect(FailoverWhy.of(const {}), FailoverWhy.noAlternative);
+    });
+  });
+
   group('properties (fuzz)', () {
     test('ranker invariants over 4000 random inputs', () {
       final rng = Random(2026);

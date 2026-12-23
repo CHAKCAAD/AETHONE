@@ -464,3 +464,51 @@ abstract final class FailoverRanker {
     );
   }
 }
+
+/// docs §16 (UI) — the ONE plain-language reason shown for the newest
+/// automatic switch («why Auto chose this fallback»). Derived from a
+/// decision record (route keys + reason codes); shows no route, host,
+/// network or number. Precedence follows what actually decided.
+enum FailoverWhy {
+  /// The network itself was down: the route was kept and retried.
+  networkDown,
+
+  /// A part several routes share (the WARP connection) failed: the routes
+  /// depending on it were tried last.
+  sharedPart,
+
+  /// Background checks had recently seen the chosen route work here (a
+  /// hint, not a guarantee).
+  shadowSawWorking,
+
+  /// A route that had just failed for real was tried later.
+  avoidedRecentFailure,
+
+  /// The next allowed route in the usual order.
+  usualOrder,
+
+  /// No other allowed route was available.
+  noAlternative;
+
+  static FailoverWhy? of(Map<String, Object?>? d) {
+    if (d == null) return null;
+    final att = d['attribution'];
+    final chosen = d['chosen'];
+    if (att == FailureAttribution.network.name) return networkDown;
+    if (chosen is! String) return noAlternative;
+    if (att == FailureAttribution.sharedDependency.name) return sharedPart;
+    final notes = d['notes'];
+    List<Object?> notesOf(String k) =>
+        notes is Map && notes[k] is List ? notes[k] as List : const [];
+    if (d['evidence'] == true && notesOf(chosen).contains('shadowGood')) {
+      return shadowSawWorking;
+    }
+    if (notes is Map &&
+        notes.values.any((v) =>
+            v is List &&
+            (v.contains('quarantined') || v.contains('failedEarlier')))) {
+      return avoidedRecentFailure;
+    }
+    return usualOrder;
+  }
+}

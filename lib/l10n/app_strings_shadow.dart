@@ -72,6 +72,13 @@ extension ShadowStrings on AppStrings {
   String get shadowSelfTestFail => _v['shadowSelfTestFail']!;
   String get shadowPrivacy => _v['shadowPrivacy']!;
   String get shadowAutoNote => _v['shadowAutoNote']!;
+  String get shadowWhyTitle => _v['shadowWhyTitle']!;
+  String get shadowWhyNetworkDown => _v['shadowWhyNetworkDown']!;
+  String get shadowWhySharedPart => _v['shadowWhySharedPart']!;
+  String get shadowWhyShadowSaw => _v['shadowWhyShadowSaw']!;
+  String get shadowWhyAvoidedFailure => _v['shadowWhyAvoidedFailure']!;
+  String get shadowWhyUsualOrder => _v['shadowWhyUsualOrder']!;
+  String get shadowWhyNoAlternative => _v['shadowWhyNoAlternative']!;
   String get shadowFailListener => _v['shadowFailListener']!;
   String get shadowFailProtocol => _v['shadowFailProtocol']!;
   String get shadowFailDns => _v['shadowFailDns']!;
@@ -193,6 +200,13 @@ extension ShadowStrings on AppStrings {
     'shadowSelfTestFail',
     'shadowPrivacy',
     'shadowAutoNote',
+    'shadowWhyTitle',
+    'shadowWhyNetworkDown',
+    'shadowWhySharedPart',
+    'shadowWhyShadowSaw',
+    'shadowWhyAvoidedFailure',
+    'shadowWhyUsualOrder',
+    'shadowWhyNoAlternative',
     'shadowFailListener',
     'shadowFailProtocol',
     'shadowFailDns',
@@ -310,6 +324,13 @@ const Map<String, String> _shadowFa = {
   'shadowSelfTestFail': 'آزمون خطا پیدا کرد — گزارش بدون اطلاعات شخصی کپی شد',
   'shadowPrivacy': 'فقط درخواست‌های چندبایتی به مقصدهای عمومی بررسی اتصال (گوگل، کلادفلر، مایکروسافت، اپل) فرستاده می‌شود، آن هم فقط از راه مسیرهایی که همین حالا فعال‌اند. تاریخچهٔ وب، دامنه‌ها و محتوای ترافیک شما هرگز استفاده یا ذخیره نمی‌شود؛ نتایج فقط روی همین دستگاه می‌ماند: جزئیات حداکثر ۲۴ ساعت و خلاصهٔ هر شبکه (فقط با شناسهٔ درهم‌سازی‌شده) حداکثر سه هفته. Kill Switch، محافظ خانواده و قوانین مسیریابی دست نمی‌خورند.',
   'shadowAutoNote': 'حالت سایه فقط مشاهده می‌کند و پیشنهاد می‌دهد و هرگز خودش پروتکل را عوض نمی‌کند. اگر «استفادهٔ حالت خودکار» روشن باشد، حالت خودکار هنگام انتخاب بعدی این شواهد را با وزن کم در نظر می‌گیرد.',
+  'shadowWhyTitle': 'چرا Auto آخرین بار مسیر را عوض کرد',
+  'shadowWhyNetworkDown': 'خود اینترنت شبکه قطع بود و عوض‌کردن پروتکل کمکی نمی‌کرد؛ Auto مسیر شما را نگه داشت و دوباره تلاش کرد.',
+  'shadowWhySharedPart': 'بخشی که چند مسیر به آن وابسته‌اند (اتصال وارپ) کار نمی‌کرد؛ Auto مسیرهای وابسته به آن را در آخر صف گذاشت.',
+  'shadowWhyShadowSaw': 'سنجش پس‌زمینه اخیراً این مسیر را روی همین شبکه سالم دیده بود. این فقط یک نشانه است، نه تضمین.',
+  'shadowWhyAvoidedFailure': 'مسیری که چند دقیقه پیش واقعاً وصل نشده بود، دیرتر امتحان شد.',
+  'shadowWhyUsualOrder': 'مسیر شما از کار افتاد و Auto مسیر مجاز بعدی را به همان ترتیب همیشگی امتحان کرد.',
+  'shadowWhyNoAlternative': 'مسیر مجاز دیگری برای امتحان باقی نمانده بود.',
   'shadowFailListener': 'موتور پاسخ نمی‌دهد',
   'shadowFailProtocol': 'خطای پروتکل/مسیر',
   'shadowFailDns': 'خطای DNS از راه این مسیر',
@@ -426,6 +447,13 @@ const Map<String, String> _shadowEn = {
   'shadowSelfTestFail': 'Self-test found a problem — privacy-safe report copied',
   'shadowPrivacy': 'Only a few-byte request goes to public connectivity-check endpoints (Google, Cloudflare, Microsoft, Apple), and only through routes that are already running. Your browsing history, domains and traffic are never used or stored; results stay on this device only: details for at most 24 hours, a per-network summary (keyed by a hashed id only) for at most three weeks. Kill Switch, Family Shield and routing rules are left untouched.',
   'shadowAutoNote': 'Shadow Mode only observes and suggests and never switches anything by itself. With “Let Auto use these measurements” on, Auto weighs this evidence lightly in its next choice.',
+  'shadowWhyTitle': 'Why Auto last switched routes',
+  'shadowWhyNetworkDown': 'The network itself had no internet, so switching protocols would not have helped. Auto kept your route and tried again.',
+  'shadowWhySharedPart': 'A part several routes rely on (the WARP connection) was not working, so Auto tried the routes that depend on it last.',
+  'shadowWhyShadowSaw': 'Background checks had recently seen this route working on this network. That is a hint, not a guarantee.',
+  'shadowWhyAvoidedFailure': 'A route that had just failed to connect was tried later.',
+  'shadowWhyUsualOrder': 'Your route stopped working, and Auto tried the next allowed route in its usual order.',
+  'shadowWhyNoAlternative': 'No other allowed route was left to try.',
   'shadowFailListener': 'Engine not answering',
   'shadowFailProtocol': 'Protocol / route failure',
   'shadowFailDns': 'DNS failure through this route',
@@ -542,6 +570,13 @@ const Map<String, String> _shadowRu = {
   'shadowSelfTestFail': 'Проверка нашла проблему — отчёт без личных данных скопирован',
   'shadowPrivacy': 'Отправляются лишь крошечные запросы к публичным адресам проверки связи (Google, Cloudflare, Microsoft, Apple) и только через уже работающие маршруты. История, домены и трафик не используются и не сохраняются; результаты хранятся только на устройстве: подробности до 24 часов, сводка по сети (только по хешированному идентификатору) до трёх недель. Kill Switch, семейный фильтр и правила маршрутизации не затрагиваются.',
   'shadowAutoNote': 'Теневой режим только наблюдает и советует и никогда ничего не переключает сам. Если «Разрешить Auto…» включено, Auto слабо учитывает эти данные при следующем выборе.',
+  'shadowWhyTitle': 'Почему Auto в последний раз сменил маршрут',
+  'shadowWhyNetworkDown': 'У самой сети не было интернета, и смена протокола не помогла бы. Auto сохранил ваш маршрут и попробовал снова.',
+  'shadowWhySharedPart': 'Не работала часть, на которую опираются несколько маршрутов (соединение WARP), поэтому Auto оставил зависящие от неё маршруты напоследок.',
+  'shadowWhyShadowSaw': 'Фоновые проверки недавно видели, что этот маршрут работает в этой сети. Это подсказка, а не гарантия.',
+  'shadowWhyAvoidedFailure': 'Маршрут, который только что не смог подключиться, был отложен.',
+  'shadowWhyUsualOrder': 'Ваш маршрут перестал работать, и Auto попробовал следующий разрешённый маршрут в обычном порядке.',
+  'shadowWhyNoAlternative': 'Других разрешённых маршрутов для попытки не осталось.',
   'shadowFailListener': 'Движок не отвечает',
   'shadowFailProtocol': 'Сбой протокола/маршрута',
   'shadowFailDns': 'Сбой DNS через этот маршрут',
@@ -658,6 +693,13 @@ const Map<String, String> _shadowZh = {
   'shadowSelfTestFail': '自检发现问题 — 已复制不含隐私的报告',
   'shadowPrivacy': '仅通过已在运行的线路，向公共连通性检测地址（Google、Cloudflare、Microsoft、Apple）发送极小的请求。绝不使用或保存您的浏览记录、域名和流量内容；结果仅保存在本设备上：明细最多 24 小时，每个网络的摘要（仅以哈希标识）最多三周。Kill Switch、家庭防护和路由规则均不受影响。',
   'shadowAutoNote': '影子模式只观察和建议，绝不自行切换。开启“允许 Auto 使用这些测量”后，Auto 会在下一次选择时轻度参考这些依据。',
+  'shadowWhyTitle': 'Auto 上次为何切换路线',
+  'shadowWhyNetworkDown': '网络本身没有互联网，换协议也无济于事。Auto 保留了你的路线并重试。',
+  'shadowWhySharedPart': '多条路线共同依赖的部分（WARP 连接）无法工作，因此 Auto 把依赖它的路线放到最后尝试。',
+  'shadowWhyShadowSaw': '后台检测最近在此网络上看到这条路线可用。这只是参考，并非保证。',
+  'shadowWhyAvoidedFailure': '刚刚连接失败的路线被放到后面尝试。',
+  'shadowWhyUsualOrder': '你的路线停止工作，Auto 按通常顺序尝试了下一条允许的路线。',
+  'shadowWhyNoAlternative': '没有其他可尝试的允许路线了。',
   'shadowFailListener': '引擎无响应',
   'shadowFailProtocol': '协议/线路故障',
   'shadowFailDns': '经此线路 DNS 失败',
@@ -774,6 +816,13 @@ const Map<String, String> _shadowTk = {
   'shadowSelfTestFail': 'Barlag mesele tapdy — şahsy maglumatsyz hasabat göçürildi',
   'shadowPrivacy': 'Diňe birnäçe baýtlyk sorag jemgyýetçilik birikme barlag salgylaryna (Google, Cloudflare, Microsoft, Apple) we diňe eýýäm işleýän ýollar arkaly iberilýär. Taryhyňyz, domenleriňiz we trafigiňiz hiç haçan ulanylmaýar ýa-da saklanmaýar; netijeler diňe şu enjamda galýar: jikme-jiklikler iň köp 24 sagat, her toruň gysgaça maglumaty (diňe heşlenen belgi bilen) iň köp üç hepde. Kill Switch, Maşgala goragy we ugrukdyryş düzgünlerine degilmeýär.',
   'shadowAutoNote': 'Kölege tertibi diňe syn edýär we teklip berýär, hiç zady özbaşdak çalyşmaýar. “Auto bu ölçegleri ulansyn” açyk bolsa, Auto indiki saýlawda bu subutnamany ýeňil hasaba alýar.',
+  'shadowWhyTitle': 'Auto näme üçin soňky gezek ýoly çalyşdy',
+  'shadowWhyNetworkDown': 'Ulgamyň özünde internet ýokdy, protokoly çalyşmak kömek etmezdi. Auto ýoluňyzy saklady we gaýtadan synanyşdy.',
+  'shadowWhySharedPart': 'Birnäçe ýoluň daýanýan bölegi (WARP birikmesi) işlemeýärdi, şonuň üçin Auto oňa bagly ýollary iň soňa goýdy.',
+  'shadowWhyShadowSaw': 'Fon barlaglary bu ýoluň şu ulgamda işleýändigini ýakynda gördi. Bu kepil däl, diňe alamat.',
+  'shadowWhyAvoidedFailure': 'Ýaňy birigip bilmedik ýol soňra synanyşyldy.',
+  'shadowWhyUsualOrder': 'Ýoluňyz işlemesini bes etdi, Auto adaty tertipde indiki rugsat berlen ýoly synanyşdy.',
+  'shadowWhyNoAlternative': 'Synanyşmak üçin başga rugsat berlen ýol galmandy.',
   'shadowFailListener': 'Hereketlendiriji jogap bermeýär',
   'shadowFailProtocol': 'Protokol/ýol näsazlygy',
   'shadowFailDns': 'Bu ýol arkaly DNS näsazlygy',
