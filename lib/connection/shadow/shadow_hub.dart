@@ -205,8 +205,12 @@ class ShadowHub extends ChangeNotifier {
   /// that network and is not empty. Built fresh from the history (pure;
   /// microseconds). See shadow_auto_feed.dart for every gate.
   /// docs §15.6 — inputs for the on-device self-test (privacy-safe report).
+  ///
+  /// docs §16 (B10): the decisions default to the bound reader — the
+  /// Settings page called this without them, so the self-test always said
+  /// «none this session».
   ShadowSelfInputs selfTestInputs({
-    List<Map<String, Object?>> failoverDecisions = const [],
+    List<Map<String, Object?>>? failoverDecisions,
   }) => ShadowSelfInputs(
     enabled: _enabled,
     autoFeedFlag: ShadowFlags.autoFeed,
@@ -217,8 +221,17 @@ class ShadowHub extends ChangeNotifier {
     currentNetworkKey: _lastNetworkKey,
     bytesEstimate: _bytesEstimate,
     roundsRun: _round,
-    failoverDecisions: failoverDecisions,
+    failoverDecisions: failoverDecisions ?? _safeDecisions(),
   );
+
+  List<Map<String, Object?>> Function() _decisions = () => const [];
+  List<Map<String, Object?>> _safeDecisions() {
+    try {
+      return _decisions();
+    } catch (_) {
+      return const [];
+    }
+  }
 
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
@@ -254,9 +267,11 @@ class ShadowHub extends ChangeNotifier {
   void bind({
     required ShadowSessionReader session,
     ShadowEnvironmentReader? environment,
+    List<Map<String, Object?>> Function()? failoverDecisions,
   }) {
     _session = session;
     if (environment != null) _env = environment;
+    if (failoverDecisions != null) _decisions = failoverDecisions;
   }
 
   Future<void> load() async {
