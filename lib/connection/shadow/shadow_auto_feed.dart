@@ -35,6 +35,7 @@ import '../ahre/route_scorer.dart' show RouteEvidenceSource;
 import '../iape/iape_engine.dart' show IapeExternalEvidence;
 import '../iape/iape_hub.dart' show IapeCandidates;
 import '../iape/iape_model.dart' show IapeCandidate, WireClass;
+import '../iape/network_identity.dart' show NetworkTrust;
 import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_scorer.dart';
@@ -149,11 +150,13 @@ abstract final class ShadowAutoPolicy {
   static const Duration maxAge = Duration(minutes: 30);
   static const Duration wideWindow = Duration(minutes: 10);
 
-  /// docs §16 (B4): whether [networkKey] names a network Shadow evidence
-  /// may be fed for. The unknown-transport class key is shared by every
-  /// network the platform could not read, so it never qualifies.
+  /// docs §16 (B4) / §17.2: whether [networkKey] names ONE network that
+  /// Shadow evidence and per-network memory may be filed for. Only a
+  /// concrete strong id (`n:`) qualifies: a class key (`c:*`, shared by
+  /// every network the platform could not identify — §16 excluded only
+  /// `c:unknown:*`) and a weak Windows id (`w:*`) never do.
   static bool identifiable(String networkKey) =>
-      networkKey.isNotEmpty && !networkKey.startsWith('c:unknown');
+      NetworkTrust.identifiable(networkKey);
 
   /// Builds the evidence from the advisory entries + history. Pure.
   static ShadowAutoEvidence build({

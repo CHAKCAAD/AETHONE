@@ -32,6 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tunnel_probe.dart' show SocksCredentials, TunnelProbe;
 import '../ahre/preflight.dart' show PreflightProbeKind, ProbeVerdict;
+import '../iape/network_identity.dart' show NetworkTrust;
 import 'shadow_auto_feed.dart';
 import 'shadow_capability.dart';
 import 'shadow_destinations.dart';
@@ -222,6 +223,7 @@ class ShadowHub extends ChangeNotifier {
     bytesEstimate: _bytesEstimate,
     roundsRun: _round,
     failoverDecisions: failoverDecisions ?? _safeDecisions(),
+    identity: NetworkTrust.instance.tracked,
   );
 
   /// docs §16 — the live AHRE session's failover decisions (route keys
@@ -237,6 +239,10 @@ class ShadowHub extends ChangeNotifier {
     }
   }
 
+  /// docs §17.5 — the identity trust gate (test seam).
+  bool Function(String networkKey) identityGate =
+      NetworkTrust.instance.permitsAutoFeed;
+
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
@@ -244,6 +250,10 @@ class ShadowHub extends ChangeNotifier {
     // read failed, or Windows, which has no network-context reader) is not
     // ONE network: evidence filed under it may come from any network.
     if (!ShadowAutoPolicy.identifiable(networkKey)) return null;
+    // docs §17.5: the identity must also be trustworthy NOW (Windows:
+    // the current key, strong, settled, kill switch on). Every Auto
+    // consumer reads Shadow through this method.
+    if (!identityGate(networkKey)) return null;
     final e = ShadowAutoPolicy.build(
       entries: _advisory.entries,
       samples: _history.samples,
@@ -564,7 +574,9 @@ class ShadowHub extends ChangeNotifier {
     if (invalid == null) {
       try {
         final after = await _env();
-        if (after.networkKey != env.networkKey) {
+        if (after.networkKey != env.networkKey ||
+            after.identityEpoch != env.identityEpoch) {
+          // docs §17.5: the epoch catches A→B→A within one round.
           invalid = InvalidReason.networkChanged;
         }
       } catch (_) {}

@@ -21,9 +21,15 @@ class ShadowEnvironment {
     this.batterySaver = false,
     this.powerKnown = true,
     this.foreground = true,
+    this.identityEpoch,
   });
 
   final String networkKey;
+
+  /// docs §17.5 — the platform's network-change counter at the read
+  /// (Windows), else null. A round whose start and end differ is invalid
+  /// even when the key is the same (A→B→A inside one round).
+  final int? identityEpoch;
   final bool metered;
   final bool batterySaver;
   final bool powerKnown;

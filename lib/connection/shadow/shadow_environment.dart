@@ -20,5 +20,6 @@ Future<ShadowEnvironment> readShadowEnvironment([IapeHub? hub]) async {
     batterySaver: power?.saver ?? false,
     powerKnown: power != null,
     foreground: foreground,
+    identityEpoch: ctx.epoch,
   );
 }
