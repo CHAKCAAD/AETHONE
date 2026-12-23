@@ -2,6 +2,7 @@
 // one limit per scope, rescoping restarts counting, grants, history bound,
 // round trip, unknown enums kept verbatim, corrupt / newer files set aside.
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "../sdm_config.h"
@@ -166,7 +167,12 @@ void TestUnknownEnumKept() {
 }
 
 void TestLoadFiles() {
+#ifdef _WIN32
+  const char* tmp = std::getenv("TEMP");
+  const std::string path = std::string(tmp ? tmp : ".") + "\\sdm_config_test.tsv";
+#else
   const std::string path = "/tmp/sdm_config_test.tsv";
+#endif
   std::remove(path.c_str());
   ConfigStore c;
   c.Load(path, kNow);
