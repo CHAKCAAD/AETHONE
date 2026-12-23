@@ -66,6 +66,7 @@ import 'ahre/connection_orchestrator.dart';
 import 'ahre/network_intelligence.dart';
 import 'ahre/route_model.dart';
 import 'ahre/route_policy.dart';
+import 'ahre/failover_intel.dart' show FailoverIntelFlags;
 import 'ahre/session_supervisor.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
@@ -1931,6 +1932,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// keep the TUN instead of stopping it. Null outside such an attempt.
   Duration? _ahreAttemptKeep;
   SessionSupervisor? _ahreSup;
+  Object? _ahreLastLoggedDecision;
+
+  /// docs §15 — the current AHRE session's failover decisions (bounded,
+  /// in memory, gone with the session; route keys + reason codes only).
+  List<Map<String, Object?>> get ahreFailoverDecisions => [
+    for (final d in _ahreSup?.decisions ?? const []) d.toJson(),
+  ];
 
   void _ahreEnd({bool userStop = false}) {
     final sup = _ahreSup;
@@ -1970,6 +1978,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         return true;
       }
       final d = dial.first;
+      // docs §15: the auditable record (route keys + reason codes only).
+      final dec = sup.lastDecision;
+      if (dec != null && !identical(dec, _ahreLastLoggedDecision)) {
+        _ahreLastLoggedDecision = dec;
+        _debugLog('AHRE $dec');
+      }
       if (d.delay > Duration.zero) await Future<void>.delayed(d.delay);
       if (_disconnecting || !_intentLive(s.intent) || _ahreSup != sup) {
         return true;
@@ -2282,7 +2296,16 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     switch (res.end) {
       case WalkEnd.connected:
         _ahreRoute = res.connected;
+        final supNet = ctx.key;
         _ahreSup = SessionSupervisor(
+          // docs §15: Shadow-informed, bounded failover ranking (kill
+          // switch AETHONE_AHRE_FAILOVER_INTEL). Evidence is read fresh at
+          // decision time and only for the network this session started on
+          // (the hub returns null for any other; the supervisor stops
+          // asking after a network change inside the session).
+          intel: FailoverIntelFlags.enabled,
+          evidence: () => ShadowHub.instance.autoEvidence(supNet),
+          pinnedKey: intent.preferAnchor ? anchor.key : null,
           // Failover targets: exactly what the Policy Gate admitted for
           // this intent (never anything else) — the SAME structure lock and
           // base choice as the walk, so recovery can never turn a combined

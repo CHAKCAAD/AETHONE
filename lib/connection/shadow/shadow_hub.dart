@@ -31,7 +31,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tunnel_probe.dart' show SocksCredentials, TunnelProbe;
-import '../ahre/preflight.dart' show PreflightProbeKind;
+import '../ahre/preflight.dart' show PreflightProbeKind, ProbeVerdict;
 import 'shadow_auto_feed.dart';
 import 'shadow_capability.dart';
 import 'shadow_destinations.dart';
@@ -41,6 +41,7 @@ import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_probe.dart';
 import 'shadow_scorer.dart';
+import 'shadow_selftest.dart';
 import 'shadow_store.dart';
 
 export 'shadow_auto_feed.dart';
@@ -203,6 +204,22 @@ class ShadowHub extends ChangeNotifier {
   /// [networkKey]: null unless [autoFeedActive], the evidence belongs to
   /// that network and is not empty. Built fresh from the history (pure;
   /// microseconds). See shadow_auto_feed.dart for every gate.
+  /// docs §15.6 — inputs for the on-device self-test (privacy-safe report).
+  ShadowSelfInputs selfTestInputs({
+    List<Map<String, Object?>> failoverDecisions = const [],
+  }) => ShadowSelfInputs(
+    enabled: _enabled,
+    autoFeedFlag: ShadowFlags.autoFeed,
+    autoFeedToggle: _autoFeedEnabled,
+    samples: List.unmodifiable(_history.samples),
+    memory: _history.memory,
+    evidenceFor: autoEvidence,
+    currentNetworkKey: _lastNetworkKey,
+    bytesEstimate: _bytesEstimate,
+    roundsRun: _round,
+    failoverDecisions: failoverDecisions,
+  );
+
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
@@ -650,7 +667,13 @@ class ShadowHub extends ChangeNotifier {
         atMs: _clock(),
         ok: f == FailureClass.none,
         failure: f,
-        validity: const Validity.valid(),
+        // v3 (docs §15.3): an INCONCLUSIVE wire probe (budget hit, probe
+        // error) is unknown, not «network offline». v2 filed it as a valid
+        // networkOffline sample, which alone raised the network-wide verdict
+        // for 10 minutes and made IAPE retry instead of switching.
+        validity: r.verdict == ProbeVerdict.inconclusive
+            ? const Validity.invalid(InvalidReason.pathUncertain)
+            : const Validity.valid(),
         networkKey: net,
         latencyMs: f == FailureClass.none ? r.ms : null,
         round: round,

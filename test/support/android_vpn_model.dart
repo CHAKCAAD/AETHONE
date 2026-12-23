@@ -412,6 +412,9 @@ class ScriptedCore implements AetherCoreApi {
     _closeServer();
   }
   ServerSocket? _server;
+
+  /// Listener binds that failed even after retries (tests may assert empty).
+  final List<SocketException> bindErrors = [];
   Future<void> _ops = Future<void>.value();
   final List<Socket> _parked = [];
   void Function(int n)? onStart;
@@ -432,10 +435,26 @@ class ScriptedCore implements AetherCoreApi {
     if (!_done) {
       final hang = o == 'hang';
       _ops = _ops.then((_) async {
-        final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port,
-            shared: true);
+        // A previous listener of this core may still be closing (the chain
+        // serialises that), and another process may briefly hold the port:
+        // retry a few times, then RECORD the failure instead of throwing into
+        // a detached future (a swallowed bind error used to surface only as
+        // an unrelated timeout or an «Address already in use» far away).
+        ServerSocket? s;
+        for (var i = 0; s == null && i < 8; i++) {
+          try {
+            s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port,
+                shared: true);
+          } on SocketException catch (e) {
+            if (i == 7) {
+              bindErrors.add(e);
+              return;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        }
         _server = s;
-        s.listen((c) => _serve(c, hang: hang), onError: (Object _) {});
+        s!.listen((c) => _serve(c, hang: hang), onError: (Object _) {});
       });
     }
     onStart?.call(starts);

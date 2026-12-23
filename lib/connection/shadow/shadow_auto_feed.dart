@@ -28,6 +28,7 @@
 ///  * the same network key as the walk, else ignored.
 library;
 
+import '../ahre/failover_intel.dart' show FailoverEvidenceSource;
 import '../ahre/preflight.dart' show WireEvidence;
 import '../ahre/route_model.dart' show RouteCandidate, RouteTiles;
 import '../ahre/route_scorer.dart' show RouteEvidenceSource;
@@ -52,7 +53,7 @@ class ShadowObservation {
 }
 
 class ShadowAutoEvidence
-    implements IapeExternalEvidence, RouteEvidenceSource {
+    implements IapeExternalEvidence, RouteEvidenceSource, FailoverEvidenceSource {
   const ShadowAutoEvidence({
     required this.networkKey,
     required this.atMs,
@@ -90,6 +91,12 @@ class ShadowAutoEvidence
   @override
   ({double p, double weight})? observeRoute(RouteCandidate r) {
     final o = forRoute(r);
+    return o == null ? null : (p: o.p, weight: o.weight);
+  }
+
+  @override
+  ({double p, double weight})? observeRouteKey(String routeKey) {
+    final o = routes[routeKey];
     return o == null ? null : (p: o.p, weight: o.weight);
   }
 
@@ -158,7 +165,7 @@ abstract final class ShadowAutoPolicy {
                 s.networkKey == networkKey &&
                 s.validity.isValid &&
                 s.round != null &&
-                nowMs - s.atMs <= maxAge.inMilliseconds)
+                ShadowScorer.withinAge(nowMs, s.atMs, maxAge))
               s.round,
         }.length;
 
@@ -169,7 +176,7 @@ abstract final class ShadowAutoPolicy {
       final sc = e.score;
       if (tile == null || sc == null || sc.successRate == null) continue;
       if (sc.newestAtMs == null ||
-          nowMs - sc.newestAtMs! > maxAge.inMilliseconds) {
+          !ShadowScorer.withinAge(nowMs, sc.newestAtMs!, maxAge)) {
         continue;
       }
       if (sc.nEff < minNEff || sc.confidence < ShadowScorer.minConfidence) {
@@ -197,7 +204,7 @@ abstract final class ShadowAutoPolicy {
             s.destinationId != destId ||
             s.networkKey != networkKey ||
             !s.validity.isValid ||
-            nowMs - s.atMs > maxAge.inMilliseconds) {
+            !ShadowScorer.withinAge(nowMs, s.atMs, maxAge)) {
           continue;
         }
         if (!s.ok && !s.failure.countsAgainstRoute) continue; // inconclusive
@@ -225,11 +232,7 @@ abstract final class ShadowAutoPolicy {
       }
     }
 
-    final wide = samples.any((s) =>
-        s.networkKey == networkKey &&
-        s.validity.isValid &&
-        s.failure == FailureClass.networkOffline &&
-        nowMs - s.atMs <= wideWindow.inMilliseconds);
+    final wide = networkWideNow(samples, nowMs: nowMs, networkKey: networkKey);
 
     return ShadowAutoEvidence(
       networkKey: networkKey,
@@ -240,5 +243,47 @@ abstract final class ShadowAutoPolicy {
       tcp: tcp,
       networkWide: wide,
     );
+  }
+
+  /// v3 (docs §15.3) — the network-wide verdict is the state of the NEWEST
+  /// evidence, not «any offline sample in the last 10 minutes». v2 kept the
+  /// flag up for 10 minutes after the network had recovered (a later round
+  /// that succeeded did not clear it), so IAPE kept answering «retry the
+  /// same protocol» on a network that worked again. Now: the newest valid
+  /// end-to-end round on this network (same round id; or, for samples with
+  /// no round, those within [roundSlack] of the newest) must carry a
+  /// network-offline verdict and NO success. Wire samples count only as
+  /// counter-evidence (a WARP edge answering proves the network works).
+  static const Duration roundSlack = Duration(seconds: 5);
+  static bool networkWideNow(
+    List<ShadowSample> samples, {
+    required int nowMs,
+    required String networkKey,
+  }) {
+    final recent = [
+      for (final s in samples)
+        if (s.networkKey == networkKey &&
+            s.validity.isValid &&
+            ShadowScorer.withinAge(nowMs, s.atMs, wideWindow) &&
+            (s.kind == MeasurementKind.experience ||
+                s.kind == MeasurementKind.wireReachability))
+          s,
+    ];
+    if (recent.isEmpty) return false;
+    var newest = recent.first;
+    for (final s in recent) {
+      if (s.atMs > newest.atMs) newest = s;
+    }
+    final latest = [
+      for (final s in recent)
+        if (newest.round != null
+            ? s.round == newest.round
+            : newest.atMs - s.atMs <= roundSlack.inMilliseconds)
+          s,
+    ];
+    return latest.any((s) =>
+            s.kind == MeasurementKind.experience &&
+            s.failure == FailureClass.networkOffline) &&
+        !latest.any((s) => s.ok);
   }
 }

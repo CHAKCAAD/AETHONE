@@ -11,6 +11,7 @@ import 'package:aethone/features/settings/connection_page.dart';
 import 'package:aethone/features/settings/shadow_mode_page.dart';
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -191,5 +192,38 @@ void main() {
     expect(hub.autoFeedEnabled, isFalse);
     expect(hub.autoFeedActive(flag: true), isFalse);
     await hub.setEnabled(false);
+  });
+
+  testWidgets('v3 self-test: copies a privacy-safe report, says the result',
+      (tester) async {
+    tester.view.physicalSize = const Size(402 * 3, 3200 * 3);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    final hub = demoHub(enabled: false, data: false);
+    final store = ConnectionStore(engine: EngineNotWiredAdapter());
+    await tester.pumpWidget(
+        booth(ShadowModeSettingsPage(store: store, hub: hub), locale: 'en'));
+    await tester.pumpAndSettle();
+    final btn = find.byKey(const ValueKey('action-shadow-selftest'));
+    await tester.ensureVisible(btn);
+    await tester.pumpAndSettle();
+    await tester.tap(btn);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(copied, contains('auto-feed-gate'));
+    expect(copied, contains('pass'));
+    final t = AppStrings.forLocale('en');
+    // No private directory in tests → storage warns (memory only).
+    expect(find.text(t.shadowSelfTestWarn), findsOneWidget);
   });
 }

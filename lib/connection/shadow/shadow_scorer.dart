@@ -131,6 +131,18 @@ class ShadowScorer {
     return math.max(0.0, (centre - margin) / denom);
   }
 
+  /// v3 (docs §15.3): samples stamped more than this AFTER «now» come from
+  /// a wall clock that has since jumped back (NTP fix, manual change). v2
+  /// treated them as the freshest evidence there is — a NEGATIVE age passed
+  /// every «≤ max age» gate and pushed freshness above 1 (confidence
+  /// inflation) for as long as the jump. They are excluded everywhere.
+  static const Duration futureSkew = Duration(minutes: 2);
+
+  /// True when [atMs] is inside [window] of [nowMs] and not from the future.
+  static bool withinAge(int nowMs, int atMs, Duration window) =>
+      atMs - nowMs <= futureSkew.inMilliseconds &&
+      nowMs - atMs <= window.inMilliseconds;
+
   double weight(int ageMs) {
     if (ageMs < 0) ageMs = 0;
     return math.pow(0.5, ageMs / halfLife.inMilliseconds).toDouble();
@@ -151,7 +163,7 @@ class ShadowScorer {
             x.routeKey == routeKey &&
             x.networkKey == networkKey &&
             x.validity.isValid &&
-            nowMs - x.atMs <= maxAge.inMilliseconds &&
+            withinAge(nowMs, x.atMs, maxAge) &&
             x.failure != FailureClass.cancelled)
         .toList()
       ..sort((a, b) => a.atMs.compareTo(b.atMs));
@@ -212,7 +224,7 @@ class ShadowScorer {
     final freshness = newest == null
         ? 0.0
         : math
-            .pow(0.5, (nowMs - newest) / freshHalfLife.inMilliseconds)
+            .pow(0.5, math.max(0, nowMs - newest) / freshHalfLife.inMilliseconds)
             .toDouble();
     final coverage = math.min(1.0, dest.length / 3);
     // v2: × the route's calibration factor (≤ 1; ShadowCalibration).
