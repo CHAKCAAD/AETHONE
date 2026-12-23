@@ -50,6 +50,33 @@ abstract final class FailoverIntelFlags {
   );
 }
 
+/// docs §16 (B3) — elapsed time on a WALL clock that can jump. Events are
+/// stamped with `DateTime.now()`; a backward jump (manual time change, NTP
+/// correction) used to make every stored stamp «in the future», so a
+/// negative age kept switch budgets, cooldowns and quarantines in force
+/// until the clock caught up (hours). Now a stamp more than [skewMs] in the
+/// future is treated as EXPIRED (age unknown → the restriction lapses; the
+/// switch budget still bounds what may follow), and a small skew between
+/// two clock reads counts as «just now».
+abstract final class FailoverClock {
+  static const int skewMs = 2000;
+
+  /// Age of [atMs] at [nowMs], or null when [atMs] lies beyond the skew in
+  /// the future (the clock went back: the age is unknown).
+  static int? ageMs(int nowMs, int atMs) {
+    final d = nowMs - atMs;
+    if (d >= 0) return d;
+    return -d <= skewMs ? 0 : null;
+  }
+
+  /// True when [atMs] happened less than [windowMs] ago (false when its age
+  /// is unknown).
+  static bool within(int nowMs, int atMs, int windowMs) {
+    final a = ageMs(nowMs, atMs);
+    return a != null && a < windowMs;
+  }
+}
+
 enum FailureAttribution {
   /// Not enough evidence to say — the ranking stays the scorer's.
   unknown,
@@ -291,12 +318,18 @@ abstract final class FailoverRanker {
       if (pinned) note(r, 'pinned');
       final failedAt = realFailureAt[r.key];
       if (failedAt != null &&
-          nowMs - failedAt < tuning.quarantine.inMilliseconds) {
+          FailoverClock.within(
+              nowMs, failedAt, tuning.quarantine.inMilliseconds)) {
         demoted.add(r);
         note(r, 'quarantined');
         continue;
       }
-      if (deadDep != null && warpDependency(r) == deadDep) {
+      // docs §16 (B7): a shared-dependency verdict that rests on Shadow
+      // alone is Shadow evidence — it must not demote the user's pin (real
+      // correlated failures still do: real > Shadow).
+      if (deadDep != null &&
+          warpDependency(r) == deadDep &&
+          !(pinned && att.fromShadow)) {
         demoted.add(r);
         note(r, 'sharedDependency');
         continue;

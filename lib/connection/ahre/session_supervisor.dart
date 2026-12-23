@@ -66,8 +66,10 @@ enum SupervisorEventKind {
 }
 
 class SupervisorEvent {
-  const SupervisorEvent(this.kind, this.atMs, {this.route});
+  const SupervisorEvent(this.kind, this.atMs,
+      {this.route, this.inconclusive = false});
   final SupervisorEventKind kind;
+  final bool inconclusive;
   final int atMs;
 
   /// For [SupervisorEventKind.connected] / [recoveryOk]: the live route.
@@ -168,7 +170,7 @@ class SessionSupervisor {
   int _wideHolds = 0;
 
   FailoverEvidenceSource? _evidenceNow() {
-    if (!intel || _evidenceBlocked || evidence == null) return null;
+    if (!evidenceAllowed) return null;
     try {
       return evidence!();
     } catch (_) {
@@ -208,6 +210,39 @@ class SessionSupervisor {
   final List<int> _switches = [];
   final Map<String, int> _leftAt = {};
 
+  /// docs §16 (B1) — the adapter reports the device network it reads
+  /// before each decision (the supervisor gets no network events in the
+  /// AHRE recovery loop). Another network than the session's: Shadow
+  /// evidence is never read again in this session and the old network's
+  /// failures are forgotten. Null (unreadable): evidence is suppressed until
+  /// a readable key matches again; learned facts are kept.
+  void observeNetwork(String? key) {
+    if (!intel) return;
+    if (key == null) {
+      _netUncertain = true;
+      return;
+    }
+    _netUncertain = false;
+    final was = _sessionNet;
+    _sessionNet = key;
+    if (was != null && was != key) _forgetNetworkFacts();
+  }
+
+  String? _sessionNet;
+  bool _netUncertain = false;
+
+  /// Whether a decision now may read Shadow evidence.
+  bool get evidenceAllowed =>
+      intel && !_evidenceBlocked && !_netUncertain && evidence != null;
+
+  /// docs §16 (B2): the minimum-dwell wait was used for this connection.
+  bool _dwellWaited = false;
+
+  /// Age helpers: intel on = clock-jump safe ([FailoverClock]); off = v2.
+  bool _within(int now, int at, Duration d) => intel
+      ? FailoverClock.within(now, at, d.inMilliseconds)
+      : now - at < d.inMilliseconds;
+
   bool get wantsTimers =>
       state != SupervisorState.idle && state != SupervisorState.stopped;
 
@@ -233,6 +268,7 @@ class SessionSupervisor {
         _strikes = 0;
         _retries = 0;
         _wideHolds = 0;
+        _dwellWaited = false;
         if (route != null) _realFailureAt.remove(route!.key);
         return const [SupervisorAction(SupervisorActionKind.cancelGrace)];
 
@@ -303,7 +339,11 @@ class SessionSupervisor {
 
       case SupervisorEventKind.recoveryFailed:
         if (state != SupervisorState.recovering) return const [];
-        _noteRealFailure(route, e.atMs);
+        // docs §16 (B9): a dial that failed while the network itself was
+        // disrupted / unusable says nothing about the route (unknown stays
+        // unknown): it costs the retry budget but is neither a quarantine
+        // nor a correlated failure.
+        if (!e.inconclusive) _noteRealFailure(route, e.atMs);
         return _recover(e.atMs);
     }
   }
@@ -343,6 +383,24 @@ class SessionSupervisor {
         ),
       ];
     }
+    // docs §16 (B2): the minimum dwell used to end here in a give-up — a
+    // fresh failover target that died inside its first minute stopped the
+    // whole session although the switch budget allowed another route. Now
+    // (intel on) the rest of the dwell is waited out ONCE per connection
+    // with a same-route dial, then the normal rule decides.
+    if (intel && !_dwellWaited) {
+      final left = _dwellLeft(now);
+      if (left != null) {
+        _dwellWaited = true;
+        return [
+          hold,
+          SupervisorAction(
+            SupervisorActionKind.retrySame,
+            delay: Duration(milliseconds: left),
+          ),
+        ];
+      }
+    }
     final next = _nextFailover(now, ev);
     if (next != null) {
       _switches.add(now);
@@ -359,16 +417,34 @@ class SessionSupervisor {
     return const [hold, SupervisorAction(SupervisorActionKind.giveUp)];
   }
 
+  void _pruneSwitches(int now) => _switches.removeWhere(
+      (t) => intel
+          ? !FailoverClock.within(
+              now, t, tuning.switchWindow.inMilliseconds + 1)
+          : now - t > tuning.switchWindow.inMilliseconds);
+
+  bool _dwellBlocks(int now) =>
+      _connectedAt > 0 &&
+      _within(now, _connectedAt, tuning.minDwell) &&
+      _switches.isNotEmpty;
+
+  /// Milliseconds of dwell left when ONLY the dwell stands between this
+  /// recovery and a failover (switch budget left), else null.
+  int? _dwellLeft(int now) {
+    _pruneSwitches(now);
+    if (_switches.length >= tuning.maxSwitches) return null;
+    if (!_dwellBlocks(now)) return null;
+    final left = tuning.minDwell.inMilliseconds -
+        FailoverClock.ageMs(now, _connectedAt)!;
+    return left > 0 ? left : null;
+  }
+
   RouteCandidate? _nextFailover(int now, [FailoverEvidenceSource? ev]) {
-    _switches.removeWhere((t) => now - t > tuning.switchWindow.inMilliseconds);
+    _pruneSwitches(now);
     if (_switches.length >= tuning.maxSwitches) return null;
     // Minimum dwell: a route that just came up is retried, not abandoned
     // — unless it never worked (connectedAt 0).
-    if (_connectedAt > 0 &&
-        now - _connectedAt < tuning.minDwell.inMilliseconds &&
-        _switches.isNotEmpty) {
-      return null;
-    }
+    if (_dwellBlocks(now)) return null;
     final ranked = FailoverRanker.rank(
       base: _failover,
       failed: route,
@@ -378,7 +454,8 @@ class SessionSupervisor {
       realFailureAt: _realFailureAt,
       failedInSession: [
         for (final f in _failedInSession)
-          if (now - f.at <= failoverTuning.correlationWindow.inMilliseconds)
+          if (_within(now, f.at,
+              failoverTuning.correlationWindow + const Duration(milliseconds: 1)))
             f.route,
       ],
       tuning: failoverTuning,
@@ -388,7 +465,7 @@ class SessionSupervisor {
     for (final r in ranked.order) {
       if (r == route) continue;
       final left = _leftAt[r.key];
-      if (left != null && now - left < tuning.returnCooldown.inMilliseconds) {
+      if (left != null && _within(now, left, tuning.returnCooldown)) {
         continue;
       }
       chosen = r;
