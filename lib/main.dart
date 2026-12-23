@@ -65,6 +65,7 @@ Future<void> main() async {
     ShadowHub.instance.bind(
       session: shadowEngine.shadowSnapshot,
       environment: readShadowEnvironment,
+      failoverDecisions: () => shadowEngine.ahreFailoverDecisions,
     );
   }
   await ShadowHub.instance.load();

@@ -759,3 +759,129 @@ feed on/off, self-test report before and after, `aethone/engine` log lines
 * Network identity hardening (F7) — needs device data on id collisions.
 * Raising Shadow's weight in IAPE — not supported by the simulation.
 * Separate-process shadow engines — unchanged reasoning (§14.9, §15.8).
+
+## 16. Hardening round (2026-12) — audit, fixes, harder simulation
+
+Scope: review of `lib/connection/shadow/*`, `lib/connection/ahre/*`
+(supervisor, failover intelligence), the IAPE evidence seam, the Shadow UI,
+`NetworkContextProbe.kt` and the adapter glue. Rule of the round: fix bugs
+first (red test → fix), then make existing logic smarter only where the
+simulator or tests show it, bounded and behind a kill switch. No new
+probing, no new destinations, no change to VpnService / WFP / Kill Switch /
+Family Shield. Physical devices: **not tested**.
+
+### 16.1 Bugs found and fixed (each with a regression test written red first)
+
+| id | sev | where | root cause | fix | test |
+|---|---|---|---|---|---|
+| B1 | high | adapter ↔ supervisor | the AHRE recovery loop never sent network events to the supervisor (only tunDown / recoveryOk / recoveryFailed), so after Wi-Fi → other network it kept reading the old network's Shadow evidence (the hub still matched the session key until its next round) and kept old quarantines / correlations | the adapter reads the device network before every decision and calls `SessionSupervisor.observeNetwork(key)`; another key ⇒ evidence never read again this session and old facts forgotten; unreadable ⇒ evidence suppressed for that decision | `ahre_hardening_test` B1 ×2, fuzz «no cross-network read», sim H4 (xnet 2 → 0) |
+| B2 | med | supervisor | the minimum dwell returned «no failover» and `_recover` turned that into **giveUp** — a fresh failover target that died inside its first minute ended the session although the switch budget allowed another route | wait out the rest of the dwell once per connection with a same-route dial, then the normal rule | B2 ×3 (incl. kill switch), sim H1 |
+| B3 | med | supervisor, ranker | wall-clock stamps; a backward jump made every age negative, so switch budget, return cooldown and quarantine stayed in force for the size of the jump (hours) | root cause: the adapter stamps with `MonotoneClock` (never back; sleep still counts via the wall delta). Defence in depth: the supervisor detects a backward jump and **rebases** stored stamps (ages preserved); the ranker treats a far-future stamp as not quarantined. Expiring instead of rebasing was tried first and rejected: sim H7 showed 4 switches / 2 oscillations | B3 ×4, `MonotoneClock` test, sim H7 = control H7c |
+| B4 | med | Shadow hub | Auto evidence (and per-network memory) were served for `c:unknown:*`, the key every unidentified network shares (Android read failure; Windows has no network-context reader) | `ShadowAutoPolicy.identifiable()`; no evidence and no memory under that key (Shadow still measures and shows) | `shadow_v2_integration_test` B4, `shadow_hardening_test` |
+| B7 | low-med | ranker | a shared-dependency verdict that rested on Shadow alone still demoted the user's pinned route (violated «pinned never demoted on Shadow evidence») | pinned is exempt when the attribution came from Shadow; real correlated failures still demote it | B7 ×2, ranker fuzz invariant 3 |
+| B9 | med | adapter ↔ supervisor | a dial that failed because the network was disrupted / unusable was quarantined and correlated as a route failure (unknown treated as failure; could blame the shared WARP leg) | the adapter marks such a failure `inconclusive`; it costs retry budget but is neither quarantine nor correlation | B9 ×2 (with control) |
+| B10 | low | Settings page | the self-test was called without the session's failover decisions, so it always reported «none this session» | the hub is bound to the adapter's decisions reader | `shadow_hardening_test` B10 |
+| B11 | med | IAPE `onDegraded` | same class as B3: a backward jump pinned `giveUp` for the size of the jump | stamps more than 2 s in the future are clamped to now (budget still spent right after the jump; frees one window later) | `iape_engine_test` B11 |
+| sim | — | `test/support/failover_sim.dart` | the OS-sensor loop jumped past an action scheduled by a transition and spun forever (latent; reached by H6) | re-plan after each sensed transition | H6 |
+
+Reviewed and left as is (documented): IAPE's `_recentSwitches` also counts
+same-candidate retries (an intentional degradation budget, bounded);
+`coreDied/tunDown` after a give-up would restart recovery in the pure
+supervisor, but the adapter drops the supervisor on give-up (unreachable);
+Shadow point estimates with small n are gated by n_eff ≥ 3, ≥ 3 rounds,
+confidence ≥ 0.45 and weigh ≤ 0.5 pseudo-attempts (no change needed).
+
+### 16.2 Improvements (behind `AETHONE_AHRE_HARDENING`, default on)
+
+* **Dwell wait** (B2) — bounded: once per connection, ≤ the dwell (60 s).
+* **Jump-safe time** (B3/B11).
+* **Failure memory (I2)** — after its 3-minute quarantine a route whose
+  REAL dial failed in this session (and has not worked since) is dialled
+  after clean routes for 15 minutes (`failedEarlier`): soft (never removed),
+  ahead of quarantined / Shadow-bad routes, never promoted on Shadow
+  «works» (real > Shadow). Justified by H7c (v3: back to the dead Tor route
+  after its quarantine, 3 switches, 1 oscillation, give-up; §16: recovers,
+  0 oscillations).
+* **Inconclusive dials** (B9) and **network observation** (B1).
+
+`--dart-define=AETHONE_AHRE_HARDENING=false` restores v3 exactly
+(supervisor, ranker, IAPE clamp, adapter stamps); B1's network observation
+and B4 only ever REMOVE evidence and stay with `AETHONE_AHRE_FAILOVER_INTEL`
+/ the Shadow auto-feed switches. `AETHONE_AHRE_FAILOVER_INTEL=false` is
+still v2 exactly.
+
+### 16.3 Simulation (SIMULATED, `test/ahre_failover_sim_v4_test.dart`)
+
+v2 = intel off; v3 = intel on, hardening off (pre-§16 adapter); §16 = both on.
+rec = recovered by the horizon; TTR from first failure; sw switches; osc
+A→B→A; wrong = switches against the truth; xnet = decisions that used
+evidence while on another network.
+
+| scenario | v2 | v3 | v3 + §16 |
+|---|---|---|---|
+| H1 fresh target dies (sweep 100–298 s, 100 runs) | rec 96% · sw 1.96 | rec 96% · sw 1.96 | **rec 100%** · sw 2 |
+| H2 30% probe loss, nothing down (50 seeds) | dials 3.40 · sw 0 | same | same |
+| H3 15% timeouts, Tor fails at 300 s (50) | rec 100% · TTR 54 s | same | same |
+| H4 network change, stale evidence (prod path) | rec 0% · wrong 2 | rec 0% · wrong 2 · **xnet 2** | **rec 100% · TTR 92 s · wrong 1 · xnet 0** |
+| H5 rapid flips A↔B ×4 | rec 100% · sw 0 | same | same |
+| H6 flapping 12 s / 45 s (OS sees) | rec 100% · dials 12 | same | same |
+| H7c three failures, no jump | rec 0% · osc 1 | rec 0% · sw 3 · osc 1 | **rec 100% · sw 3 · osc 0** |
+| H7 same + clock −1 h at 600 s | rec 0% · osc 1 | rec 0% · sw 2 | **rec 100% (= H7c)** |
+| H8 evidence appears mid-recovery | rec 0% | rec 100% · TTR 55 s | same |
+| H9 Shadow says B fine, B fails for real | rec 100% · TTR 107 s | same | same |
+| H10 WARP fails, evidence wrong 20% (200) | rec 0% | rec 99% · TTR 77 s | same |
+
+The §15 table (S1–S8) is unchanged with §16 on. The simulator asserts
+«never worse than v3» (recovery, oscillation, wrong attribution; switches
+and TTR when recovery is equal) and xnet = 0 for every H row.
+
+### 16.4 Property / fuzz tests (`test/ahre_hardening_test.dart`)
+
+Ranker, 4 000 random inputs: result is a permutation of the admitted set
+minus the failed route; deterministic (order + record); pinned never
+`shadowBad` and never demoted by Shadow-only attribution; only routes with
+Shadow «works» move ahead of a route they followed, by ≤ `maxPromote`;
+no evidence + no real correlation ⇒ attribution unknown; under-weight
+observations change nothing. Supervisor, 400 random storms with evidence,
+network flips and inconclusive dials: never > 2 switches per 10 min, only
+admitted routes, ≤ 16 decisions kept, zero evidence reads after a network
+change.
+
+### 16.5 «Why Auto last switched routes» (UI)
+
+One sentence on the Shadow page (bottom card) for the newest decision of
+the live AHRE session, from `FailoverWhy.of(record)`: network down / a part
+several routes share (WARP) / background checks saw it working — «a hint,
+not a guarantee», shown only when that evidence actually moved the route /
+a route that just failed was tried later / usual order / no alternative.
+No route, host, network id or number is shown. Strings in fa, en, ru, zh,
+tk; RTL via the existing `SettingInfoText`. Shots checked: fa + en, light +
+dark (the shot harness font has no CJK/Cyrillic/Turkmen glyphs, so ru/zh/tk
+were checked by the string-completeness test, not visually).
+
+### 16.6 F7 (network-id collision on default-addressed Wi-Fi) — evaluated, deferred
+
+Candidate non-identifying discriminators: the delegated IPv6 /64 prefix
+(rotates at many ISPs — would split one network into many and reset its
+learning), gateway MAC / BSSID / SSID (need location permission or are not
+readable on Android 10+, and are identifying), MTU / interface name (no
+entropy). None is both stable and safe, and adding material to the hash
+changes every existing id (learning reset) unless a two-key migration is
+added, which cannot be validated without devices. Mitigations already in
+place: the id needs a gateway or DNS server, Shadow evidence must be < 30
+min old and ≥ 3 rounds, and §16 B1 drops evidence on any key change.
+
+### 16.7 Security / privacy review
+
+No new sockets, destinations, probes or DNS lookups; the adapter's extra
+`networkContext` read is the existing on-demand platform call (hashed id,
+800 ms timeout). Decision records, logs and the new UI line carry route
+keys / reason codes only (UI: not even those). No SSID, host, address,
+bridge or destination is read, stored or shown. Kill Switch, Protection
+Hold, VpnService, WFP and Family Shield code paths are untouched; every
+recovery action is still preceded by `holdFailClosed`.
+
+### 16.8 Deferred
+
+F7 (above); separate-process shadow engines (§15.9); a monotonic boot-time
+clock from native (CLOCK_BOOTTIME) — `MonotoneClock` approximates it.

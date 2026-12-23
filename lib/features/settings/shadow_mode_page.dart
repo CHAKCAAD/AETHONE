@@ -23,6 +23,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../../connection/ahre/failover_intel.dart' show FailoverWhy;
 import '../../connection/connection_store.dart';
 import '../../connection/shadow/shadow_hub.dart';
 import '../../connection/shadow/shadow_selftest.dart';
@@ -253,6 +254,13 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // docs §16 — «why Auto chose this fallback»: one plain
+              // sentence for the newest automatic switch of this session
+              // (no route, host, network or number is shown).
+              if (_switchWhy(t, hub) case final why?) ...[
+                SettingInfoText('${t.shadowWhyTitle}\n$why'),
+                const SubSectionDivider(),
+              ],
               // docs §15.6 — repeatable on-device check; the report is
               // privacy-safe (counts, states, route keys only).
               SettingActionButton(
@@ -368,6 +376,19 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
               : t.shadowNetMemory(name, (e.value.successRate! * 100).round(),
                   e.value.latencyMs!.round()),
     ];
+  }
+
+  String? _switchWhy(AppStrings t, ShadowHub hub) {
+    final d = hub.failoverDecisions;
+    return switch (FailoverWhy.of(d.isEmpty ? null : d.last)) {
+      null => null,
+      FailoverWhy.networkDown => t.shadowWhyNetworkDown,
+      FailoverWhy.sharedPart => t.shadowWhySharedPart,
+      FailoverWhy.shadowSawWorking => t.shadowWhyShadowSaw,
+      FailoverWhy.avoidedRecentFailure => t.shadowWhyAvoidedFailure,
+      FailoverWhy.usualOrder => t.shadowWhyUsualOrder,
+      FailoverWhy.noAlternative => t.shadowWhyNoAlternative,
+    };
   }
 
   Widget _info(String key, String icon, String title, String value) =>

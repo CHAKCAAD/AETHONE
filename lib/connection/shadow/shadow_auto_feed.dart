@@ -149,6 +149,12 @@ abstract final class ShadowAutoPolicy {
   static const Duration maxAge = Duration(minutes: 30);
   static const Duration wideWindow = Duration(minutes: 10);
 
+  /// docs §16 (B4): whether [networkKey] names a network Shadow evidence
+  /// may be fed for. The unknown-transport class key is shared by every
+  /// network the platform could not read, so it never qualifies.
+  static bool identifiable(String networkKey) =>
+      networkKey.isNotEmpty && !networkKey.startsWith('c:unknown');
+
   /// Builds the evidence from the advisory entries + history. Pure.
   static ShadowAutoEvidence build({
     required List<ShadowAdvisoryEntry> entries,

@@ -70,9 +70,19 @@ void main() {
       for (final light in [false, true]) {
         AethThemeSync.palette = light ? AethPal.light : AethPal.night;
         AethThemeSync.light = light;
-        t.view.physicalSize = const Size(402, 2050);
+        t.view.physicalSize = const Size(402, 2400);
         final store = ConnectionStore(engine: EngineNotWiredAdapter());
-        final hub = demoHub();
+        // docs §16: the «why Auto switched» line is in the shots.
+        final hub = demoHub(decisions: const [
+          {
+            'attribution': 'route',
+            'chosen': 'r1:lantern:alone:none',
+            'notes': {
+              'r1:lantern:alone:none': ['shadowGood'],
+            },
+            'evidence': true,
+          },
+        ]);
         await t.pumpWidget(_booth(
             ShadowModeSettingsPage(
                 key: ValueKey('$loc$light'), store: store, hub: hub),

@@ -247,6 +247,10 @@ class IntelligentProtocolEngine {
 
   final List<int> _recentSwitches = [];
 
+  /// docs §16 — `AETHONE_AHRE_HARDENING` (default on); off = v3 exactly.
+  static const bool _hardening =
+      bool.fromEnvironment('AETHONE_AHRE_HARDENING', defaultValue: true);
+
   int get _nowMs => _now().millisecondsSinceEpoch;
 
   IapeCandidate? candidateByKey(String key) {
@@ -649,6 +653,16 @@ class IntelligentProtocolEngine {
   FailoverAction onDegraded(NetworkContext ctx, IapeCandidate current,
       {required Duration uptime, IapeExternalEvidence? external}) {
     final now = _nowMs;
+    // docs §16 (B11): a wall clock set back left every stamp «in the
+    // future», so the budget stayed spent for the size of the jump (hours).
+    // A stamp more than 2 s ahead is clamped to now: the budget is still
+    // spent right after the jump (never loosened) and frees one window
+    // later. Same kill switch as the AHRE hardening.
+    if (_hardening) {
+      for (var i = 0; i < _recentSwitches.length; i++) {
+        if (_recentSwitches[i] - now > 2000) _recentSwitches[i] = now;
+      }
+    }
     _recentSwitches.removeWhere(
         (t) => now - t > tuning.switchWindow.inMilliseconds);
     if (_recentSwitches.length >= tuning.maxSwitchesInWindow) {

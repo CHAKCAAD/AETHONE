@@ -205,8 +205,12 @@ class ShadowHub extends ChangeNotifier {
   /// that network and is not empty. Built fresh from the history (pure;
   /// microseconds). See shadow_auto_feed.dart for every gate.
   /// docs §15.6 — inputs for the on-device self-test (privacy-safe report).
+  ///
+  /// docs §16 (B10): the decisions default to the bound reader — the
+  /// Settings page called this without them, so the self-test always said
+  /// «none this session».
   ShadowSelfInputs selfTestInputs({
-    List<Map<String, Object?>> failoverDecisions = const [],
+    List<Map<String, Object?>>? failoverDecisions,
   }) => ShadowSelfInputs(
     enabled: _enabled,
     autoFeedFlag: ShadowFlags.autoFeed,
@@ -217,12 +221,29 @@ class ShadowHub extends ChangeNotifier {
     currentNetworkKey: _lastNetworkKey,
     bytesEstimate: _bytesEstimate,
     roundsRun: _round,
-    failoverDecisions: failoverDecisions,
+    failoverDecisions: failoverDecisions ?? _safeDecisions(),
   );
+
+  /// docs §16 — the live AHRE session's failover decisions (route keys
+  /// and reason codes only; empty when none / not bound).
+  List<Map<String, Object?>> get failoverDecisions => _safeDecisions();
+
+  List<Map<String, Object?>> Function() _decisions = () => const [];
+  List<Map<String, Object?>> _safeDecisions() {
+    try {
+      return _decisions();
+    } catch (_) {
+      return const [];
+    }
+  }
 
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
     if (!autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
+    // docs §16 (B4): an unidentified network ('c:unknown:*' — the platform
+    // read failed, or Windows, which has no network-context reader) is not
+    // ONE network: evidence filed under it may come from any network.
+    if (!ShadowAutoPolicy.identifiable(networkKey)) return null;
     final e = ShadowAutoPolicy.build(
       entries: _advisory.entries,
       samples: _history.samples,
@@ -250,9 +271,11 @@ class ShadowHub extends ChangeNotifier {
   void bind({
     required ShadowSessionReader session,
     ShadowEnvironmentReader? environment,
+    List<Map<String, Object?>> Function()? failoverDecisions,
   }) {
     _session = session;
     if (environment != null) _env = environment;
+    if (failoverDecisions != null) _decisions = failoverDecisions;
   }
 
   Future<void> load() async {
@@ -703,6 +726,9 @@ class ShadowHub extends ChangeNotifier {
           calibration.observe(key, e.score!.successRate!, p.ok!);
         }
       }
+      // docs §16 (B4): no per-network memory under the key every
+      // unidentified network shares.
+      if (!ShadowAutoPolicy.identifiable(net)) return;
       _history.memory
           .observe(net, key, okShare: p.ok!, latencyMs: p.latencyMs, nowMs: now);
     });

@@ -88,8 +88,13 @@ class SimResult {
     required this.dials,
     required this.endRoute,
     required this.decisions,
+    this.crossNetEvidence = 0,
   });
   final bool recovered;
+
+  /// Decisions that used Shadow evidence while the device was on another
+  /// network than the session's (production flips only).
+  final int crossNetEvidence;
 
   /// From the first failed health check to the first connected state on a
   /// working route (or to the horizon when never recovered).
@@ -121,6 +126,10 @@ class FailoverSim {
     this.seed = 1,
     this.networkSwitchAtMs,
     this.pinnedKey,
+    this.lossRate = 0,
+    this.clockJumpAtMs,
+    this.clockJumpMs = 0,
+    this.prodFlipsAtMs = const [],
   });
 
   /// routes[0] is the live route; the rest is the admitted failover list in
@@ -141,16 +150,48 @@ class FailoverSim {
   final int? networkSwitchAtMs;
   final String? pinnedKey;
 
-  SimResult run({required bool intel}) {
+  /// docs §16 — harder conditions:
+  /// [lossRate]: share of health checks of a WORKING active route that
+  /// still fail (intermittent / partial loss, slow-but-alive timeouts).
+  final double lossRate;
+
+  /// The wall clock that stamps events jumps by [clockJumpMs] (negative =
+  /// set back) at [clockJumpAtMs]; the simulation's own time stays true.
+  final int? clockJumpAtMs;
+  final int clockJumpMs;
+
+  /// PRODUCTION network changes: the device moves to another network at
+  /// each of these times (A→B→A…). As in the adapter's AHRE loop, the
+  /// supervisor gets NO network event — only a tunDown (the tunnel dies
+  /// with the old network) — and, with the §16 adapter, observeNetwork().
+  final List<int> prodFlipsAtMs;
+
+  /// The network key at [t] for [prodFlipsAtMs].
+  String netKeyAt(int t) =>
+      prodFlipsAtMs.where((f) => f <= t).length.isEven ? 'net-A' : 'net-B';
+
+  /// [hardening] false = the v3 supervisor and the pre-§16 adapter (no
+  /// network observation, every failed dial conclusive).
+  SimResult run({required bool intel, bool hardening = true}) {
     final rng = Random(seed);
+    final lossRng = Random(seed * 31 + 7);
     final live = routes.first;
     final sup = SessionSupervisor(
       failoverRoutes: routes,
       intel: intel,
+      hardening: hardening,
       evidence: evidence == null ? null : () => evidence!(_now, rng),
       pinnedKey: pinnedKey,
     );
     _now = 0;
+    final observe = intel && hardening;
+    int stamp(int t) =>
+        clockJumpAtMs != null && t >= clockJumpAtMs! ? t + clockJumpMs : t;
+    void look() {
+      if (observe) sup.observeNetwork(netKeyAt(_now));
+    }
+    var flipIdx = 0;
+    look();
     sup.on(SupervisorEvent(SupervisorEventKind.connected, 0, route: live));
     RouteCandidate? active = live;
     var connected = true;
@@ -165,7 +206,14 @@ class FailoverSim {
     var gaveUp = false;
     var switchDone = false;
 
+    var crossNet = 0;
+    Object? seenDecision;
     void apply(List<SupervisorAction> acts) {
+      final dec = sup.lastDecision;
+      if (dec != null && !identical(dec, seenDecision)) {
+        seenDecision = dec;
+        if (dec.evidenceUsed && netKeyAt(_now) != 'net-A') crossNet++;
+      }
       for (final a in acts) {
         switch (a.kind) {
           case SupervisorActionKind.startGrace:
@@ -218,36 +266,59 @@ class FailoverSim {
       if (networkSwitchAtMs != null && !switchDone) {
         cands.add(networkSwitchAtMs!);
       }
+      if (flipIdx < prodFlipsAtMs.length) cands.add(prodFlipsAtMs[flipIdx]);
       final t = cands.reduce(min);
       // OS network sensor transitions between _now and t (1 s resolution).
+      var sensed = false;
       if (osSeesNetwork) {
-        for (var s = _now + 1000; s <= t; s += 1000) {
+        for (var s = _now + 1000; s <= t && !sensed; s += 1000) {
           final up = truth('net', s);
           if (up != netWasUp) {
             _now = s;
             netWasUp = up;
             apply(sup.on(SupervisorEvent(
               up ? SupervisorEventKind.networkUsable : SupervisorEventKind.networkLost,
-              s,
+              stamp(s),
             )));
             if (!up) {
               pendingDial = null;
               connected = false;
               failAt ??= s;
             }
+            // §16 sim fix: re-plan from here — an action scheduled by this
+            // transition may fall before t (v3 jumped past it and spun).
+            sensed = true;
           }
         }
       }
+      if (sensed) continue;
       _now = max(_now, t);
       if (_now >= horizonMs) break;
       if (networkSwitchAtMs == _now && !switchDone) {
         switchDone = true;
-        apply(sup.on(SupervisorEvent(SupervisorEventKind.networkSwitched, _now)));
+        apply(sup.on(SupervisorEvent(
+            SupervisorEventKind.networkSwitched, stamp(_now))));
+        continue;
+      }
+      if (flipIdx < prodFlipsAtMs.length && prodFlipsAtMs[flipIdx] == _now) {
+        flipIdx++;
+        // The tunnel dies with the old network; the adapter's loop starts.
+        if (connected || pendingDial != null) {
+          failAt ??= _now;
+          recoveredAt = null;
+          connected = false;
+          pendingDial = null;
+          graceAt = null;
+          look();
+          apply(sup.on(SupervisorEvent(SupervisorEventKind.tunDown, stamp(_now))));
+        }
         continue;
       }
       if (graceAt == _now) {
         graceAt = null;
-        apply(sup.on(SupervisorEvent(SupervisorEventKind.graceExpired, _now)));
+        look();
+        apply(sup.on(SupervisorEvent(
+            SupervisorEventKind.graceExpired, stamp(_now))));
         continue;
       }
       if (pendingDial != null && pendingDial!.at == _now) {
@@ -255,6 +326,7 @@ class FailoverSim {
         pendingDial = null;
         dials++;
         // The dial takes time; its outcome is the truth at its end.
+        final start = _now;
         final okNow = routeWorks(d.route, truth, _now);
         final end = _now + (okNow ? dialOkMs : dialFailMs);
         final ok = routeWorks(d.route, truth, end);
@@ -263,9 +335,17 @@ class FailoverSim {
           active = d.route;
           connected = true;
           recoveredAt ??= failAt == null ? null : _now;
-          apply(sup.on(SupervisorEvent(SupervisorEventKind.recoveryOk, _now, route: d.route)));
+          apply(sup.on(SupervisorEvent(
+              SupervisorEventKind.recoveryOk, stamp(_now), route: d.route)));
         } else {
-          apply(sup.on(SupervisorEvent(SupervisorEventKind.recoveryFailed, _now)));
+          // The adapter sees a disruption only when the OS reports one.
+          final inconclusive = hardening &&
+              osSeesNetwork &&
+              (!truth('net', start) || !truth('net', end));
+          look();
+          apply(sup.on(SupervisorEvent(
+              SupervisorEventKind.recoveryFailed, stamp(_now),
+              inconclusive: inconclusive)));
         }
         if (nextHealth < _now) nextHealth = _now + healthEveryMs;
         continue;
@@ -273,14 +353,15 @@ class FailoverSim {
       if (nextHealth == _now) {
         nextHealth += healthEveryMs;
         if (connected && active != null) {
-          final ok = routeWorks(active, truth, _now);
-          if (!ok) failAt ??= _now;
-          if (ok && failAt != null && recoveredAt == null) {
+          final works = routeWorks(active, truth, _now);
+          final ok = works && !(lossRate > 0 && lossRng.nextDouble() < lossRate);
+          if (!works) failAt ??= _now;
+          if (works && failAt != null && recoveredAt == null) {
             recoveredAt = _now; // came back by itself on the same route
           }
           apply(sup.on(SupervisorEvent(
             ok ? SupervisorEventKind.healthOk : SupervisorEventKind.healthFail,
-            _now,
+            stamp(_now),
           )));
         }
       }
@@ -295,6 +376,7 @@ class FailoverSim {
       dials: dials,
       endRoute: connected ? active?.key : null,
       decisions: List.of(sup.decisions),
+      crossNetEvidence: crossNet,
     );
   }
 
