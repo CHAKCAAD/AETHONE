@@ -70,6 +70,18 @@ int main() {
   CHECK(UniqueOwner(u6, false, 4, kTun4, 3478, 0) == 0);
   std::vector<OwnerRow> v4only = {R(4, kTun4, 40000, 443, 90)};
   CHECK(UniqueOwner(v4only, true, 6, kTun6, 40000, 443) == 0);
+  // dual-stack: an IPv4 flow owned by a v6 socket (v4-mapped row)
+  uint8_t mapped[16];
+  MappedV4(kTun4, mapped);
+  CHECK(mapped[10] == 0xff && mapped[11] == 0xff && mapped[12] == 172 && mapped[15] == 1);
+  std::vector<OwnerRow> ds = {R(6, mapped, 51000, 443, 55)};
+  CHECK(UniqueOwner(ds, true, 6, mapped, 51000, 443, false) == 55);
+  // a [::] wildcard (could be v6-only) never answers a mapped v4 query
+  std::vector<OwnerRow> ws = {R(6, kAny6, 5000, 0, 56)};
+  CHECK(UniqueOwner(ws, false, 6, mapped, 5000, 0, false) == 0);
+  CHECK(UniqueOwner(ws, false, 6, mapped, 5000, 0, true) == 56);
+  CHECK(CombineOwners(0, 7) == 7 && CombineOwners(7, 0) == 7 && CombineOwners(7, 7) == 7);
+  CHECK(CombineOwners(7, 8) == 0);  // v4 row and mapped row disagree: unknown
   // bad input
   CHECK(UniqueOwner(s6, true, 5, kTun6, 40000, 443) == 0);
   CHECK(UniqueOwner(s6, true, 6, nullptr, 40000, 443) == 0);

@@ -9,9 +9,12 @@
 //     given); LISTEN rows and PID 0 (TIME_WAIT / closing) never answer;
 //   * UDP: an exact local-address row wins over a wildcard (0.0.0.0 / ::)
 //     one; two processes sharing the port (SO_REUSEADDR) = ambiguous = 0;
-//   * IPv4 and IPv6 rows never match each other (a dual-stack [::] socket
-//     carrying an IPv4 flow is not resolved: 0, i.e. "unknown owner", which
-//     a quota never refuses).
+//   * IPv4 and IPv6 rows never match each other directly. A dual-stack
+//     socket carrying an IPv4 flow is listed in the IPv6 table with the
+//     v4-mapped address (::ffff:a.b.c.d): MappedV4 builds that address and
+//     the caller asks the v6 rows with allowWildcard=false (an exact mapped
+//     row is as certain as a v4 row; a [::] wildcard could be a v6-only
+//     socket and is never taken for a v4 flow).
 #pragma once
 
 #include <cstdint>
@@ -31,7 +34,11 @@ struct OwnerRow {
 
 // 0 = no unique owner
 uint32_t UniqueOwner(const std::vector<OwnerRow>& rows, bool tcp, int family, const uint8_t* addr, uint16_t localPort,
-                     uint16_t remotePort);
+                     uint16_t remotePort, bool allowWildcard = true);
+// ::ffff:a.b.c.d for a 4-byte address
+void MappedV4(const uint8_t v4[4], uint8_t out[16]);
+// combines two strict answers: 0 when both answered differently
+uint32_t CombineOwners(uint32_t a, uint32_t b);
 
 }  // namespace winnet
 }  // namespace aethone

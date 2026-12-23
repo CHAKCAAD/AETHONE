@@ -26,7 +26,7 @@ void Fold(uint32_t* acc, uint32_t pid) {
 }  // namespace
 
 uint32_t UniqueOwner(const std::vector<OwnerRow>& rows, bool tcp, int family, const uint8_t* addr, uint16_t localPort,
-                     uint16_t remotePort) {
+                     uint16_t remotePort, bool allowWildcard) {
   if (addr == nullptr || (family != 4 && family != 6)) return 0;
   const size_t n = Len(family);
   uint32_t exact = 0, wildcard = 0;
@@ -44,8 +44,21 @@ uint32_t UniqueOwner(const std::vector<OwnerRow>& rows, bool tcp, int family, co
     }
   }
   if (exact != 0) return exact == UINT32_MAX ? 0 : exact;
-  if (tcp) return 0;
+  if (tcp || !allowWildcard) return 0;
   return wildcard == UINT32_MAX ? 0 : wildcard;
+}
+
+void MappedV4(const uint8_t v4[4], uint8_t out[16]) {
+  std::memset(out, 0, 16);
+  out[10] = 0xff;
+  out[11] = 0xff;
+  std::memcpy(out + 12, v4, 4);
+}
+
+uint32_t CombineOwners(uint32_t a, uint32_t b) {
+  if (a == 0) return b;
+  if (b == 0 || a == b) return a;
+  return 0;
 }
 
 }  // namespace winnet

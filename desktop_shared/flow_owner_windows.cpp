@@ -326,14 +326,15 @@ bool ReadStrict(bool tcp, int family, std::vector<OwnerRow>* out) {
   return false;
 }
 
-uint32_t StrictPid(int family, bool tcp, const uint8_t* addr, uint16_t localPort, uint16_t remotePort) {
+uint32_t StrictPid(int family, bool tcp, const uint8_t* addr, uint16_t localPort, uint16_t remotePort,
+                   bool allowWildcard = true) {
   if (family != 4 && family != 6) return 0;
   g_strict_lookups.fetch_add(1);
   StrictTable& t = g_strict[(tcp ? 0 : 1) + (family == 6 ? 2 : 0)];
   std::lock_guard<std::mutex> lock(g_strict_mutex);
   const int64_t now = NowMs();
   for (int pass = 0; pass < 2; ++pass) {
-    const uint32_t pid = UniqueOwner(t.rows, tcp, family, addr, localPort, remotePort);
+    const uint32_t pid = UniqueOwner(t.rows, tcp, family, addr, localPort, remotePort, allowWildcard);
     if (pid != 0) {
       g_strict_hits.fetch_add(1);
       return pid;
@@ -349,7 +350,14 @@ uint32_t StrictPid(int family, bool tcp, const uint8_t* addr, uint16_t localPort
 
 std::string FlowOwnerPathStrict(int family, bool tcp, const uint8_t* localAddr, uint16_t localPort,
                                 uint16_t remotePort) {
-  const uint32_t pid = StrictPid(family, tcp, localAddr, localPort, remotePort);
+  uint32_t pid = StrictPid(family, tcp, localAddr, localPort, remotePort);
+  if (family == 4 && localAddr != nullptr) {
+    // a dual-stack socket lists its IPv4 connection in the v6 table as
+    // ::ffff:a.b.c.d — exact mapped rows only; both answers must agree
+    uint8_t mapped[16];
+    MappedV4(localAddr, mapped);
+    pid = CombineOwners(pid, StrictPid(6, tcp, mapped, localPort, remotePort, false));
+  }
   if (pid == 0 || pid == GetCurrentProcessId()) return "";
   return ProcessPath(pid);
 }
