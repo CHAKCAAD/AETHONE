@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 #include "flow_owner_windows.h"
+#include "owner_match.h"
 
 namespace aethone {
 namespace winnet {
@@ -236,6 +237,126 @@ std::string LoopbackClientOwnerPath(uint16_t clientPort, uint16_t serverPort) {
   const DWORD pid = OwnerPid(true, loop, clientPort, serverPort);
   if (pid == GetCurrentProcessId()) return "";  // our own probes
   return ProcessPath(pid);
+}
+
+// ---- SDM S3.5: the strict owner (quota decisions) --------------------------
+// Separate snapshots of the four owner tables as OwnerRow (v4 + v6), read
+// only when a quota decision asks (AnyRefuse) — the routing lookup above is
+// untouched. UniqueOwner (owner_match.h) answers only an unambiguous PID.
+namespace {
+
+struct StrictTable {
+  std::vector<OwnerRow> rows;
+  int64_t at = -1000000;
+};
+std::mutex g_strict_mutex;
+StrictTable g_strict[4];  // [tcp4, udp4, tcp6, udp6]
+std::atomic<int64_t> g_strict_lookups{0};
+std::atomic<int64_t> g_strict_hits{0};
+
+bool ReadStrict(bool tcp, int family, std::vector<OwnerRow>* out) {
+  const ULONG af = family == 6 ? AF_INET6 : AF_INET;
+  ULONG size = 0;
+  std::vector<unsigned char> buf;
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    const DWORD rc = tcp ? GetExtendedTcpTable(buf.empty() ? nullptr : buf.data(), &size, FALSE, af,
+                                               TCP_TABLE_OWNER_PID_ALL, 0)
+                         : GetExtendedUdpTable(buf.empty() ? nullptr : buf.data(), &size, FALSE, af,
+                                               UDP_TABLE_OWNER_PID, 0);
+    if (rc == ERROR_INSUFFICIENT_BUFFER) {
+      buf.resize(size + 4096);
+      size = static_cast<ULONG>(buf.size());
+      continue;
+    }
+    if (rc != NO_ERROR || buf.empty()) return false;
+    out->clear();
+    auto port = [](DWORD p) { return static_cast<uint16_t>(ntohs(static_cast<u_short>(p))); };
+    if (tcp && family == 4) {
+      const auto* t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+        const MIB_TCPROW_OWNER_PID& r = t->table[i];
+        OwnerRow o;
+        o.family = 4;
+        std::memcpy(o.addr, &r.dwLocalAddr, 4);
+        o.localPort = port(r.dwLocalPort);
+        o.remotePort = port(r.dwRemotePort);
+        o.listen = r.dwState == MIB_TCP_STATE_LISTEN;
+        o.pid = r.dwOwningPid;
+        out->push_back(o);
+      }
+    } else if (!tcp && family == 4) {
+      const auto* t = reinterpret_cast<const MIB_UDPTABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+        const MIB_UDPROW_OWNER_PID& r = t->table[i];
+        OwnerRow o;
+        o.family = 4;
+        std::memcpy(o.addr, &r.dwLocalAddr, 4);
+        o.localPort = port(r.dwLocalPort);
+        o.pid = r.dwOwningPid;
+        out->push_back(o);
+      }
+    } else if (tcp) {
+      const auto* t = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+        const MIB_TCP6ROW_OWNER_PID& r = t->table[i];
+        OwnerRow o;
+        o.family = 6;
+        std::memcpy(o.addr, r.ucLocalAddr, 16);
+        o.localPort = port(r.dwLocalPort);
+        o.remotePort = port(r.dwRemotePort);
+        o.listen = r.dwState == MIB_TCP_STATE_LISTEN;
+        o.pid = r.dwOwningPid;
+        out->push_back(o);
+      }
+    } else {
+      const auto* t = reinterpret_cast<const MIB_UDP6TABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+        const MIB_UDP6ROW_OWNER_PID& r = t->table[i];
+        OwnerRow o;
+        o.family = 6;
+        std::memcpy(o.addr, r.ucLocalAddr, 16);
+        o.localPort = port(r.dwLocalPort);
+        o.pid = r.dwOwningPid;
+        out->push_back(o);
+      }
+    }
+    g_reads.fetch_add(1);
+    return true;
+  }
+  return false;
+}
+
+uint32_t StrictPid(int family, bool tcp, const uint8_t* addr, uint16_t localPort, uint16_t remotePort) {
+  if (family != 4 && family != 6) return 0;
+  g_strict_lookups.fetch_add(1);
+  StrictTable& t = g_strict[(tcp ? 0 : 1) + (family == 6 ? 2 : 0)];
+  std::lock_guard<std::mutex> lock(g_strict_mutex);
+  const int64_t now = NowMs();
+  for (int pass = 0; pass < 2; ++pass) {
+    const uint32_t pid = UniqueOwner(t.rows, tcp, family, addr, localPort, remotePort);
+    if (pid != 0) {
+      g_strict_hits.fetch_add(1);
+      return pid;
+    }
+    if (pass == 1 || now - t.at < kTableTtlMs) break;
+    t.at = now;
+    if (!ReadStrict(tcp, family, &t.rows)) break;
+  }
+  return 0;
+}
+
+}  // namespace
+
+std::string FlowOwnerPathStrict(int family, bool tcp, const uint8_t* localAddr, uint16_t localPort,
+                                uint16_t remotePort) {
+  const uint32_t pid = StrictPid(family, tcp, localAddr, localPort, remotePort);
+  if (pid == 0 || pid == GetCurrentProcessId()) return "";
+  return ProcessPath(pid);
+}
+
+std::string LoopbackClientOwnerPathStrict(uint16_t clientPort, uint16_t serverPort) {
+  const uint8_t loop[4] = {127, 0, 0, 1};
+  return FlowOwnerPathStrict(4, true, loop, clientPort, serverPort);
 }
 
 OwnerStats ReadOwnerStats() {

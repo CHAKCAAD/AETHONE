@@ -37,6 +37,14 @@ std::string FlowOwnerPath(bool tcp, const uint8_t localAddr[4], uint16_t localPo
 // The owner of a loopback client connected to one of OUR listeners.
 std::string LoopbackClientOwnerPath(uint16_t clientPort, uint16_t serverPort);
 
+// SDM S3.5 — the owner a QUOTA decision may rely on (owner_match.h): ""
+// unless exactly one process owns a matching socket; family 4 or 6
+// (localAddr = 4 or 16 bytes, network order); never AETHONE itself.
+std::string FlowOwnerPathStrict(int family, bool tcp, const uint8_t* localAddr, uint16_t localPort,
+                                uint16_t remotePort);
+// the same for a loopback client of one of our listeners (the front)
+std::string LoopbackClientOwnerPathStrict(uint16_t clientPort, uint16_t serverPort);
+
 // The image path of a PID (lower-cased UTF-8, cached), "" on failure.
 std::string ProcessPath(uint32_t pid);
 

@@ -1,0 +1,52 @@
+// owner_match.cpp — see owner_match.h.
+#include "owner_match.h"
+
+#include <cstring>
+
+namespace aethone {
+namespace winnet {
+
+namespace {
+
+size_t Len(int family) { return family == 6 ? 16u : 4u; }
+
+bool IsZero(const uint8_t* a, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    if (a[i] != 0) return false;
+  }
+  return true;
+}
+
+// folds one more candidate PID: 0 = none yet, UINT32_MAX = ambiguous
+void Fold(uint32_t* acc, uint32_t pid) {
+  if (*acc == 0) *acc = pid;
+  else if (*acc != pid) *acc = UINT32_MAX;
+}
+
+}  // namespace
+
+uint32_t UniqueOwner(const std::vector<OwnerRow>& rows, bool tcp, int family, const uint8_t* addr, uint16_t localPort,
+                     uint16_t remotePort) {
+  if (addr == nullptr || (family != 4 && family != 6)) return 0;
+  const size_t n = Len(family);
+  uint32_t exact = 0, wildcard = 0;
+  for (const OwnerRow& r : rows) {
+    if (r.family != family || r.localPort != localPort || r.pid == 0) continue;
+    if (tcp) {
+      if (r.listen) continue;
+      if (remotePort != 0 && r.remotePort != remotePort) continue;
+      if (std::memcmp(r.addr, addr, n) != 0) continue;
+      Fold(&exact, r.pid);
+    } else if (std::memcmp(r.addr, addr, n) == 0) {
+      Fold(&exact, r.pid);
+    } else if (IsZero(r.addr, n)) {
+      Fold(&wildcard, r.pid);
+    }
+  }
+  if (exact != 0) return exact == UINT32_MAX ? 0 : exact;
+  if (tcp) return 0;
+  return wildcard == UINT32_MAX ? 0 : wildcard;
+}
+
+}  // namespace winnet
+}  // namespace aethone
