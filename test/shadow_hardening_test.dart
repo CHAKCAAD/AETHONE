@@ -1,6 +1,4 @@
 // docs/shadow-mode.md §16 — Shadow-side regressions of the hardening round.
-import 'package:aethone/connection/shadow/shadow_auto_feed.dart';
-import 'package:aethone/connection/shadow/shadow_history.dart';
 import 'package:aethone/connection/shadow/shadow_hub.dart';
 import 'package:flutter_test/flutter_test.dart';
 

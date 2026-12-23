@@ -154,6 +154,8 @@ void main() {
       expect(hub.samples, isNotEmpty); // still measured and shown
       expect(hub.autoEvidence('c:unknown:v4', flag: true), isNull);
       expect(hub.autoEvidence('c:unknown:dual', flag: true), isNull);
+      // …and no per-network memory is learned under the shared key.
+      expect(hub.selfTestInputs().memory.networks, 0);
     });
 
     test('passive traces are thinned: one per 2 min unless the outcome flips',

@@ -224,6 +224,10 @@ class ShadowHub extends ChangeNotifier {
     failoverDecisions: failoverDecisions ?? _safeDecisions(),
   );
 
+  /// docs §16 — the live AHRE session's failover decisions (route keys
+  /// and reason codes only; empty when none / not bound).
+  List<Map<String, Object?>> get failoverDecisions => _safeDecisions();
+
   List<Map<String, Object?>> Function() _decisions = () => const [];
   List<Map<String, Object?>> _safeDecisions() {
     try {
@@ -722,6 +726,9 @@ class ShadowHub extends ChangeNotifier {
           calibration.observe(key, e.score!.successRate!, p.ok!);
         }
       }
+      // docs §16 (B4): no per-network memory under the key every
+      // unidentified network shares.
+      if (!ShadowAutoPolicy.identifiable(net)) return;
       _history.memory
           .observe(net, key, okShare: p.ok!, latencyMs: p.latencyMs, nowMs: now);
     });
