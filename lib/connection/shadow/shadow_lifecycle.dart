@@ -43,6 +43,8 @@ abstract final class ShadowLifecycle {
     final iape = iapeFlush ?? IapeHub.instance.flushNow;
     final ahre = ahreFlush ?? AhreCoordinator.flushIfLoaded;
     final parts = <Future<void>>[
+      // §17.4: a probe engine never outlives the app's foreground.
+      _guard(s.stopProbeEngine),
       _guard(s.flush),
       _guard(iape),
       _guard(ahre),

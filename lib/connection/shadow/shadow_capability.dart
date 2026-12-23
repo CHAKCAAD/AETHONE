@@ -157,7 +157,22 @@ TraceExpectation exitExpectation(ProtocolId p) => switch (p) {
       _ => TraceExpectation.none,
     };
 
-enum ShadowProbeMethod { socks, wire, none }
+/// v4 — [engine]: brought up in the separate-process probe engine
+/// (probe_engine.dart) and measured end to end through its own listener.
+enum ShadowProbeMethod { socks, wire, engine, none }
+
+/// v4 (docs §17.4) — whether the separate probe engine may run now, and if
+/// not, why (one reason for the whole WARP-alternatives block).
+class ProbeAvailability {
+  const ProbeAvailability.available() : limit = ShadowLimit.none;
+  const ProbeAvailability.unavailable(this.limit);
+
+  final ShadowLimit limit;
+  bool get available => limit == ShadowLimit.none;
+
+  static const ProbeAvailability off =
+      ProbeAvailability.unavailable(ShadowLimit.needsIsolatedEngine);
+}
 
 /// One row of the capability map for the current session.
 class ShadowTarget {
@@ -215,6 +230,19 @@ class ShadowTarget {
 
   bool get probeable => method != ShadowProbeMethod.none;
 
+  /// v4 — measured in the separate probe engine (own process, own WARP
+  /// identity): end-to-end, but not the connection the user runs.
+  bool get viaProbeEngine => method == ShadowProbeMethod.engine;
+
+  /// v4 (docs §17.5) — the best level this row's method can reach. Rows of
+  /// different levels are never compared as equals.
+  MeasurementLevel get ceiling => switch (method) {
+        ShadowProbeMethod.socks || ShadowProbeMethod.engine =>
+          MeasurementLevel.endToEnd,
+        ShadowProbeMethod.wire => MeasurementLevel.edgeReachable,
+        ShadowProbeMethod.none => MeasurementLevel.notEvaluable,
+      };
+
   /// Disjoint failure domains (see [dependsOn]).
   bool independentOf(ShadowTarget o) =>
       dependsOn.isNotEmpty &&
@@ -262,7 +290,42 @@ abstract final class ShadowCapability {
     return s.connectionMode == ConnectionMode.proxy;
   }
 
-  static List<ShadowTarget> map(ShadowSessionSnapshot s) {
+  /// v4 — the probe engine's path is proven only where the app's (and its
+  /// child's) direct sockets leave on the physical network: Android always
+  /// (uid outside its own VpnService), Windows only in proxy mode (no TUN;
+  /// in tunnel mode zeptun's TUN catches every process and the runner's
+  /// bypass relay is TCP-only, so UDP WARP legs cannot be pinned).
+  static bool probePathProven(ShadowSessionSnapshot s) => wirePathProven(s);
+
+  /// v4 — the WARP-family rows the probe engine measures beside [s]: every
+  /// probe tile except the one the session already measures end to end
+  /// (the active route itself, or a composite's WARP leg).
+  static List<({ProtocolId tile, bool h2})> probeTiles(ShadowSessionSnapshot s) {
+    final out = <({ProtocolId tile, bool h2})>[];
+    const tiles = [
+      (tile: ProtocolId.masque, h2: false),
+      (tile: ProtocolId.masque, h2: true),
+      (tile: ProtocolId.wireguard, h2: false),
+      (tile: ProtocolId.gool, h2: false),
+      (tile: ProtocolId.goolClassic, h2: false),
+      (tile: ProtocolId.mim, h2: false),
+    ];
+    bool same(ProtocolId? p, bool h2, ({ProtocolId tile, bool h2}) t) =>
+        p == t.tile && (t.tile != ProtocolId.masque || h2 == t.h2);
+    for (final t in tiles) {
+      if (same(s.modeId, s.h2, t)) continue;
+      if (same(s.legId, s.h2, t)) continue;
+      out.add(t);
+    }
+    return out;
+  }
+
+  /// v4 — the probe-engine row key of a tile (stable, persisted).
+  static String probeKey(ProtocolId tile, bool h2) =>
+      'probe:warp:${tile.name}${tile == ProtocolId.masque ? (h2 ? '-h2' : '-h3') : ''}';
+
+  static List<ShadowTarget> map(ShadowSessionSnapshot s,
+      {ProbeAvailability probe = ProbeAvailability.off}) {
     final mode = s.modeId;
     if (!s.connected || mode == null) {
       return [
@@ -369,6 +432,37 @@ abstract final class ShadowCapability {
       ));
     }
 
+    // (4, v4) the separate-process probe engine: every other WARP-family
+    // protocol, end to end, in its own process (docs §17). One row per
+    // protocol when it may run; one «why not» row otherwise.
+    final pathOk = probePathProven(s);
+    final avail = !pathOk
+        ? const ProbeAvailability.unavailable(ShadowLimit.platformPath)
+        : probe;
+    if (avail.available) {
+      for (final t in probeTiles(s)) {
+        out.add(ShadowTarget(
+          route: ShadowRouteId(probeKey(t.tile, t.h2), protocol: t.tile),
+          category: ShadowCategory.independent,
+          method: ShadowProbeMethod.engine,
+          expectation: TraceExpectation.warp,
+          family: ShadowFamily.warp,
+          dependsOn: const {ShadowFamily.warp},
+          tile: t.tile,
+          h2: t.h2,
+        ));
+      }
+    } else {
+      out.add(ShadowTarget(
+        route: const ShadowRouteId('probe:warp', protocol: ProtocolId.masque),
+        category: ShadowCategory.notEvaluable,
+        method: ShadowProbeMethod.none,
+        limit: avail.limit,
+        family: ShadowFamily.warp,
+        dependsOn: const {ShadowFamily.warp},
+      ));
+    }
+
     // (3) every other family: not evaluable now, with the reason.
     for (final f in ShadowFamily.values) {
       if (covered.contains(f)) continue;
@@ -378,8 +472,10 @@ abstract final class ShadowCapability {
         method: ShadowProbeMethod.none,
         limit: switch (f) {
           ShadowFamily.lantern => ShadowLimit.singleInstanceSidecar,
+          // v4 (docs §17.6): measurable only in an isolated engine AND
+          // only after an informed opt-in (default off, not built yet).
           ShadowFamily.tor || ShadowFamily.psiphon =>
-            ShadowLimit.sharedInProcessCore,
+            ShadowLimit.explicitOptInRequired,
           ShadowFamily.warp => ShadowLimit.sharedInProcessCore,
         },
         family: f,
