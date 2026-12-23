@@ -161,7 +161,7 @@ void main() {
 
   testWidgets('on: current route, verdict, alternatives with reasons',
       (tester) async {
-    tester.view.physicalSize = const Size(402 * 3, 3200 * 3);
+    tester.view.physicalSize = const Size(402 * 3, 4800 * 3); // v4: taller page
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
     final hub = demoHub();
@@ -176,7 +176,8 @@ void main() {
     expect(find.textContaining(t.shadowTrendDegrading(1).split('—').first),
         findsWidgets);
     expect(find.byKey(const ValueKey('shadow-route-leg:warp')), findsOneWidget);
-    expect(find.textContaining(t.shadowLimitShared), findsWidgets);
+    // v4 (§17.6): Tor needs an isolated engine AND informed consent.
+    expect(find.textContaining(t.shadowLimitTorOptIn), findsWidgets);
     expect(find.textContaining(t.shadowLimitSidecar), findsOneWidget);
     expect(find.textContaining('Confidence'), findsWidgets);
     expect(find.text(t.shadowSecVerdict), findsOneWidget);
