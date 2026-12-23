@@ -330,6 +330,7 @@ class ProbeEngine {
     required Future<List<ShadowSample>> Function(
             int port, SocksCredentials? credentials)
         measure,
+    Set<int> avoidPorts = const {},
   }) async {
     if (!ProbeEngineFlags.engine) {
       return const ProbeRunResult(
@@ -341,7 +342,7 @@ class ProbeEngine {
     }
     _busy = true;
     try {
-      return await _run(paths, tile, h2, cancel, measure);
+      return await _run(paths, tile, h2, cancel, measure, avoidPorts);
     } catch (_) {
       return const ProbeRunResult(
           level: MeasurementLevel.notEvaluable,
@@ -399,7 +400,12 @@ class ProbeEngine {
 
   // --------------------------------------------------------------- run
 
+  /// Test seam: the port picker (default: an OS-assigned loopback port).
+  Future<int?> Function()? portPicker;
+
   Future<int?> _freePort() async {
+    final pick = portPicker;
+    if (pick != null) return pick();
     try {
       final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final p = s.port;
@@ -432,6 +438,7 @@ class ProbeEngine {
     bool h2,
     ShadowCancel cancel,
     Future<List<ShadowSample>> Function(int, SocksCredentials?) measure,
+    Set<int> avoidPorts,
   ) async {
     if (!paths.installed) {
       return const ProbeRunResult(
@@ -450,7 +457,11 @@ class ProbeEngine {
           level: MeasurementLevel.notEvaluable,
           limit: ProbeLimit.identityPending);
     }
-    final port = await _freePort();
+    // Ephemeral loopback port, never one of the active session's listeners
+    // (no loop: the probe never measures through the active engine).
+    var port = await _freePort();
+    if (port != null && avoidPorts.contains(port)) port = await _freePort();
+    if (port != null && avoidPorts.contains(port)) port = null;
     if (port == null || cancel.isCancelled) {
       return ProbeRunResult(
           level: MeasurementLevel.notEvaluable,
@@ -491,13 +502,28 @@ class ProbeEngine {
     final serving = Completer<bool>();
     var innerReady = false;
     var exited = false;
+    var hostFailed = false; // «PH fail …»: the host itself could not run
+    var coreStarted = false; // «PH started»: the core job is running
+    var coreEnded = false; // «PH done …»: the core job ended by itself
+    final outDone = Completer<void>();
     final marker = 'socks5 server listening on 127.0.0.1:$port';
     // The core's log is read for FIXED markers only; no line is kept.
     void onErr(String line) {
+      // Only the INNER layer's own ready line counts: «establishing inner
+      // WARP tunnel» means the OUTER layer is up and the inner one is still
+      // being built — outer-only is never the chain working (§17.5).
       if (line.contains('gool ready:') ||
-          line.contains('masque-in-masque ready:') ||
-          line.contains('establishing inner WARP tunnel')) {
+          line.contains('masque-in-masque ready:')) {
         innerReady = true;
+      }
+      // A local listener that could not bind (port taken between pick and
+      // bind) is a PROBE-side fault, never the route's.
+      final low = line.toLowerCase();
+      if (low.contains('bind failed') ||
+          low.contains('failed to bind') ||
+          low.contains('address already in use') ||
+          low.contains('addrinuse')) {
+        hostFailed = true;
       }
       if (line.contains(marker) && !serving.isCompleted) serving.complete(true);
     }
@@ -510,11 +536,16 @@ class ProbeEngine {
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((l) {
+      if (l.startsWith('PH started')) coreStarted = true;
+      if (l.startsWith('PH fail')) hostFailed = true;
+      if (l.startsWith('PH done')) coreEnded = true;
       if ((l.startsWith('PH fail') || l.startsWith('PH done')) &&
           !serving.isCompleted) {
         serving.complete(false);
       }
-    }, onError: (_) {});
+    }, onError: (_) {}, onDone: () {
+      if (!outDone.isCompleted) outDone.complete();
+    });
     unawaited(p.exitCode.then((_) {
       exited = true;
       if (!serving.isCompleted) serving.complete(false);
@@ -541,18 +572,28 @@ class ProbeEngine {
           level: MeasurementLevel.notEvaluable,
           invalid: InvalidReason.cancelled);
     } else if (!up) {
-      // The tunnel never served. A host that died at once (missing symbol,
-      // library) is a probe-side fault; a core that ran out the budget or
-      // ended on its own is the ROUTE failing to come up on this network.
-      final hostFault = exited && bringUpMs < 1500;
-      _noteIdentity(dir.path, tile, h2, ok: false);
+      // Read the host's last markers before classifying (exit can be seen
+      // before its stdout is drained).
+      if (exited) {
+        try {
+          await outDone.future.timeout(const Duration(milliseconds: 500));
+        } catch (_) {}
+      }
+      // The tunnel never served. A host that could not run (missing
+      // library/symbol, refused start, could not drop elevation, died
+      // before the core started) is a probe-side fault → INVALID; a core
+      // that ran out the budget or ended its job on its own is the ROUTE
+      // failing to come up on this network.
+      final hostFault = hostFailed || (exited && !coreStarted);
+      // Only a core that really tried counts toward the identity back-off.
+      if (!hostFault) _noteIdentity(dir.path, tile, h2, ok: false);
       result = ProbeRunResult(
         level: MeasurementLevel.notEvaluable,
         bringUpMs: bringUpMs,
         invalid: hostFault ? InvalidReason.pathUncertain : null,
         failure: hostFault
             ? FailureClass.none
-            : exited
+            : (exited || coreEnded)
                 ? FailureClass.protocolFailure
                 : FailureClass.timeout,
       );

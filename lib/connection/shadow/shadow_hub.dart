@@ -748,6 +748,10 @@ class ShadowHub extends ChangeNotifier {
       cancel: cancel,
       measure: (port, creds) => _probeSocks(t, plan, round, net, cancel,
           port: port, creds: creds, useCreds: true),
+      avoidPorts: {
+        for (final x in ShadowCapability.map(_session()))
+          if (x.port != null) x.port!,
+      },
     );
     _engineLast[t.route.key] = r;
     _bytesEstimate += r.bytesEstimate;

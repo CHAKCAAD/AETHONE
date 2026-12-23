@@ -115,5 +115,5 @@ add_executable(aethone_probe_host WIN32
 target_compile_options(aethone_probe_host PRIVATE /W4)
 target_compile_definitions(aethone_probe_host PRIVATE
   "_CRT_SECURE_NO_WARNINGS" "UNICODE" "_UNICODE")
-target_link_libraries(aethone_probe_host PRIVATE "shell32.lib")
+target_link_libraries(aethone_probe_host PRIVATE "shell32.lib" "advapi32.lib")
 target_link_options(aethone_probe_host PRIVATE "/ENTRY:mainCRTStartup")

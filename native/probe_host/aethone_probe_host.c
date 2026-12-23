@@ -23,7 +23,16 @@
  *            of it and never stores it)
  *
  * Exit codes: 0 done/stopped, 3 job ended with an error, 4 deadline,
- * 2 usage, 5 library/symbol, 6 start refused.
+ * 2 usage, 5 library/symbol, 6 start refused, 7 could not drop elevation.
+ *
+ * Windows: AETHONE runs elevated (requireAdministrator: it owns the TUN),
+ * and a child inherits that token. The probe core must NOT run elevated,
+ * so an elevated host re-launches ITSELF once with a SAFER «normal user»
+ * token at MEDIUM integrity (Administrators deny-only, no admin privileges),
+ * inside a kill-on-close job (the child dies with this wrapper), with the
+ * same std handles, and exits with the child's code. When the token cannot
+ * be lowered the host refuses to run (fail closed: exit 7 → the app files
+ * the run as INVALID, never as a route result).
  *
  * Compiles as C99 (Android NDK clang) and as C on MSVC (Windows runner).
  */
@@ -38,6 +47,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <winsafer.h>
 typedef HMODULE lib_t;
 #else
 #include <dlfcn.h>
@@ -104,7 +114,7 @@ static lib_t open_lib(const char* path) {
   lib_t lib = NULL;
   LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &n);
   (void)path;
-  if (wargv == NULL || n != 3) {
+  if (wargv == NULL || (n != 3 && n != 4)) {
     if (wargv) LocalFree(wargv);
     return NULL;
   }
@@ -142,6 +152,107 @@ static int has(const char* text, const char* needle) {
   return text != NULL && strstr(text, needle) != NULL;
 }
 
+#ifdef _WIN32
+/* 1 = this process token is elevated (or cannot be read: treat as elevated). */
+static int token_elevated(void) {
+  HANDLE tok = NULL;
+  TOKEN_ELEVATION el;
+  DWORD n = 0;
+  int out = 1;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 1;
+  if (GetTokenInformation(tok, TokenElevation, &el, sizeof el, &n)) {
+    out = el.TokenIsElevated ? 1 : 0;
+  }
+  CloseHandle(tok);
+  return out;
+}
+
+/* Re-launches this executable with a SAFER normal-user, medium-integrity
+ * token and the marker argument; returns the child's exit code, or -1 when
+ * the token could not be lowered or the child not started. */
+static int run_deelevated(void) {
+  SAFER_LEVEL_HANDLE level = NULL;
+  HANDLE tok = NULL, job = NULL;
+  PROCESS_INFORMATION pi;
+  STARTUPINFOW si;
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
+  SID_IDENTIFIER_AUTHORITY ml = SECURITY_MANDATORY_LABEL_AUTHORITY;
+  PSID medium = NULL;
+  TOKEN_MANDATORY_LABEL tml;
+  static WCHAR exe[32768];
+  static WCHAR cmd[32768 + 64];
+  LPWSTR line = GetCommandLineW();
+  DWORD code = 7;
+  int rc = -1;
+
+  if (!SaferCreateLevel(SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER,
+                        SAFER_LEVEL_OPEN, &level, NULL)) {
+    return -1;
+  }
+  if (!SaferComputeTokenFromLevel(level, NULL, &tok, 0, NULL)) goto out;
+  if (!AllocateAndInitializeSid(&ml, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0,
+                                0, 0, 0, 0, 0, &medium)) {
+    goto out;
+  }
+  tml.Label.Attributes = SE_GROUP_INTEGRITY;
+  tml.Label.Sid = medium;
+  if (!SetTokenInformation(tok, TokenIntegrityLevel, &tml,
+                           sizeof tml + GetLengthSid(medium))) {
+    goto out;
+  }
+  if (GetModuleFileNameW(NULL, exe, 32768) == 0) goto out;
+  if (lstrlenW(line) > 32700) goto out;
+  lstrcpyW(cmd, line);
+  lstrcatW(cmd, L" --deelevated");
+
+  job = CreateJobObjectW(NULL, NULL);
+  if (job == NULL) goto out;
+  ZeroMemory(&lim, sizeof lim);
+  lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim,
+                               sizeof lim)) {
+    goto out;
+  }
+  ZeroMemory(&si, sizeof si);
+  si.cb = sizeof si;
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  SetHandleInformation(si.hStdInput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+  SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+  SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+  ZeroMemory(&pi, sizeof pi);
+  /* NULL environment: the child takes this process's (already
+   * allow-listed) environment. */
+  if (!CreateProcessAsUserW(tok, exe, cmd, NULL, NULL, TRUE,
+                            CREATE_SUSPENDED | CREATE_NO_WINDOW |
+                                CREATE_UNICODE_ENVIRONMENT,
+                            NULL, NULL, &si, &pi)) {
+    goto out;
+  }
+  if (!AssignProcessToJobObject(job, pi.hProcess)) {
+    TerminateProcess(pi.hProcess, 7);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    goto out;
+  }
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  if (GetExitCodeProcess(pi.hProcess, &code)) rc = (int)code;
+  CloseHandle(pi.hProcess);
+out:
+  if (medium) FreeSid(medium);
+  if (tok) CloseHandle(tok);
+  if (level) SaferCloseLevel(level);
+  /* job handle is closed by process exit → kill-on-close reaps the child
+   * even when this wrapper is terminated first. */
+  (void)job;
+  return rc;
+}
+#endif
+
 int main(int argc, char** argv) {
   static char args[65536];
   lib_t lib;
@@ -154,6 +265,23 @@ int main(int argc, char** argv) {
   double deadline;
   int code = 0;
 
+#ifdef _WIN32
+  /* argv[3] == "--deelevated" only on the re-launched child. */
+  if (argc == 4 && strcmp(argv[3], "--deelevated") == 0) {
+    if (token_elevated()) {
+      say("PH fail elevated");
+      return 7;
+    }
+    argc = 3;
+  } else if (argc == 3 && token_elevated()) {
+    int rc = run_deelevated();
+    if (rc < 0) {
+      say("PH fail elevated");
+      return 7;
+    }
+    return rc;
+  }
+#endif
   if (argc != 3) {
     say("PH fail usage");
     return 2;
