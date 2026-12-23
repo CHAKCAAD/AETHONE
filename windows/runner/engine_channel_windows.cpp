@@ -83,6 +83,14 @@ void SetBool(flutter::EncodableMap& m, const char* key, bool value) {
   m[flutter::EncodableValue(key)] = flutter::EncodableValue(value);
 }
 
+// SDM S3.5 — byte counts and epoch-ms times need the full 64 bits.
+int64_t ArgInt64(const flutter::EncodableMap& args, const char* key, int64_t fallback) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr) return fallback;
+  if (std::holds_alternative<int32_t>(*v) || std::holds_alternative<int64_t>(*v)) return v->LongValue();
+  return fallback;
+}
+
 // r31 — string args arrive as UTF-8 std::string; the tray draws UTF-16.
 std::string ArgString(const flutter::EncodableMap& args, const char* key) {
   const flutter::EncodableValue* v = ArgValue(args, key);
@@ -776,6 +784,81 @@ void HandleMethodCall(
   }
   if (name == "sdmStatus") {  // read-only diagnostics (SDM S2.5)
     result->Success(flutter::EncodableValue(JsonMap(aethone::SdmStatusJson())));
+    return;
+  }
+  // ---- SDM S3.5 — quotas (desktop_engine.h). Reads answer at once from the
+  // published snapshot; a change runs one planner cycle off the platform
+  // thread and answers the new state (or {"error":reason}).
+  if (name == "sdmQuotaState") {
+    result->Success(flutter::EncodableValue(aethone::SdmQuotaStateJson()));
+    return;
+  }
+  if (name == "sdmOverview") {
+    SharedResult shared(std::move(result));
+    const std::string period = ArgString(args, "period");
+    const int weekStart = ArgInt(args, "weekStart", 7);
+    const int days = ArgInt(args, "days", 30);
+    RunOffPlatformThread([shared, period, weekStart, days]() -> std::function<void()> {
+      const std::string out = aethone::SdmOverviewJson(period.empty() ? "day" : period, weekStart, days);
+      return [shared, out]() { shared->Success(flutter::EncodableValue(out)); };
+    });
+    return;
+  }
+  if (name == "sdmQuotaHistory") {
+    result->Success(flutter::EncodableValue(
+        aethone::SdmQuotaHistoryJson(ArgString(args, "app"), ArgInt(args, "limit", 100))));
+    return;
+  }
+  if (name == "sdmUpsertRule" || name == "sdmRuleOp" || name == "sdmGrant" || name == "sdmSetExempt" ||
+      name == "sdmSetSwitches") {
+    SharedResult shared(std::move(result));
+    const std::string method = name;
+    aethone::SdmRuleInput rule;
+    rule.id = ArgString(args, "id");
+    rule.app = ArgString(args, "app");
+    rule.limitBytes = ArgInt64(args, "limit", 0);
+    rule.period = ArgString(args, "period");
+    rule.net = ArgString(args, "net");
+    rule.cost = ArgString(args, "cost");
+    rule.action = ArgString(args, "action");
+    rule.enabled = ArgBool(args, "enabled", true);
+    rule.startDay = ArgInt(args, "startDay", 1);
+    rule.weekStart = ArgInt(args, "weekStart", 7);
+    rule.customFrom = ArgInt64(args, "customFrom", 0);
+    rule.customTo = ArgInt64(args, "customTo", 0);
+    if (const flutter::EncodableValue* tl = ArgValue(args, "thresholds")) {
+      if (std::holds_alternative<flutter::EncodableList>(*tl)) {
+        for (const flutter::EncodableValue& t : std::get<flutter::EncodableList>(*tl)) {
+          if (std::holds_alternative<int32_t>(t) || std::holds_alternative<int64_t>(t)) {
+            rule.thresholds.push_back(static_cast<int>(t.LongValue()));
+          }
+        }
+      }
+    }
+    const std::string op = ArgString(args, "op");
+    const std::string kind = ArgString(args, "kind");
+    const int64_t value = ArgInt64(args, "value", 0);
+    const int64_t bytes = ArgInt64(args, "bytes", 0);
+    const std::vector<std::string> apps = ArgStringList(args, "apps");
+    const bool sw[5] = {ArgBool(args, "enforce", false), ArgBool(args, "atLeastMayBlock", true),
+                        ArgBool(args, "holdVerified", true), ArgBool(args, "ipv6Owner", false),
+                        ArgBool(args, "endOpenFlows", false)};
+    RunOffPlatformThread([shared, method, rule, op, kind, value, bytes, apps, sw]() -> std::function<void()> {
+      std::string err;
+      if (method == "sdmUpsertRule") {
+        err = aethone::SdmUpsertRule(rule);
+      } else if (method == "sdmRuleOp") {
+        if (!aethone::SdmRuleOp(op, rule.id, value)) err = "refused";
+      } else if (method == "sdmGrant") {
+        if (aethone::SdmGrant(rule.id, kind, bytes) == 0) err = "refused";
+      } else if (method == "sdmSetExempt") {
+        aethone::SdmSetExempt(apps);
+      } else {
+        aethone::SdmSetSwitches(sw[0], sw[1], sw[2], sw[3], sw[4]);
+      }
+      const std::string out = err.empty() ? aethone::SdmQuotaStateJson() : "{\"error\":\"" + err + "\"}";
+      return [shared, out]() { shared->Success(flutter::EncodableValue(out)); };
+    });
     return;
   }
   if (name == "trafficLive") {

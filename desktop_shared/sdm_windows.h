@@ -94,6 +94,14 @@ class Service {
   Usage Query(const Rule& r, int64_t nowMs);
   Window WindowFor(const Rule& r, int64_t nowMs);
   ServiceStats Stats();
+  // S3.5: the newest moment a source's coverage reaches (the last flush of
+  // ETW or of the Ledger fallback), 0 = none yet — the planner's gap test
+  int64_t CoveredUntil();
+  // S3.5: the usage overview for the Windows page (sdm_insights): period
+  // day | week (weekStart 1 = Sunday .. 7 = Saturday) | month (calendar month), per app and network, with quality,
+  // trend vs the same elapsed part of the previous period, projection, and
+  // `days` daily points. JSON.
+  std::string OverviewJson(const std::string& period, int weekStart, int days, int64_t nowMs);
 
   // test hooks: run a flush / a save now
   void FlushNow();

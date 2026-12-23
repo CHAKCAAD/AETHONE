@@ -74,6 +74,13 @@ using FrontMeterFn = void (*)(const std::string& app, const std::string& route,
                               const std::string& domain, uint64_t up, uint64_t down,
                               bool newFlow);
 void SetFrontMeter(FrontMeterFn fn);
+// SDM S3.5 — the data-quota check of the front: asked once per request
+// (CONNECT / absolute-form / SOCKS5) with the client's loopback port and the
+// front's port, BEFORE any routing decision or dial; true = refuse the
+// request (the client gets the front's normal failure answer). nullptr =
+// no check (and no extra owner lookup).
+using FrontQuotaFn = bool (*)(uint16_t clientPort, uint16_t serverPort);
+void SetFrontQuota(FrontQuotaFn fn);
 
 int ProxyFrontStart(int corePort, std::string* err);
 // Round 32 routing (Iran profile): the routing area's rules text (the

@@ -35,6 +35,12 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/sdm_tz.cpp"
   "../../desktop_shared/sdm_meter.cpp"
   "../../desktop_shared/sdm_windows.cpp"
+  "../../desktop_shared/sdm_policy.cpp"
+  "../../desktop_shared/sdm_config.cpp"
+  "../../desktop_shared/sdm_direct.cpp"
+  "../../desktop_shared/sdm_insights.cpp"
+  "../../desktop_shared/sdm_controller.cpp"
+  "../../desktop_shared/owner_match.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -130,7 +136,14 @@ set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/sdm_net.cpp"
   "../../desktop_shared/sdm_tz.cpp"
   "../../desktop_shared/sdm_meter.cpp"
-  "../../desktop_shared/sdm_windows.cpp" PROPERTIES
+  "../../desktop_shared/sdm_windows.cpp"
+  # SDM S3.5 — the quota layer (sdm_config writes its file with fopen)
+  "../../desktop_shared/sdm_policy.cpp"
+  "../../desktop_shared/sdm_config.cpp"
+  "../../desktop_shared/sdm_direct.cpp"
+  "../../desktop_shared/sdm_insights.cpp"
+  "../../desktop_shared/sdm_controller.cpp"
+  "../../desktop_shared/owner_match.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same

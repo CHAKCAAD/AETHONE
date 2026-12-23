@@ -935,6 +935,7 @@ struct FrontRequestCtx {
 };
 
 std::atomic<FrontMeterFn> g_front_meter{nullptr};
+std::atomic<FrontQuotaFn> g_front_quota{nullptr};
 
 // Our own loopback listeners are never a proxy TARGET: a request for the
 // front / PAC / relay port would dial back into this process forever (the
@@ -973,6 +974,15 @@ SOCKET FrontDial(const std::string& host, int port, FrontRequestCtx& ctx) {
   if (IsOwnListener(host, port)) {
     Log("proxy-front: refused a request for our own listener " + host + ":" +
         std::to_string(port) + " (loop guard)");
+    return INVALID_SOCKET;
+  }
+  // SDM S3.5 (D1): a data quota refuses the app's request at the front —
+  // before routing, whatever the route would have been. Unknown owner:
+  // never refused (the check answers false).
+  const FrontQuotaFn quota = g_front_quota.load();
+  if (quota != nullptr && ctx.clientPort != 0 &&
+      quota(ctx.clientPort, static_cast<uint16_t>(ProxyFrontPort()))) {
+    Log("proxy-front: refused " + host + ":" + std::to_string(port) + " (data quota reached)");
     return INVALID_SOCKET;
   }
   const auto policy = routing::Current();
@@ -1249,6 +1259,7 @@ void FrontServe(SOCKET listener) {
 // ------------------------------------------------------------- public ----
 
 void SetFrontMeter(FrontMeterFn fn) { g_front_meter.store(fn); }
+void SetFrontQuota(FrontQuotaFn fn) { g_front_quota.store(fn); }
 
 void SetPacDirectSuffixes(const std::vector<std::string>& suffixes) {
   std::lock_guard<std::mutex> lock(g_pac_rules_mutex);

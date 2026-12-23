@@ -320,6 +320,41 @@ void SdmStop();
 // around the proxy. App paths only: no domain, address or SSID.
 std::string SdmStatusJson();
 
+// ---- Smart Data Manager S3.5 — quotas (desktop_shared/sdm_controller.h) ----
+// The quota state: rules with their status (figure, quality, state,
+// forecast), the plan per app (block / would-block, mechanism, coverage,
+// the reasons), grants, exemptions, the enforcement switches (all OFF by
+// default) and what the enforcement really covers now. Off Windows
+// {"ready":false}.
+std::string SdmQuotaStateJson();
+// usage overview: period day | week | month, weekStart 1..7 (7 = Saturday),
+// `days` daily points (sdm_insights JSON; never "exact" for a partial figure)
+std::string SdmOverviewJson(const std::string& period, int weekStart, int days);
+// newest first; app "" = all
+std::string SdmQuotaHistoryJson(const std::string& app, int limit);
+struct SdmRuleInput {
+  std::string id, app;          // app = the executable's full path
+  int64_t limitBytes = 0;
+  std::string period = "DAILY";  // DAILY | WEEKLY | MONTHLY | BILLING | CUSTOM
+  std::string net = "ANY";       // ANY | WIFI | ETHERNET | CELLULAR
+  std::string cost = "ANY";      // ANY | METERED | UNMETERED
+  std::string action = "NOTIFY";  // NOTIFY | BLOCK
+  bool enabled = true;
+  int startDay = 1, weekStart = 7;
+  int64_t customFrom = 0, customTo = 0;
+  std::vector<int> thresholds;  // empty = 80, 100
+};
+// "" on success, else the reason (period, net, protected-app, duplicate-scope, ...)
+std::string SdmUpsertRule(const SdmRuleInput& rule);
+// op: delete | enable (value 0/1) | pause (value = until, epoch ms) |
+// cancelGrant (value = grant id; id unused)
+bool SdmRuleOp(const std::string& op, const std::string& id, int64_t value);
+// kind: release-15m | release-1h | release-day | release-reset | extra; 0 = refused
+int64_t SdmGrant(const std::string& ruleId, const std::string& kind, int64_t extraBytes);
+void SdmSetExempt(const std::vector<std::string>& apps);
+// D1 enforce, D3 at-least may block, D2 hold verified, D5 IPv6 owner, D6 end open flows
+void SdmSetSwitches(bool enforce, bool atLeastMayBlock, bool holdVerified, bool ipv6Owner, bool endOpenFlows);
+
 // ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --
 // The guard (windows_guard.h) follows the Tunnel-mode session, driven by the
 // pure lifecycle in guard_lifecycle.h. Off Windows every call is a no-op and

@@ -19,6 +19,7 @@
 #include <netlistmgr.h>
 
 #include "sdm_windows.h"
+#include "sdm_insights.h"
 
 #include <algorithm>
 #include <atomic>
@@ -713,6 +714,27 @@ std::vector<std::pair<std::string, int64_t>> Service::DirectApps(int64_t since, 
   }
   std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
   return out;
+}
+
+std::string Service::OverviewJson(const std::string& period, int weekStart, int days, int64_t nowMs) {
+  std::lock_guard<std::mutex> l(d_->mu);
+  const Tz& tz = d_->ostz;
+  Window w = periods::Day(nowMs, tz);
+  const int ws = weekStart >= 1 && weekStart <= 7 ? weekStart : 7;
+  if (period == "week") w = periods::Week(nowMs, ws, tz);
+  if (period == "month") w = periods::Cycle(nowMs, 1, tz);
+  Window prev = periods::Day(w.start - 1, tz);
+  if (period == "week") prev = periods::Week(w.start - 1, ws, tz);
+  if (period == "month") prev = periods::Cycle(w.start - 1, 1, tz);
+  const Overview o = BuildOverview(d_->store, w, prev, nowMs, 50);
+  const int n = days < 1 ? 1 : days > 70 ? 70 : days;
+  return "{\"period\":" + JsonString(period) + ",\"overview\":" + ToJson(o) +
+         ",\"daily\":" + ToJson(DailySeries(d_->store, n, nowMs, tz)) + "}";
+}
+
+int64_t Service::CoveredUntil() {
+  std::lock_guard<std::mutex> l(d_->mu);
+  return std::max(d_->lastCover, d_->lastLedgerCover);
 }
 
 ServiceStats Service::Stats() {
