@@ -280,6 +280,9 @@ class ShadowHub extends ChangeNotifier {
 
   Future<void> load() async {
     await _history.load(nowMs: _clock());
+    // docs §17.9: the Brier calibration survives a restart (it can only
+    // LOWER confidence, so a restored window never inflates trust).
+    calibration.loadJson(_history.loadedCalibration);
     if (persistPrefs) {
       try {
         final p = await SharedPreferences.getInstance();
@@ -305,6 +308,7 @@ class ShadowHub extends ChangeNotifier {
       _stopAll();
       recommender.reset();
       anomalies.reset();
+      unawaited(flush());
     } else {
       _schedule(const Duration(seconds: 5));
     }
@@ -614,7 +618,7 @@ class ShadowHub extends ChangeNotifier {
     if (_lastPersistMs == null || t - _lastPersistMs! >= persistEvery.inMilliseconds) {
       _lastPersistMs = t;
       try {
-        await _history.persist();
+        await _persist();
       } catch (_) {}
     }
     _rebuild(observeAnomalies: invalid == null);
@@ -838,6 +842,24 @@ class ShadowHub extends ChangeNotifier {
         'networks': _history.memory.networks,
         'autoFeed': autoFeedActive(),
       });
+
+  Future<void> _persist() => _history.persist(
+      calibration: calibration.isEmpty ? null : calibration.toJson(),
+      nowMs: _clock());
+
+  /// docs §17.9 — writes the history, per-network memory and calibration
+  /// NOW when anything changed since the last write. v1–v3 wrote at most
+  /// once per [persistEvery] (5 min) and never on the way out, so a kill
+  /// or a quit lost up to five minutes of measurements. Called by the app
+  /// lifecycle (Android paused/detached, desktop hide/quit) through
+  /// [ShadowLifecycle.flushAll]. Bounded by the caller; never throws.
+  Future<void> flush() async {
+    if (!_history.dirty) return;
+    _lastPersistMs = _clock();
+    try {
+      await _persist();
+    } catch (_) {}
+  }
 
   @override
   void dispose() {

@@ -10,6 +10,7 @@ import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/quick_connect.dart';
+import 'connection/shadow/shadow_lifecycle.dart';
 import 'core/accent.dart';
 import 'core/app_activity.dart';
 import 'core/app_theme.dart';
@@ -253,6 +254,11 @@ class _AethoneAppState extends State<AethoneApp>
     // r33 — the desktop foreground truth (decorative loops + the steady-
     // state trace cadence follow it; a no-op on Android).
     AppActivity.onLifecycle(state);
+    // docs/shadow-mode.md §17.9 — write what Shadow/IAPE learned before
+    // the OS may kill the process (it used to wait up to 5 min / 3 s).
+    if (ShadowLifecycle.isExitEdge(state)) {
+      unawaited(ShadowLifecycle.flushAll());
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_consumeQuickConnect());
       if (widget.store.themePick == AethThemePick.auto) {

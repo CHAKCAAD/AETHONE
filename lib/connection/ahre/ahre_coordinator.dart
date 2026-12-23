@@ -111,6 +111,18 @@ class AhreCoordinator {
     kv: PrefsRouteKv(),
   );
 
+  /// docs/shadow-mode.md §17.9 — the app's way out writes the AHRE route
+  /// store when it changed since the last walk (it was written only at the
+  /// end of a walk, so learning recorded during a session could be lost to
+  /// a kill). Never creates the coordinator; never throws.
+  static Future<void> flushIfLoaded() async {
+    final i = _instance;
+    if (i == null || !i.store.dirty) return;
+    try {
+      await i.store.flush();
+    } catch (_) {}
+  }
+
   final RouteCatalog catalog;
   final RouteStore store;
   final DiagnosticsJournal journal = DiagnosticsJournal();

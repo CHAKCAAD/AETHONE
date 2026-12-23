@@ -59,6 +59,14 @@ class ShadowHistory {
   /// Size of the last persisted document in bytes (resource reporting).
   int lastPersistBytes = 0;
 
+  /// docs §17.9 — the calibration document read by the last [load] (null
+  /// when absent or older than [ttl]); the hub restores it.
+  Object? loadedCalibration;
+
+  /// docs §17.9 — true when samples/memory changed since the last
+  /// [persist] (the hub's lifecycle flush writes only then).
+  bool dirty = false;
+
   List<ShadowSample> get samples => List.unmodifiable(_samples);
   int get length => _samples.length;
 
@@ -71,11 +79,23 @@ class ShadowHistory {
     } catch (_) {
       raw = null;
     }
+    loadedCalibration = null;
+    dirty = false;
     if (raw == null) return;
     try {
-      final dec = ShadowCodec.decode(jsonDecode(raw));
+      final doc = jsonDecode(raw);
+      final dec = ShadowCodec.decode(doc);
       _samples.addAll(dec.samples);
       memory.loadJson(dec.memory, nowMs: nowMs);
+      if (doc is Map && doc['v'] == ShadowCodec.schema) {
+        final w = doc['w'];
+        // Restored only when the document is recent and not from the
+        // future (a clock that jumped): the same rule as the samples.
+        if (w is num &&
+            ShadowScorer.withinAge(nowMs, w.toInt() * 1000, ttl)) {
+          loadedCalibration = doc['c'];
+        }
+      }
     } catch (_) {
       _samples.clear(); // corrupt → start empty, never guess
       memory.clear();
@@ -86,18 +106,24 @@ class ShadowHistory {
   void addAll(Iterable<ShadowSample> fresh, {required int nowMs}) {
     _samples.addAll(fresh.where((s) => s.failure != FailureClass.cancelled));
     _prune(nowMs);
+    dirty = true;
   }
 
-  Future<void> persist() async {
+  Future<void> persist({Object? calibration, int? nowMs}) async {
     final doc = jsonEncode(ShadowCodec.encode(_samples,
-        memory: memory.isEmpty ? null : memory.toJson()));
+        memory: memory.isEmpty ? null : memory.toJson(),
+        calibration: calibration,
+        savedAtMs: nowMs));
     lastPersistBytes = doc.length;
+    dirty = false;
     await _kv.write(doc);
   }
 
   Future<void> clear() async {
     _samples.clear();
     memory.clear();
+    loadedCalibration = null;
+    dirty = false;
     await _kv.clear();
   }
 
