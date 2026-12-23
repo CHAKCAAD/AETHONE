@@ -211,6 +211,31 @@ void TestNoNewVerdictOnDegradedStore() {
   CHECK(!p.apps[kTg].block && p.verdicts.empty());
 }
 
+// S3.5 regression: the degraded-store gate used to read CapabilityFor's
+// FIRST reason, so with the VPN off (or no route callback, or an exempt
+// app) a degraded store still produced a verdict — which then blocked once
+// the VPN came back. No verdict may ever be created on a degraded store.
+void TestNoVerdictOnDegradedStoreAnyPath() {
+  for (int k = 0; k < 3; ++k) {
+    World w;
+    w.rules = {BlockRule("a", kTg, 100 * kMB)};
+    w.usage["a"] = U(150 * kMB, Quality::kExact);
+    w.health.storeDegraded = true;
+    PolicyConfig c = On();
+    if (k == 0) w.path = Path::kOff;
+    if (k == 1) c.tunCallbackInstalled = false;
+    if (k == 2) w.guard.exempt.insert(kTg);
+    Plan p = w.Run(c);
+    CHECK(p.verdicts.empty());
+    // the VPN comes back, the store is still degraded: nothing blocks
+    w.verdicts = p.verdicts;
+    w.path = Path::kTun;
+    w.guard.exempt.clear();
+    Plan q = w.Run(On(), &p);
+    CHECK(!q.apps[kTg].block && q.refuse.empty());
+  }
+}
+
 void TestReleaseAndPause() {
   World w;
   w.rules = {BlockRule("a", kTg, 100 * kMB)};
@@ -349,6 +374,7 @@ int main() {
   TestNoneNeverBlocks();
   TestVerdictHold();
   TestNoNewVerdictOnDegradedStore();
+  TestNoVerdictOnDegradedStoreAnyPath();
   TestReleaseAndPause();
   TestProtected();
   TestPaths();

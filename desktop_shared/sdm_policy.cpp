@@ -121,7 +121,6 @@ Plan MakePlan(const PlanInput& in, const PolicyConfig& cfg) {
     Quality q = s.quality;
     std::string why;
     const bool reachedByData = s.quality != Quality::kNone && s.effLimit > 0 && s.used >= s.effLimit;
-    const Capability capNew = CapabilityFor(r.app, in.path, in.guard, in.health, cfg);
 
     if (QuietState(s.state)) {
       // paused / released / disabled / expired: never blocks; a verdict ends
@@ -132,8 +131,11 @@ Plan MakePlan(const PlanInput& in, const PolicyConfig& cfg) {
       continue;
     }
 
+    // a degraded store lost the past: NO verdict is created on it, whatever
+    // else would keep the app from being enforced right now (vpn-off,
+    // exempt, no callback — CapabilityFor answers only its first reason)
     if (reachedByData && (s.quality == Quality::kExact || cfg.lowerBoundMayBlock) &&
-        capNew.reason != "store-degraded") {
+        !in.health.storeDegraded) {
       over = true;
       why = s.quality == Quality::kExact ? "verified-exact" : "verified-at-least";
       Verdict v;
