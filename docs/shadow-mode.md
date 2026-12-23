@@ -885,3 +885,136 @@ recovery action is still preceded by `holdFailClosed`.
 
 F7 (above); separate-process shadow engines (§15.9); a monotonic boot-time
 clock from native (CLOCK_BOOTTIME) — `MonotoneClock` approximates it.
+
+## 17. Windows network identity & safe Auto integration (2026-12)
+
+Mission: give Windows a network identity good enough that Shadow evidence
+may feed Auto there — **only when the identity is trustworthy**. Ground
+rule: *better Auto lacks a capability than decides on another network's
+evidence.* Before this round Windows had no `networkContext` reader at all:
+every network was the shared bucket `c:unknown:v4`, and §16 (B4) kept Shadow
+evidence and per-network memory out of Auto on Windows entirely.
+
+### 17.1 Options evaluated
+
+| Option | Stable | Distinguishes identical routers | Privacy | No admin / no new permission | Verdict |
+|---|---|---|---|---|---|
+| **Network List Manager** (`INetworkListManager` → `INetworkConnection::GetAdapterId` → `INetwork::GetNetworkId`) | yes: the NLA profile GUID persists across reconnect, sleep/wake, DHCP renewal, IP change, reboot | yes for unmanaged networks (NLA keys them on the gateway's MAC, + SSID on Wi-Fi); **no** for domain networks (keyed on the AD domain: every site of one company is one profile) | opaque GUID; hashed with the install salt before it leaves native | yes (COM, standard user, Win 7+) | **used** (component 1) |
+| **Default gateway MAC** from the neighbour cache (`GetIpNetEntry2`, never `ResolveIpNetEntry2`) | yes, unless the router is replaced (= a new network: correct) | yes — two identical routers still have different MACs | identifying → salted hash in native only, never stored/logged raw | yes; cache read only, **no ARP/ND sent** | **used** (component 2) |
+| Default-route interface (`GetIpForwardTable2`, /0 rows, `GetIpInterfaceEntry` metrics, `GetIfEntry2` type/hardware flag) | n/a (selection, not identity) | n/a | interface LUID hashed only for continuity checks | yes | **used** to pick the uplink and to reject TUN / tunnels / virtual adapters |
+| NLA registry signatures (`HKLM\…\NetworkList\Signatures`) | yes | yes | raw SSID + gateway MAC in plain text; undocumented layout | readable, but undocumented | rejected: NLM exposes the same profile through a documented API without raw values |
+| WLAN API SSID/BSSID (`WlanQueryInterface`) | SSID stable, BSSID changes when roaming between APs/mesh nodes | SSID: no (two "TP-Link_1234" homes); BSSID: yes but unstable | highly identifying | Windows 11 24H2 gates it behind the **location** privacy permission (prompt / denial) | rejected: new permission, roaming instability, Wi-Fi only |
+| DNS suffix / DNS servers | DNS servers change with DHCP/ISP config | no (`192.168.1.1` everywhere, ISP resolvers shared by millions) | low | yes | rejected: no entropy; would only make the id less stable |
+| IPv6 prefix | no (privacy/rotating delegations) | yes | identifying | yes | rejected (the same reasoning as §16.6) |
+| Adapter GUID / ifIndex / LUID | per adapter, not per network | no (one adapter visits many networks) | low | yes | rejected as identity; used only to bind NLM ↔ route ↔ neighbour entry |
+| Network category (Public/Private/Domain) | user-changeable | no | low | yes | rejected; only "domain authenticated" is reported as a fact |
+| Public IP / probes | — | — | — | needs traffic | rejected: no new probes/destinations allowed |
+| `NotifyRouteChange2` + `NotifyIpInterfaceChange` | change *detection*, not identity | — | none | yes | **used**: one change counter (epoch) + "quiet time", no polling |
+| `NotifyNetworkConnectivityHintChange` / NLM events | fire on internet up/down (not a network change) | — | — | yes | not used: an outage must NOT look like a network change |
+
+### 17.2 Identity = NLM profile ⊕ gateway MAC, with a quality tier
+
+Native (`desktop_shared/win_netid.cpp`) reports **facts**, all opaque:
+salted SHA-256 (first 16 hex) of the NLM network GUID, of the gateway MAC,
+of the gateway IP and of the interface LUID, plus a composite
+`idFull = H(salt ‖ transport ‖ NLM GUID ‖ gateway MAC)`; the transport
+class, whether the uplink is a hardware interface, whether two uplinks tie,
+whether a foreign tunnel holds a default route, the domain flag, metered,
+the change epoch and the ms since the last relevant change. The **decision**
+is pure Dart (`lib/connection/iape/network_identity.dart`):
+
+| Tier | When | Key | Shadow evidence → Auto | Shadow per-network memory | IAPE learning |
+|---|---|---|---|---|---|
+| **strong** | hardware Wi-Fi/Ethernet uplink, unique best default route, no foreign tunnel default, NLM id **and** gateway MAC present (or the MAC carried, 17.4) | `n:<idFull>` | yes, if *settled* (17.5) and `AETHONE_WIN_NETID_AUTO` on | yes | per network |
+| **weak** | an uplink exists but one strong condition fails (no MAC in cache, no NLM profile, virtual/vEthernet/PPP uplink, tie between two uplinks, another VPN owns the default route) | `w:<nlm or gw hash>` | **never** | never | per weak id (separate, never merged into a strong id) |
+| **unknown** | no usable default route (offline, only our TUN, read failed, timeout, not Windows) | `c:<transport>:<family>` | never | never | class bucket |
+
+Why both components: NLM alone merges domain sites (and any profile NLA
+decided to reuse); the MAC alone is unknown until the neighbour cache has
+the gateway. Together a merge needs the same NLA profile *and* the same
+gateway MAC — i.e. physically the same router. Ethernet and Wi-Fi to the
+same router get **different** ids (transport is in the composite): the
+conservative split.
+
+Android is unchanged: its platform id maps to **strong** (`n:` — same key,
+no learning reset). One tightening applies to both platforms: a class key
+(`c:wifi:v4` etc.) is no longer "identifiable" (before, only
+`c:unknown:*` was excluded) — a class key is shared by every network the
+platform could not identify.
+
+### 17.3 Choosing the physical uplink (tunnel / proxy / multi-adapter / VMs)
+
+* Only **/0** rows count. Zeptun puts 0/1 + 128/1 on Wintun, never /0, and
+  the Wintun LUID (fixed GUID `kTunGuid`) is excluded explicitly — so in
+  **tunnel mode** the identity is the physical uplink under the TUN; in
+  **proxy mode** it is simply the best physical default route.
+* Lowest route metric + interface metric wins (Windows' own order), IPv4
+  first, IPv6 when there is no IPv4 default. Disconnected interfaces skip.
+* **Tie** (two interfaces, same effective metric): weak — Windows may
+  spread flows; no single network.
+* **Foreign tunnel**: another interface (not ours) holding 0/1 + 128/1, or
+  a best /0 on a tunnel/PPP/virtual interface type: weak — our traffic
+  leaves through someone else's VPN, the physical network is not what the
+  routes experience.
+* **Virtual adapters** (Hyper-V vEthernet, VMware/VirtualBox host-only,
+  TAP): `HardwareInterface = false` → weak if one of them carries the best
+  default route (e.g. a Hyper-V *external* switch). Host-only/NAT switches
+  have no default route and are simply not candidates.
+* **Ethernet ↔ Wi-Fi**: a different uplink → different id → §16 B1 drops
+  evidence/facts in the session; the advisory restarts.
+
+### 17.4 Stability rules
+
+* DHCP renewal / IP change: neither the NLM GUID nor the gateway MAC
+  changes → same id.
+* Sleep/wake, reconnect: same profile, same router → same id. Right after
+  wake the gateway may be missing from the neighbour cache: the id is
+  **carried** only when NLM hash, gateway-IP hash and interface hash all
+  equal those of the last strong read and that read is < 30 min old;
+  otherwise the read is weak (conservative, never merged).
+* Internet down without a network change: no route/interface event, same
+  id; Shadow's own §16 offline logic handles the outage.
+
+### 17.5 Change detection, debounce, stale evidence
+
+* Native counts `NotifyRouteChange2` (/0 rows only) and
+  `NotifyIpInterfaceChange` events on any interface but our own Wintun
+  (epoch + time of the last event). Callbacks only bump an atomic: no
+  polling, no thread, no traffic.
+* **Settled** = strong ∧ ≥ 5 s since the last relevant change ∧ not
+  flapping (≥ 3 id changes within 2 min → not settled until 2 min after the
+  last one). Only a settled strong key passes `NetworkTrust.permits`, the
+  gate inside `ShadowHub.autoEvidence` — the single door every Auto
+  consumer (IAPE walk, AHRE preflight/bootstrap, `SessionSupervisor`
+  failover via `FailoverEvidenceSource`) already goes through.
+* A Shadow round is invalid (`networkChanged`) if the key **or the epoch**
+  differs between its start and end (A→B→A inside one round no longer
+  files B's results under A).
+* Change mid-recovery: the adapter calls `observeNetwork(key)` before every
+  supervisor decision; a different key ends Shadow evidence for the session
+  and forgets the old network's failures (§16 B1) — unchanged, now
+  effective on Windows.
+* Stale evidence: unchanged — ≤ 30 min, ≥ 3 rounds, same key.
+
+### 17.6 Privacy
+
+The salt is 16 random bytes generated in Dart (`Random.secure`), kept in
+the app's settings store (`aethone.netid.salt`), passed to native on each
+read and **never persisted by native**. Rotating it (Settings › Auto ›
+clear history) makes every old id unmatchable. Raw inputs (NLM GUID, MAC,
+gateway/interface addresses) live only on the native stack for the
+duration of one read; nothing raw is cached, logged, persisted, sent over
+the channel or put into self-test/diagnostics (which show tier + reason
+code only). No SSID/BSSID is read; no location permission is used.
+
+### 17.7 Kill switch
+
+`--dart-define=AETHONE_WIN_NETID_AUTO=false`: Windows keys are still
+computed (they only *separate* histories, which is never less safe), but no
+Windows key ever passes the Auto gate. **Default on**, strong-and-settled
+only — justified by: Shadow itself is off by default (opt-in); the evidence
+weight is bounded (≤ 0.5 pseudo-attempt); every failure mode of the reader
+(missing MAC, no NLM, tie, VPN, virtual adapter, timeout, exception) lands
+on weak/unknown, which feeds nothing; a merge requires the same NLA profile
+and the same router MAC. Real Wi-Fi hardware testing has NOT been done
+(17.9).
