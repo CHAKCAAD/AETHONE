@@ -885,3 +885,171 @@ recovery action is still preceded by `holdFailClosed`.
 
 F7 (above); separate-process shadow engines (§15.9); a monotonic boot-time
 clock from native (CLOCK_BOOTTIME) — `MonotoneClock` approximates it.
+
+## 17. v4 — Real alternative measurement (separate-process probe engine, 2026-12)
+
+Status labels used below: **implemented** (code merged in this round),
+**tested** (automated test on the build host), **simulated** (model, no
+device), **hardware-verified** (on a real phone / PC). Nothing in §17 is
+hardware-verified yet; see §17.12.
+
+### 17.1 Goal
+
+v1–v3 could measure an alternative WARP mode only when the active session
+already carried it (a composite's leg); every other mode was «not
+evaluable — needs an isolated engine». v4 adds that isolated engine: one
+WARP-family mode at a time is brought up **in its own OS process**, measured
+end to end through its own loopback listener, and stopped.
+
+### 17.2 Aether isolation audit (why a second in-process core is impossible)
+
+Verified at the pinned core (Aether v2.5.0 @88393a60 + the AETHONE patch
+line): `lib.rs run_with` calls `settings::fresh()` (clears the global
+settings table at start AND in Drop), `sni::forget()`, `opener::forget()`,
+`handoff::forget()`, `egress::init()`, `stats::init()`, installs the panic
+hook and the global logger; `api.rs connect` writes `AETHER_HTTP_PROXY`
+into the same table; the FFI keeps one tokio runtime and one job/identity
+registry per process; ~40 statics (socks `GATEWAY_PROXY`/`ROUTES`, tls
+`SESSION_ECH`, upstream `DETOURS`, loopback gate `NEED_SECRET`/`DECLARED`, …)
+are process-wide. A second core in the app process would reset the ACTIVE
+core. Hence a separate process.
+
+**Isolation proof status** — what is separated and how it is shown:
+
+| shared resource | separation | proof |
+|---|---|---|
+| process globals (above) | own OS process (`aethone_probe_host` loads the same `libaether.so`/`aether.dll`) | by construction; host test runs the real host binary |
+| environment | allow-list only (Android: `PATH`, `ANDROID_*`; Windows: `SystemRoot`, `windir`, `SystemDrive`, `NUMBER_OF_PROCESSORS`) + own `TMP*`/`HOME`; never `AETHER_*`, `*_PROXY`, `RUST_LOG`, `SSLKEYLOGFILE` | tested: the fake core dumps every `AETHER_*`/`*_PROXY` it can see → none |
+| files | own state dir `<filesDir>/shadow/probe/` (own `warp.toml` identity, lastconn, gate file); never `<filesDir>/aether/` | tested (args + fake core) |
+| WARP identity | own, created once; a protocol that never served is retried ≤ 1 per 6 h | tested (registrations.log = 1 after 2 runs; back-off) |
+| listener | `127.0.0.1:<ephemeral>` picked per run, never an active listener port; Android: RFC 1929 secret via the core's loopback gate (random 32 bytes, file deleted after the run) | tested (gate refuses a client without the secret) |
+| network path | Android: the app uid is outside its own VpnService (same proof as the wire check); Windows: proxy mode only | by platform rule; tunnel mode → NOT EVALUABLE |
+| privilege (Windows) | the app is elevated (`requireAdministrator`); the host re-launches itself with a SAFER normal-user token at medium integrity in a kill-on-close job; if that fails it refuses to run (exit 7 → INVALID) | compiled (MinGW/zig cross-compile + MSVC in CI); NOT run on Windows hardware |
+| CPU/RAM | one probe process at a time; bring-up ≤ 40 s, hard lifetime cap 90 s in the host itself | tested (busy, lifetime cap → exit 4) |
+
+The host's log is read for fixed markers only (`socks5 server listening on
+127.0.0.1:<port>`, `gool ready:`, `masque-in-masque ready:`, `PH …`); no
+line is stored, so no key, account id, endpoint or network detail reaches
+Shadow's storage or logs.
+
+### 17.3 Probe host (native/probe_host/aethone_probe_host.c)
+
+argv: library path, lifetime cap (5–600 s). stdin line 1: the core's JSON
+argument array (kept off the command line); then «stop» or EOF → cancel.
+stdout: fixed `PH …` markers. Exits on stop, parent EOF (app died) or the
+cap. Android: built with the NDK clang (`scripts/build_native.sh`, 16 KB
+pages, no libc++), shipped as `jniLibs/<abi>/libaethoneprobe.so` — the APK
+already uses `useLegacyPackaging = true`, so it is extracted into
+`nativeLibraryDir`, which is the one app location Android 10+ (W^X) still
+allows `exec` from (same mechanism as lyrebird/psiphon/lantern). Windows:
+`aethone_probe_host.exe` beside `aethone.exe` (WIN32 subsystem, no console
+flash), installed and smoke-checked by `windows-installer.yml`.
+
+### 17.4 Scheduling and resources
+
+At most ONE probe-engine row per Shadow round and only when due: every 45 /
+20 / 10 min (low / balanced / high activity), least recently measured
+protocol first. Runs only when: Shadow on, user opt-in on (default OFF),
+build switch `AETHONE_SHADOW_PROBE_ENGINE` on (default on), path provable,
+network unmetered, battery saver off, power state known, app in the
+foreground. The probe is stopped (child killed if it ignores «stop» within
+3 s) on: session change, Shadow off, opt-in off, app pause/exit
+(`ShadowLifecycle`), hub dispose. Data: ≈ 64 KB per run (estimate from the
+destinations + bring-up; NOT measured on a device).
+
+### 17.5 Measurement levels (never compared as equals)
+
+`endToEnd` > `tunnelUp` > `edgeReachable` > `notEvaluable`.
+
+* **endToEnd** — data through the probe tunnel to a controlled destination
+  with the known answer AND the trace attests `warp=on`; for Gool / Gool
+  classic / MIM additionally the INNER layer's ready marker (`gool ready:` /
+  `masque-in-masque ready:`). «establishing inner WARP tunnel» (outer only)
+  does not count.
+* **tunnelUp** — the core served its listener but no attested data
+  exchange: shown as «not counted as a success»; the scorer ignores
+  `tunnelEstablishment` samples as success.
+* A bring-up that ran out the budget / whose core job ended by itself is a
+  route failure on this network (a failed experience sample). A host fault
+  (library/symbol, start refused, elevation not dropped, local bind
+  failure), a cancel, a session or network change mid-run is **INVALID**,
+  never a failure, and does not start the identity back-off.
+
+Measured modes: MASQUE h3, MASQUE h2, WireGuard, Gool, Gool classic, MIM
+(every one except the one the session itself carries).
+
+### 17.6 Not evaluable in this version
+
+* **Windows tunnel mode** — zeptun's TUN catches every process; the bypass
+  relay is TCP-only, so UDP WARP legs cannot be pinned to the physical path.
+* **Tor / Psiphon** — «needs a separate engine and your informed consent;
+  not offered in this version» (bootstrap cost, observable protocol use).
+* **Lantern** — single-instance sidecar; unchanged.
+* **B4** kept: Windows network-dependent evidence never reaches Auto (no
+  network-identity reader; `c:unknown:*` keys are not identifiable).
+
+### 17.7 Kill switches
+
+`AETHONE_SHADOW_PROBE_ENGINE` (build, default on) + user opt-in (default
+OFF). `AETHONE_SHADOW_PROBE_AUTO` (build, default OFF): probe rows reach
+IAPE/AHRE only when on.
+
+### 17.8 Shadow ↔ Auto
+
+With the switch on: only valid, fresh (≤ 30 min), same-network rows with
+≥ 3 rounds, at ≤ 0.3 pseudo-attempts (0.5 × 0.6); a leg the active session
+carries always wins over a probe reading of the same route (never
+averaged); the recommender never proposes a switch from a probe row.
+Simulator (`test/shadow_v4_auto_sim_test.dart`): ≤ 0.3 pseudo-attempts can
+never overturn an ordering real attempts establish (exhaustive check,
+n ≤ 12); where the probe decides alone, wrong-of-decided is 27 % / 36 % /
+43 % at transfer ρ = 0.9 / 0.6 / 0.3 — weak. **Structural finding:** with
+one protocol per run, ≥ 10 min apart, rotating over ≥ 5 protocols, no probe
+row can collect 3 rounds inside 30 min, so even with the switch on nothing
+reaches Auto as scheduled. Decision: the switch stays OFF; revisit only
+with hardware data on transfer between identities.
+
+### 17.9 Persistence across close / restart
+
+`ShadowLifecycle.flushAll` on every exit-ish lifecycle edge (paused,
+hidden, detached, desktop quit), bounded to 2 s: Shadow history +
+per-network memory, persisted Brier calibration, IAPE, AHRE store, and the
+probe engine stop. After a restart reloaded history does not reach Auto
+until a fresh round on the current session; the 30-min freshness gate still
+applies; corrupt calibration is dropped (`test/shadow_v4_persistence_test.dart`,
+simulated restart).
+
+### 17.10 UI
+
+Per row: the level in words, «last measured N min ago» and a stale note
+past 30 min, the probe note («separate process, own test identity, your
+connection not touched; information only»), and the opt-in toggle with its
+cost (≈ 64 KB, < 1 min, unmetered + foreground + no battery saver; Windows
+proxy mode only). fa / en / ru / zh / tk; shots fa+en light/dark reviewed.
+v4 strings avoid «—» (IRANYekanX has no glyph for it).
+
+### 17.11 Tests
+
+`shadow_v4_probe_engine_test.dart` (fake host process: env allow-list,
+args, success, warp=off, Gool outer-only vs inner, timeout, job error +
+identity back-off, host/bind fault → invalid, port failure / active-port
+avoidance, cancel mid-bring-up and mid-measure, deaf host killed,
+concurrency 1, repeated cycles without leaks; hub: opt-in off/on, one
+protocol per round + rotation + interval, metered/battery/background/power
+gating, Windows tunnel vs proxy, session change and network change → invalid,
+opt-in off stops a running host, recommender ignores probe rows, active
+snapshot and environment unchanged); `shadow_v4_probe_host_test.dart` (the
+REAL C host + `test/fixtures/probe_host/fake_aether.c`, compiled when a C
+compiler is present — `AETHONE_TEST_CC`, else cc/gcc/clang; skipped
+otherwise); `shadow_v4_ui_test.dart`; `shadow_v4_auto_sim_test.dart`;
+`shadow_v4_persistence_test.dart`.
+
+### 17.12 Not tested / open
+
+Hardware: the probe host on a real Android device (exec from
+nativeLibraryDir, SELinux, seccomp, real WARP registration and bring-up per
+mode) and on Windows (de-elevation, medium-IL access to the state dir, AV
+heuristics on a child that loads aether.dll). CPU / RAM / battery / real
+data per run: NOT TESTED. Real core log markers were taken from the pinned
+sources; a core update that rewords them turns runs into `tunnelUp` /
+timeouts (safe direction).
