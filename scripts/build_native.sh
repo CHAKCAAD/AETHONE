@@ -672,6 +672,7 @@ MANIFEST="$OUT/manifest.json"
     "zeptun/libzeptun.a|zeptun|zeptun-static" \
     "aether/aether|aether|aether" \
     "aether/libaether.so|aether|aether-cdylib" \
+    "aether/aethone-probe-host|aether|shadow-probe-host" \
     "aether/pt/lyrebird|aether/pt|lyrebird" \
     "aether/pt/psiphon-tunnel-core|aether/pt|psiphon-fork"; do
     IFS='|' read -r rel group component <<<"$spec"
@@ -691,6 +692,7 @@ MANIFEST="$OUT/manifest.json"
 # the manifest — nothing else. This is the build-time counterpart of the
 # hygiene check in scripts/inspect_elf.sh (employer fix #2).
 expected_files="aether/aether
+aether/aethone-probe-host
 aether/libaether.so
 aether/pt/lyrebird
 aether/pt/psiphon-tunnel-core
