@@ -3885,8 +3885,17 @@ void SdmWake() {
   g_sdm_wake.notify_all();
 }
 
-// one cycle; the caller holds g_sdm_mutex (the service cannot go away)
-bool SdmCycleLocked() {
+uint64_t g_sdm_seen_flushes = 0;   // guarded by g_sdm_mutex
+int g_sdm_seen_path_key = -1;       // guarded by g_sdm_mutex
+int64_t g_sdm_last_full_at = 0;     // guarded by g_sdm_mutex
+std::atomic<uint64_t> g_sdm_cycles_skipped{0};
+
+// one cycle; the caller holds g_sdm_mutex (the service cannot go away).
+// Without `force` a full pass runs only when its inputs can have changed:
+// a new service flush (the figures move only then), a path / hook change,
+// or 30 s since the last pass (grants ending, window roll-over). Otherwise
+// only the network of the moment is re-published (cheap).
+bool SdmCycleLocked(bool force) {
   if (!g_sdm || !g_sdm_ctl_active.load()) return false;
   const auto t0 = std::chrono::steady_clock::now();
   sdm::CycleInput in;
@@ -3903,6 +3912,16 @@ bool SdmCycleLocked() {
   in.revalidateBound = g_sdm_reval_bound.load();
   const sdm::win::ServiceStats st = g_sdm->Stats();
   in.net = st.net;
+  const int pathKey = static_cast<int>(in.path) * 4 + (in.tunCallbackInstalled ? 2 : 0) + (in.revalidateBound ? 1 : 0);
+  if (!force && st.flushes == g_sdm_seen_flushes && pathKey == g_sdm_seen_path_key &&
+      in.now - g_sdm_last_full_at < 30000 && in.now >= g_sdm_last_full_at) {
+    SdmCtl().PublishNet(in.net);
+    g_sdm_cycles_skipped.fetch_add(1);
+    return false;
+  }
+  g_sdm_seen_flushes = st.flushes;
+  g_sdm_seen_path_key = pathKey;
+  g_sdm_last_full_at = in.now;
   in.health.etwRunning = st.etwRunning;
   in.health.ledgerRunning = g_traffic_on_tun.load();
   in.health.storeDegraded = st.storeDegraded;
@@ -3967,7 +3986,7 @@ void SdmPlannerLoop() {
     bool newBlocks = false;
     {
       std::lock_guard<std::mutex> lock(g_sdm_mutex);
-      newBlocks = SdmCycleLocked();
+      newBlocks = SdmCycleLocked(false);
     }
     SdmRevalidateIfNeeded(newBlocks);
   }
@@ -3979,7 +3998,7 @@ void SdmChanged() {
   bool newBlocks = false;
   {
     std::lock_guard<std::mutex> lock(g_sdm_mutex);
-    newBlocks = SdmCycleLocked();
+    newBlocks = SdmCycleLocked(true);
   }
   if (newBlocks) g_sdm_reval_pending.store(true);
   SdmWake();
@@ -4035,7 +4054,7 @@ void SdmStart() {
   winnet::SetFrontQuota(&SdmFrontQuota);
   g_sdm_ctl_active.store(true);
   g_sdm_planner_stop.store(false);
-  SdmCycleLocked();  // the first plan (a held verdict is back before any flow)
+  SdmCycleLocked(true);  // the first plan (a held verdict is back before any flow)
   g_sdm_planner = std::thread(SdmPlannerLoop);
 #endif
 }
@@ -4076,14 +4095,15 @@ std::string SdmQuotaStateJson() {
   snprintf(buf, sizeof(buf),
            ",\"engine\":{\"tunRefused\":%llu,\"frontRefused\":%llu,\"openFlowsEnded\":%llu,\"ownerUnknown\":%llu,"
            "\"revalidateBound\":%s,\"tunHook\":%s,\"cycleUs\":%lld,\"maxCycleUs\":%lld,\"cycles\":%llu,"
-           "\"saveFailures\":%llu}}",
+           "\"saveFailures\":%llu,\"skipped\":%llu}}",
            static_cast<unsigned long long>(g_sdm_tun_refused.load()),
            static_cast<unsigned long long>(g_sdm_front_refused.load()),
            static_cast<unsigned long long>(g_sdm_reval_killed.load()),
            static_cast<unsigned long long>(g_sdm_owner_unknown.load()), g_sdm_reval_bound.load() ? "true" : "false",
            g_sdm_tun_hook.load() ? "true" : "false", static_cast<long long>(g_sdm_last_cycle_us.load()),
            static_cast<long long>(g_sdm_max_cycle_us.load()), static_cast<unsigned long long>(SdmCtl().cycles()),
-           static_cast<unsigned long long>(g_sdm_save_failures.load()));
+           static_cast<unsigned long long>(g_sdm_save_failures.load()),
+           static_cast<unsigned long long>(g_sdm_cycles_skipped.load()));
   return j + buf;
 #else
   return "{\"ready\":false}";
