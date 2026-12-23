@@ -144,9 +144,20 @@ void main() {
       final r1 = FailoverRanker.rank(
           base: base, failed: torChain, nowMs: 60000, realFailureAt: q);
       expect(r1.order.last, psiChain);
+      // v3 (hardening off): straight back to the base order.
       final r2 = FailoverRanker.rank(
-          base: base, failed: torChain, nowMs: 181000, realFailureAt: q);
+          base: base, failed: torChain, nowMs: 181000, realFailureAt: q,
+          hardening: false);
       expect(r2.order.first, psiChain);
+      // §16 (I2): after the quarantine it is still dialled after the routes
+      // with no real failure, until the 15-minute failure memory ends.
+      final r3 = FailoverRanker.rank(
+          base: base, failed: torChain, nowMs: 181000, realFailureAt: q);
+      expect(r3.order.first, isNot(psiChain));
+      expect(r3.decision.notes[psiChain.key], ['failedEarlier']);
+      final r4 = FailoverRanker.rank(
+          base: base, failed: torChain, nowMs: 15 * 60000 + 1, realFailureAt: q);
+      expect(r4.order.first, psiChain);
     });
     test('deterministic: same inputs, same order and record', () {
       final ev = SimEvidence({

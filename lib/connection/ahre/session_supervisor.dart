@@ -138,6 +138,7 @@ class SessionSupervisor {
     this.tuning = const SupervisorTuning(),
     List<RouteCandidate> failoverRoutes = const [],
     this.intel = false,
+    this.hardening = true,
     this.failoverTuning = const FailoverTuning(),
     this.evidence,
     this.pinnedKey,
@@ -148,6 +149,11 @@ class SessionSupervisor {
   /// Failover intelligence on (the adapter passes
   /// [FailoverIntelFlags.enabled]); off = the v2 rule exactly.
   final bool intel;
+
+  /// docs §16 hardening (kill switch [FailoverIntelFlags.hardening]); only
+  /// meaningful with [intel] on. Off = the v3 supervisor exactly.
+  final bool hardening;
+  bool get _h => intel && hardening;
   final FailoverTuning failoverTuning;
 
   /// Fresh evidence for the session's network, read at decision time. The
@@ -204,7 +210,8 @@ class SessionSupervisor {
 
   SupervisorState state = SupervisorState.idle;
   RouteCandidate? route;
-  int _connectedAt = 0;
+  /// When the live route came up (null = it has not worked yet).
+  int? _connectedAt;
   int _strikes = 0;
   int _retries = 0;
   final List<int> _switches = [];
@@ -238,15 +245,48 @@ class SessionSupervisor {
   /// docs §16 (B2): the minimum-dwell wait was used for this connection.
   bool _dwellWaited = false;
 
-  /// Age helpers: intel on = clock-jump safe ([FailoverClock]); off = v2.
-  bool _within(int now, int at, Duration d) => intel
+  /// Age helpers: hardening on = clock-jump safe ([FailoverClock]); off = v3.
+  bool _within(int now, int at, Duration d) => _h
       ? FailoverClock.within(now, at, d.inMilliseconds)
       : now - at < d.inMilliseconds;
 
   bool get wantsTimers =>
       state != SupervisorState.idle && state != SupervisorState.stopped;
 
+  /// docs §16 (B3): the newest event stamp seen (wall clock).
+  int? _lastStamp;
+
+  /// docs §16 (B3) — a BACKWARD wall-clock jump is detected as an event
+  /// stamped earlier than the newest one seen (beyond [FailoverClock.skewMs])
+  /// and every stored stamp is shifted back by the jump, so the ages of
+  /// switches, cooldowns, quarantines and correlations are preserved (the
+  /// jump counts as no time passing). The simulator showed that merely
+  /// expiring the future-dated stamps lost the anti-oscillation memory
+  /// (H7: 4 switches, 2 oscillations). A forward jump cannot be told from
+  /// real elapsed time; it can only make restrictions lapse early, still
+  /// bounded by the switch budget.
+  void _clockGuard(int at) {
+    final last = _lastStamp;
+    if (last != null && last - at > FailoverClock.skewMs) {
+      final d = last - at;
+      for (var i = 0; i < _switches.length; i++) {
+        _switches[i] -= d;
+      }
+      _leftAt.updateAll((_, v) => v - d);
+      _realFailureAt.updateAll((_, v) => v - d);
+      for (var i = 0; i < _failedInSession.length; i++) {
+        final f = _failedInSession[i];
+        _failedInSession[i] = (route: f.route, at: f.at - d);
+      }
+      if (_connectedAt != null) _connectedAt = _connectedAt! - d;
+    }
+    if (last == null || at > last || last - at > FailoverClock.skewMs) {
+      _lastStamp = at;
+    }
+  }
+
   List<SupervisorAction> on(SupervisorEvent e) {
+    if (_h) _clockGuard(e.atMs);
     if (state == SupervisorState.stopped &&
         e.kind != SupervisorEventKind.connected) {
       return const [];
@@ -343,7 +383,7 @@ class SessionSupervisor {
         // disrupted / unusable says nothing about the route (unknown stays
         // unknown): it costs the retry budget but is neither a quarantine
         // nor a correlated failure.
-        if (!e.inconclusive) _noteRealFailure(route, e.atMs);
+        if (!(_h && e.inconclusive)) _noteRealFailure(route, e.atMs);
         return _recover(e.atMs);
     }
   }
@@ -388,7 +428,7 @@ class SessionSupervisor {
     // whole session although the switch budget allowed another route. Now
     // (intel on) the rest of the dwell is waited out ONCE per connection
     // with a same-route dial, then the normal rule decides.
-    if (intel && !_dwellWaited) {
+    if (_h && !_dwellWaited) {
       final left = _dwellLeft(now);
       if (left != null) {
         _dwellWaited = true;
@@ -407,7 +447,7 @@ class SessionSupervisor {
       _retries = 0;
       if (route != null) _leftAt[route!.key] = now;
       route = next;
-      _connectedAt = 0;
+      _connectedAt = null;
       return [
         hold,
         SupervisorAction(SupervisorActionKind.failover, route: next),
@@ -418,14 +458,14 @@ class SessionSupervisor {
   }
 
   void _pruneSwitches(int now) => _switches.removeWhere(
-      (t) => intel
+      (t) => _h
           ? !FailoverClock.within(
               now, t, tuning.switchWindow.inMilliseconds + 1)
           : now - t > tuning.switchWindow.inMilliseconds);
 
   bool _dwellBlocks(int now) =>
-      _connectedAt > 0 &&
-      _within(now, _connectedAt, tuning.minDwell) &&
+      _connectedAt != null &&
+      _within(now, _connectedAt!, tuning.minDwell) &&
       _switches.isNotEmpty;
 
   /// Milliseconds of dwell left when ONLY the dwell stands between this
@@ -435,7 +475,7 @@ class SessionSupervisor {
     if (_switches.length >= tuning.maxSwitches) return null;
     if (!_dwellBlocks(now)) return null;
     final left = tuning.minDwell.inMilliseconds -
-        FailoverClock.ageMs(now, _connectedAt)!;
+        FailoverClock.ageMs(now, _connectedAt!)!;
     return left > 0 ? left : null;
   }
 
@@ -460,6 +500,7 @@ class SessionSupervisor {
       ],
       tuning: failoverTuning,
       intel: intel,
+      hardening: hardening,
     );
     RouteCandidate? chosen;
     for (final r in ranked.order) {

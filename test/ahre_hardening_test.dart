@@ -88,6 +88,18 @@ void main() {
       final end = ev(sup, K.recoveryFailed, r.at + 61 * s);
       expect(gaveUp(end), isTrue);
     });
+    test('kill switch: hardening off keeps the v3 rule exactly (give up)',
+        () {
+      final sup = SessionSupervisor(
+          intel: true,
+          hardening: false,
+          failoverRoutes: [lantern, psiOnly, torRev]);
+      ev(sup, K.connected, 0, route: lantern);
+      var r = exhaustRetries(sup, 100 * s);
+      ev(sup, K.recoveryOk, r.at + 3 * s, route: psiOnly);
+      r = exhaustRetries(sup, r.at + 10 * s);
+      expect(gaveUp(r.acts), isTrue);
+    });
     test('intel off keeps the v2 rule exactly (give up)', () {
       final sup = SessionSupervisor(failoverRoutes: [lantern, psiOnly, torRev]);
       ev(sup, K.connected, 0, route: lantern);
@@ -99,7 +111,8 @@ void main() {
   });
 
   group('B3 wall-clock jumps', () {
-    test('a backward jump does not freeze the switch budget for hours', () {
+    test('a backward jump keeps the ages (rebase) and does not freeze the '
+        'switch budget for the size of the jump', () {
       final sup = SessionSupervisor(
           intel: true, failoverRoutes: [lantern, psiOnly, torRev, torChain]);
       const t0 = 10 * 60 * min;
@@ -107,13 +120,47 @@ void main() {
       var r = exhaustRetries(sup, t0 + 100 * s);
       ev(sup, K.recoveryOk, r.at + 3 * s, route: dialed(r.acts));
       r = exhaustRetries(sup, r.at + 2 * min);
-      ev(sup, K.recoveryOk, r.at + 3 * s, route: dialed(r.acts));
+      final up = r.at + 3 * s;
+      ev(sup, K.recoveryOk, up, route: dialed(r.acts));
       expect(sup.switchesInWindow, 2);
-      // The wall clock is set back by one hour; 12 minutes pass.
-      final back = r.at - 60 * min + 12 * min;
-      r = exhaustRetries(sup, back);
-      expect(dialed(r.acts), isNotNull,
-          reason: 'switches dated in the future must not pin the budget');
+      // The wall clock is set back by one hour right after; health ticks
+      // keep arriving (stamped on the new clock).
+      final back = up - 60 * min;
+      ev(sup, K.healthOk, back + 5 * s);
+      // 11 minutes later (new clock) the route fails: both switches are
+      // > 10 min old in real time — budget available again. v3 kept them
+      // «in the future» for an hour and gave up.
+      r = exhaustRetries(sup, back + 11 * min);
+      expect(dialed(r.acts), isNotNull);
+    });
+    test('…and right after the jump the budget is still spent (no '
+        'loosening)', () {
+      final sup = SessionSupervisor(
+          intel: true, failoverRoutes: [lantern, psiOnly, torRev, torChain]);
+      const t0 = 10 * 60 * min;
+      ev(sup, K.connected, t0, route: lantern);
+      var r = exhaustRetries(sup, t0 + 100 * s);
+      ev(sup, K.recoveryOk, r.at + 3 * s, route: dialed(r.acts));
+      r = exhaustRetries(sup, r.at + 2 * min);
+      final up = r.at + 3 * s;
+      ev(sup, K.recoveryOk, up, route: dialed(r.acts));
+      final back = up - 60 * min;
+      ev(sup, K.healthOk, back + 5 * s);
+      r = exhaustRetries(sup, back + 2 * min);
+      expect(dialed(r.acts), isNull);
+    });
+    test('MonotoneClock: never back; sleep counts; jumps forward follow', () {
+      var wall = 1000000, mono = 0;
+      final c = MonotoneClock(wall: () => wall, mono: () => mono);
+      expect(c.now(), 1000000);
+      wall += 5000; mono += 5000;
+      expect(c.now(), 1005000);
+      wall -= 3600 * 1000; mono += 2000; // set back 1 h
+      expect(c.now(), 1007000);
+      wall += 60 * 1000; mono += 0; // device slept 60 s
+      expect(c.now(), 1067000);
+      wall += 1000; mono += 1000;
+      expect(c.now(), 1068000);
     });
     test('a small skew (≤ 2 s) between clocks still counts', () {
       final sup = SessionSupervisor(
@@ -297,7 +344,7 @@ void main() {
             notes[r.key]?.contains('shadowGood') ?? false;
         bool demoted(RouteCandidate r) => (notes[r.key] ?? const [])
             .any((n) => n == 'quarantined' || n == 'sharedDependency' ||
-                n == 'shadowBad');
+                n == 'shadowBad' || n == 'failedEarlier');
         // 3. Pinned is never demoted on Shadow evidence.
         if (pinned != null) {
           final n = notes[pinned] ?? const [];

@@ -66,7 +66,7 @@ import 'ahre/connection_orchestrator.dart';
 import 'ahre/network_intelligence.dart';
 import 'ahre/route_model.dart';
 import 'ahre/route_policy.dart';
-import 'ahre/failover_intel.dart' show FailoverIntelFlags;
+import 'ahre/failover_intel.dart' show FailoverIntelFlags, MonotoneClock;
 import 'ahre/session_supervisor.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
@@ -1932,6 +1932,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// keep the TUN instead of stopping it. Null outside such an attempt.
   Duration? _ahreAttemptKeep;
   SessionSupervisor? _ahreSup;
+  final MonotoneClock _ahreClock = MonotoneClock();
+
+  /// Supervisor stamps: jump-safe with the §16 hardening on, else v3's
+  /// wall clock.
+  static const bool _ahreHardened =
+      FailoverIntelFlags.enabled && FailoverIntelFlags.hardening;
+  int _ahreNow() => _ahreHardened
+      ? _ahreClock.now()
+      : DateTime.now().millisecondsSinceEpoch;
   Object? _ahreLastLoggedDecision;
 
   /// docs §15 — the current AHRE session's failover decisions (bounded,
@@ -1943,12 +1952,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   void _ahreEnd({bool userStop = false}) {
     final sup = _ahreSup;
     if (sup != null && userStop) {
-      sup.on(
-        SupervisorEvent(
-          SupervisorEventKind.userStop,
-          DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
+      sup.on(SupervisorEvent(SupervisorEventKind.userStop, _ahreNow()));
     }
     _ahreRoute = null;
     _ahreSup = null;
@@ -1962,7 +1966,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<bool> _ahreSupervise(_IapeSession s, EngineConfigSource config) async {
     final sup = _ahreSup;
     if (sup == null) return false;
-    int now() => DateTime.now().millisecondsSinceEpoch;
+    // docs §16 (B3): jump-safe stamps (never back; sleep still counts).
+    int now() => _ahreNow();
     await _iapeEndSession(unexpected: true);
     // docs §16 (B1): the supervisor gets no network events in this loop, so
     // it is told which network the device is on before every decision —
@@ -2334,6 +2339,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // (the hub returns null for any other; the supervisor stops
           // asking after a network change inside the session).
           intel: FailoverIntelFlags.enabled,
+          hardening: FailoverIntelFlags.hardening,
           evidence: () => ShadowHub.instance.autoEvidence(supNet),
           pinnedKey: intent.preferAnchor ? anchor.key : null,
           // Failover targets: exactly what the Policy Gate admitted for
@@ -2355,7 +2361,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           ..on(
             SupervisorEvent(
               SupervisorEventKind.connected,
-              ahre.now(),
+              _ahreHardened ? _ahreClock.now() : ahre.now(),
               route: res.connected,
             ),
           );
@@ -6012,7 +6018,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _ahreSup!.on(
         SupervisorEvent(
           SupervisorEventKind.revoked,
-          DateTime.now().millisecondsSinceEpoch,
+          _ahreNow(),
         ),
       );
     }

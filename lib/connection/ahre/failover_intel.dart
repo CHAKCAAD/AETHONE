@@ -48,6 +48,15 @@ abstract final class FailoverIntelFlags {
     'AETHONE_AHRE_FAILOVER_INTEL',
     defaultValue: true,
   );
+
+  /// docs §16 — the hardening round's behaviour changes (dwell wait,
+  /// clock-jump-safe ages, inconclusive dials, pin protection from
+  /// Shadow-only attribution). `--dart-define=AETHONE_AHRE_HARDENING=false`
+  /// restores the v3 behaviour exactly. Only acts with [enabled] on.
+  static const bool hardening = bool.fromEnvironment(
+    'AETHONE_AHRE_HARDENING',
+    defaultValue: true,
+  );
 }
 
 /// docs §16 (B3) — elapsed time on a WALL clock that can jump. Events are
@@ -77,6 +86,44 @@ abstract final class FailoverClock {
   }
 }
 
+/// docs §16 (B3, root cause) — the stamps the adapter gives the supervisor.
+/// A plain wall clock jumps; a plain monotonic clock (Dart's [Stopwatch])
+/// stops while the device sleeps, which would make pre-sleep switches look
+/// recent after a doze. This clock never goes back and advances by the
+/// LARGER of the two between readings: a backward wall jump advances by the
+/// monotonic delta only; sleep (wall moves, monotonic does not) advances by
+/// the wall delta. A forward wall jump still advances (it cannot be told
+/// from sleep) — restrictions may lapse early, bounded by the switch budget.
+class MonotoneClock {
+  MonotoneClock({int Function()? wall, int Function()? mono})
+      : _wall = wall ?? (() => DateTime.now().millisecondsSinceEpoch),
+        _mono = mono ?? _defaultMono();
+
+  static int Function() _defaultMono() {
+    final sw = Stopwatch()..start();
+    return () => sw.elapsedMilliseconds;
+  }
+
+  final int Function() _wall;
+  final int Function() _mono;
+  int? _last, _lastWall, _lastMono;
+
+  int now() {
+    final w = _wall(), m = _mono();
+    final last = _last;
+    if (last == null) {
+      _last = w;
+    } else {
+      final dw = w - _lastWall!;
+      final dm = m - _lastMono!;
+      _last = last + (dw > dm ? dw : (dm > 0 ? dm : 0));
+    }
+    _lastWall = w;
+    _lastMono = m;
+    return _last!;
+  }
+}
+
 enum FailureAttribution {
   /// Not enough evidence to say — the ranking stays the scorer's.
   unknown,
@@ -101,6 +148,7 @@ class FailoverTuning {
     this.wideHoldRetries = 3,
     this.wideHoldDelay = const Duration(seconds: 10),
     this.correlationWindow = const Duration(minutes: 10),
+    this.failureMemory = const Duration(minutes: 15),
   });
 
   /// A Shadow observation at or below this success share is «fails here».
@@ -123,6 +171,12 @@ class FailoverTuning {
   /// Two real failures on one WARP leg count as correlated only when both
   /// happened inside this window.
   final Duration correlationWindow;
+
+  /// docs §16 (I2): after its quarantine, a route whose REAL dial failed in
+  /// this session (and has not worked since) is still dialled after the
+  /// routes with no such failure, for this long. Soft: it stays ahead of
+  /// quarantined / Shadow-bad routes and is never removed.
+  final Duration failureMemory;
 }
 
 /// One auditable failover decision. Privacy: route keys and coarse reasons
@@ -147,7 +201,7 @@ class FailoverDecision {
   final List<String> finalOrder;
 
   /// route key → short reason codes (`shadowBad`, `sharedDependency`,
-  /// `quarantined`, `shadowGood`, `pinned`, `cooldown`).
+  /// `quarantined`, `failedEarlier`, `shadowGood`, `pinned`, `cooldown`).
   final Map<String, List<String>> notes;
   final String? chosenKey;
   final bool evidenceUsed;
@@ -281,6 +335,7 @@ abstract final class FailoverRanker {
     List<RouteCandidate> failedInSession = const [],
     FailoverTuning tuning = const FailoverTuning(),
     bool intel = true,
+    bool hardening = true,
   }) {
     final cands = [
       for (final r in base)
@@ -312,35 +367,45 @@ abstract final class FailoverRanker {
         : null;
     var evidenceUsed = false;
     final demoted = <RouteCandidate>{};
+    final soft = <RouteCandidate>{};
     final good = <RouteCandidate>{};
     for (final r in cands) {
       final pinned = r.key == pinnedKey;
       if (pinned) note(r, 'pinned');
       final failedAt = realFailureAt[r.key];
       if (failedAt != null &&
-          FailoverClock.within(
-              nowMs, failedAt, tuning.quarantine.inMilliseconds)) {
+          (hardening
+              ? FailoverClock.within(
+                  nowMs, failedAt, tuning.quarantine.inMilliseconds)
+              : nowMs - failedAt < tuning.quarantine.inMilliseconds)) {
         demoted.add(r);
         note(r, 'quarantined');
         continue;
       }
+      final softFail = hardening &&
+          failedAt != null &&
+          FailoverClock.within(
+              nowMs, failedAt, tuning.failureMemory.inMilliseconds);
       // docs §16 (B7): a shared-dependency verdict that rests on Shadow
       // alone is Shadow evidence — it must not demote the user's pin (real
       // correlated failures still do: real > Shadow).
       if (deadDep != null &&
           warpDependency(r) == deadDep &&
-          !(pinned && att.fromShadow)) {
+          !(hardening && pinned && att.fromShadow)) {
         demoted.add(r);
         note(r, 'sharedDependency');
         continue;
       }
       final o = _obs(evidence, r.key, tuning);
-      if (o == null) continue;
-      if (o.p <= tuning.badP && !pinned) {
+      if (o != null && o.p <= tuning.badP && !pinned) {
         demoted.add(r);
         evidenceUsed = true;
         note(r, 'shadowBad');
-      } else if (o.p >= tuning.goodP) {
+      } else if (softFail) {
+        // Real failure outranks Shadow's «works»: never promoted.
+        soft.add(r);
+        note(r, 'failedEarlier');
+      } else if (o != null && o.p >= tuning.goodP) {
         good.add(r);
         note(r, 'shadowGood');
       }
@@ -348,7 +413,11 @@ abstract final class FailoverRanker {
     if (att.fromShadow) evidenceUsed = true;
     final head = [
       for (final r in cands)
-        if (!demoted.contains(r)) r,
+        if (!demoted.contains(r) && !soft.contains(r)) r,
+    ];
+    final mid = [
+      for (final r in cands)
+        if (soft.contains(r)) r,
     ];
     final tail = [
       for (final r in cands)
@@ -378,7 +447,7 @@ abstract final class FailoverRanker {
         }
       }
     }
-    final order = [...head, ...tail];
+    final order = [...head, ...mid, ...tail];
     return (
       order: order,
       decision: FailoverDecision(
