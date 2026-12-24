@@ -5,7 +5,8 @@
 /// کاربر عادی ساده باشه»):
 ///  * MAIN view — the MASQUE server name (SNI picker + health test, its own
 ///    sub-page), the scan (speed + reuse-last-result), the HTTP/2 transport
-///    switch, the TLS fragment profiles and the Telegram row;
+///    switch (+ QUIC v2 on HTTP/3), the NAT64 exit (+ own prefixes) and the
+///    TLS fragment profiles (the Telegram row was removed 2026-12-21);
 ///  * PRO view (the expert toggle) — the Pro hub (core_pro_pages.dart):
 ///    every other option of the pinned core, by category, with search,
 ///    per-setting defaults / flags / scopes, resets and a command preview.
@@ -17,10 +18,10 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/core_pro_settings.dart';
 import '../../../connection/core_settings.dart';
 import '../../../connection/platform_engine_adapter.dart'
     show AetherArguments;
-import '../../../connection/transport_modes.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
@@ -29,7 +30,6 @@ import 'core_pro_pages.dart';
 import 'settings_controls.dart';
 import 'sni_page.dart';
 import 'subpage_frame.dart';
-import 'telegram_proxy_row.dart';
 
 class CoreSettingsPage extends StatelessWidget {
   const CoreSettingsPage({super.key, required this.store});
@@ -151,13 +151,33 @@ class CoreSettingsPage extends StatelessWidget {
           ),
           const SubSectionGap.headingToCard(),
           SubSectionCard(
-            child: SettingToggleRow(
-              keyId: 'h2-transport',
-              icon: AppAssets.iconSwap1,
-              title: strings.h2Transport,
-              description: strings.h2TransportDesc,
-              value: core.h2Transport,
-              onChanged: (v) => store.updateCore((c) => c.h2Transport = v),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingToggleRow(
+                  keyId: 'h2-transport',
+                  icon: AppAssets.iconSwap1,
+                  title: strings.h2Transport,
+                  description: strings.h2TransportDesc,
+                  value: core.h2Transport,
+                  onChanged: (v) =>
+                      store.updateCore((c) => c.h2Transport = v),
+                ),
+                // 2026-12-21 (owner): QUIC v2 negotiation lives HERE only
+                // (removed from the Pro «MASQUE transport» page). HTTP/3
+                // only: `--no-quic-v2` means nothing to masque-h2.
+                if (!core.h2Transport) ...[
+                  const SubSectionDivider(),
+                  SettingToggleRow(
+                    keyId: 'quic-v2',
+                    icon: AppAssets.iconShuffle1,
+                    title: strings.quicV2,
+                    description: strings.quicV2Desc,
+                    value: core.quicV2,
+                    onChanged: (v) => store.updateCore((c) => c.quicV2 = v),
+                  ),
+                ],
+              ],
             ),
           ),
 
@@ -189,6 +209,33 @@ class CoreSettingsPage extends StatelessWidget {
                 ),
                 const SubSectionDivider(),
                 SettingInfoText(strings.nat64Desc),
+                // 2026-12-21 (owner): the Pro «protocol hops» NAT64 block
+                // is gone; only its own-prefix option moved here. A prefix
+                // list overrides the wheel (`--nat64 <prefixes>`); clearing
+                // it, or a wheel pick, returns to the wheel.
+                const SubSectionDivider(),
+                SettingField(
+                  keyId: 'nat64-prefixes',
+                  label: strings.pro('nat64Prefixes'),
+                  hint: '2a00:1098:2b::1:0:0/96',
+                  initial: core.pro.nat64Mode == Nat64ProMode.prefixes
+                      ? core.pro.nat64Prefixes
+                      : '',
+                  onChanged: (v) => store.updateCore((c) {
+                    final t = v.trim();
+                    c.pro.nat64Prefixes = t;
+                    c.pro.nat64Mode =
+                        t.isEmpty ? Nat64ProMode.follow : Nat64ProMode.prefixes;
+                  }),
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(
+                  core.pro.nat64Mode != Nat64ProMode.prefixes
+                      ? strings.pro('nat64PrefixesDesc')
+                      : isValidNat64PrefixList(core.pro.nat64Prefixes)
+                          ? strings.nat64PrefixActive
+                          : strings.pro('errPrefix'),
+                ),
               ],
             ),
           ),
@@ -245,17 +292,6 @@ class CoreSettingsPage extends StatelessWidget {
                   ),
                 ],
               ],
-            ),
-          ),
-
-          // ---- Section: Telegram (v1.0.2 — the Aether main listener) ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(icon: AppAssets.iconSend, title: strings.secTelegram),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: TelegramProxyRow(
-              keyId: 'aether-telegram',
-              mode: TransportModes.byId(ProtocolId.masque),
             ),
           ),
 

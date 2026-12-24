@@ -350,7 +350,9 @@ class _SettingsTopBar extends StatelessWidget {
           height: tile,
           decoration: BoxDecoration(
             color: AethColors.topTile,
-            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            borderRadius: BorderRadius.circular(
+              AethGeometry.topTileRadius * s,
+            ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
           alignment: Alignment.center,

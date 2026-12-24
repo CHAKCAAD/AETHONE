@@ -17,7 +17,9 @@ import 'package:flutter/material.dart';
 import '../core/app_assets.dart';
 import '../core/accent.dart';
 import '../core/app_theme.dart';
+import '../core/design_tokens.dart' show AethShape;
 import '../core/motion.dart';
+import 'connection_details.dart';
 import 'connection_state.dart';
 import 'core_log.dart';
 import 'core_pro_settings.dart' show Nat64ProMode;
@@ -37,7 +39,8 @@ import 'protection_channel.dart';
 
 /// The two selectable home-screen looks (owner: identical logic, different
 /// layout — report §11.2).
-enum HomeLook { one, two }
+/// 2026-12-21 — [psiphon] is «نمای ۳ (سایفون)» (persisted as `psiphon`).
+enum HomeLook { one, two, psiphon }
 
 /// Owner round 25 (item 7) — the protocol picker's layout: [tiles] is the
 /// standing 2-column compact tile grid (default); [gallery] the
@@ -207,6 +210,10 @@ class ConnectionStore extends ChangeNotifier
   // ---- state surface consumed by the UI ----
   VpnState get state => _machine.current;
 
+  /// Shadow Mode — the adapter, so the app can bind the read-only session
+  /// view (PlatformEngineAdapter.shadowSnapshot). Never used to drive it.
+  EngineAdapter get engineAdapter => _engine;
+
   bool get isConnected => state == VpnState.connected;
 
   /// v5.3 (the owner: «انیمیشن حاله سبز در حالت اتصال رو کلا حذف کن و فقط
@@ -314,6 +321,41 @@ class ConnectionStore extends ChangeNotifier
   /// exit), cleared with every other session field on disconnected /
   /// connecting. Never persisted.
   ExitLocation? exitLocation;
+
+  /// Connection details — the live session's entry hops (gateway IP, port,
+  /// SNI, carrier) and exit, read once after Connected. Null until they
+  /// arrive; cleared with every other session field on disconnected /
+  /// connecting. Never persisted.
+  ConnectionDetails? connectionDetails;
+
+  /// Bumped each time a session's details arrive, so the home screen can
+  /// show them once per connect (the «show on connect» setting).
+  int connectionDetailsSerial = 0;
+
+  /// 2026-12-22 (owner) — the details panel never waits forever: when no
+  /// details arrive within [detailsFallbackWait] of landing (an adapter
+  /// that never harvests, a lost event), the store fills the exit part
+  /// from what it really measured (country, ping) and says the entry is
+  /// unknown. Never fabricated: only the store's own measured fields.
+  Timer? _detailsFallbackTimer;
+
+  @visibleForTesting
+  static Duration detailsFallbackWait = const Duration(seconds: 10);
+
+  void _armDetailsFallback() {
+    _detailsFallbackTimer?.cancel();
+    _detailsFallbackTimer = Timer(detailsFallbackWait, () {
+      if (_machine.current != VpnState.connected ||
+          connectionDetails != null) {
+        return;
+      }
+      connectionDetails = const ConnectionDetails(
+        hops: <ConnectionHop>[],
+        source: null,
+      ).withExit(exitCountryCode: exitCountryCode, pingMs: pingMs);
+      notifyListeners();
+    });
+  }
 
   /// v1.0.2 — set once the Lantern sidecar reported the country of the
   /// server it holds; later GeoIP stats then no longer override it.
@@ -942,7 +984,14 @@ class ConnectionStore extends ChangeNotifier
     notifyListeners();
   }
 
-  HomeLook homeLook = HomeLook.one;
+  HomeLook _homeLook = HomeLook.one;
+
+  /// The home look; look 3 also rounds the shape language ([AethShape]).
+  HomeLook get homeLook => _homeLook;
+  set homeLook(HomeLook look) {
+    _homeLook = look;
+    AethShape.rounder = look == HomeLook.psiphon;
+  }
   /// Round 27 — the fresh-install (and corrupt-value) default is Dynamic
   /// (پویا); a saved pick is restored untouched.
   MotionStyle animationStyle = MotionStyle.dynamic;
@@ -966,6 +1015,17 @@ class ConnectionStore extends ChangeNotifier
   void setAnimationsEnabled(bool on) {
     if (animationsEnabled == on) return;
     animationsEnabled = on;
+    notifyListeners();
+  }
+
+  /// Connection details — open the details sheet by itself each time a
+  /// connection is made (default OFF: the sheet is always one tap away on
+  /// the location header).
+  bool showConnectionDetailsOnConnect = false;
+
+  void setShowConnectionDetailsOnConnect(bool on) {
+    if (showConnectionDetailsOnConnect == on) return;
+    showConnectionDetailsOnConnect = on;
     notifyListeners();
   }
 
@@ -1128,6 +1188,7 @@ class ConnectionStore extends ChangeNotifier
     protocolPickerStyle = ProtocolPickerStyle.tiles;
     animationStyle = MotionStyle.dynamic;
     animationsEnabled = true;
+    showConnectionDetailsOnConnect = false;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;
     accent = AethAccent.brandDefault;
@@ -1351,6 +1412,16 @@ class ConnectionStore extends ChangeNotifier
             _machine.current != VpnState.disconnecting) {
           exitLocation = location;
         }
+      case EngineConnectionDetails(:final details, :final announce):
+        // Same lifetime as the other post-connect resolutions: a late
+        // harvest from a superseded walk never parks stale details.
+        // 2026-12-22 — a quiet re-send (adopted session, transient
+        // recovery) fills the panel without re-opening it.
+        if (_machine.current == VpnState.connected) {
+          _detailsFallbackTimer?.cancel();
+          connectionDetails = details;
+          if (announce) connectionDetailsSerial++;
+        }
       case EngineExitCountryResolved(:final code):
         // v4.31 — the REAL country behind a Tor exit (the trace only says
         // T1): apply it while — and only while — a session is actually
@@ -1411,6 +1482,7 @@ class ConnectionStore extends ChangeNotifier
       pingMs = null;
       exitCountryCode = null;
       exitLocation = null;
+      connectionDetails = null;
       _lanternExitPinned = false;
       downBytes = 0;
       upBytes = 0;
@@ -1428,7 +1500,13 @@ class ConnectionStore extends ChangeNotifier
     sessionClock.onTransition(from, next);
     if (next == VpnState.connected) {
       _startPingSession();
+      // The real adapter only (preview / scripted engines in tests and
+      // the UI preview report their own details or none on purpose).
+      if (connectionDetails == null && _engine is PlatformEngineAdapter) {
+        _armDetailsFallback();
+      }
     } else if (from == VpnState.connected) {
+      _detailsFallbackTimer?.cancel();
       // reconnecting keeps the last value on record (the header hides it
       // anyway); every other exit already cleared it above.
       _stopPingSession(clear: next != VpnState.reconnecting);
@@ -1465,6 +1543,7 @@ class ConnectionStore extends ChangeNotifier
   void dispose() {
     _subscription.cancel();
     _pingTimer?.cancel();
+    _detailsFallbackTimer?.cancel();
     super.dispose();
   }
 }

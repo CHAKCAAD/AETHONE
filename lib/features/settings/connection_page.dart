@@ -24,6 +24,7 @@ import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
 import '../../core/motion.dart';
 import 'auto_engine_page.dart';
+import 'shadow_mode_page.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -67,6 +68,28 @@ class ConnectionSettingsPage extends StatelessWidget {
               aethPageRoute<void>(
                 style: store.effectiveMotionStyle(context),
                 builder: (_) => AutoEngineSettingsPage(store: store),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: 24 * s),
+        // Shadow Mode — background, read-only evaluation of the routes the
+        // live session exposes (docs/shadow-mode.md). Observes; never acts.
+        SubSectionHeading(
+          icon: AppAssets.iconScan1,
+          title: strings.shadowTitle,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingNavRow(
+            keyId: 'shadow-mode',
+            icon: AppAssets.iconScan1,
+            title: strings.shadowTitle,
+            description: strings.shadowSub,
+            onTap: () => Navigator.of(context).push(
+              aethPageRoute<void>(
+                style: store.effectiveMotionStyle(context),
+                builder: (_) => ShadowModeSettingsPage(store: store),
               ),
             ),
           ),

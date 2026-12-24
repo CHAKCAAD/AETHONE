@@ -66,11 +66,13 @@ import 'ahre/connection_orchestrator.dart';
 import 'ahre/network_intelligence.dart';
 import 'ahre/route_model.dart';
 import 'ahre/route_policy.dart';
+import 'ahre/failover_intel.dart' show FailoverIntelFlags, MonotoneClock;
 import 'ahre/session_supervisor.dart';
 import 'aether_env.dart';
 import 'aether_ffi.dart';
 import 'aether_process_gate.dart';
 import 'app_tunnel.dart';
+import 'connection_details.dart';
 import 'connection_state.dart';
 import 'country_routes.dart';
 import 'core_log.dart';
@@ -87,6 +89,7 @@ import 'protection_channel.dart';
 import 'quick_connect.dart';
 import 'revoke_notice.dart';
 import 'session_descriptor.dart';
+import 'shadow/shadow_hub.dart';
 import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
@@ -1544,6 +1547,44 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   int _activePort = 1819;
   ConnectionMode _activeMode = ConnectionMode.proxy;
 
+  /// Shadow Mode — the resolved mode the live walk runs (composite id, e.g.
+  /// torChain), read by [shadowSnapshot]. Set together with [_activePort].
+  ProtocolId? _activeModeId;
+
+  /// Shadow Mode v2 — the WARP leg a combined session really runs (null for
+  /// a plain mode) and its MASQUE transport, read by [shadowSnapshot].
+  ProtocolId? _activeLegId;
+  bool _activeH2 = false;
+
+  /// Shadow Mode (docs/shadow-mode.md §2.6) — a READ-ONLY view of the live
+  /// session: which mode really runs, on which loopback port, in which
+  /// connection mode, and the stamp that changes with every walk / tunnel
+  /// session. Shadow binds every probe round to [ShadowSessionSnapshot.stamp]
+  /// and never writes anything back.
+  ShadowSessionSnapshot shadowSnapshot() {
+    final connected = _lastEmittedState == VpnState.connected &&
+        _tickerGeneration != null &&
+        !_stale(_tickerGeneration!);
+    return ShadowSessionSnapshot(
+      connected: connected,
+      modeId: connected ? _activeModeId : null,
+      activePort: _activePort,
+      portOffset: portOffset,
+      connectionMode: _activeMode,
+      generation: _walkGeneration,
+      tunnelSession: _tunnelSession,
+      windows: _windowsRouting,
+      android: !kIsWeb && Platform.isAndroid,
+      recovering: _connecting || _disconnecting,
+      legId: connected ? _activeLegId : null,
+      h2: _activeH2,
+      netKnown: _net.known,
+      netValidated: _net.validated,
+      netUsable: _net.usable,
+      netEpoch: _net.disruptions,
+    );
+  }
+
   @override
   Stream<EngineEvent> get events => _controller.stream;
 
@@ -1727,7 +1768,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       diag.event('cancelled');
       return;
     }
-    final plan = hub.engine.plan(ctx, demote: demote);
+    // Shadow Mode v2 — weak, gated evidence for THIS plan only (null unless
+    // the user turned Shadow on and left «Auto may use it» on; see
+    // shadow_auto_feed.dart). IAPE decides; nothing is written to its store.
+    final shadowEvidence = ShadowHub.instance.autoEvidence(ctx.key);
+    if (shadowEvidence != null) diag.event('shadow evidence: $shadowEvidence');
+    final plan =
+        hub.engine.plan(ctx, demote: demote, external: shadowEvidence);
     final budgetWatch = Stopwatch()..start();
     final entries = pinned == null
         ? plan.entries
@@ -1909,16 +1956,27 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   /// keep the TUN instead of stopping it. Null outside such an attempt.
   Duration? _ahreAttemptKeep;
   SessionSupervisor? _ahreSup;
+  final MonotoneClock _ahreClock = MonotoneClock();
+
+  /// Supervisor stamps: jump-safe with the §16 hardening on, else v3's
+  /// wall clock.
+  static const bool _ahreHardened =
+      FailoverIntelFlags.enabled && FailoverIntelFlags.hardening;
+  int _ahreNow() => _ahreHardened
+      ? _ahreClock.now()
+      : DateTime.now().millisecondsSinceEpoch;
+  Object? _ahreLastLoggedDecision;
+
+  /// docs §15 — the current AHRE session's failover decisions (bounded,
+  /// in memory, gone with the session; route keys + reason codes only).
+  List<Map<String, Object?>> get ahreFailoverDecisions => [
+    for (final d in _ahreSup?.decisions ?? const []) d.toJson(),
+  ];
 
   void _ahreEnd({bool userStop = false}) {
     final sup = _ahreSup;
     if (sup != null && userStop) {
-      sup.on(
-        SupervisorEvent(
-          SupervisorEventKind.userStop,
-          DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
+      sup.on(SupervisorEvent(SupervisorEventKind.userStop, _ahreNow()));
     }
     _ahreRoute = null;
     _ahreSup = null;
@@ -1932,8 +1990,14 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<bool> _ahreSupervise(_IapeSession s, EngineConfigSource config) async {
     final sup = _ahreSup;
     if (sup == null) return false;
-    int now() => DateTime.now().millisecondsSinceEpoch;
+    // docs §16 (B3): jump-safe stamps (never back; sleep still counts).
+    int now() => _ahreNow();
     await _iapeEndSession(unexpected: true);
+    // docs §16 (B1): the supervisor gets no network events in this loop, so
+    // it is told which network the device is on before every decision —
+    // evidence and failure facts of another network are never used.
+    sup.observeNetwork(await _ahreNetworkKey());
+    if (_ahreSup != sup) return true;
     var acts = sup.on(SupervisorEvent(SupervisorEventKind.tunDown, now()));
     final h2 = config.coreSettings.h2Transport;
     for (var guard = 0; guard < 16; guard++) {
@@ -1948,6 +2012,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         return true;
       }
       final d = dial.first;
+      // docs §15: the auditable record (route keys + reason codes only).
+      final dec = sup.lastDecision;
+      if (dec != null && !identical(dec, _ahreLastLoggedDecision)) {
+        _ahreLastLoggedDecision = dec;
+        _debugLog('AHRE $dec');
+      }
       if (d.delay > Duration.zero) await Future<void>.delayed(d.delay);
       if (_disconnecting || !_intentLive(s.intent) || _ahreSup != sup) {
         return true;
@@ -1969,6 +2039,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _probeStrikes = 0;
       _emitState(VpnState.connecting);
       var ok = false;
+      final netEpoch = _net.disruptions;
       final keep = _ahreKeepBudget(d, route, config);
       // Review closure (M6/M7): the attempt's OWN failure cleanups (inside
       // _connectInner) keep the TUN too, so a failed retry no longer drops
@@ -2001,11 +2072,35 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _emitResolved(route);
         return true;
       }
-      acts = sup.on(SupervisorEvent(SupervisorEventKind.recoveryFailed, now()));
+      // docs §16 (B9): a dial that failed while the network was disrupted
+      // or unusable is inconclusive about the route.
+      final inconclusive = _net.disruptions != netEpoch || !_net.usable;
+      sup.observeNetwork(await _ahreNetworkKey());
+      if (_disconnecting || !_intentLive(s.intent) || _ahreSup != sup) {
+        return true;
+      }
+      acts = sup.on(
+        SupervisorEvent(
+          SupervisorEventKind.recoveryFailed,
+          now(),
+          inconclusive: inconclusive,
+        ),
+      );
     }
     _ahreEnd();
     _emitFail('tunnelDown', 'AHRE recovery exhausted');
     return true;
+  }
+
+  /// docs §16 (B1): the device network's key for the supervisor, or null
+  /// when it cannot be identified (unknown transport / unreadable).
+  Future<String?> _ahreNetworkKey() async {
+    try {
+      final ctx = await _iape.readContext();
+      return ctx.transport == 'unknown' ? null : ctx.key;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// AHRE M6 — TUN level 1 (architecture §11): only a RETRY of the SAME
@@ -2172,6 +2267,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       intent: intent,
       context: ctx,
       power: walkPower,
+      // Shadow Mode v2 — weak, gated evidence for this walk only.
+      shadow: ShadowHub.instance.autoEvidence(ctx.key),
       cancelled: () => _stale(gen),
       // M8: a preflight sends nothing while the device has no usable network.
       networkUsable: () => _net.usable && !_net.flapping,
@@ -2258,7 +2355,17 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     switch (res.end) {
       case WalkEnd.connected:
         _ahreRoute = res.connected;
+        final supNet = ctx.key;
         _ahreSup = SessionSupervisor(
+          // docs §15: Shadow-informed, bounded failover ranking (kill
+          // switch AETHONE_AHRE_FAILOVER_INTEL). Evidence is read fresh at
+          // decision time and only for the network this session started on
+          // (the hub returns null for any other; the supervisor stops
+          // asking after a network change inside the session).
+          intel: FailoverIntelFlags.enabled,
+          hardening: FailoverIntelFlags.hardening,
+          evidence: () => ShadowHub.instance.autoEvidence(supNet),
+          pinnedKey: intent.preferAnchor ? anchor.key : null,
           // Failover targets: exactly what the Policy Gate admitted for
           // this intent (never anything else) — the SAME structure lock and
           // base choice as the walk, so recovery can never turn a combined
@@ -2273,10 +2380,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
               )
               .map((s) => s.route)
               .toList(),
-        )..on(
+        )
+          ..observeNetwork(ctx.transport == 'unknown' ? null : ctx.key)
+          ..on(
             SupervisorEvent(
               SupervisorEventKind.connected,
-              ahre.now(),
+              _ahreHardened ? _ahreClock.now() : ahre.now(),
               route: res.connected,
             ),
           );
@@ -2483,6 +2592,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           // route; the session still runs it — say so again.
           final resolved = _lastResolved;
           if (resolved != null) _controller.add(resolved);
+          // 2026-12-22 — the same edge cleared the store's details; the
+          // session is the same one, so its details are re-sent quietly
+          // (no «show on connect» sheet) with the fresh ping.
+          _reemitConnectionDetails(pingMs: r.pingMs);
           return;
         }
       } catch (_) {
@@ -2524,7 +2637,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       return _ahreSupervise(s, config);
     }
     final action = s.auto
-        ? _iape.engine.onDegraded(s.ctx, s.cand, uptime: s.uptime)
+        ? _iape.engine.onDegraded(s.ctx, s.cand,
+            uptime: s.uptime,
+            // Shadow v2: a fresh network-wide verdict → retry, not switch.
+            external: ShadowHub.instance.autoEvidence(s.ctx.key))
         : FailoverAction.giveUp;
     _debugLog('IAPE failover: ${s.cand.key} → ${action.name} '
         '(auto=${s.auto}, up ${s.uptime.inSeconds}s, coreDied=$coreDied)');
@@ -2681,6 +2797,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     _activeMode = config.connectionMode;
     _lanternHybridSession = lanternHybrid;
     _activePort = mode.socksEndpoint.port + portOffset;
+    _activeModeId = modeId;
+    _activeLegId = (overlay != null || lanternHybrid != null) ? leg : null;
+    _activeH2 = (coreOverride ?? config.coreSettings).h2Transport;
 
     // v4.36 — the `-only` family modes (tor-only / psiphon-only) dial the
     // internet DIRECTLY, and zeptun's Windows routing cannot exempt the
@@ -3115,6 +3234,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       final core = _core =
           _coreFactory == null ? AetherCore.open() : _coreFactory();
       final paths = await _paths();
+      // Connection details — where THIS session's core output begins (the
+      // capture's size now) and when, so the post-connect harvest reads
+      // only this session's lines and lastconn files.
+      await _markConnectionDetailsStart(gen, paths.filesDir);
+      if (_stale(gen)) return false;
       // Family Shield 2.1 — the loopback gate was armed (or disarmed) for
       // this session in step 1a, before startVpn handed its credentials to
       // zeptun; [gateFile] is that answer. Never re-arm here: a rotation now
@@ -3477,6 +3601,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     // the captured core log). Fire-and-forget both times: the wheel gets
     // the fresh set whenever the read completes, walk or no walk.
     unawaited(_harvestPsiphonEgressRegions());
+
+    // Connection details — the gateway, port and SNI this session really
+    // uses (core log + lastconn), next to the exit the probe measured.
+    unawaited(_harvestConnectionDetails(gen, probe));
 
     // Lantern — read the live server list (the location pickers' only
     // honest source) and apply the user's Lantern location pick.
@@ -3844,6 +3972,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           to: event.state.name,
           reason: event.errorCode);
       _lastEmittedState = event.state;
+      // Shadow Mode: a state change may end/replace the session whose
+      // listeners a shadow round is probing — it re-checks its stamp.
+      ShadowHub.instance.onSessionChanged();
     }
     if (!_controller.isClosed) _controller.add(event);
   }
@@ -4064,6 +4195,155 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
 
   /// v4.28 — the captured-core-log reader the egress harvest tails.
   final CoreLogReader _coreLog = CoreLogReader();
+
+  /// Connection details — the walk generation the marks below belong to,
+  /// the capture's size and the time when that walk started the core, and
+  /// the app's files dir (the core's `aether/*lastconn.toml` live there).
+  int? _detailsGen;
+  int? _detailsLogStart;
+  DateTime? _detailsStartedAt;
+  String? _detailsFilesDir;
+
+  Future<void> _markConnectionDetailsStart(int gen, String filesDir) async {
+    _detailsGen = gen;
+    _lastDetails = null;
+    _detailsStartedAt = DateTime.now();
+    _detailsFilesDir = filesDir;
+    _detailsLogStart = null;
+    try {
+      final snapshot = await _coreLog.read(tailBytes: 1024);
+      if (_detailsGen == gen) _detailsLogStart = snapshot.totalBytes;
+    } catch (_) {
+      // no bridge — the harvest falls back to the whole tail
+    }
+  }
+
+  /// Reads the entry hops of the session [gen] started, and emits them with
+  /// the exit [probe] measured. The core logs its `[connection]` line when
+  /// the hop's data plane answers — before the probe — but the Android
+  /// capture thread may lag behind, so one miss is retried shortly after.
+  /// A session without any entry source (Lantern, a core without the
+  /// patch and without the stock lines) still gets its exit details.
+  Future<void> _harvestConnectionDetails(
+    int gen,
+    TunnelProbeResult probe,
+  ) async {
+    ConnectionDetails? found;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      if (_stale(gen)) return;
+      try {
+        found = await _readConnectionDetails(gen);
+      } catch (_) {
+        found = null;
+      }
+      if (_stale(gen)) return;
+      if (found != null) break;
+    }
+    final details = (found ??
+            const ConnectionDetails(hops: <ConnectionHop>[], source: null))
+        .withExit(
+      exitIp: probe.exitIp,
+      exitColo: probe.colo,
+      exitCountryCode: probe.countryIsPseudo ? null : probe.exitCountryCode,
+      pingMs: probe.pingMs,
+    );
+    _lastDetails = details;
+    _emit(EngineConnectionDetails(details));
+  }
+
+  /// The details last sent for the live session (re-sent when a transient
+  /// recovery re-lands the same session).
+  ConnectionDetails? _lastDetails;
+
+  void _reemitConnectionDetails({int? pingMs}) {
+    final d = _lastDetails;
+    if (d == null) return;
+    final next = (pingMs != null && pingMs >= 0) ? d.withExit(pingMs: pingMs) : d;
+    _lastDetails = next;
+    _emit(EngineConnectionDetails(next, announce: false));
+  }
+
+  /// A session adopted after the isolate restarted: no walk marks exist,
+  /// so read the newest session slice of the capture and the newest
+  /// lastconn, then emit quietly (the user did not just connect).
+  Future<void> _harvestResumedConnectionDetails(
+    int gen,
+    TunnelProbeResult probe,
+  ) async {
+    ConnectionDetails? found;
+    try {
+      if (_detailsFilesDir == null || _detailsFilesDir!.isEmpty) {
+        _detailsFilesDir = (await _paths()).filesDir;
+      }
+      if (_stale(gen)) return;
+      _detailsGen = gen;
+      _detailsLogStart = null;
+      _detailsStartedAt = null;
+      found = await _readConnectionDetails(gen, resumed: true);
+    } catch (_) {
+      found = null;
+    }
+    if (_stale(gen)) return;
+    final details = (found ??
+            const ConnectionDetails(hops: <ConnectionHop>[], source: null))
+        .withExit(
+      exitIp: probe.exitIp,
+      exitColo: probe.colo,
+      exitCountryCode: probe.countryIsPseudo ? null : probe.exitCountryCode,
+      pingMs: probe.pingMs,
+    );
+    _lastDetails = details;
+    _emit(EngineConnectionDetails(details, announce: false));
+  }
+
+  Future<ConnectionDetails?> _readConnectionDetails(
+    int gen, {
+    bool resumed = false,
+  }) async {
+    // Marks from another walk (a Lantern session never starts the core)
+    // say nothing about this one.
+    if (_detailsGen != gen) return null;
+    final snapshot = await _coreLog.read(tailBytes: 256 * 1024);
+    final sessionLog = ConnectionDetailsParser.sessionSlice(
+      snapshot.text,
+      _detailsLogStart,
+      snapshot.totalBytes,
+    );
+    return ConnectionDetailsParser.resolve(
+      sessionLog: sessionLog,
+      lastconnToml: await _freshLastconn(resumed: resumed),
+    );
+  }
+
+  /// The newest `*lastconn.toml` the core wrote since this walk started
+  /// (the name varies: `warp-masque-lastconn.toml`, `warp-lastconn.toml`,
+  /// `warp-team-<team>-lastconn.toml`…); null when none was written.
+  Future<String?> _freshLastconn({bool resumed = false}) async {
+    final filesDir = _detailsFilesDir;
+    final startedAt = _detailsStartedAt;
+    if (filesDir == null || filesDir.isEmpty) return null;
+    if (startedAt == null && !resumed) return null;
+    final dir = Directory('$filesDir/aether');
+    if (!await dir.exists()) return null;
+    // A little slack for file-system timestamp granularity. A resumed
+    // session has no start mark: the newest file is the live one's.
+    final since = startedAt?.subtract(const Duration(seconds: 2));
+    File? newest;
+    DateTime? newestAt;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (!name.endsWith('lastconn.toml')) continue;
+      final at = await entity.lastModified();
+      if (since != null && at.isBefore(since)) continue;
+      if (newestAt == null || at.isAfter(newestAt)) {
+        newest = entity;
+        newestAt = at;
+      }
+    }
+    return newest?.readAsString();
+  }
 
   Future<_PlatformPaths> _paths() async {
     final raw = await _channel.invokeMethod<Map<Object?, Object?>>('paths');
@@ -4429,6 +4709,13 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _probeStrikes = 0;
       _degradedTicks = 0;
       _iapeSession?.onPing(result.pingMs);
+      // Shadow Mode — dedupe: the health trace IS an active-route sample.
+      ShadowHub.instance.recordActiveTrace(
+        port: _activePort,
+        ok: true,
+        latencyMs: result.pingMs,
+        warp: result.warp,
+      );
       _exitPseudoPending = result.countryIsPseudo && !_exitResolved;
       // v4.31 — the tick strips pseudo-countries (loc=T1) to null so it
       // can never overwrite the resolved real exit with the raw «T1».
@@ -4470,6 +4757,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       } catch (_) {
         listenerAlive = false;
       }
+      ShadowHub.instance.recordActiveTrace(
+        port: _activePort,
+        ok: false,
+        listenerAlive: listenerAlive,
+      );
       if (!listenerAlive) {
         _probeStrikes++;
         _degradedTicks = 0;
@@ -5852,7 +6144,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       _ahreSup!.on(
         SupervisorEvent(
           SupervisorEventKind.revoked,
-          DateTime.now().millisecondsSinceEpoch,
+          _ahreNow(),
         ),
       );
     }
@@ -6262,6 +6554,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (result.countryIsPseudo && result.exitIp != null) {
         unawaited(_resolveExitCountry(gen, port, result.exitIp!));
       }
+      // 2026-12-22 (owner) — a resumed session gets its details too (the
+      // panel sat on «reading connection details…» forever after the app
+      // was reopened: only the fresh walk harvested them). The resumed
+      // isolate has no walk marks, so the harvest reads the newest
+      // session of the capture and the newest lastconn.
+      unawaited(_harvestResumedConnectionDetails(gen, result));
       _startTicker(gen);
     } catch (_) {
       if (_stale(gen)) return;

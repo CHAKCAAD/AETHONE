@@ -216,6 +216,23 @@ void main() {
           FailoverAction.switchNext);
     });
 
+    test('docs §16 (B11): a wall clock set back does not pin giveUp for '
+        'the size of the jump', () {
+      final clock = Clock();
+      final e = engine(IapeStore(MemoryIapeKv()), clock);
+      for (var i = 0; i < 3; i++) {
+        e.onDegraded(home, wireguard, uptime: Duration.zero);
+      }
+      clock.advance(const Duration(hours: -2)); // set back 2 h
+      // Right after the jump the budget is still spent (no loosening)…
+      expect(e.onDegraded(home, wireguard, uptime: Duration.zero),
+          FailoverAction.giveUp);
+      // …and one window later it is free again (v3: two more hours).
+      clock.advance(const Duration(minutes: 11));
+      expect(e.onDegraded(home, wireguard, uptime: Duration.zero),
+          FailoverAction.switchNext);
+    });
+
     test('demote moves the failed candidate behind its runner-up', () {
       final clock = Clock();
       final e = engine(IapeStore(MemoryIapeKv()), clock);

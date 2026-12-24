@@ -212,6 +212,7 @@ class ConnectionOrchestrator {
     PreflightProber? preflight,
     bool Function()? networkUsable,
     Duration Function(RouteCandidate route)? windowFor,
+    RouteEvidenceSource? shadow,
   }) async {
     // ONE absolute instant (architecture §8): never moved or extended.
     final start = _now();
@@ -234,20 +235,31 @@ class ConnectionOrchestrator {
     final anchor = intent.preferAnchor && catalog.contains(intent.anchor)
         ? intent.anchor
         : null;
+    // Shadow v2: its per-wire evidence stands in for a preflight that did
+    // not run (a preflight of THIS walk, when it runs, wins); its route
+    // observations apply on top. Only for the walk's own network.
+    final shadowOk =
+        shadow != null && shadow.networkKey == profile.scoreContext.network;
+    final shadowWire = shadowOk ? shadow.wire : null;
     List<RouteCandidate> orderWith(WireEvidence? weak) => scorer
         .order(
           profile.scoreContext,
           decision.allowed,
           start,
           anchor: anchor,
-          weak: weak,
+          weak: weak ?? shadowWire,
+          extra: shadowOk ? shadow : null,
         )
         .take(RoutePolicy.maxAttempts)
         .map((s) => s.route)
         .toList();
     var ordered = orderWith(null);
     if (preflight != null) {
-      final skip = preflightSkip(profile, decision.allowed, orderWith, start);
+      // Shadow v2: fresh per-wire evidence already answers what the
+      // preflight would ask — no extra probes (resource reuse).
+      final skip = shadowWire != null
+          ? PreflightSkip.hasEvidence
+          : preflightSkip(profile, decision.allowed, orderWith, start);
       if (skip != null) {
         journal.add(
           JournalKind.preflightSkipped,

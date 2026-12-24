@@ -89,6 +89,7 @@ import 'widgets/connection_timer.dart';
 import 'widgets/glow_pill.dart';
 import 'widgets/hero_logo.dart';
 import 'widgets/location_header.dart';
+import 'widgets/look_three.dart';
 import 'widgets/pattern_sides.dart';
 import 'widgets/proxy_address_chip.dart';
 import 'widgets/top_bar.dart';
@@ -137,10 +138,16 @@ class _HomeScreenState extends State<HomeScreen> {
   /// for the current pending change (shown once per change, not per
   /// rebuild).
   bool _pendingNoticeShown = false;
+  /// Connection details — the last [ConnectionStore.connectionDetailsSerial]
+  /// this screen has seen, so the «show on connect» sheet opens once per
+  /// session's details.
+  int _seenDetailsSerial = 0;
 
   @override
   void initState() {
     super.initState();
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    store.addListener(_maybeShowDetailsOnConnect);
     widget.store.addListener(_onPendingChange);
   }
 
@@ -175,12 +182,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+
+  void _maybeShowDetailsOnConnect() {
+    if (store.connectionDetailsSerial == _seenDetailsSerial) return;
+    _seenDetailsSerial = store.connectionDetailsSerial;
+    if (!store.showConnectionDetailsOnConnect || !mounted) return;
+    // Only over the home screen itself, never over a page the user opened.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || store.connectionDetails == null) return;
+      _protocolSheet.openDetails();
+    });
+  }
+
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
     if (old.store != widget.store) {
       old.store.removeListener(_onPendingChange);
       widget.store.addListener(_onPendingChange);
+      old.store.removeListener(_maybeShowDetailsOnConnect);
+      _seenDetailsSerial = widget.store.connectionDetailsSerial;
+      widget.store.addListener(_maybeShowDetailsOnConnect);
     }
     if (old.store != widget.store ||
         old.locationProvider != widget.locationProvider ||
@@ -193,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     widget.store.removeListener(_onPendingChange);
+    store.removeListener(_maybeShowDetailsOnConnect);
     _protocolSheet.detach();
     _map?.dispose();
     super.dispose();
@@ -276,6 +300,84 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// 2026-12-21 (owner) — the status control of every look opens the
+  /// connection details while a session runs (null = inert otherwise).
+  VoidCallback? get _detailsTap =>
+      store.state == VpnState.connected || store.state == VpnState.reconnecting
+          ? () {
+              AethHaptics.tap();
+              _protocolSheet.openDetails();
+            }
+          : null;
+
+  /// Look 3 — the slide's two ends (a full slide LEFT connects, a full
+  /// slide RIGHT stops the walk or disconnects).
+  void _connectFromSlide() {
+    switch (store.state) {
+      case VpnState.failed:
+      case VpnState.reconnecting:
+      case VpnState.disconnected:
+        store.connect();
+      default:
+        break;
+    }
+  }
+
+  void _disconnectFromSlide() {
+    switch (store.state) {
+      case VpnState.starting:
+      case VpnState.waitingForPermissions:
+      case VpnState.connecting:
+      case VpnState.reconnecting:
+      case VpnState.connected:
+        store.disconnect();
+      default:
+        break;
+    }
+  }
+
+  /// Look 3 — the status orb with look 2's halo family behind it (the
+  /// collapse / error ring and the landing spark stay).
+  Widget _lookThreeOrb(BuildContext context, double s, MotionStyle style) {
+    final side = AethGeometry.look3OrbSizeConnected * s;
+    final halo = side * 1.25;
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: [
+        IgnorePointer(
+          child: SizedBox.square(
+            dimension: side,
+            child: OverflowBox(
+              maxWidth: halo,
+              maxHeight: halo,
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  ConnectHalo(
+                    state: store.state,
+                    style: style,
+                    hideWalkStates: true,
+                    hideConnectedAura: true,
+                    size: halo,
+                  ),
+                  GitHubSparkBurst(state: store.state, style: style, size: halo),
+                ],
+              ),
+            ),
+          ),
+        ),
+        ConnectShake(
+          state: store.state,
+          style: style,
+          // Owner 2026-12-21: no session duration inside the orb.
+          child: Look3StatusOrb(state: store.state, style: style),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -287,6 +389,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final style = store.effectiveMotionStyle(context);
         final connected = store.isConnected;
         final isLookOne = store.homeLook == HomeLook.one;
+        // 2026-12-21 — «نمای ۳ (سایفون)»: look 2's map, top bar and pill,
+        // with the owner's re-cut parts (look_three.dart).
+        final isLookThree = store.homeLook == HomeLook.psiphon;
         // The scanning walk: starting → connecting (→ reconnecting).
         final showScan =
             !connected &&
@@ -394,7 +499,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     right: 0,
                     child: HomeMapLayer(
                       controller: _mapController,
-                      height: size.height * 0.56,
+                      // Look 3: the map fills the whole background.
+                      height: isLookThree ? size.height : size.height * 0.56,
+                      showCity: !isLookOne,
+                      // Look 3 (owner): the city sits ABOVE the marker.
+                      cityAbove: isLookThree,
+                      // Look 3 (owner 2026-12-22): cover the whole screen
+                      // in every state, connecting included.
+                      fillHeight: isLookThree,
                     ),
                   ),
                 SafeArea(
@@ -450,6 +562,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           state: store.state,
                           style: style,
                           layered: true,
+                          onTap: _detailsTap,
                         ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
@@ -483,10 +596,47 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         SizedBox(height: AethGeometry.gapPanelToBottom * s),
+                      ] else if (isLookThree) ...[
+                        // Owner 2026-12-21: no status pill in look 3 — its
+                        // icons live in the bottom row's status disc.
+                        SizedBox(height: AethGeometry.gapTopbarToPill * s),
+                        failureCaption(context, s),
+                        ProxyAddressChip(
+                          address: store.visibleProxyAddress,
+                          style: style,
+                        ),
+                        // The status orb centres in the flex band (it is
+                        // NOT a button in look 3).
+                        Expanded(
+                          child: Center(
+                            child: _lookThreeOrb(context, s, style),
+                          ),
+                        ),
+                        _LookThreeLower(
+                          store: store,
+                          style: style,
+                          s: s,
+                          connected: connected,
+                          locationHeader: locationHeader,
+                          protocolLabel: protocolLabel(strings, showScan),
+                          onProtocolTap: _onProtocolCardTap,
+                          onSpeedTap: () => _openSpeedTest(context),
+                          onStatusTap: _detailsTap,
+                          onConnect: _connectFromSlide,
+                          onDisconnect: _disconnectFromSlide,
+                        ),
                       ] else ...[
                         // v5 «نمای 2» — the pill rides ABOVE the hero.
-                        SizedBox(height: AethGeometry.gapTopbarToPill * s),
-                        StatusPill(state: store.state, style: style),
+                        // 2026-12-21 (owner): a little lower, clear of the
+                        // exit-city tag under the map marker.
+                        SizedBox(
+                          height: (AethGeometry.gapTopbarToPill + 26) * s,
+                        ),
+                        StatusPill(
+                          state: store.state,
+                          style: style,
+                          onTap: _detailsTap,
+                        ),
                         failureCaption(context, s),
                         // r33 (owner) — proxy mode: the local address
                         // (127.0.0.1:port) under the status pill, tap to
@@ -693,6 +843,7 @@ class _HomeScreenState extends State<HomeScreen> {
           : const SizedBox(width: double.infinity),
     );
   }
+
 
   /// The panel's protocol label (v4.32/v4.35 rule): the SMART session's
   /// own display — the carrying protocol while resolved, the in-flight
@@ -925,6 +1076,74 @@ class _CenterConnectButton extends StatelessWidget {
       duration: motionDuration(style, MotionDurations.state),
       curve: style.curve,
       onTap: onTap, // tap-to-toggle (owner v4.12) + cancel (v4.19 #3)
+    );
+  }
+}
+
+/// «نمای ۳ (سایفون)» — the lower half: NO curved sheet under it (the
+/// owner: «بخش زیر المان های نیمه پایینی تو نمای3 باید حذف بشه»); the
+/// stats row, the flag wheel + country row (look 2's own [LocationHeader],
+/// its flags fully round under look 3) and the bottom row. The vertical
+/// rhythm and the bottom margin are look 2's.
+class _LookThreeLower extends StatelessWidget {
+  const _LookThreeLower({
+    required this.store,
+    required this.style,
+    required this.s,
+    required this.connected,
+    required this.locationHeader,
+    required this.protocolLabel,
+    required this.onProtocolTap,
+    required this.onSpeedTap,
+    required this.onStatusTap,
+    required this.onConnect,
+    required this.onDisconnect,
+  });
+
+  final VoidCallback? onStatusTap;
+  final ConnectionStore store;
+  final MotionStyle style;
+  final double s;
+  final bool connected;
+  final Widget locationHeader;
+  final String protocolLabel;
+  final VoidCallback onProtocolTap;
+  final VoidCallback onSpeedTap;
+  final VoidCallback onConnect;
+  final VoidCallback onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final bottomPad = bottomInset > 29
+        ? bottomInset + 8 * s
+        : AethGeometry.gapCardToBottom * s;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Look3StatsRow(
+          connected: connected,
+          style: style,
+          downBytes: store.downBytes,
+          upBytes: store.upBytes,
+          onSpeedTap: onSpeedTap,
+        ),
+        SizedBox(height: AethGeometry.gapStatsToFlags * s),
+        locationHeader,
+        SizedBox(height: AethGeometry.gapRowToCard * s),
+        Look3BottomRow(
+          state: store.state,
+          style: style,
+          protocol: store.smartDisplayProtocol,
+          protocolLabel: protocolLabel,
+          onProtocolTap: onProtocolTap,
+          onStatusTap: onStatusTap,
+          onConnect: onConnect,
+          onDisconnect: onDisconnect,
+        ),
+        SizedBox(height: bottomPad),
+      ],
     );
   }
 }

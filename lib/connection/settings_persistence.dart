@@ -108,6 +108,10 @@ abstract final class SettingsKeys {
   /// v4.25 — the master animation kill-switch (default ON).
   static const animationsEnabled = 'aethone.settings.animationsEnabled';
 
+  /// Connection details — open the details sheet on every connect (default OFF).
+  static const showConnectionDetailsOnConnect =
+      'aethone.settings.showConnectionDetailsOnConnect';
+
   /// v4.34 — the app theme ('night' | 'light'; v6.1 default light). v4.40:
   /// the RESOLVED mode — the persisted PREFERENCE is [themePick]; this key
   /// stays written (the shell reads it before the store binds on cold
@@ -302,6 +306,8 @@ class SettingsPersistence {
         store.homeLook = HomeLook.one;
       } else if (look == HomeLook.two.name) {
         store.homeLook = HomeLook.two;
+      } else if (look == HomeLook.psiphon.name) {
+        store.homeLook = HomeLook.psiphon;
       }
       store.protocolPickerStyle = ProtocolPickerStyle.fromName(
         prefs.get(SettingsKeys.protocolPickerStyle),
@@ -351,6 +357,10 @@ class SettingsPersistence {
       // v4.25 — the master animation kill-switch.
       if (prefs.containsKey(SettingsKeys.animationsEnabled)) {
         store.animationsEnabled = prefs.getBool(SettingsKeys.animationsEnabled)!;
+      }
+      if (prefs.containsKey(SettingsKeys.showConnectionDetailsOnConnect)) {
+        store.showConnectionDetailsOnConnect =
+            prefs.getBool(SettingsKeys.showConnectionDetailsOnConnect)!;
       }
       // v4.34 — the app theme (light mode, owner round 10).
       final themeName = prefs.getString(SettingsKeys.themeMode);
@@ -623,6 +633,10 @@ class SettingsPersistence {
       await prefs.setBool(
         SettingsKeys.animationsEnabled,
         store.animationsEnabled,
+      );
+      await prefs.setBool(
+        SettingsKeys.showConnectionDetailsOnConnect,
+        store.showConnectionDetailsOnConnect,
       );
       // v4.34 — the app theme rides every snapshot (v4.40: the RESOLVED
       // mode + the pick that owns it).

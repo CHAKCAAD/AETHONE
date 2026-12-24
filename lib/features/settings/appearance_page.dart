@@ -99,7 +99,11 @@ class AppearanceSettingsPage extends StatelessWidget {
             for (final l in HomeLook.values)
               PreviewOption(
                 value: l,
-                label: l == HomeLook.one ? strings.lookOne : strings.lookTwo,
+                label: switch (l) {
+                  HomeLook.one => strings.lookOne,
+                  HomeLook.two => strings.lookTwo,
+                  HomeLook.psiphon => strings.lookThree,
+                },
                 preview: (u) => HomeLookStylePreview(look: l, u: u),
               ),
           ],

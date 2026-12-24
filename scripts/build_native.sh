@@ -238,7 +238,8 @@ AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs \
   aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs \
   aether/src/carrier.rs aether/src/handoff.rs aether/src/routing.rs \
-  aether/src/wireguard.rs aether/src/tor.rs
+  aether/src/wireguard.rs aether/src/tor.rs \
+  aether/src/modes/masque.rs aether/src/modes/mim.rs aether/src/modes/gool.rs
 rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
   || die "aether routes patch does not apply to $AETHER_SHA"
@@ -276,6 +277,15 @@ AETHER_BATTERY_PATCH="$SCRIPT_DIR/aether-battery.patch"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_BATTERY_PATCH" \
   || die "aether battery patch does not apply to $AETHER_SHA"
 echo "[aether] battery patch applied ($(sha256sum "$AETHER_BATTERY_PATCH" | cut -c1-16))"
+# Connection details — every MASQUE hop logs one `[+] [connection] hop=… carrier=…
+# transport=… peer=… sni=…` line once its data plane answered (modes/masque.rs
+# connection_line). The app reads it from the captured core log to show the
+# gateway, port and SNI the session really uses. modes/*.rs are reset above.
+AETHER_CONNINFO_PATCH="$SCRIPT_DIR/aether-connection-info.patch"
+[ -f "$AETHER_CONNINFO_PATCH" ] || die "aether connection-info patch not found: $AETHER_CONNINFO_PATCH"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_CONNINFO_PATCH" \
+  || die "aether connection-info patch does not apply to $AETHER_SHA"
+echo "[aether] connection-info patch applied ($(sha256sum "$AETHER_CONNINFO_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')
@@ -454,6 +464,30 @@ PY_BORING_SYS
   cp "$bin" "$OUT/aether/aether"
   cp "$cdylib" "$OUT/aether/libaether.so"
 )
+
+# --------------------------------------- Shadow v4 probe host (docs §17.3) ----
+# A ~10 KB C executable that dlopen()s the SAME libaether.so in its OWN
+# process, so a Shadow probe engine never shares the active core's process
+# state (settings table, runtime, job registry, logger). Built with the NDK's
+# own clang against bionic (no direct syscalls → the app seccomp allow-list
+# holds); 16 KB page alignment like every other jniLib. Staged by the APK
+# job as jniLibs/<abi>/libaethoneprobe.so (extractNativeLibs → executable).
+echo "== [2b/4] aethone probe host (NDK clang, API $API_LEVEL) =="
+case "$ABI" in
+  arm64-v8a)   PH_TRIPLE="aarch64-linux-android" ;;
+  armeabi-v7a) PH_TRIPLE="armv7a-linux-androideabi" ;;
+  x86_64)      PH_TRIPLE="x86_64-linux-android" ;;
+  *) echo "FATAL: probe host: unknown ABI $ABI" >&2; exit 1 ;;
+esac
+PH_CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/${PH_TRIPLE}${API_LEVEL}-clang"
+[ -x "$PH_CC" ] || { echo "FATAL: probe host compiler missing: $PH_CC" >&2; exit 1; }
+"$PH_CC" -std=c99 -O2 -fPIE -pie -Wall -Wextra -Werror \
+  -Wl,-z,max-page-size=16384 -s \
+  -o "$OUT/aether/aethone-probe-host" \
+  "$SCRIPT_DIR/../native/probe_host/aethone_probe_host.c" -ldl
+needed_ph=$(readelf -d "$OUT/aether/aethone-probe-host" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
+echo "[probe host $ABI] $(stat -c%s "$OUT/aether/aethone-probe-host") bytes, NEEDED: $needed_ph"
+grep -q 'libc++' <<<"$needed_ph" && { echo "ERROR: probe host must not need libc++"; exit 1; }
 
 # ------------------------------------------- lyrebird (Aether's frozen script, pin-hardened) ----
 echo "== [3/4] lyrebird via Aether pt-build.sh @ $AETHER_SHA (pin $LYREBIRD_PIN enforced) =="
@@ -638,6 +672,7 @@ MANIFEST="$OUT/manifest.json"
     "zeptun/libzeptun.a|zeptun|zeptun-static" \
     "aether/aether|aether|aether" \
     "aether/libaether.so|aether|aether-cdylib" \
+    "aether/aethone-probe-host|aether|shadow-probe-host" \
     "aether/pt/lyrebird|aether/pt|lyrebird" \
     "aether/pt/psiphon-tunnel-core|aether/pt|psiphon-fork"; do
     IFS='|' read -r rel group component <<<"$spec"
@@ -657,6 +692,7 @@ MANIFEST="$OUT/manifest.json"
 # the manifest — nothing else. This is the build-time counterpart of the
 # hygiene check in scripts/inspect_elf.sh (employer fix #2).
 expected_files="aether/aether
+aether/aethone-probe-host
 aether/libaether.so
 aether/pt/lyrebird
 aether/pt/psiphon-tunnel-core

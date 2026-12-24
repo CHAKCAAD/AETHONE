@@ -26,10 +26,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/android_vpn_model.dart';
+import 'support/test_ports.dart';
 
 /// This file's walks run off the pinned port map (no other file binds it).
-const int _offset = 47000;
-const int _port = 1819 + _offset; // every plain-WARP Auto candidate
+/// Drawn per test process (test/support/test_ports.dart): fixed offsets
+/// collided across files running in parallel.
+late final int _offset;
+int get _port => 1819 + _offset; // every plain-WARP Auto candidate
 
 class _Config implements EngineConfigSource {
   _Config({required this.selectedProtocol, required this.protocolModeSmart});
@@ -166,6 +169,9 @@ void _expectOtherAppKeepsTheVpn(_Rig r, {required int preparesBefore}) {
 }
 
 void main() {
+  setUpAll(() async {
+    _offset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   tearDown(() {

@@ -32,6 +32,9 @@ part 'app_strings_revoke_notice.dart';
 part 'app_strings_lantern_hybrid.dart';
 part 'app_strings_ahre.dart';
 part 'app_strings_windows_parity.dart';
+part 'app_strings_conn_details.dart';
+part 'app_strings_shadow.dart';
+part 'app_strings_shadow_v4.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -403,6 +406,11 @@ class AppStrings {
   String get secHomeLook => _v['secHomeLook']!;
   String get lookOne => _v['lookOne']!;
   String get lookTwo => _v['lookTwo']!;
+  String get lookThree => _v['lookThree']!;
+  String get swipeToConnect => _v['swipeToConnect']!;
+  String get swipeStop => _v['swipeStop']!;
+  String get swipeDisconnect => _v['swipeDisconnect']!;
+  String get swipeHint => _v['swipeHint']!;
 
   // v4.40 — the display mode (night / light / AUTO — owner round 15)
   String get secThemeMode => _v['secThemeMode']!;
@@ -447,6 +455,11 @@ class AppStrings {
   String get mapUnavailable => _v['mapUnavailable']!;
   String get mapExitUnknown => _v['mapExitUnknown']!;
   String get tunnelAppsNoMatch => _v['tunnelAppsNoMatch']!;
+  String get tunnelAppsModeAllDesc => _v['tunnelAppsModeAllDesc']!;
+  String get tunnelAppsModeAllowDesc => _v['tunnelAppsModeAllowDesc']!;
+  String get tunnelAppsModeDisallowDesc => _v['tunnelAppsModeDisallowDesc']!;
+  String get tunnelAppsChooseHint => _v['tunnelAppsChooseHint']!;
+  String get nat64PrefixActive => _v['nat64PrefixActive']!;
   String get tunnelAppsSelected => _v['tunnelAppsSelected']!;
   String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
   String get protoStyleTilesDesc => _v['protoStyleTilesDesc']!;
@@ -671,7 +684,10 @@ class AppStrings {
       ..._protFa,
       ..._revokeNoticeFa,
       ..._windowsParityFa,
+      ..._cdFa,
       ..._iapeFa,
+      ..._shadowFa,
+      ..._shadowV4Fa,
       ..._ahreFa,
       ..._polishFa,
       ..._updFa,
@@ -984,6 +1000,11 @@ class AppStrings {
       'secHomeLook': 'نمای صفحهٔ اصلی',
       'lookOne': 'نمای ۱',
       'lookTwo': 'نمای ۲',
+      'lookThree': 'سایفون',
+      'swipeToConnect': 'برای اتصال بکشید',
+      'swipeStop': 'توقف',
+      'swipeDisconnect': 'قطع اتصال',
+      'swipeHint': 'بکشید',
       'secMotion': 'انیمیشن',
       'motionStandard': 'استاندارد',
       'motionSmooth': 'نرم',
@@ -992,7 +1013,7 @@ class AppStrings {
       'animationsOffTitle': 'خاموش کردن همهٔ انیمیشن‌ها',
       'animationsOffDesc': 'همهٔ انیمیشن‌های برنامه فوراً متوقف می‌شوند',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'اندروید: وقتی تونل ناگهان قطع شود، تا زمانی که AETHONE اجرا است ترافیک برنامه‌های داخل تونل مسدود می‌ماند. برای حفاظت حتی با بسته بودن برنامه، از «VPN همیشه روشن» + «مسدود کردن اتصال‌های بدون VPN» (پایین) استفاده کنید.',
+      'killSwitchDesc': 'اگر تونل ناگهان قطع شود، تا وقتی AETHONE باز است ترافیک برنامه‌ها مسدود می‌ماند.',
       'secDiagnostics': 'تشخیص خطا',
       'secExitLocation': 'لوکیشن خروجی',
       'psiphonLocationDesc': 'برای حالت‌های سایفون‌خروج اعمال می‌شود؛ «خودکار» یعنی انتخاب خودِ هسته',
@@ -1086,6 +1107,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
       'tunnelAppsSelected': '{n} برنامه انتخاب شده',
       'tunnelAppsNoMatch': 'برنامه‌ای پیدا نشد',
+      'tunnelAppsModeAllDesc': 'همهٔ برنامه‌ها از تونل عبور می‌کنند.',
+      'tunnelAppsModeAllowDesc': 'فقط برنامه‌هایی که انتخاب می‌کنید از تونل عبور می‌کنند.',
+      'tunnelAppsModeDisallowDesc': 'همه از تونل عبور می‌کنند، جز برنامه‌هایی که انتخاب می‌کنید.',
+      'tunnelAppsChooseHint': 'برنامه‌ها را انتخاب کنید',
+      'nat64PrefixActive': 'پیشوند دلخواه به‌جای کشور چرخ استفاده می‌شود؛ برای برگشت، خانه را خالی کنید یا کشوری را انتخاب کنید.',
       'protoStyleButton': 'دکمه',
       'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
       'protocolCurrent': 'پروتکل فعلی: {name}',
@@ -1108,7 +1134,10 @@ class AppStrings {
       ..._protEn,
       ..._revokeNoticeEn,
       ..._windowsParityEn,
+      ..._cdEn,
       ..._iapeEn,
+      ..._shadowEn,
+      ..._shadowV4En,
       ..._ahreEn,
       ..._polishEn,
       ..._updEn,
@@ -1408,6 +1437,11 @@ class AppStrings {
       'secHomeLook': 'Home screen look',
       'lookOne': 'Look 1',
       'lookTwo': 'Look 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Slide to connect',
+      'swipeStop': 'Stop',
+      'swipeDisconnect': 'Disconnect',
+      'swipeHint': 'Slide',
       'secMotion': 'Animation',
       'motionStandard': 'Standard',
       'motionSmooth': 'Smooth',
@@ -1416,7 +1450,7 @@ class AppStrings {
       'animationsOffTitle': 'Turn off all animations',
       'animationsOffDesc': 'Stops every animation in the app instantly',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Android: tunneled apps stay blocked when the tunnel drops unexpectedly, while AETHONE runs. For protection even when the app is closed, use Always-on VPN + Block connections without VPN (below).',
+      'killSwitchDesc': 'If the tunnel drops unexpectedly, app traffic stays blocked while AETHONE runs.',
       'secDiagnostics': 'Diagnostics',
       'secExitLocation': 'Exit location',
       'psiphonLocationDesc': 'Applies to the psiphon-exit modes; Auto means the core’s own choice',
@@ -1510,6 +1544,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Three columns, large tiles',
       'tunnelAppsSelected': '{n} selected',
       'tunnelAppsNoMatch': 'No app matches',
+      'tunnelAppsModeAllDesc': 'Every app goes through the tunnel.',
+      'tunnelAppsModeAllowDesc': 'Only the apps you pick go through the tunnel.',
+      'tunnelAppsModeDisallowDesc': 'Everything goes through the tunnel except the apps you pick.',
+      'tunnelAppsChooseHint': 'Pick apps',
+      'nat64PrefixActive': 'Your prefixes are used instead of the wheel\'s country; clear the field or pick a country to go back.',
       'protoStyleButton': 'Button',
       'protocolCycleHint': 'Tap to switch to the next protocol',
       'protocolCurrent': 'Current protocol: {name}',
@@ -1532,7 +1571,10 @@ class AppStrings {
       ..._protRu,
       ..._revokeNoticeRu,
       ..._windowsParityRu,
+      ..._cdRu,
       ..._iapeRu,
+      ..._shadowRu,
+      ..._shadowV4Ru,
       ..._ahreRu,
       ..._polishRu,
       ..._updRu,
@@ -1828,6 +1870,11 @@ class AppStrings {
       'secHomeLook': 'Вид главного экрана',
       'lookOne': 'Вид 1',
       'lookTwo': 'Вид 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Сдвиньте для подключения',
+      'swipeStop': 'Стоп',
+      'swipeDisconnect': 'Отключить',
+      'swipeHint': 'Сдвиньте',
       'secMotion': 'Анимация',
       'motionStandard': 'Стандартная',
       'motionSmooth': 'Плавная',
@@ -1836,7 +1883,7 @@ class AppStrings {
       'animationsOffTitle': 'Отключить все анимации',
       'animationsOffDesc': 'Мгновенно останавливает все анимации приложения',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Android: при неожиданном разрыве туннеля трафик туннелируемых приложений блокируется, пока AETHONE работает. Для защиты при закрытом приложении используйте постоянную VPN + блокировку соединений без VPN (ниже).',
+      'killSwitchDesc': 'При внезапном разрыве туннеля трафик приложений блокируется, пока AETHONE работает.',
       'secDiagnostics': 'Диагностика',
       'secExitLocation': 'Локация выхода',
       'psiphonLocationDesc': 'Действует в режимах выхода через Psiphon; «Авто» — выбор самого ядра',
@@ -1930,6 +1977,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
       'tunnelAppsSelected': 'Выбрано: {n}',
       'tunnelAppsNoMatch': 'Приложения не найдены',
+      'tunnelAppsModeAllDesc': 'Все приложения идут через туннель.',
+      'tunnelAppsModeAllowDesc': 'Через туннель идут только выбранные приложения.',
+      'tunnelAppsModeDisallowDesc': 'Через туннель идёт всё, кроме выбранных приложений.',
+      'tunnelAppsChooseHint': 'Выберите приложения',
+      'nat64PrefixActive': 'Вместо страны на колесе используются ваши префиксы; очистите поле или выберите страну, чтобы вернуться.',
       'protoStyleButton': 'Кнопка',
       'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
       'protocolCurrent': 'Текущий протокол: {name}',
@@ -1952,7 +2004,10 @@ class AppStrings {
       ..._protZh,
       ..._revokeNoticeZh,
       ..._windowsParityZh,
+      ..._cdZh,
       ..._iapeZh,
+      ..._shadowZh,
+      ..._shadowV4Zh,
       ..._ahreZh,
       ..._polishZh,
       ..._updZh,
@@ -2248,6 +2303,11 @@ class AppStrings {
       'secHomeLook': '主屏样式',
       'lookOne': '样式一',
       'lookTwo': '样式二',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': '滑动以连接',
+      'swipeStop': '停止',
+      'swipeDisconnect': '断开连接',
+      'swipeHint': '滑动',
       'secMotion': '动画',
       'motionStandard': '标准',
       'motionSmooth': '柔和',
@@ -2256,7 +2316,7 @@ class AppStrings {
       'animationsOffTitle': '关闭所有动画',
       'animationsOffDesc': '立即停止应用中的所有动画',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Android：隧道意外断开时，在 AETHONE 运行期间隧道内应用保持被阻止。若要在应用关闭时也受保护，请使用始终开启的 VPN + 屏蔽未使用 VPN 的连接（见下方）。',
+      'killSwitchDesc': '隧道意外断开时，在 AETHONE 运行期间应用流量保持阻止。',
       'secDiagnostics': '诊断',
       'secExitLocation': '出口位置',
       'psiphonLocationDesc': '作用于 Psiphon 出口模式；「自动」即内核自行选择',
@@ -2350,6 +2410,11 @@ class AppStrings {
       'protoStyleGalleryDesc': '三列，大卡片',
       'tunnelAppsSelected': '已选择 {n} 个',
       'tunnelAppsNoMatch': '没有匹配的应用',
+      'tunnelAppsModeAllDesc': '所有应用都通过隧道。',
+      'tunnelAppsModeAllowDesc': '只有你选择的应用通过隧道。',
+      'tunnelAppsModeDisallowDesc': '除你选择的应用外，全部通过隧道。',
+      'tunnelAppsChooseHint': '选择应用',
+      'nat64PrefixActive': '正在使用你的前缀代替转轮上的国家；清空此栏或选择一个国家即可恢复。',
       'protoStyleButton': '按钮',
       'protocolCycleHint': '轻点切换到下一个协议',
       'protocolCurrent': '当前协议：{name}',
@@ -2378,7 +2443,10 @@ class AppStrings {
       ..._protTk,
       ..._revokeNoticeTk,
       ..._windowsParityTk,
+      ..._cdTk,
       ..._iapeTk,
+      ..._shadowTk,
+      ..._shadowV4Tk,
       ..._ahreTk,
       ..._polishTk,
       ..._updTk,
@@ -2678,6 +2746,11 @@ class AppStrings {
       'secHomeLook': 'Esasy ekranyň görnüşi',
       'lookOne': 'Görnüş 1',
       'lookTwo': 'Görnüş 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Birikmek üçin süýşüriň',
+      'swipeStop': 'Bes et',
+      'swipeDisconnect': 'Birikmäni kes',
+      'swipeHint': 'Süýşüriň',
       'secMotion': 'Animasiýa',
       'motionStandard': 'Standart',
       'motionSmooth': 'Ýumşak',
@@ -2686,7 +2759,7 @@ class AppStrings {
       'animationsOffTitle': 'Ähli animasiýalary öçür',
       'animationsOffDesc': 'Programmadaky ähli animasiýalary derrew bes edýär',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Android: tunneled apps stay blocked when the tunnel drops unexpectedly, while AETHONE runs. For protection even when the app is closed, use Always-on VPN + Block connections without VPN (below).',
+      'killSwitchDesc': 'Tunel garaşylmadyk kesilse, AETHONE işleýärkä programmalaryň trafigi petikli galýar.',
       'secDiagnostics': 'Diagnostika',
       'secExitLocation': 'Çykyş ýeri',
       'psiphonLocationDesc': 'Psiphon-çykyş režimlerine degişlidir; Awtomatiki — çekirdegiň öz saýlawy',
@@ -2780,6 +2853,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
       'tunnelAppsSelected': '{n} saýlandy',
       'tunnelAppsNoMatch': 'Gabat gelýän programma ýok',
+      'tunnelAppsModeAllDesc': 'Ähli programmalar tunelden geçýär.',
+      'tunnelAppsModeAllowDesc': 'Diňe saýlan programmalaryňyz tunelden geçýär.',
+      'tunnelAppsModeDisallowDesc': 'Saýlan programmalaryňyzdan başga hemme zat tunelden geçýär.',
+      'tunnelAppsChooseHint': 'Programmalary saýlaň',
+      'nat64PrefixActive': 'Çarhdaky ýurduň ýerine siziň prefiksleriňiz ulanylýar; yzyna gaýtmak üçin meýdany arassalaň ýa-da ýurt saýlaň.',
       'protoStyleButton': 'Düwme',
       'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
       'protocolCurrent': 'Häzirki protokol: {name}',

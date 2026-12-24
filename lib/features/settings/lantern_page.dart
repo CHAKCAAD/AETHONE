@@ -9,8 +9,6 @@
 ///    a live Lantern session switches servers at once (`/select`);
 ///  * the tunnel — UDP pass-through and the compatible (sequential)
 ///    SOCKS handshake zeptun speaks to the sidecar;
-///  * Telegram — one tap hands Lantern's local SOCKS (127.0.0.1:1822) to
-///    Telegram's own proxy list (`tg://socks`);
 ///  * the connect budget — the sidecar's `--connect-timeout` (30–300 s,
 ///    default 180).
 ///
@@ -33,7 +31,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../connection/core_settings.dart';
@@ -52,28 +49,6 @@ class LanternSettingsPage extends StatelessWidget {
   const LanternSettingsPage({super.key, required this.store});
 
   final ConnectionStore store;
-
-  /// Telegram's own add-proxy deep link, pointed at Lantern's loopback
-  /// SOCKS listener.
-  static Uri get telegramProxyUri {
-    final ep = TransportModes.lantern.socksEndpoint;
-    return Uri.parse('tg://socks?server=${ep.host}&port=${ep.port}');
-  }
-
-  Future<void> _openTelegram(BuildContext context) async {
-    final failed = AppStrings.of(context).lanternTelegramFailed;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    var ok = false;
-    try {
-      ok = await launchUrl(
-        telegramProxyUri,
-        mode: LaunchMode.externalApplication,
-      );
-    } catch (_) {
-      ok = false;
-    }
-    if (!ok) messenger?.showSnackBar(SnackBar(content: Text(failed)));
-  }
 
   /// The three Lantern-family modes, in the order the page lists them.
   static const List<ProtocolId> modes = [
@@ -232,14 +207,6 @@ class LanternSettingsPage extends StatelessWidget {
                 value: core.lanternStrictSocks,
                 onChanged: (v) =>
                     store.updateCore((c) => c.lanternStrictSocks = v),
-              ),
-              const SubSectionDivider(),
-              SettingNavRow(
-                keyId: 'lantern-telegram',
-                icon: AppAssets.iconSend,
-                title: strings.lanternTelegramLabel,
-                description: strings.lanternTelegramDesc,
-                onTap: () => _openTelegram(context),
               ),
             ],
           ),

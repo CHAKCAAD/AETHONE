@@ -23,9 +23,9 @@ import 'route_policy.dart';
 import 'route_scorer.dart';
 import 'route_store.dart';
 
-/// Feature flags. Compile-time defaults from [AhreBuildConfig] — always
-/// false in release mode and in every build without `AHRE_TEST_BUILD`;
-/// each flips for users only after its gate (device acceptance + approval).
+/// Feature flags. Compile-time defaults from [AhreBuildConfig] — all ON in
+/// release (production, owner decision 2026-12-21; kill switch
+/// `AHRE_PRODUCTION=false`), opt-in in a Build B, off in the test binary.
 abstract final class AhreFlags {
   /// M3: family AUTO walks through the orchestrator.
   static bool orchestrator = AhreBuildConfig.orchestrator;
@@ -48,6 +48,7 @@ abstract final class AhreFlags {
     'tunReuse': tunReuse,
     'nativeRetarget': nativeRetarget,
     'preflight': preflight,
+    'production': AhreBuildConfig.production,
     'testBuild': AhreBuildConfig.testBuild,
   };
 }
@@ -109,6 +110,18 @@ class AhreCoordinator {
     catalog: RouteCatalog.forPlatform(PlatformCaps.current()),
     kv: PrefsRouteKv(),
   );
+
+  /// docs/shadow-mode.md §17.9 — the app's way out writes the AHRE route
+  /// store when it changed since the last walk (it was written only at the
+  /// end of a walk, so learning recorded during a session could be lost to
+  /// a kill). Never creates the coordinator; never throws.
+  static Future<void> flushIfLoaded() async {
+    final i = _instance;
+    if (i == null || !i.store.dirty) return;
+    try {
+      await i.store.flush();
+    } catch (_) {}
+  }
 
   final RouteCatalog catalog;
   final RouteStore store;
@@ -193,6 +206,7 @@ class AhreCoordinator {
     NetworkGate? awaitNetwork,
     bool Function()? networkUsable,
     Duration Function(RouteCandidate route)? windowFor,
+    RouteEvidenceSource? shadow,
   }) async {
     await load();
     final profile = intelligence.profile(
@@ -210,6 +224,7 @@ class AhreCoordinator {
       preflight: AhreFlags.preflight ? prober : null,
       networkUsable: networkUsable,
       windowFor: windowFor,
+      shadow: shadow,
     );
     if (store.dirty) {
       store.prune();

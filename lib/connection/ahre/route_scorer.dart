@@ -44,6 +44,21 @@ class ScoreContext {
   ];
 }
 
+/// Shadow Mode v2 (docs/shadow-mode.md §14.6) — WEAK external evidence for
+/// ONE walk. AHRE does not depend on Shadow: any source implementing this
+/// may be passed. A route observation is an end-to-end success share [p]
+/// worth [weight] pseudo-attempts (capped at [RouteScorer.maxExternalWeight]
+/// = 0.5, against the posterior's prior strength 2 and one real attempt =
+/// 1), applied to the route's BOOTSTRAP stage like the preflight's
+/// [WireEvidence]. Only for the walk's own network; never persisted.
+abstract interface class RouteEvidenceSource {
+  String get networkKey;
+  ({double p, double weight})? observeRoute(RouteCandidate r);
+
+  /// Per-wire WARP-edge evidence (used when the walk ran no preflight).
+  WireEvidence? get wire;
+}
+
 class RouteScore {
   const RouteScore({
     required this.route,
@@ -223,23 +238,35 @@ class RouteScorer {
   /// [WireEvidence.weight] on the bootstrap stage of the routes it informs,
   /// against the posterior's prior strength (a preflight runs only on a
   /// cold network, where that is the posterior's whole strength).
+  static const double maxExternalWeight = 0.5;
+
   RouteScore score(
     ScoreContext ctx,
     RouteCandidate r,
     int nowMs, {
     WireEvidence? weak,
+    RouteEvidenceSource? extra,
   }) {
     final ps = <RouteStage, double>{};
     var reach = 1.0;
     var p = 1.0;
     var et = 0.0;
     final obs = weak?.observationFor(r);
+    final x = extra != null && extra.networkKey == ctx.network
+        ? extra.observeRoute(r)
+        : null;
     for (final s in RouteStage.values) {
       var ps1 = _stageP(ctx, r, s, nowMs);
       if (obs != null && s == RouteStage.bootstrap) {
         const w = WireEvidence.weight;
         final k = tuning.priorStrength;
         ps1 = ((k * ps1 + w * obs) / (k + w)).clamp(0.001, 0.999);
+      }
+      if (x != null && s == RouteStage.bootstrap) {
+        final w = x.weight.clamp(0.0, maxExternalWeight);
+        final k = tuning.priorStrength;
+        ps1 = ((k * ps1 + w * x.p.clamp(0.0, 1.0)) / (k + w))
+            .clamp(0.001, 0.999);
       }
       ps[s] = ps1;
       final passMs = _stageMs(ctx, r, s);
@@ -275,8 +302,11 @@ class RouteScorer {
     RouteCandidate? anchor,
     math.Random? explore,
     WireEvidence? weak,
+    RouteEvidenceSource? extra,
   }) {
-    final scores = [for (final r in allowed) score(ctx, r, nowMs, weak: weak)];
+    final scores = [
+      for (final r in allowed) score(ctx, r, nowMs, weak: weak, extra: extra),
+    ];
     double key(RouteScore s) {
       if (explore == null) return s.ratio;
       // Thompson-style jitter on P only, bounded so exploration never

@@ -15,8 +15,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import 'home_map_controller.dart';
@@ -68,14 +71,47 @@ MapCamera cameraFor(HomeMapState s, WorldMapData? data) {
   return kNeutralCamera;
 }
 
+/// 2026-12-22 (owner) — the world drawn on a TALL band (look 3: the whole
+/// screen) must reach its bottom edge: a wide camera (the neutral world
+/// frame, a country frame while connecting) shows less latitude than the
+/// band is tall, which left the lower screen empty. This zooms the camera
+/// in — never moves its centre, so the marker stays on the anchor — just
+/// enough that the band's top and bottom stay inside the drawn latitudes.
+MapCamera fitCameraToBand(MapCamera cam, Size size) {
+  if (size.width <= 0 || size.height <= 0) return cam;
+  final north = mercator(82, 0).dy;
+  final south = mercator(-72, 0).dy;
+  final a = HomeMapLayer.anchor.dy;
+  final cy = cam.center.dy.clamp(north + 1, south - 1);
+  // World units the band shows vertically at this span.
+  final tall = cam.span * size.height / size.width;
+  final room = math.min((cy - north) / a, (south - cy) / (1 - a));
+  if (tall <= room) return cam;
+  return MapCamera(cam.center, room * size.width / size.height);
+}
+
 class HomeMapLayer extends StatefulWidget {
   const HomeMapLayer({
     super.key,
     required this.controller,
     required this.height,
+    this.showCity = false,
+    this.cityAbove = false,
+    this.fillHeight = false,
   });
 
+  /// Look 3 — the map covers the whole band down to its bottom edge (the
+  /// camera zooms in as needed and the bottom fade is only a short lip).
+  final bool fillHeight;
+
   final HomeMapController controller;
+
+  /// 2026-12-21 (owner) — looks 2 and 3 name the exit city under the
+  /// marker once the tunnel is up.
+  final bool showCity;
+
+  /// Look 3 — the city tag sits above the marker instead of under it.
+  final bool cityAbove;
 
   /// The band the map occupies from the top of the screen.
   final double height;
@@ -195,8 +231,13 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     super.dispose();
   }
 
+  /// The camera the painters draw with (fitted to the band in look 3).
+  MapCamera _drawCamera(Size band) =>
+      widget.fillHeight ? fitCameraToBand(_camera, band) : _camera;
+
   @override
   Widget build(BuildContext context) {
+    final band = Size(MediaQuery.sizeOf(context).width, widget.height);
     final pal = AethThemeSync.palette;
     final light = AethThemeSync.light;
     final st = widget.controller.state;
@@ -215,16 +256,18 @@ class _HomeMapLayerState extends State<HomeMapLayer>
               label: st.label(strings),
               child: ShaderMask(
                 blendMode: BlendMode.dstIn,
-                shaderCallback: (r) => const LinearGradient(
+                shaderCallback: (r) => LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [
+                  colors: const [
                     Color(0x33000000),
                     Color(0xFF000000),
                     Color(0xFF000000),
                     Color(0x00000000),
                   ],
-                  stops: [0.0, 0.22, 0.58, 1.0],
+                  stops: widget.fillHeight
+                      ? const [0.0, 0.18, 0.9, 1.0]
+                      : const [0.0, 0.22, 0.58, 1.0],
                 ).createShader(r),
                 child: AnimatedOpacity(
                   duration: motionDuration(_style, MotionDurations.mapDim),
@@ -238,7 +281,7 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                           painter: WorldMapPainter(
                             data: data,
                             camera: _cam,
-                            cameraOf: () => _camera,
+                            cameraOf: () => _drawCamera(band),
                             ink: colors,
                             highlight: st.countryCode,
                           ),
@@ -266,7 +309,7 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                     painter: MapMarkerPainter(
                       repaint: Listenable.merge([_cam, _pulse]),
                       pulse: _pulse,
-                      cameraOf: () => _camera,
+                      cameraOf: () => _drawCamera(band),
                       point: mercator(st.lat!, st.lng!),
                       ink: colors,
                       device: st.kind == HomeMapKind.device,
@@ -275,7 +318,88 @@ class _HomeMapLayerState extends State<HomeMapLayer>
                 ),
               ),
             ),
+          if (widget.showCity) _cityTag(st),
         ],
+      ),
+    );
+  }
+
+  /// The exit city, a small tag just under the marker (the camera rests the
+  /// marker on [HomeMapLayer.anchor]). It fades in once the point is known
+  /// and dims with the map while reconnecting.
+  Widget _cityTag(HomeMapState st) {
+    final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
+    final city = st.kind == HomeMapKind.exitPoint ? st.city : null;
+    final duration = motionDuration(_style, MotionDurations.state);
+    final h = 26 * s;
+    final markerY = widget.height * HomeMapLayer.anchor.dy;
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: widget.cityAbove ? markerY - 14 * s - h : markerY + 14 * s,
+      child: IgnorePointer(
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: _style.curve,
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(
+                scale: Tween(begin: 0.85, end: 1.0).animate(a),
+                alignment: widget.cityAbove
+                    ? Alignment.bottomCenter
+                    : Alignment.topCenter,
+                child: child,
+              ),
+            ),
+            child: city == null
+                ? const SizedBox.shrink(key: ValueKey('home-map-city-none'))
+                : AnimatedOpacity(
+                    key: ValueKey('home-map-city-$city'),
+                    duration: motionDuration(_style, MotionDurations.mapDim),
+                    opacity: st.transitional ? 0.55 : 1,
+                    child: Container(
+                      key: const ValueKey('home-map-city'),
+                      height: h,
+                      padding: EdgeInsets.symmetric(horizontal: 10 * s),
+                      decoration: BoxDecoration(
+                        color: AethColors.topTile.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(
+                          AethShape.field(h, 9 * s),
+                        ),
+                        border: Border.all(color: AethColors.hairline),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SvgPicture.asset(
+                            AppAssets.iconLocation,
+                            width: 14 * s,
+                            height: 14 * s,
+                            colorFilter: ColorFilter.mode(
+                              AethColors.accentConnected,
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                          SizedBox(width: 5 * s),
+                          Text(
+                            city.replaceAll('-', ' '),
+                            maxLines: 1,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontFamily: 'IRANYekanX',
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12 * s,
+                              height: 1.2,
+                              color: AethColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }

@@ -13,6 +13,9 @@ import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
 import 'connection/iape/iape_hub.dart';
+import 'connection/shadow/shadow_environment.dart';
+import 'connection/shadow/shadow_hub.dart';
+import 'connection/shadow/shadow_lifecycle.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
 
@@ -55,6 +58,18 @@ Future<void> main() async {
   // key, engine truth like the scorecard). Never blocks the first frame
   // for long: a missing/corrupt store loads empty.
   await IapeHub.instance.load();
+  // Shadow Mode (docs/shadow-mode.md) — background, read-only evaluation of
+  // the routes the live session exposes. OFF unless the user turned it on;
+  // bound to the adapter's read-only session view and the IAPE sensors.
+  final shadowEngine = store.engineAdapter;
+  if (shadowEngine is PlatformEngineAdapter) {
+    ShadowHub.instance.bind(
+      session: shadowEngine.shadowSnapshot,
+      environment: readShadowEnvironment,
+      failoverDecisions: () => shadowEngine.ahreFailoverDecisions,
+    );
+  }
+  await ShadowHub.instance.load();
   final cachedScorecard = await loadCachedScorecard();
   if (cachedScorecard != null) {
     store.smartScorecard.loadFrom(cachedScorecard.toJson());
@@ -72,7 +87,15 @@ Future<void> main() async {
   // v4.40 — the desktop window/tray bridge (owner round 15): the close
   // button's ask-dialog, the remembered pick, and the tray menu's toggle
   // entry. No-op on Android.
-  DesktopWindowBridge(store, beforeQuit: persistence.flush).bind();
+  DesktopWindowBridge(
+    store,
+    beforeQuit: () async {
+      await persistence.flush();
+      // docs/shadow-mode.md §17.9 — Shadow history/memory/calibration and
+      // the IAPE posteriors are written on quit too (bounded, 2 s).
+      await ShadowLifecycle.flushAll();
+    },
+  ).bind();
   // r31 — the Windows tray menu follows the app's palette, language and
   // connection state (owner: the tray colours were wrong). No-op elsewhere.
   DesktopTraySync(store).bind();

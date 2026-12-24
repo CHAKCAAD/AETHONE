@@ -287,7 +287,7 @@ void main() {
       }
       expect(find.byType(ProtocolStylePreview), findsNWidgets(3));
       expect(find.byType(ThemeModePreview), findsNWidgets(3));
-      expect(find.byType(HomeLookStylePreview), findsNWidgets(2));
+      expect(find.byType(HomeLookStylePreview), findsNWidgets(3));
     });
 
     testWidgets('Button option selects (label tap and preview tap)', (t) async {

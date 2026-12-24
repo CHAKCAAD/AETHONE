@@ -73,6 +73,7 @@ class HomeMapState {
     this.lng,
     this.countryCode,
     this.transitional = false,
+    this.city,
   });
 
   const HomeMapState.loading(HomeMapMessage m)
@@ -94,6 +95,10 @@ class HomeMapState {
   /// True while reconnecting: the LAST exit, shown dimmed — not current.
   final bool transitional;
 
+  /// 2026-12-21 — the exit point's city (Cloudflare colo table, English),
+  /// shown beside the marker on looks 2 and 3.
+  final String? city;
+
   bool get hasPoint =>
       (kind == HomeMapKind.exitPoint || kind == HomeMapKind.device) &&
       lat != null &&
@@ -109,6 +114,7 @@ class HomeMapState {
     lng: lng,
     countryCode: countryCode,
     transitional: true,
+    city: city,
   );
 
   /// The caption, localized. The bundled IRANYekanX has no U+00B7 (·),
@@ -135,7 +141,8 @@ class HomeMapState {
       other.lat == lat &&
       other.lng == lng &&
       other.countryCode == countryCode &&
-      other.transitional == transitional;
+      other.transitional == transitional &&
+      other.city == city;
 
   @override
   int get hashCode => Object.hash(
@@ -145,6 +152,7 @@ class HomeMapState {
     lng,
     countryCode,
     transitional,
+    city,
   );
 
   @override
@@ -175,6 +183,7 @@ HomeMapState exitView({
       lat: exit.lat,
       lng: exit.lng,
       countryCode: exit.countryCode,
+      city: exit.city,
     );
   }
   if (country != null && countryKnown(country)) {

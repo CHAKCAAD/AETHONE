@@ -30,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/android_vpn_model.dart';
+import 'support/test_ports.dart';
 
 const _hybrids = [
   ProtocolId.torChain,
@@ -48,6 +49,9 @@ bool _reverse(ProtocolId t) =>
 final _android = RouteCatalog.forPlatform(PlatformCaps.android);
 
 void main() {
+  setUpAll(() async {
+    _offset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   group('model × catalog matrix', () {
     test('every combined tile × every base leg is a catalog route that '
@@ -478,8 +482,10 @@ void main() {
   });
 }
 
-const int _offset = 49000;
-const int _port = 1819 + _offset;
+/// Drawn per test process (test/support/test_ports.dart): fixed offsets
+/// collided across files running in parallel.
+late final int _offset;
+int get _port => 1819 + _offset;
 
 class _Cfg implements EngineConfigSource, AhreSettingsSource {
   _Cfg(
