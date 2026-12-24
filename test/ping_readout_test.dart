@@ -62,10 +62,22 @@ Widget _booth(Widget child) => MaterialApp(
   home: child,
 );
 
+// what pumpEventQueue did on the real clock: let the pending microtasks
+// AND zero-delay timers run (tester.pump() alone runs no timer) — 1 ms of
+// fake time, far below the shortest warm-up used here (10 ms)
+Future<void> _flush(WidgetTester t) => t.pump(const Duration(milliseconds: 1));
+
 void main() {
+  // S3.8 (flake root cause): these cases used REAL timers — a 40 ms
+  // warm-up raced the assertions that follow it, so under the load of the
+  // full suite the warm-up could already have fired when the test looked
+  // («Expected: warming, Actual: ready»; reproduced locally under CPU
+  // load). They now run on the test binding's fake clock: the same
+  // warm-ups, waits and expectations, but time moves only when the test
+  // pumps it, so the order is exact on any machine.
   group('store — probe engine', () {
-    test('one sample after the warm-up; the stats tick never drives it',
-        () async {
+    testWidgets('one sample after the warm-up; the stats tick never drives it',
+        (tester) async {
       ConnectionStore.pingWarmup = const Duration(milliseconds: 40);
       final engine = _ProbeEngine()..answers.add(88);
       final store = ConnectionStore(engine: engine);
@@ -74,21 +86,19 @@ void main() {
       engine.emit(const EngineStateChanged(VpnState.connected));
       // The connect-time (warm-up) reading is ignored.
       engine.emit(const EngineStatsUpdated(pingMs: 900));
-      await pumpEventQueue();
+      await _flush(tester);
       expect(store.pingReadout, PingReadout.warming);
       expect(store.pingMs, isNull);
       expect(engine.probes, 0);
 
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      await pumpEventQueue();
+      await tester.pump(const Duration(milliseconds: 80));
       expect(engine.probes, 1);
       expect(store.pingMs, 88);
       expect(store.pingReadout, PingReadout.ready);
 
       // Later ticks change nothing.
       engine.emit(const EngineStatsUpdated(pingMs: 12, downBytes: 5));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      await pumpEventQueue();
+      await tester.pump(const Duration(milliseconds: 80));
       expect(store.pingMs, 88);
       expect(engine.probes, 1);
 
@@ -97,60 +107,58 @@ void main() {
       expect(store.pingReadout, PingReadout.measuring);
       expect(store.pingMs, 88);
       store.refreshPing(); // a second tap while measuring is ignored
-      await pumpEventQueue();
+      await _flush(tester);
       expect(engine.probes, 2);
       engine.pending!.complete(61);
-      await pumpEventQueue();
+      await _flush(tester);
       expect(store.pingMs, 61);
       expect(store.pingReadout, PingReadout.ready);
 
       // A failed refresh keeps the last real value.
       engine.answers.add(null);
       store.refreshPing();
-      await pumpEventQueue();
+      await _flush(tester);
       expect(store.pingMs, 61);
       expect(store.pingReadout, PingReadout.ready);
 
       // Disconnect: no stale value.
       engine.emit(const EngineStateChanged(VpnState.disconnecting));
       engine.emit(const EngineStateChanged(VpnState.disconnected));
-      await pumpEventQueue();
+      await _flush(tester);
       expect(store.pingMs, isNull);
       expect(store.pingReadout, PingReadout.idle);
       expect(store.canRefreshPing, isFalse);
       store.dispose();
     });
 
-    test('a disconnect during the warm-up cancels the sample', () async {
+    testWidgets('a disconnect during the warm-up cancels the sample', (tester) async {
       ConnectionStore.pingWarmup = const Duration(milliseconds: 40);
       final engine = _ProbeEngine()..answers.add(70);
       final store = ConnectionStore(engine: engine);
       await store.connect();
       engine.emit(const EngineStateChanged(VpnState.connecting));
       engine.emit(const EngineStateChanged(VpnState.connected));
-      await pumpEventQueue();
+      await _flush(tester);
       engine.emit(const EngineStateChanged(VpnState.disconnecting));
       engine.emit(const EngineStateChanged(VpnState.disconnected));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      await pumpEventQueue();
+      await tester.pump(const Duration(milliseconds: 80));
       expect(engine.probes, 0);
       expect(store.pingMs, isNull);
       store.dispose();
     });
 
-    test('no sample ⇒ unavailable, a tap retries', () async {
+    testWidgets('no sample ⇒ unavailable, a tap retries', (tester) async {
       ConnectionStore.pingWarmup = const Duration(milliseconds: 10);
       final engine = _ProbeEngine()..answers.addAll([null, 45]);
       final store = ConnectionStore(engine: engine);
       await store.connect();
       engine.emit(const EngineStateChanged(VpnState.connecting));
       engine.emit(const EngineStateChanged(VpnState.connected));
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      await pumpEventQueue();
+      await tester.pump(const Duration(milliseconds: 40));
       expect(store.pingReadout, PingReadout.unavailable);
       expect(store.canRefreshPing, isTrue);
       store.refreshPing();
-      await pumpEventQueue();
+      await _flush(tester);
       expect(store.pingMs, 45);
       store.dispose();
     });
