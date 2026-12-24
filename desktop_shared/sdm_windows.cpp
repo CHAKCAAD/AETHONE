@@ -388,6 +388,22 @@ struct Service::Impl {
   std::atomic<void (*)()> flushListener{nullptr};
   std::mutex wakeMu;
   std::condition_variable wake;
+  // S3.9 cap watch: an app's unrecorded bytes reached its headroom — record
+  // now (at most one early flush per kMinEarlyFlushMs). watchWake guarded by
+  // wakeMu (no lost wake-up); watchSignalled by mu (one wake per crossing).
+  static constexpr int64_t kMinEarlyFlushMs = 1000;
+  static constexpr int64_t kWatchSaveMs = 30000;
+  bool watchWake = false;
+  bool watchSignalled = false;
+  void SignalWatchLocked() {  // mu held
+    if (watchSignalled || !meter.watch().hit()) return;
+    watchSignalled = true;
+    {
+      std::lock_guard<std::mutex> wl(wakeMu);
+      watchWake = true;
+    }
+    wake.notify_all();
+  }
   HANDLE ifNotify = nullptr, addrNotify = nullptr;
 
   static void WINAPI OnEvent(PEVENT_RECORD ev) {
@@ -411,6 +427,7 @@ struct Service::Impl {
         return;
       }
       meter.OnEvent(e, ts, tag, local, LookupProcess);
+      SignalWatchLocked();
       return;
     }
     if (IsEqualGUID(ev->EventHeader.ProviderId, kKernelProcess)) {
@@ -541,6 +558,7 @@ struct Service::Impl {
     if (ledgerRunning && to > lastLedgerCover) store.Cover(Source::kLedger, lastLedgerCover, to, true);
     lastLedgerCover = to;
     procs.Prune(to);
+    watchSignalled = false;  // S3.9: Meter::Flush restarted the watch counts
     ++stats.flushes;
   }
 
@@ -566,9 +584,12 @@ struct Service::Impl {
     int64_t nextSave = SteadyMs() + cfg.saveSeconds * 1000LL;
     int64_t nextNet = 0;
     while (!stop) {
+      bool watchHit = false, watching = false;
       {
         std::unique_lock<std::mutex> lk(wakeMu);
-        wake.wait_for(lk, std::chrono::milliseconds(1000));
+        if (!watchWake) wake.wait_for(lk, std::chrono::milliseconds(1000));
+        watchHit = watchWake;
+        watchWake = false;
       }
       if (stop) break;
       const int64_t steady = SteadyMs();
@@ -589,14 +610,29 @@ struct Service::Impl {
       {
         std::lock_guard<std::mutex> l(mu);
         meter.RetryPending(wall, LookupProcess);
+        watchHit = watchHit || meter.watch().hit();
+        // S3.9: while a cap is watched, save at least every kWatchSaveMs — a
+        // crash then loses at most that much recorded use, not cfg.saveSeconds
+        watching = !meter.watch().empty();
       }
+      if (watching && nextSave > steady + kWatchSaveMs) nextSave = steady + kWatchSaveMs;
       if (netDirty.exchange(false) || steady >= nextNet) {
         RefreshNet();
         nextNet = steady + 30000;
       }
       // a shorter interval set meanwhile applies from the last flush
       if (lastFlush + flushMs() < nextFlush) nextFlush = lastFlush + flushMs();
-      if (steady >= nextFlush) {
+      // S3.9: a watched app's unrecorded bytes reached its headroom — record
+      // now (the planner runs on the fresh figure via the listener)
+      bool early = false;
+      // (a hit inside kMinEarlyFlushMs stays set in the meter: the next tick,
+      // <= 1 s away, takes it)
+      if (watchHit && steady < nextFlush && steady - lastFlush >= kMinEarlyFlushMs) early = true;
+      if (steady >= nextFlush || early) {
+        if (early) {
+          std::lock_guard<std::mutex> l(mu);
+          ++stats.earlyFlushes;
+        }
         const WinTz fresh = ReadSystemTz(wall);
         {
           std::lock_guard<std::mutex> l(mu);
@@ -698,6 +734,19 @@ void Service::LedgerTap(bool front, const std::string& app, uint64_t up, uint64_
   if (!front && d_->cfg.overheadApps.count(id)) id = kOverheadApp;
   d_->store.Add(front ? Source::kProxyFront : Source::kLedger, id, nowMs, d_->tag, static_cast<int64_t>(up),
                 static_cast<int64_t>(down));
+  // S3.9: these bytes are in the store already, but the planner plans on a
+  // new flush — count them toward the watch too (a byte ETW also sees is
+  // counted twice: an early flush, never a late or wrong block)
+  if (!d_->meter.watch().empty() && !IsReservedApp(id)) {
+    d_->meter.watch().Add(id, static_cast<int64_t>(up + down));
+    d_->SignalWatchLocked();
+  }
+}
+
+void Service::SetCapWatch(const std::map<std::string, int64_t>& headroom) {
+  std::lock_guard<std::mutex> l(d_->mu);
+  d_->meter.watch().Set(headroom);
+  d_->SignalWatchLocked();
 }
 
 void Service::SetLedgerRunning(bool on) {

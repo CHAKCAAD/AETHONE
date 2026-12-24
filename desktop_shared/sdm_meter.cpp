@@ -146,6 +146,7 @@ void Meter::Book(const std::string& resolved, int64_t bucket, int kind, int cost
     stats_.overheadBytes += n;
   } else {
     stats_.attributedBytes += n;
+    if (!watch_.empty()) watch_.Add(app, static_cast<int64_t>(n));  // S3.9
   }
   auto& r = rows_[Key{bucket, app, kind, cost}];
   r.first += up;
@@ -208,6 +209,38 @@ void Meter::Flush(UsageStore* store, int64_t from, int64_t to, bool complete, co
   }
   rows_.clear();
   store->Cover(Source::kEtw, from, to, complete, why);
+  watch_.Recorded();
+}
+
+void CapWatch::Set(const std::map<std::string, int64_t>& headroom) {
+  std::map<std::string, std::pair<int64_t, int64_t>> next;
+  bool hit = false;
+  for (const auto& kv : headroom) {
+    if (kv.second <= 0) continue;
+    const auto it = headroom_.find(kv.first);
+    const int64_t seen = it == headroom_.end() ? 0 : it->second.second;
+    next.emplace(kv.first, std::make_pair(kv.second, seen));
+    if (seen >= kv.second) hit = true;
+  }
+  headroom_.swap(next);
+  if (hit && !hit_) ++hits_;
+  hit_ = hit;
+}
+
+bool CapWatch::Add(const std::string& app, int64_t bytes) {
+  if (bytes <= 0) return false;
+  const auto it = headroom_.find(app);
+  if (it == headroom_.end()) return false;
+  it->second.second += bytes;
+  if (hit_ || it->second.second < it->second.first) return false;
+  hit_ = true;
+  ++hits_;
+  return true;
+}
+
+void CapWatch::Recorded() {
+  for (auto& kv : headroom_) kv.second.second = 0;
+  hit_ = false;
 }
 
 bool SpanComplete(const LossSample& a, const LossSample& b, std::string* why) {

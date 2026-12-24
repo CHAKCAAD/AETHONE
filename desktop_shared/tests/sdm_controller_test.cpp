@@ -740,7 +740,80 @@ void TestReinitWhileHooksRun() {
 
 }  // namespace
 
+// S3.9 cap watch: the headroom handed to the measuring service is limit -
+// RECORDED use, only for what NearCap would concern (enforcement on, BLOCK,
+// in scope, measured, below the cap, not refused); it never refuses anything
+// by itself (D3) and empties when enforcement goes off
+void TestCapHeadroom() {
+  Controller c;
+  Init(c);
+  World w;
+  CHECK(c.UpsertRule(Block("tg", kTg, 100 * kMB), kNow - kHourMs).empty());
+  w.Set("tg", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty());  // enforcement off (default): nothing watched
+  c.SetSwitches(On(), kNow);
+  w.Run(c);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && h[kTg] == 70 * kMB);
+  CHECK(!c.Refuse(kTg));  // watching is not blocking (D3)
+  // the nearest of two caps of one app
+  CHECK(c.UpsertRule(Block("tg2", kTg, 40 * kMB, Net::kWifi), kNow).empty());
+  w.Set("tg2", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h[kTg] == 10 * kMB);
+  c.DeleteRule("tg2", kNow);
+  // unmeasured: not watched; at-least: watched only while D3 lets it block
+  w.Set("tg", 30 * kMB, Quality::kNone);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty());
+  w.Set("tg", 30 * kMB, Quality::kLowerBound);
+  w.Run(c);
+  CHECK(c.CapHeadroom().count(kTg));
+  EnforceSwitches noLb = On();
+  noLb.lowerBoundMayBlock = false;
+  c.SetSwitches(noLb, kNow);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  c.SetSwitches(On(), kNow);
+  // out of scope: never refused, never watched
+  CHECK(c.UpsertRule(Block("st", kSteam, 100 * kMB), kNow).empty());
+  w.Set("st", 10 * kMB, Quality::kExact);
+  CHECK(c.SetScope({kTg}, kNow).empty());
+  w.Set("tg", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && !h.count(kSteam));
+  // a rule for another network than the current one is not watched (its
+  // bytes are not counted here: watching would only bring flushes forward)
+  CHECK(c.UpsertRule(Block("eth", kTg, 40 * kMB, Net::kEthernet), kNow).empty());
+  w.Set("eth", 39 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 70 * kMB);
+  c.DeleteRule("eth", kNow);
+  // a NOTIFY rule is never watched
+  Rule n = Block("n", kTg, 50 * kMB, Net::kAny, Cost::kMetered);
+  n.action = Action::kNotify;
+  CHECK(c.UpsertRule(n, kNow).empty());
+  w.Set("n", 45 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 70 * kMB);
+  // reached: refused on the RECORDED figure, and no longer watched
+  w.Set("tg", 100 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.CapHeadroom().empty());
+  // enforcement off clears the watch at once (before the next pass)
+  w.Set("tg", 10 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.CapHeadroom().empty());
+  EnforceSwitches off;
+  c.SetSwitches(off, kNow);
+  CHECK(c.CapHeadroom().empty());
+}
+
 int main() {
+  TestCapHeadroom();
   TestCapReachedAndDefaultOff();
   TestNotifyOnly();
   TestIndependentApps();

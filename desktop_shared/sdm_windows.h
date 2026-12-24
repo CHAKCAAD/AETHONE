@@ -22,6 +22,7 @@
 #ifdef _WIN32
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -58,6 +59,7 @@ struct ServiceStats {
   uint64_t eventsLost = 0, rtBuffersLost = 0;
   uint64_t procInstances = 0, reuseRejected = 0, unknownPid = 0;
   uint64_t flushes = 0, saves = 0, saveFailures = 0, clockJumps = 0, tzChanges = 0;
+  uint64_t earlyFlushes = 0;  // S3.9: flushes the cap watch brought forward
   std::string netKindWhy, netCostWhy;
   NetState net;
   std::string tzKey;
@@ -110,6 +112,11 @@ class Service {
   void SetFlushSeconds(int seconds);
   int FlushSeconds() const;
   void SetFlushListener(void (*fn)());
+  // S3.9 cap watch (Controller::CapHeadroom): record as soon as a watched
+  // app's unrecorded bytes reach its headroom (>= 1 s after the last flush)
+  // instead of at the next timed flush. Changes only WHEN figures are
+  // recorded — never a decision (D3). Empty map: nothing watched.
+  void SetCapWatch(const std::map<std::string, int64_t>& headroom);
 
   // test hooks: run a flush / a save now
   void FlushNow();

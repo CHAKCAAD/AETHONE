@@ -113,6 +113,34 @@ struct MeterStats {
   uint64_t pendingResolved = 0, pendingExpired = 0;
 };
 
+// S3.9 cap watch — cheap in-memory running count of the bytes seen but not
+// yet recorded (flushed) for the few apps whose enforced BLOCK rule is below
+// its cap. The planner gives each app's headroom (limit - recorded use); when
+// an app's unrecorded bytes reach it, hit() turns true and the service records
+// at once instead of at the next timed flush. It never decides anything: the
+// block still needs the RECORDED figure to reach the cap (D3). Up + down are
+// counted (a rule counting less only makes the record come early — one extra
+// flush, never a late or wrong block). Not thread-safe: the owner's lock.
+class CapWatch {
+ public:
+  // replaces the headroom (app -> bytes left, > 0); counts of apps still
+  // watched are kept (they are relative to the same last record)
+  void Set(const std::map<std::string, int64_t>& headroom);
+  // true only on the transition to hit (one wake per crossing)
+  bool Add(const std::string& app, int64_t bytes);
+  bool hit() const { return hit_; }
+  bool empty() const { return headroom_.empty(); }
+  size_t size() const { return headroom_.size(); }
+  // the figures were recorded: counts restart from zero, hit clears
+  void Recorded();
+  uint64_t hits() const { return hits_; }
+
+ private:
+  std::map<std::string, std::pair<int64_t, int64_t>> headroom_;  // app -> {left, seen}
+  bool hit_ = false;
+  uint64_t hits_ = 0;
+};
+
 class Meter {
  public:
   explicit Meter(ProcessTable* procs) : procs_(procs) {}
@@ -132,6 +160,9 @@ class Meter {
   void Flush(UsageStore* store, int64_t from, int64_t to, bool complete, const std::string& why);
   size_t pendingRows() const { return rows_.size(); }
   const MeterStats& stats() const { return stats_; }
+  // S3.9: the cap watch fed by Book (attributed bytes only); Flush calls Recorded()
+  CapWatch& watch() { return watch_; }
+  const CapWatch& watch() const { return watch_; }
 
  private:
   using Key = std::tuple<int64_t, std::string, int, int>;  // ms, app, kind, cost
@@ -145,6 +176,7 @@ class Meter {
   std::map<PKey, Pending> pending_;
   void Book(const std::string& app, int64_t bucket, int kind, int cost, int64_t up, int64_t down);
   MeterStats stats_;
+  CapWatch watch_;
 };
 
 // ETW loss between two session queries: complete when neither counter grew

@@ -476,7 +476,54 @@ void SourceTests() {
 
 }  // namespace
 
+// S3.9 cap watch: a running count of unrecorded attributed bytes per watched
+// app; one hit per crossing; a flush (record) restarts the counts
+void CapWatchTests() {
+  {
+    CapWatch w;
+    CHECK(w.empty() && !w.Add("c:\\a.exe", 100));
+    w.Set({{"c:\\a.exe", 1000}, {"c:\\b.exe", 0}});
+    CHECK(w.size() == 1);  // a zero headroom is not watched (already at the cap)
+    CHECK(!w.Add("c:\\a.exe", 600) && !w.hit());
+    CHECK(!w.Add("c:\\z.exe", 5000) && !w.hit());  // unwatched app
+    CHECK(w.Add("c:\\a.exe", 400) && w.hit());     // the crossing: one wake
+    CHECK(!w.Add("c:\\a.exe", 400) && w.hit());    // no second wake
+    w.Recorded();
+    CHECK(!w.hit() && !w.Add("c:\\a.exe", 999));
+    // a smaller headroom from the planner, counts kept since the same record
+    w.Set({{"c:\\a.exe", 500}});
+    CHECK(w.hit() && w.hits() == 2);
+    w.Set({});
+    CHECK(w.empty() && !w.hit());
+  }
+  {  // fed by the meter: attributed bytes only; overhead / unattributed never
+    const int64_t t0 = U(2026, 12, 22, 10);
+    LocalAddrs local;
+    local.Set({{10, 0, 0, 5}});
+    ProcessTable procs;
+    procs.Started(100, t0 - kHourMs, kCurl);
+    procs.Started(200, t0 - kHourMs, kAethone);
+    Meter m(&procs);
+    m.SetOverheadApps({kAethone});
+    m.watch().Set({{kCurl, 10000}, {kAethone, 10}});
+    const NetTag wifi{1, 2};
+    m.OnEvent(Ev(200, 8000, false, kRemote, kMe), t0, wifi, local, NoLookup);  // overhead: not counted
+    m.OnEvent(Ev(300, 50000, false, kRemote, kMe), t0, wifi, local, NoLookup);  // unknown pid: pending, not counted
+    m.OnEvent(Ev(100, 9999, false, kLoop, kLoop), t0, wifi, local, NoLookup);  // local: not counted
+    CHECK(!m.watch().hit());
+    m.OnEvent(Ev(100, 6000, false, kRemote, kMe), t0 + 1, wifi, local, NoLookup);
+    CHECK(!m.watch().hit());
+    m.OnEvent(Ev(100, 300, true, kMe, kRemote), t0 + 2, wifi, local, NoLookup);
+    m.OnEvent(Ev(100, 3700, false, kRemote, kMe), t0 + 3, wifi, local, NoLookup);
+    CHECK(m.watch().hit());  // 6000 + 300 + 3700 = 10000 unrecorded bytes
+    UsageStore s;
+    m.Flush(&s, t0 - kHourMs, t0 + kMinuteMs, true, "");
+    CHECK(!m.watch().hit() && m.watch().size() == 2);  // recorded: counts restart
+  }
+}
+
 int main() {
+  CapWatchTests();
   NetTests();
   TzTests();
   MeterTests();

@@ -457,6 +457,7 @@ std::atomic<uint64_t> g_sdm_owner_unknown{0};
 // many planner passes ran in the near-cap (fast) cadence
 std::atomic<int> g_sdm_flush_seconds_now{0};
 std::atomic<uint64_t> g_sdm_fast_flush_cycles{0};
+std::atomic<int> g_sdm_watched_apps{0};  // S3.9 cap watch
 
 bool SdmQuotaActive() { return g_sdm_ctl_active.load(std::memory_order_acquire) && SdmCtl().AnyRefuse(); }
 
@@ -4022,6 +4023,12 @@ void SdmAdaptFlushLocked() {
   const int f = nearCap ? kSdmNearCapFlushSeconds : kSdmFlushSeconds;
   g_sdm->SetFlushSeconds(f);
   g_sdm_flush_seconds_now.store(f);
+  // S3.9 cap watch: record as soon as a scoped app's unrecorded bytes reach
+  // what is left to its cap (only WHEN figures are recorded changes — D3)
+  const std::map<std::string, int64_t> headroom =
+      g_sdm_ctl_active.load() ? SdmCtl().CapHeadroom() : std::map<std::string, int64_t>();
+  g_sdm->SetCapWatch(headroom);
+  g_sdm_watched_apps.store(static_cast<int>(headroom.size()));
 }
 
 void SdmPlannerLoop() {
@@ -4168,7 +4175,7 @@ std::string SdmQuotaStateJson() {
   snprintf(buf, sizeof(buf),
            ",\"engine\":{\"tunRefused\":%llu,\"frontRefused\":%llu,\"openFlowsEnded\":%llu,\"ownerUnknown\":%llu,"
            "\"revalidateBound\":%s,\"tunHook\":%s,\"cycleUs\":%lld,\"maxCycleUs\":%lld,\"cycles\":%llu,"
-           "\"saveFailures\":%llu,\"skipped\":%llu,\"flushSeconds\":%d,\"fastFlushCycles\":%llu}}",
+           "\"saveFailures\":%llu,\"skipped\":%llu,\"flushSeconds\":%d,\"fastFlushCycles\":%llu,\"watchedApps\":%d}}",
            static_cast<unsigned long long>(g_sdm_tun_refused.load()),
            static_cast<unsigned long long>(g_sdm_front_refused.load()),
            static_cast<unsigned long long>(g_sdm_reval_killed.load()),
@@ -4177,7 +4184,7 @@ std::string SdmQuotaStateJson() {
            static_cast<long long>(g_sdm_max_cycle_us.load()), static_cast<unsigned long long>(SdmCtl().cycles()),
            static_cast<unsigned long long>(g_sdm_save_failures.load()),
            static_cast<unsigned long long>(g_sdm_cycles_skipped.load()), g_sdm_flush_seconds_now.load(),
-           static_cast<unsigned long long>(g_sdm_fast_flush_cycles.load()));
+           static_cast<unsigned long long>(g_sdm_fast_flush_cycles.load()), g_sdm_watched_apps.load());
   return j + buf;
 #else
   return "{\"ready\":false}";
