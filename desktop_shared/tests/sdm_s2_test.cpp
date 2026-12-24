@@ -520,6 +520,65 @@ void CapWatchTests() {
     m.Flush(&s, t0 - kHourMs, t0 + kMinuteMs, true, "");
     CHECK(!m.watch().hit() && m.watch().size() == 2);  // recorded: counts restart
   }
+  // ---- S3.9.1 edge cases ----
+  {  // a tiny headroom: the first byte is the crossing; a negative one is ignored
+    CapWatch w;
+    w.Set({{"c:\\a.exe", 1}, {"c:\\b.exe", -5}});
+    CHECK(w.size() == 1 && !w.Add("c:\\a.exe", 0) && w.Add("c:\\a.exe", 1) && w.hit() && w.hits() == 1);
+  }
+  {  // several crossings (several apps / thresholds) before one record: one wake
+    CapWatch w;
+    w.Set({{"c:\\a.exe", 100}, {"c:\\b.exe", 100}});
+    CHECK(w.Add("c:\\a.exe", 150) && !w.Add("c:\\b.exe", 150) && !w.Add("c:\\a.exe", 500));
+    CHECK(w.hits() == 1);
+    w.Recorded();
+    CHECK(!w.hit() && w.Add("c:\\b.exe", 100) && w.hits() == 2);
+  }
+  {  // the headroom changes while a hit is pending: a larger headroom clears it,
+     // dropping the app clears it, a smaller one (re)sets it — counts are kept
+    CapWatch w;
+    w.Set({{"c:\\a.exe", 100}});
+    CHECK(w.Add("c:\\a.exe", 120) && w.hit());
+    w.Set({{"c:\\a.exe", 1000}});
+    CHECK(!w.hit());
+    CHECK(!w.Add("c:\\a.exe", 800) && w.Add("c:\\a.exe", 80) && w.hit());  // 120 + 800 + 80 = 1000
+    w.Set({{"c:\\z.exe", 10}});
+    CHECK(!w.hit() && !w.Add("c:\\a.exe", 5000));  // no longer watched
+    w.Set({{"c:\\a.exe", 10}});
+    CHECK(!w.hit());  // its count restarted when it left the watch (never over-counted)
+  }
+  {  // late process info: bytes of a pid not known yet wait (not counted); once
+     // the start event names the owner they are booked AND counted then
+    const int64_t t0 = U(2026, 12, 22, 10);
+    LocalAddrs local;
+    local.Set({{10, 0, 0, 5}});
+    ProcessTable procs;
+    Meter m(&procs);
+    m.watch().Set({{kCurl, 10000}});
+    const NetTag wifi{1, 2};
+    m.OnEvent(Ev(300, 12000, false, kRemote, kMe), t0, wifi, local, NoLookup);
+    CHECK(!m.watch().hit() && m.pendingCount() == 1);
+    procs.Started(300, t0 - 100, kCurl);
+    m.RetryPending(t0 + 50, NoLookup);
+    CHECK(m.watch().hit() && m.pendingCount() == 0);
+  }
+  {  // pid reuse: the pid's current owner started AFTER the bytes — never
+     // charged to it, never counted toward its cap; unknown owners expire to
+     // "~unattributed", which is never watched
+    const int64_t t0 = U(2026, 12, 22, 10);
+    LocalAddrs local;
+    local.Set({{10, 0, 0, 5}});
+    ProcessTable procs;
+    procs.Started(400, t0 + 5000, kCurl);  // created after the event below
+    Meter m(&procs);
+    m.watch().Set({{kCurl, 1000}, {kUnattributedApp, 1}});
+    const NetTag wifi{1, 2};
+    m.OnEvent(Ev(400, 9000, false, kRemote, kMe), t0, wifi, local, NoLookup);
+    m.OnEvent(Ev(401, 9000, false, kRemote, kMe), t0, wifi, local, NoLookup);
+    m.RetryPending(t0 + Meter::kPendingMs + 1, NoLookup);
+    CHECK(!m.watch().hit());
+    CHECK(m.stats().attributedBytes == 0 && m.stats().unattributedBytes == 18000);
+  }
 }
 
 int main() {

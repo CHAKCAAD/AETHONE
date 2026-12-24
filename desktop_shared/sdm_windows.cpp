@@ -588,11 +588,16 @@ struct Service::Impl {
     int64_t nextFlush = lastFlush + flushMs();
     int64_t nextSave = SteadyMs() + cfg.saveSeconds * 1000LL;
     int64_t nextNet = 0;
+    // S3.9.1: a crossing seen inside kMinEarlyFlushMs of the last flush is
+    // taken the moment that spacing has passed, not at the next 1 s tick
+    int64_t earlyDue = 0;
     while (!stop) {
       bool watchHit = false, watching = false;
       {
         std::unique_lock<std::mutex> lk(wakeMu);
-        if (!watchWake) wake.wait_for(lk, std::chrono::milliseconds(1000));
+        int64_t waitMs = 1000;
+        if (earlyDue > 0) waitMs = std::max<int64_t>(1, std::min<int64_t>(1000, earlyDue - SteadyMs()));
+        if (!watchWake) wake.wait_for(lk, std::chrono::milliseconds(waitMs));
         watchHit = watchWake;
         watchWake = false;
       }
@@ -633,6 +638,7 @@ struct Service::Impl {
       // (a hit inside kMinEarlyFlushMs stays set in the meter: the next tick,
       // <= 1 s away, takes it)
       if (watchHit && steady < nextFlush && steady - lastFlush >= kMinEarlyFlushMs) early = true;
+      earlyDue = watchHit && !early && steady < nextFlush ? lastFlush + kMinEarlyFlushMs : 0;
       if (steady >= nextFlush || early) {
         if (early) {
           std::lock_guard<std::mutex> l(mu);
@@ -752,6 +758,10 @@ void Service::LedgerTap(bool front, const std::string& app, uint64_t up, uint64_
 void Service::SetCapWatch(const std::map<std::string, int64_t>& headroom) {
   std::lock_guard<std::mutex> l(d_->mu);
   d_->meter.watch().Set(headroom);
+  // S3.9.1: a new headroom can clear a pending hit (a larger headroom, the
+  // app no longer watched); the next crossing must wake the service again
+  // instead of waiting for the 1 s tick
+  if (!d_->meter.watch().hit()) d_->watchSignalled = false;
   d_->SignalWatchLocked(NowMs());
 }
 

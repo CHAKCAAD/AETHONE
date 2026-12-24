@@ -812,8 +812,61 @@ void TestCapHeadroom() {
   CHECK(c.CapHeadroom().empty());
 }
 
+// S3.9.1: several rules of one app (period / network) — the watch takes the
+// NEAREST cap only to time the record; each rule keeps its own verdict
+// (the watch changes no rule's semantics); disabled / paused / deleted rules
+// leave the watch at the next pass; nothing is refused before a recorded
+// figure reaches a cap (D3)
+void TestCapHeadroomRules() {
+  Controller c;
+  Init(c);
+  World w;
+  c.SetSwitches(On(), kNow);
+  CHECK(c.SetScope({kTg}, kNow).empty());
+  Rule day = Block("day", kTg, 100 * kMB);
+  Rule month = Block("month", kTg, 1000 * kMB);
+  month.period = Period::kMonthly;
+  CHECK(c.UpsertRule(day, kNow).empty() && c.UpsertRule(month, kNow).empty());
+  w.Set("day", 30 * kMB, Quality::kExact);
+  w.Set("month", 960 * kMB, Quality::kExact);
+  w.Run(c);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h[kTg] == 40 * kMB);  // the monthly cap is nearer
+  CHECK(!c.Refuse(kTg));
+  // the monthly figure reaches its cap: refused by THAT rule, the daily one
+  // is still under its own cap (its verdict did not change)
+  w.Set("month", 1000 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.CapHeadroom().empty());
+  // disabling the reached rule: the daily one is watched again, not refused
+  CHECK(c.SetEnabled("month", false, kNow));
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(!c.Refuse(kTg) && h.size() == 1 && h[kTg] == 70 * kMB);
+  // paused: not watched, not refused; resumed: watched again
+  CHECK(c.Pause("day", kNow + kHourMs, kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  CHECK(c.Pause("day", 0, kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().count(kTg));
+  // a figure just under the cap (1 byte left): watched with 1 byte, not refused
+  w.Set("day", 100 * kMB - 1, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 1 && !c.Refuse(kTg));
+  // at-least is never upgraded by the watch: still at-least in the state
+  w.Set("day", 100 * kMB, Quality::kLowerBound);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.StateJson().find("\"quality\":\"at-least\"") != std::string::npos);
+  // deleted: nothing left to watch or refuse
+  CHECK(c.DeleteRule("day", kNow) && c.DeleteRule("month", kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+}
+
 int main() {
   TestCapHeadroom();
+  TestCapHeadroomRules();
   TestCapReachedAndDefaultOff();
   TestNotifyOnly();
   TestIndependentApps();
