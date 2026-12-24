@@ -41,10 +41,36 @@ class _S {
     'enfOff': ['Enforcement off — limits only warn («would block»)', 'اعمال خاموش — فقط هشدار («مسدود می‌شد»)'],
     // S3.6: what the engine really does, never the switch alone
     'enfIdle': ['Enforcement on — no Block limit to enforce', 'اعمال روشن — سهمیهٔ مسدودکننده‌ای نیست'],
+    // S3.8 selective enforcement
+    'enfNoScope': ['Enforcement on — no app is allowed to be blocked yet (choose it on its Block limit)',
+      'اعمال روشن — هنوز اجازهٔ مسدودسازی هیچ برنامه‌ای داده نشده (روی سهمیهٔ مسدودکنندهٔ آن انتخاب کنید)'],
+    'scopeTile': ['Allow AETHONE to block this app', 'اجازهٔ مسدودسازی این برنامه'],
+    'scopeOn': ['When this limit is reached, new connections of this app are refused (if blocking is on below).',
+      'با رسیدن به این سقف، اتصال‌های جدید این برنامه رد می‌شوند (اگر مسدودسازی در پایین روشن باشد).'],
+    'scopeOff': ['Off: this limit only warns. No app is ever blocked unless you allow it here.',
+      'خاموش: این سهمیه فقط هشدار می‌دهد. هیچ برنامه‌ای بدون اجازهٔ شما در اینجا مسدود نمی‌شود.'],
+    'edit': ['Edit', 'ویرایش'],
+    'editLimit': ['Edit limit', 'ویرایش سهمیه'],
+    'editResets': ['Changing the period or network starts counting again from now.',
+      'تغییر دوره یا شبکه، شمارش را از همین لحظه از نو شروع می‌کند.'],
+    'blockNeeds': ['A Block limit blocks only when blocking is on (below) AND you allow it for this app on its card.',
+      'سهمیهٔ مسدودکننده فقط وقتی مسدود می‌کند که مسدودسازی (پایین) روشن باشد و روی کارت همین برنامه اجازه داده باشید.'],
+    'badApp': ['Enter the full path of the program, e.g. C:\\Program Files\\App\\app.exe',
+      'مسیر کامل برنامه را وارد کنید، مثلاً C:\\Program Files\\App\\app.exe'],
+    'badLimit': ['Enter a limit greater than zero.', 'سقفی بزرگ‌تر از صفر وارد کنید.'],
+    'releasedUntil': ['Released until', 'آزاد تا'],
+    'endRelease': ['End release', 'پایان آزادسازی'],
+    'qualityHelp': ['«at least» = AETHONE missed part of the traffic (for example while it was closed): the real use may be higher, never lower. A limit is never blocked on a guess.',
+      '«دست‌کم» یعنی بخشی از ترافیک دیده نشده (مثلاً وقتی ایتن بسته بوده): مصرف واقعی ممکن است بیشتر باشد، نه کمتر. هیچ سهمیه‌ای بر اساس حدس مسدود نمی‌شود.'],
+    'gapHelp': ['Measuring is interrupted right now (AETHONE was closed, the network changed or the measuring service stopped). Limits only warn until it is back; a block already verified may be kept.',
+      'اندازه‌گیری الان قطع است (ایتن بسته بوده، شبکه عوض شده یا سرویس اندازه‌گیری متوقف شده). تا برگشتن آن سهمیه‌ها فقط هشدار می‌دهند؛ Block تأییدشدهٔ قبلی ممکن است حفظ شود.'],
+    'errapp': ['That is not a full program path.', 'این مسیر کامل یک برنامه نیست.'],
+    'errd5-not-approved': ['Not available: IPv6 per-app decisions are not approved yet.', 'در دسترس نیست: تصمیم IPv6 به تفکیک برنامه هنوز تأیید نشده.'],
+    'errd6-not-approved': ['Not available: ending open connections is not approved yet.', 'در دسترس نیست: قطع اتصال‌های باز هنوز تأیید نشده.'],
     'enfVpnOff': ['Enforcement on — not active: VPN off', 'اعمال روشن — غیرفعال: VPN خاموش است'],
     'enfReconnect': ['Enforcement on — not active yet: reconnect the VPN', 'اعمال روشن — هنوز فعال نیست: VPN را دوباره وصل کنید'],
-    'enfTun': ['Enforcing (TUN): new connections of an app over its limit are refused',
-      'در حال اعمال (TUN): اتصال‌های جدید برنامهٔ عبورکرده از سقف رد می‌شوند'],
+    'enfTun': ['Enforcing (TUN): new connections of an allowed app over its limit are refused; open ones continue',
+      'در حال اعمال (TUN): اتصال‌های جدید برنامهٔ مجاز عبورکرده از سقف رد می‌شوند؛ اتصال‌های باز ادامه می‌یابند'],
     'enfProxy': ['Enforcing (System Proxy): only apps that use the system proxy; open requests continue',
       'در حال اعمال (System Proxy): فقط برنامه‌های پیرو پراکسی سیستم؛ درخواست‌های باز ادامه می‌یابند'],
     'ownerUnknown': ['connections with an unknown owner were let through (never blocked)',
@@ -64,14 +90,14 @@ class _S {
     'errbad-answer': ['The engine gave an unreadable answer — nothing is shown as done.', 'پاسخ موتور خوانا نبود — چیزی انجام‌شده نمایش داده نمی‌شود.'],
     'errother': ['The change was not applied', 'تغییر اعمال نشد'],
     'dataok': ['Measuring: complete', 'اندازه‌گیری: کامل'],
-    'datalower-bound': ['Measuring: at least (ETW off)', 'اندازه‌گیری: حداقلی (ETW خاموش)'],
+    'datalower-bound': ['Measuring: partial — figures are «at least»', 'اندازه‌گیری: ناقص — ارقام «دست‌کم» هستند'],
     'datagap': ['Measuring: gap', 'اندازه‌گیری: وقفه'],
     'datadegraded': ['History lost — no new blocks', 'تاریخچه از دست رفته — Block جدید نه'],
-    'pathtun': ['Path: TUN', 'مسیر: TUN'],
-    'pathproxy': ['Path: System Proxy', 'مسیر: System Proxy'],
+    'pathtun': ['Mode: TUN (every app)', 'حالت: TUN (همهٔ برنامه‌ها)'],
+    'pathproxy': ['Mode: System Proxy (apps that use it)', 'حالت: System Proxy (برنامه‌های پیرو آن)'],
     'pathoff': ['VPN off — nothing enforceable', 'VPN خاموش — اعمال ممکن نیست'],
     'v6yes': ['IPv6 decided per app', 'IPv6 به تفکیک برنامه'],
-    'v6no': ['IPv6 not decided (partial)', 'IPv6 تصمیم‌گیری نمی‌شود (ناقص)'],
+    'v6no': ['IPv6 connections are never blocked (partial)', 'اتصال‌های IPv6 هرگز مسدود نمی‌شوند (ناقص)'],
     'flowsyes': ['Open connections are ended', 'اتصال‌های باز قطع می‌شوند'],
     'flowsno': ['New connections only', 'فقط اتصال‌های جدید'],
     'lost': ['The quota settings file was unreadable and was set aside; limits start empty.',
@@ -97,8 +123,8 @@ class _S {
     'enable': ['Enable', 'فعال'],
     'delete': ['Delete', 'حذف'],
     'advanced': ['Enforcement (advanced)', 'اعمال محدودیت (پیشرفته)'],
-    'advDesc': ['Off by default. Blocks only the app a limit names, only its new connections, only on AETHONE\'s own path. Turning it on is not the same as enforcing: the status above says what really runs.',
-      'به‌طور پیش‌فرض خاموش. فقط برنامهٔ همان سهمیه، فقط اتصال‌های جدید و فقط در مسیر خود ایتن. روشن بودن کلید یعنی اعمال واقعی نیست: نوار وضعیت بالا می‌گوید واقعاً چه اجرا می‌شود.'],
+    'advDesc': ['Off by default. Blocks only an app you allowed on its Block limit, only its new connections, only while AETHONE is connected. Turning it on is not the same as enforcing: the status above says what really runs.',
+      'به‌طور پیش‌فرض خاموش. فقط برنامه‌ای که روی سهمیهٔ مسدودکننده‌اش اجازه داده‌اید، فقط اتصال‌های جدید و فقط وقتی ایتن وصل است. روشن بودن کلید یعنی اعمال واقعی نیست: نوار وضعیت بالا می‌گوید واقعاً چه اجرا می‌شود.'],
     'swEnforce': ['Block apps over their limit', 'مسدودسازی برنامه پس از سهمیه'],
     'swAtLeast': ['Block on an «at least» figure that reached the limit', 'Block با رقم «دست‌کم» که به سقف رسیده'],
     'swHold': ['Keep a verified block while measuring is interrupted', 'حفظ Block تأییدشده هنگام قطع اندازه‌گیری'],
@@ -116,7 +142,52 @@ class _S {
     'save': ['Save', 'ذخیره'],
     'cancel': ['Cancel', 'انصراف'],
     'notRunning': ['The measuring service is not running.', 'سرویس اندازه‌گیری در حال اجرا نیست.'],
+    // S3.8: states, periods, networks and history in plain words
+    'stOK': ['OK', 'عادی'],
+    'stWARN': ['Warning', 'هشدار'],
+    'stNEAR': ['Near the limit', 'نزدیک سقف'],
+    'stOVER': ['Over the limit', 'بیش از سقف'],
+    'stBLOCKED': ['Blocked', 'مسدود'],
+    'stWOULD': ['Would block', 'مسدود می‌شد'],
+    'stRELEASED': ['Released', 'آزادشده'],
+    'stPAUSED': ['Paused', 'متوقف'],
+    'stDISABLED': ['Disabled', 'غیرفعال'],
+    'stEXPIRED': ['Ended', 'پایان‌یافته'],
+    'stUNMEASURED': ['Not measured', 'اندازه‌گیری نشده'],
+    'pDAILY': ['Daily', 'روزانه'],
+    'pWEEKLY': ['Weekly', 'هفتگی'],
+    'pMONTHLY': ['Monthly', 'ماهانه'],
+    'pBILLING': ['Billing cycle', 'دورهٔ صورت‌حساب'],
+    'pCUSTOM': ['Custom', 'سفارشی'],
+    'nANY': ['Any network', 'هر شبکه'],
+    'nWIFI': ['Wi-Fi', 'Wi-Fi'],
+    'nETHERNET': ['Ethernet', 'اترنت'],
+    'nCELLULAR': ['Mobile', 'موبایل'],
+    'cANY': ['Any', 'همه'],
+    'cMETERED': ['Metered', 'Metered'],
+    'cUNMETERED': ['Unmetered', 'Unmetered'],
+    'hrule-added': ['limit added', 'سهمیه افزوده شد'],
+    'hrule-changed': ['limit changed', 'سهمیه تغییر کرد'],
+    'hrule-deleted': ['limit deleted', 'سهمیه حذف شد'],
+    'hrule-enabled': ['limit enabled', 'سهمیه فعال شد'],
+    'hrule-disabled': ['limit disabled', 'سهمیه غیرفعال شد'],
+    'hrule-paused': ['limit paused', 'سهمیه متوقف شد'],
+    'hgrant': ['released', 'آزاد شد'],
+    'hgrant-cancelled': ['release ended', 'آزادسازی پایان یافت'],
+    'hexempt': ['exemptions changed', 'معافیت‌ها تغییر کرد'],
+    'hscope': ['apps allowed to be blocked changed', 'برنامه‌های مجاز به مسدودسازی تغییر کرد'],
+    'hswitches': ['settings changed', 'تنظیمات تغییر کرد'],
+    'hblock-start': ['blocked', 'مسدود شد'],
+    'hblock-end': ['block ended', 'مسدودی پایان یافت'],
+    'hunenforced': ['over the limit, not measured — warned only', 'عبور از سقف بدون اندازه‌گیری — فقط هشدار'],
+    'hverdict-held': ['block kept while measuring is interrupted', 'مسدودی هنگام قطع اندازه‌گیری حفظ شد'],
+    'hverdict-dropped': ['verified overage ended', 'عبور تأییدشده پایان یافت'],
+    'halert': ['alert', 'هشدار'],
   };
+
+  /// a key's wording, or [fallback] when there is none (never a raw key
+  /// for a value the engine may add later)
+  String gOr(String k, String fallback) => _t.containsKey(k) ? g(k) : fallback;
 
   String g(String k) {
     final v = _t[k];
@@ -146,6 +217,8 @@ class _S {
     'network-unknown': ['network unknown — not blocked', 'شبکه نامشخص — Block نه'],
     'enforcement-off': ['would block — enforcement is off', 'مسدود می‌شد — اعمال خاموش است'],
     'store-degraded': ['history lost — no new block', 'تاریخچه از دست رفته'],
+    'not-in-scope': ['blocking is not allowed for this app (your choice) — warns only', 'مسدودسازی این برنامه مجاز نیست (انتخاب شما) — فقط هشدار'],
+    'reserved-app': ['no known app — never blocked', 'برنامهٔ نامشخص — هرگز'],
   };
 
   String reason(String k) {
@@ -342,6 +415,11 @@ class _WinQuotaViewState extends State<WinQuotaView> {
                   st.coverage['openFlows'] == true ? ok : AethColors.textSecondary),
             ],
           ]),
+          if (data == 'gap' || data == 'lower-bound') ...[
+            const SizedBox(height: 8),
+            Text(s.g(data == 'gap' ? 'gapHelp' : 'qualityHelp'),
+                style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+          ],
           if (st.enforce && st.ownerUnknown > 0) ...[
             const SizedBox(height: 8),
             Text('${st.ownerUnknown} ${s.g('ownerUnknown')}', style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
@@ -366,6 +444,8 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         return _pill(s.g('enfOff'), _amber);
       case SdmEnforcement.idle:
         return _pill(s.g('enfIdle'), AethColors.textSecondary);
+      case SdmEnforcement.noScope:
+        return _pill(s.g('enfNoScope'), AethColors.textSecondary);
       case SdmEnforcement.vpnOff:
         return _pill(s.g('enfVpnOff'), _amber);
       case SdmEnforcement.reconnect:
@@ -505,6 +585,14 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final enabled = r['enabled'] == true;
     final isBlock = r['action'] == 'BLOCK';
     final verifiedAt = (plan?['verifiedAt'] as num?)?.toInt() ?? 0;
+    final releasedUntil = (status['releasedUntil'] as num?)?.toInt() ?? 0;
+    final ruleGrants = [for (final g in st.grants) if (g['rule'] == id) g];
+    final allowed = st.inScope(app);
+    // S3.8: the state in plain words (an unknown future state stays as sent)
+    final stateText = blocked ? s.g('stBLOCKED') : (would ? s.g('stWOULD') : s.gOr('st$state', state));
+    final scopeText = '${s.gOr('p${r['period']}', '${r['period']}')} · ${isBlock ? s.g('block') : s.g('notify')}'
+        '${r['net'] != 'ANY' ? ' · ${s.gOr('n${r['net']}', '${r['net']}')}' : ''}'
+        '${r['cost'] != 'ANY' ? ' · ${s.gOr('c${r['cost']}', '${r['cost']}')}' : ''}';
     return SubSectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,10 +603,9 @@ class _WinQuotaViewState extends State<WinQuotaView> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 15)),
             ),
-            _pill('${r['period']} · ${isBlock ? s.g('block') : s.g('notify')}${r['net'] != 'ANY' ? ' · ${r['net']}' : ''}${r['cost'] != 'ANY' ? ' · ${r['cost']}' : ''}',
-                AethColors.textSecondary),
+            _pill(scopeText, AethColors.textSecondary),
             const SizedBox(width: 8),
-            _pill(blocked ? 'BLOCKED' : (would ? 'WOULD BLOCK' : state), color),
+            _pill(stateText, color),
           ]),
           const SizedBox(height: 10),
           ClipRRect(
@@ -537,6 +624,24 @@ class _WinQuotaViewState extends State<WinQuotaView> {
           if ((status['depletionAt'] as num? ?? 0) > 0 && !blocked)
             Text('→ ${_when((status['depletionAt'] as num).toInt())}', style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
           for (final x in reasons) Text('• $x', style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5)),
+          if (releasedUntil > 0)
+            Text('${s.g('releasedUntil')} ${_when(releasedUntil)}', style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5)),
+          // S3.8 selective enforcement: the user's explicit, per-app choice
+          if (isBlock) ...[
+            const SizedBox(height: 6),
+            Material(
+              type: MaterialType.transparency,
+              child: SwitchListTile(
+                key: ValueKey('scope-$id'),
+                contentPadding: EdgeInsets.zero,
+                value: allowed,
+                onChanged: _busy ? null : (v) => unawaited(_setAllowed(st, app, v)),
+                title: Text(s.g('scopeTile'), style: TextStyle(color: AethColors.textPrimary)),
+                subtitle: Text(s.g(allowed ? 'scopeOn' : 'scopeOff'),
+                    style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Wrap(spacing: 4, children: [
             if (blocked || would) ...[
@@ -547,6 +652,11 @@ class _WinQuotaViewState extends State<WinQuotaView> {
                   onPressed: _busy ? null : () => unawaited(_run(() => _c.grant(id, 'extra', bytes: 500 * 1024 * 1024))),
                   child: Text(s.g('p500'))),
             ],
+            for (final g in ruleGrants)
+              TextButton(
+                  onPressed: _busy ? null : () => unawaited(_run(() => _c.cancelGrant((g['id'] as num).toInt()))),
+                  child: Text(s.g('endRelease'))),
+            TextButton(onPressed: _busy ? null : () => unawaited(_editRule(s, rule: r)), child: Text(s.g('edit'))),
             TextButton(
                 onPressed: _busy ? null : () => unawaited(_run(() => _c.setEnabled(id, !enabled))),
                 child: Text(enabled ? s.g('disable') : s.g('enable'))),
@@ -595,6 +705,18 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     );
   }
 
+  // S3.8: allow / stop allowing one app to be blocked; the whole scope is
+  // sent and only the engine's answer changes the view
+  Future<void> _setAllowed(SdmQuotaState st, String app, bool on) {
+    final next = {...st.scope};
+    if (on) {
+      next.add(app);
+    } else {
+      next.remove(app);
+    }
+    return _run(() => _c.setScope(next.toList()..sort()));
+  }
+
   Widget _history() => SubSectionCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -603,7 +725,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: Text(
-                  '${_when((e['at'] as num?)?.toInt() ?? 0)}  ${e['kind']}  ${(e['app'] as String? ?? '').isEmpty ? '' : _label(e['app'] as String)}  ${e['detail'] ?? ''}',
+                  '${_when((e['at'] as num?)?.toInt() ?? 0)}  ${_S.of(context).gOr('h${e['kind']}', '${e['kind']}')}  ${(e['app'] as String? ?? '').isEmpty ? '' : _label(e['app'] as String)}  ${e['detail'] ?? ''}',
                   style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5),
                 ),
               ),
@@ -611,87 +733,178 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         ),
       );
 
-  Future<void> _editRule(_S s, {String app = ''}) async {
-    final appCtl = TextEditingController(text: app);
-    final limCtl = TextEditingController(text: '1');
-    var unit = 'GB';
-    var period = 'DAILY';
-    var net = 'ANY';
-    var cost = 'ANY';
-    var action = 'NOTIFY';
-    final ok = await showDialog<bool>(
+  // S3.8: add a limit, or edit [rule] in place (same id; its thresholds,
+  // enabled state and period anchors are kept). The dialog owns its text
+  // controllers (S3.8 fix: they were disposed while the closing dialog
+  // still built its TextFields — «used after being disposed»).
+  Future<void> _editRule(_S s, {String app = '', Map<String, dynamic>? rule}) async {
+    final editing = rule != null;
+    final v = await showDialog<_LimitInput>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) {
-          Widget dd(String label, String value, List<(String, String)> opts, ValueChanged<String> on) => Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Row(children: [
-                  Expanded(child: Text(label)),
-                  DropdownButton<String>(
-                    value: value,
-                    items: [for (final o in opts) DropdownMenuItem<String>(value: o.$1, child: Text(o.$2))],
-                    onChanged: (v) {
-                      if (v != null) setD(() => on(v));
-                    },
-                  ),
-                ]),
-              );
-          return AlertDialog(
-            title: Text(s.g('addLimit')),
-            content: SizedBox(
-              width: 440,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(controller: appCtl, decoration: InputDecoration(labelText: s.g('app'))),
-                Row(children: [
-                  Expanded(
-                    child: TextField(
-                      controller: limCtl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: s.g('limit')),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  DropdownButton<String>(
-                    value: unit,
-                    items: const [
-                      DropdownMenuItem(value: 'MB', child: Text('MB')),
-                      DropdownMenuItem(value: 'GB', child: Text('GB')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setD(() => unit = v);
-                    },
-                  ),
-                ]),
-                dd(s.g('period'), period, const [('DAILY', 'Daily'), ('WEEKLY', 'Weekly'), ('MONTHLY', 'Monthly')],
-                    (v) => period = v),
-                dd(s.g('network'), net, const [('ANY', 'Any'), ('WIFI', 'Wi-Fi'), ('ETHERNET', 'Ethernet'), ('CELLULAR', 'Mobile')],
-                    (v) => net = v),
-                dd(s.g('cost'), cost, const [('ANY', 'Any'), ('METERED', 'Metered'), ('UNMETERED', 'Unmetered')], (v) => cost = v),
-                dd(s.g('action'), action, [('NOTIFY', s.g('notify')), ('BLOCK', s.g('block'))], (v) => action = v),
-              ]),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(s.g('cancel'))),
-              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(s.g('save'))),
-            ],
-          );
-        },
-      ),
+      builder: (ctx) => _LimitDialog(s: s, app: app, rule: rule),
     );
-    final path = appCtl.text.trim();
-    final n = double.tryParse(limCtl.text.trim().replaceAll(',', '.'));
-    appCtl.dispose();
-    limCtl.dispose();
-    if (ok != true || path.isEmpty || n == null || n <= 0) return;
-    final bytes = (n * (unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)).round();
+    if (v == null || !mounted) return;
+    // a bad entry says why instead of silently doing nothing
+    if (v.path.isEmpty || !RegExp(r'^[A-Za-z]:\\').hasMatch(v.path)) {
+      _say(s.g('badApp'));
+      return;
+    }
+    final n = v.amount;
+    if (n == null || !n.isFinite || n <= 0) {
+      _say(s.g('badLimit'));
+      return;
+    }
+    final bytes = (n * (v.unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)).round();
     await _run(() => _c.upsertRule(
-          id: 'w${DateTime.now().millisecondsSinceEpoch}',
-          app: path,
+          id: editing ? rule['id'] as String : 'w${DateTime.now().millisecondsSinceEpoch}',
+          app: v.path,
           limitBytes: bytes,
-          period: period,
-          net: net,
-          cost: cost,
-          action: action,
+          period: v.period,
+          net: v.net,
+          cost: v.cost,
+          action: v.action,
+          enabled: editing ? rule['enabled'] == true : true,
+          thresholds: editing
+              ? [for (final t in (rule['thresholds'] as List? ?? const [80, 100])) if (t is num) t.toInt()]
+              : const [80, 100],
+          startDay: (rule?['startDay'] as num?)?.toInt(),
+          weekStart: (rule?['weekStart'] as num?)?.toInt(),
+          customFrom: (rule?['customFrom'] as num?)?.toInt(),
+          customTo: (rule?['customTo'] as num?)?.toInt(),
         ));
+  }
+}
+
+/// what the limit dialog returns (raw; validated by the caller)
+class _LimitInput {
+  const _LimitInput(this.path, this.amount, this.unit, this.period, this.net, this.cost, this.action);
+  final String path, unit, period, net, cost, action;
+  final double? amount;
+}
+
+class _LimitDialog extends StatefulWidget {
+  const _LimitDialog({required this.s, required this.app, this.rule});
+  final _S s;
+  final String app;
+  final Map<String, dynamic>? rule;
+
+  @override
+  State<_LimitDialog> createState() => _LimitDialogState();
+}
+
+class _LimitDialogState extends State<_LimitDialog> {
+  late final TextEditingController _app;
+  late final TextEditingController _lim;
+  late String _unit, _period, _net, _cost, _action;
+
+  static String _num(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+
+  @override
+  void initState() {
+    super.initState();
+    final r = widget.rule;
+    final limit0 = (r?['limit'] as num?)?.toInt() ?? 0;
+    final gb0 = limit0 > 0 && limit0 % (1024 * 1024 * 1024) == 0;
+    _unit = r != null && !gb0 ? 'MB' : 'GB';
+    _app = TextEditingController(text: r != null ? r['app'] as String? ?? '' : widget.app);
+    _lim = TextEditingController(text: r != null ? _num(limit0 / (_unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)) : '1');
+    _period = r?['period'] as String? ?? 'DAILY';
+    _net = r?['net'] as String? ?? 'ANY';
+    _cost = r?['cost'] as String? ?? 'ANY';
+    _action = r?['action'] as String? ?? 'NOTIFY';
+  }
+
+  @override
+  void dispose() {
+    _app.dispose();
+    _lim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    final editing = widget.rule != null;
+    // a period this dialog cannot set (BILLING / CUSTOM) is kept as it is
+    const settable = ['DAILY', 'WEEKLY', 'MONTHLY'];
+    final periods = <(String, String)>[
+      for (final p in settable) (p, s.g('p$p')),
+      if (!settable.contains(_period)) (_period, s.gOr('p$_period', _period)),
+    ];
+    Widget dd(String label, String value, List<(String, String)> opts, ValueChanged<String> on) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Row(children: [
+            Expanded(child: Text(label)),
+            DropdownButton<String>(
+              value: value,
+              items: [for (final o in opts) DropdownMenuItem<String>(value: o.$1, child: Text(o.$2))],
+              onChanged: (v) {
+                if (v != null) setState(() => on(v));
+              },
+            ),
+          ]),
+        );
+    return AlertDialog(
+      title: Text(s.g(editing ? 'editLimit' : 'addLimit')),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: _app, readOnly: editing, decoration: InputDecoration(labelText: s.g('app'))),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _lim,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: s.g('limit')),
+                ),
+              ),
+              const SizedBox(width: 12),
+              DropdownButton<String>(
+                value: _unit,
+                items: const [
+                  DropdownMenuItem(value: 'MB', child: Text('MB')),
+                  DropdownMenuItem(value: 'GB', child: Text('GB')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _unit = v);
+                },
+              ),
+            ]),
+            dd(s.g('period'), _period, periods, (v) => _period = v),
+            dd(s.g('network'), _net, [for (final n in const ['ANY', 'WIFI', 'ETHERNET', 'CELLULAR']) (n, s.g('n$n'))],
+                (v) => _net = v),
+            dd(s.g('cost'), _cost, [for (final c in const ['ANY', 'METERED', 'UNMETERED']) (c, s.g('c$c'))],
+                (v) => _cost = v),
+            dd(s.g('action'), _action, [('NOTIFY', s.g('notify')), ('BLOCK', s.g('block'))], (v) => _action = v),
+            if (_action == 'BLOCK')
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(s.g('blockNeeds'), style: const TextStyle(fontSize: 12)),
+              ),
+            if (editing)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(s.g('editResets'), style: const TextStyle(fontSize: 12)),
+              ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(s.g('cancel'))),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_LimitInput(
+            _app.text.trim(),
+            double.tryParse(_lim.text.trim().replaceAll(',', '.')),
+            _unit,
+            _period,
+            _net,
+            _cost,
+            _action,
+          )),
+          child: Text(s.g('save')),
+        ),
+      ],
+    );
   }
 }

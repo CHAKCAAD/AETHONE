@@ -11,7 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _ch = MethodChannel('aethone/engine');
 
-Map<String, dynamic> _state({bool enforce = false, String path = 'off', bool tunHook = false, int generation = 1}) => {
+Map<String, dynamic> _state(
+        {bool enforce = false, String path = 'off', bool tunHook = false, int generation = 1, bool scoped = true}) =>
+    {
       'ready': true,
       'generation': generation,
       'path': path,
@@ -41,6 +43,9 @@ Map<String, dynamic> _state({bool enforce = false, String path = 'off', bool tun
       'apps': const [],
       'grants': const [],
       'exempt': const [],
+      // S3.8: the curl BLOCK limit is allowed to block unless a test says not
+      'scope': [if (scoped) 'c:\\apps\\curl.exe'],
+      'approved': {'ipv6Owner': false, 'endOpenFlows': false},
       'engine': {'tunHook': tunHook, 'ownerUnknown': 0, 'flushSeconds': 15},
     };
 
@@ -147,6 +152,90 @@ void main() {
     await pump(t);
     expect(find.textContaining('Could not read the quota state'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+    await unmount(t);
+  });
+
+  // ---- S3.8 ----
+  testWidgets('switch on, Block limit, app not allowed: says so, never "Enforcing"', (t) async {
+    current = _state(enforce: true, path: 'tun', tunHook: true, scoped: false);
+    await pump(t);
+    expect(find.textContaining('no app is allowed to be blocked yet'), findsOneWidget);
+    expect(find.textContaining('Enforcing'), findsNothing);
+    await unmount(t);
+  });
+
+  testWidgets('the per-app «allow blocking» switch sends the whole scope; the view follows the engine', (t) async {
+    current = _state(scoped: false);
+    await pump(t);
+    final tile = find.byKey(const ValueKey('scope-r1'));
+    expect(t.widget<SwitchListTile>(tile).value, isFalse);
+    expect(find.textContaining('No app is ever blocked unless you allow it here'), findsOneWidget);
+    onChange = (c) {
+      current = _state(scoped: true, generation: 2);
+      return jsonEncode(current);
+    };
+    await t.ensureVisible(tile);
+    await t.pump();
+    await t.tap(tile);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    final sent = calls.where((c) => c.method == 'sdmSetScope').single;
+    expect((sent.arguments as Map)['apps'], ['c:\\apps\\curl.exe']);
+    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    // a refused scope change (protected app) is said, the switch stays
+    onChange = (_) => '{"error":"protected-app"}';
+    await t.tap(tile);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump(const Duration(milliseconds: 750));
+    expect(find.textContaining('protected'), findsOneWidget);
+    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    await unmount(t);
+  });
+
+  testWidgets('states and periods are words, not engine codes', (t) async {
+    await pump(t);
+    expect(find.text('OK'), findsOneWidget);
+    expect(find.textContaining('Daily · Block'), findsOneWidget);
+    expect(find.text('DAILY · Block'), findsNothing);
+    await unmount(t);
+  });
+
+  testWidgets('a bad entry in the limit dialog says why (nothing is sent)', (t) async {
+    await pump(t);
+    final add = find.text('Add a limit');
+    await t.ensureVisible(add);
+    await t.pump();
+    await t.tap(add);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'curl.exe');
+    await t.tap(find.text('Save'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 750));
+    expect(find.textContaining('full path of the program'), findsOneWidget);
+    expect(calls.where((c) => c.method == 'sdmUpsertRule'), isEmpty);
+    await unmount(t);
+  });
+
+  testWidgets('editing a limit keeps its id, thresholds and enabled state', (t) async {
+    final r = ((current['rules'] as List).single as Map);
+    r['thresholds'] = [50, 100];
+    await pump(t);
+    final edit = find.text('Edit');
+    await t.ensureVisible(edit);
+    await t.pump();
+    await t.tap(edit);
+    await t.pumpAndSettle();
+    expect(find.text('Edit limit'), findsOneWidget);
+    await t.tap(find.text('Save'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    final sent = calls.where((c) => c.method == 'sdmUpsertRule').single.arguments as Map;
+    expect(sent['id'], 'r1');
+    expect(sent['limit'], 104857600);
+    expect(sent['thresholds'], [50, 100]);
+    expect(sent['enabled'], isTrue);
+    expect(sent['action'], 'BLOCK');
     await unmount(t);
   });
 

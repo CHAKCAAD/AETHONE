@@ -20,6 +20,9 @@ Map<String, dynamic> _state({
   bool tunHook = false,
   bool blockRule = false,
   int generation = 1,
+  // S3.8: the BLOCK rule's app is in the user's enforcement scope (the
+  // S3.6 cases below are about the path / hook, so they keep it allowed)
+  bool scoped = true,
 }) =>
     {
       'ready': true,
@@ -47,6 +50,8 @@ Map<String, dynamic> _state({
       'apps': const [],
       'grants': const [],
       'exempt': const [],
+      'scope': [if (blockRule && scoped) 'c:\\a\\curl.exe'],
+      'approved': {'ipv6Owner': false, 'endOpenFlows': false},
       'engine': {'tunHook': tunHook, 'ownerUnknown': 3, 'flushSeconds': 15},
     };
 
@@ -174,6 +179,22 @@ void main() {
     test('on, System Proxy', () {
       expect(e(_state(enforce: true, blockRule: true, path: 'proxy')), SdmEnforcement.activeProxy);
     });
+    // S3.8 selective enforcement: the switch + a Block limit is not enough —
+    // the app must be one the user allowed; a missing scope field = none
+    test('on, Block limit, app not allowed: noScope (never "enforcing")', () {
+      expect(e(_state(enforce: true, blockRule: true, path: 'tun', tunHook: true, scoped: false)), SdmEnforcement.noScope);
+      final m = _state(enforce: true, blockRule: true, path: 'proxy')..remove('scope');
+      expect(e(m), SdmEnforcement.noScope);
+    });
+    test('scope / approval read safely', () {
+      final st = SdmQuotaState(_state(blockRule: true));
+      expect(st.inScope('c:\\a\\curl.exe'), isTrue);
+      expect(st.inScope('c:\\a\\other.exe'), isFalse);
+      expect(st.approved('ipv6Owner'), isFalse);
+      expect(st.approved('endOpenFlows'), isFalse);
+      expect(SdmQuotaState({'ready': true, 'scope': 'x', 'approved': 1}).scope, isEmpty);
+      expect(SdmQuotaState({'ready': true}).approved('ipv6Owner'), isFalse);
+    });
     test('a disabled BLOCK rule enforces nothing', () {
       final m = _state(enforce: true, blockRule: true, path: 'tun', tunHook: true);
       ((m['rules'] as List).single as Map)['enabled'] = false;
@@ -200,6 +221,8 @@ void main() {
       await client.cancelGrant(1);
       await client.grant('r', 'extra', bytes: 1);
       await client.setExempt(['a']);
+      await client.setScope(['a']);
+      await client.upsertRule(id: 'r', app: 'a', limitBytes: 1, startDay: 5, weekStart: 2, customFrom: 1, customTo: 2);
       await client.setSwitches(
           enforce: false, atLeastMayBlock: true, holdVerified: true, ipv6Owner: false, endOpenFlows: false);
       for (final c in calls) {
@@ -217,17 +240,48 @@ void main() {
         'engine', 'rules', 'apps', 'grants', 'exempt', 'enforce', 'atLeastMayBlock', 'holdVerified', 'ipv6Owner',
         'endOpenFlows', 'tunHook', 'ownerUnknown', 'flushSeconds', 'action', 'enabled', 'wouldBlock', 'block',
         'reasons', 'verifiedAt', 'verifiedQuality', 'quality', 'effLimit', 'depletionAt', 'openFlows', 'ipv6',
+        'scope', 'approved', 'releasedUntil', 'thresholds', 'startDay', 'weekStart', 'customFrom', 'customTo',
       ]) {
         expect(engine.contains('\\"$k\\":'), isTrue, reason: 'the engine never writes "$k"');
       }
     });
 
     test('the runner answers every change with the engine\'s own JSON result', () {
-      for (final f in const ['SdmUpsertRuleJson', 'SdmRuleOpJson', 'SdmGrantJson', 'SdmSetExemptJson', 'SdmSetSwitchesJson']) {
+      for (final f in const [
+        'SdmUpsertRuleJson', 'SdmRuleOpJson', 'SdmGrantJson', 'SdmSetExemptJson', 'SdmSetScopeJson', 'SdmSetSwitchesJson',
+      ]) {
         expect(runner.contains('aethone::$f('), isTrue, reason: f);
       }
       // the old "answer success, then read the state" path is gone
       expect(runner.contains('err.empty() ? aethone::SdmQuotaStateJson()'), isFalse);
+    });
+
+    // S3.8: the [::1] question of S3.6. The System Proxy front listens on an
+    // AF_INET socket bound to 127.0.0.1 only and the OS proxy names
+    // 127.0.0.1 — a client can reach it only over IPv4 (a dual-stack
+    // client socket shows up as a v4-mapped row, which the strict lookup
+    // reads), so there is no [::1] client to attribute. If the front ever
+    // listens on IPv6 this guard fails and the owner lookup must cover it.
+    test('S3.8: the System Proxy front is IPv4-loopback only (no [::1] client path)', () {
+      final net = File('desktop_shared/windows_net.cpp').readAsStringSync();
+      final listen = net.substring(net.indexOf('SOCKET ListenLoopback('));
+      final body = listen.substring(0, listen.indexOf('\n}\n'));
+      expect(body.contains('socket(AF_INET, SOCK_STREAM'), isTrue);
+      expect(body.contains('inet_pton(AF_INET, "127.0.0.1"'), isTrue);
+      expect(body.contains('AF_INET6'), isFalse);
+      final owner = File('desktop_shared/flow_owner_windows.cpp').readAsStringSync();
+      expect(owner.contains('const uint8_t loop[4] = {127, 0, 0, 1};'), isTrue);
+      final eng = File('desktop_shared/desktop_engine.cpp').readAsStringSync();
+      expect(eng.contains('"127.0.0.1:" + std::to_string(front)'), isTrue);
+    });
+
+    test('S3.8: the engine refuses to switch D5 / D6 on and clears them at start', () {
+      final eng = File('desktop_shared/desktop_engine.cpp').readAsStringSync();
+      expect(eng.contains('sdm::UnapprovedSwitch(s)'), isTrue);
+      expect(eng.contains('SdmCtl().ClearUnapproved('), isTrue);
+      final cfg = File('desktop_shared/sdm_config.h').readAsStringSync();
+      expect(cfg.contains('constexpr bool kD5Approved = false;'), isTrue);
+      expect(cfg.contains('constexpr bool kD6Approved = false;'), isTrue);
     });
   });
 }

@@ -111,6 +111,12 @@ class SdmWinClient {
     String action = 'NOTIFY',
     bool enabled = true,
     List<int> thresholds = const [80, 100],
+    // S3.8: an edit keeps the rule's own period anchors (a BILLING start day,
+    // a CUSTOM range, the week start) instead of the engine's defaults
+    int? startDay,
+    int? weekStart,
+    int? customFrom,
+    int? customTo,
   }) =>
       _change('sdmUpsertRule', {
         'id': id,
@@ -122,6 +128,10 @@ class SdmWinClient {
         'action': action,
         'enabled': enabled,
         'thresholds': thresholds,
+        'startDay': ?startDay,
+        'weekStart': ?weekStart,
+        'customFrom': ?customFrom,
+        'customTo': ?customTo,
       });
 
   Future<SdmQuotaState> deleteRule(String id) => _change('sdmRuleOp', {'op': 'delete', 'id': id});
@@ -136,6 +146,12 @@ class SdmWinClient {
       _change('sdmGrant', {'id': ruleId, 'kind': kind, 'bytes': bytes});
 
   Future<SdmQuotaState> setExempt(List<String> apps) => _change('sdmSetExempt', {'apps': apps});
+
+  /// S3.8 selective enforcement: the WHOLE set of apps the user allowed
+  /// AETHONE to block (replaces the previous one). Empty by default; an app
+  /// outside it is never blocked. The engine refuses AETHONE itself and
+  /// Windows components (`protected-app`) and changes nothing else.
+  Future<SdmQuotaState> setScope(List<String> apps) => _change('sdmSetScope', {'apps': apps});
 
   /// Only the switches named are sent; the engine keeps every other one
   /// (a partial request never resets them).
@@ -164,6 +180,10 @@ enum SdmEnforcement {
 
   /// on, but no enabled BLOCK rule: nothing to enforce
   idle,
+
+  /// S3.8: on, Block limits exist, but the user has allowed no app with one
+  /// to be blocked (the enforcement scope): nothing is blocked
+  noScope,
 
   /// on, VPN off: nothing can be refused (never a system-wide block)
   vpnOff,
@@ -214,8 +234,19 @@ class SdmQuotaState {
   List<Map<String, dynamic>> get rules => _list('rules');
   List<Map<String, dynamic>> get apps => _list('apps');
   List<Map<String, dynamic>> get grants => _list('grants');
-  List<String> get exempt {
-    final v = raw['exempt'];
+  List<String> get exempt => _strings('exempt');
+
+  /// S3.8: the apps the user allowed to be blocked (missing = none).
+  List<String> get scope => _strings('scope');
+
+  bool inScope(String app) => scope.contains(app);
+
+  /// S3.8: whether this build lets the user switch an experimental switch
+  /// (`ipv6Owner` D5, `endOpenFlows` D6) ON at all. Missing = not approved.
+  bool approved(String sw) => _obj('approved')[sw] == true;
+
+  List<String> _strings(String k) {
+    final v = raw[k];
     if (v is! List) return const [];
     return [
       for (final e in v)
@@ -225,6 +256,10 @@ class SdmQuotaState {
 
   bool get hasEnabledBlockRule => rules.any((r) => r['enabled'] == true && r['action'] == 'BLOCK');
 
+  /// S3.8: an enabled BLOCK rule whose app the user allowed to be blocked.
+  bool get hasEnforceableRule =>
+      rules.any((r) => r['enabled'] == true && r['action'] == 'BLOCK' && inScope(r['app'] as String? ?? ''));
+
   /// The TUN hook as the engine reports it (the live flag; the snapshot's
   /// coverage.tunHook as the fallback).
   bool get tunHookInstalled => engine['tunHook'] == true || (engine['tunHook'] == null && coverage['tunHook'] == true);
@@ -232,6 +267,7 @@ class SdmQuotaState {
   SdmEnforcement get enforcement {
     if (!enforce) return SdmEnforcement.off;
     if (!hasEnabledBlockRule) return SdmEnforcement.idle;
+    if (!hasEnforceableRule) return SdmEnforcement.noScope;
     switch (path) {
       case 'tun':
         return tunHookInstalled ? SdmEnforcement.activeTun : SdmEnforcement.reconnect;
