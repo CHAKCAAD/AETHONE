@@ -18,7 +18,7 @@ gates (`Platform.isAndroid` / `defaultTargetPlatform == android`).
 | App picker (`installedApps`) | none | **implemented** | yes | running processes + App Paths + Uninstall DisplayIcon, FileDescription labels |
 | hybridRoutingUpdate / hybridRoutingStatus | none | **implemented** (live, same contract as Android) | yes | `routing::UpdateHybrid` / `StatusJson` |
 | Per-app traffic analytics (`traffic*`) | none (Dart: android only) | not yet | yes | zeptun meter callback (in the patch) + the flow owner already attributed per flow — stage 2 |
-| Data Manager quotas (`aethone/datamanager`) | none | not yet | partly | per-app bytes from the meter; "block in tunnel" = reject answer of the route callback — stage 2/3 |
+| Data Manager quotas (`aethone/datamanager`) | none | **implemented on Windows as SDM** (own `sdm*` channel + Limits view, not the Android `dm*` contract) | partly | current state: [`windows-sdm-s38.md`](windows-sdm-s38.md) — blocking off by default, per-app opt-in, D5/D6 not approved |
 | Network context / IAPE learning (`networkContext`) | none (IAPE falls back to unknown network) | not yet | yes | `GetAdaptersAddresses` + `NetworkListManager` (network GUID, metered, Wi-Fi SSID hash) — stage 2 |
 | `processCpuMs` / `powerState` (IAPE/AHRE preflight) | none | not yet | yes | `GetProcessTimes`, `GetSystemPowerStatus` — stage 2 (small) |
 | Protection / kill switch (`setProtectionConfig`, `protectionStatus`) | caption says "not enforced on desktop" | not yet | yes | WFP: zeptun already installs a strict-route sublayer; a persistent block-all-but-aethone filter during reconnect — stage 3 (needs care) |

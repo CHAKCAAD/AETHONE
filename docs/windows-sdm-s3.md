@@ -1,5 +1,12 @@
 # Windows Smart Data Manager — stage S3 (2026-12-23)
 
+> **Historical stage record.** The current behaviour, defaults and limits
+> are in [`windows-sdm-s38.md`](windows-sdm-s38.md). Since S3.8: blocking
+> needs the master switch **and** the app explicitly allowed on its Block
+> limit (enforcement scope, empty by default); **D5 / D6 are not approved
+> and the engine refuses to switch them on**. Test plans below are
+> validation plans for a test machine, not usage instructions.
+
 Base: `feature/windows-parity` @ `2aee25f` (S2.5). This round ran with **no
 GitHub access** (connector disconnected by the owner on 2026-12-22): every
 commit is local, nothing was pushed, no CI ran. Host tests ran locally
@@ -185,7 +192,8 @@ Preconditions: AETHONE build with S3 wired, admin, ETW on (Data health shows
    only curl blocked; push browser over → both; release curl +15 min → only
    browser blocked.
 3. **TCP / UDP / IPv4 / IPv6:** repeat 1 with `curl -6` (expect
-   `coverage: partial · ipv6-unowned` until D5) and a UDP tool (iperf3 -u).
+   `coverage: partial · ipv6-unowned`; D5 is not approved — S3.8) and a UDP
+   tool (iperf3 -u).
 4. **Wi-Fi / Ethernet / metered:** rule «metered only»; on unmetered Wi-Fi
    no block; mark the network metered → next flow refused without restart.
 5. **Network change while connected:** unplug Ethernet → Wi-Fi; plan

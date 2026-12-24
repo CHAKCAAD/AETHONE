@@ -1,5 +1,12 @@
 # Windows Smart Data Manager — stage S3.5: integration, enforcement, validation (2026-12-23)
 
+> **Historical stage record.** The current behaviour, defaults and limits
+> are in [`windows-sdm-s38.md`](windows-sdm-s38.md). Since S3.8: blocking
+> needs the master switch **and** the app explicitly allowed on its Block
+> limit (enforcement scope, empty by default); **D5 / D6 are not approved
+> and the engine refuses to switch them on**. Test plans below are
+> validation plans for a test machine, not usage instructions.
+
 Base: `feature/windows-parity` @ `8a5a49e` (S3, local). This round ran with
 **no GitHub access** (connector disconnected by the owner): every commit is
 local, nothing pushed, no CI ran. Host tests: aarch64 Linux, zig 0.13 `c++`
@@ -149,10 +156,12 @@ Found, documented, not changed (need a decision or a real-Windows check):
 * **D5 IPv6 owner:** implemented (strict v6 tables) behind the `ipv6Owner`
   switch, OFF. Risk: the TUN source address must equal the socket's local
   address (true for Wintun's address; temporary / privacy addresses are not
-  on the TUN). Recommendation: enable after a real-Windows `curl -6` test.
+  on the TUN). S3.5 recommendation (superseded): enable after a real-Windows
+  `curl -6` test. **S3.8: not approved; the engine refuses to switch it on.**
 * **D6 open flows:** implemented behind `endOpenFlows`, OFF; ends only
   flows whose owner is certain and refused; one revalidation per new block.
-  Recommendation: enable together with enforcement after the real test.
+  S3.5 recommendation (superseded): enable together with enforcement after
+  the real test. **S3.8: not approved; the engine refuses to switch it on.**
 * **D7 whole-network budget:** not implemented. Recommendation: notify-only
   from the store's network totals (GetIfTable2 for the adapter view), never
   a system-wide block (that would be the forbidden system-wide blocking).
@@ -177,9 +186,11 @@ In addition to `windows-sdm-s3.md` §10:
    and no routing policy; `tunRefused` grows when curl is over its cap.
 2. Dual-stack: a browser (dual-stack sockets) over its cap is refused;
    `ownerUnknown` stays low.
-3. D6 on: a running `curl` download over the cap ends within one planner
-   tick; other apps' connections survive (`openFlowsEnded` = curl's only).
-4. D5 on: `curl -6` over its cap refused; off: allowed and shown partial.
+3. ~~D6 on~~ — cannot be run in an S3.8 build (D6 not approved). Kept as the
+   evidence a future approval needs: a running `curl` download over the cap
+   ends within one planner tick; other apps' connections survive.
+4. ~~D5 on~~ — cannot be run in an S3.8 build (D5 not approved). With D5 off
+   (the only state): `curl -6` over its cap is allowed and shown partial.
 5. System Proxy: Telegram (proxy-aware) refused at the front; an open
    request continues (documented).
 6. Engine-thread latency with an app refused: page-load time of another

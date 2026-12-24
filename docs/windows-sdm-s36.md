@@ -1,5 +1,12 @@
 # Windows Smart Data Manager — S3.6: integration & field validation
 
+> **Historical stage record.** The current behaviour, defaults and limits
+> are in [`windows-sdm-s38.md`](windows-sdm-s38.md). Since S3.8: blocking
+> needs the master switch **and** the app explicitly allowed on its Block
+> limit (enforcement scope, empty by default); **D5 / D6 are not approved
+> and the engine refuses to switch them on**. Test plans below are
+> validation plans for a test machine, not usage instructions.
+
 Stage S3.6 (2026-12-24). No new feature: the layers SDM Controller → engine
 (desktop_engine) → MethodChannel (windows/runner/engine_channel_windows.cpp)
 → `SdmWinClient` → «Limits» view were audited against each other, the races
@@ -16,7 +23,7 @@ reduced, and everything that can run off Windows was run.
 * **Real hardware** = NOT TESTED.
 
 Enforcement stays **OFF** by default; D5 / D6 stay **OFF** (and can no
-longer be switched on from the UI); D7 out of scope; no WFP for quotas, no
+longer be switched on from the UI; since S3.8 the engine refuses them too); D7 out of scope; no WFP for quotas, no
 persistent / BOOTTIME filter, Kill Switch unchanged, no system-wide block.
 
 ## 1. Repository
@@ -145,6 +152,8 @@ NOT TESTED.
   drain under load; `[::1]` clients.
 
 ## 6. Selective enablement
+
+*(S3.8: implemented — per-app enforcement scope; see `windows-sdm-s38.md` §2.)*
 
 Not prepared beyond what exists: the brief asks for it only after the tests
 pass; the Windows runner is green (§7) but the real-hardware plan has not
