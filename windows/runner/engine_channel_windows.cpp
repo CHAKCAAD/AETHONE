@@ -840,23 +840,30 @@ void HandleMethodCall(
     const int64_t value = ArgInt64(args, "value", 0);
     const int64_t bytes = ArgInt64(args, "bytes", 0);
     const std::vector<std::string> apps = ArgStringList(args, "apps");
-    const bool sw[5] = {ArgBool(args, "enforce", false), ArgBool(args, "atLeastMayBlock", true),
-                        ArgBool(args, "holdVerified", true), ArgBool(args, "ipv6Owner", false),
-                        ArgBool(args, "endOpenFlows", false)};
+    // S3.6: a switch the request does not carry (or carries with another
+    // type) is -1 = keep; a partial request never resets the others
+    auto tri = [&](const char* key) {
+      const flutter::EncodableValue* v = ArgValue(args, key);
+      if (v == nullptr || !std::holds_alternative<bool>(*v)) return -1;
+      return std::get<bool>(*v) ? 1 : 0;
+    };
+    const int sw[5] = {tri("enforce"), tri("atLeastMayBlock"), tri("holdVerified"), tri("ipv6Owner"),
+                       tri("endOpenFlows")};
     RunOffPlatformThread([shared, method, rule, op, kind, value, bytes, apps, sw]() -> std::function<void()> {
-      std::string err;
+      // every change answers the engine's own result: the new state, or
+      // {"error":reason} (desktop_engine.h) — never a success it did not get
+      std::string out;
       if (method == "sdmUpsertRule") {
-        err = aethone::SdmUpsertRule(rule);
+        out = aethone::SdmUpsertRuleJson(rule);
       } else if (method == "sdmRuleOp") {
-        if (!aethone::SdmRuleOp(op, rule.id, value)) err = "refused";
+        out = aethone::SdmRuleOpJson(op, rule.id, value);
       } else if (method == "sdmGrant") {
-        if (aethone::SdmGrant(rule.id, kind, bytes) == 0) err = "refused";
+        out = aethone::SdmGrantJson(rule.id, kind, bytes);
       } else if (method == "sdmSetExempt") {
-        aethone::SdmSetExempt(apps);
+        out = aethone::SdmSetExemptJson(apps);
       } else {
-        aethone::SdmSetSwitches(sw[0], sw[1], sw[2], sw[3], sw[4]);
+        out = aethone::SdmSetSwitchesJson(sw[0], sw[1], sw[2], sw[3], sw[4]);
       }
-      const std::string out = err.empty() ? aethone::SdmQuotaStateJson() : "{\"error\":\"" + err + "\"}";
       return [shared, out]() { shared->Success(flutter::EncodableValue(out)); };
     });
     return;

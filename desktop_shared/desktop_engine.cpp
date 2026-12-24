@@ -419,8 +419,21 @@ std::unique_ptr<sdm::win::Service> g_sdm;  // guarded by g_sdm_mutex (pointer on
 std::atomic<sdm::win::Service*> g_sdm_live{nullptr};
 std::atomic<int64_t> g_sdm_proxy_since{0};  // a System Proxy session's start, 0 = none
 
+// S3.6: every use of the live service from another thread (the ledger's tap,
+// a TUN / proxy session start or end) is counted in flight; SdmStop clears
+// g_sdm_live and then waits for the count to drain before it destroys the
+// service, so no thread can be inside a Service method while it is freed
+// (both sides seq_cst: a user that entered after the drain read null).
+std::atomic<int> g_sdm_live_users{0};
+template <typename F>
+void SdmWithLive(F f) {
+  g_sdm_live_users.fetch_add(1);
+  if (sdm::win::Service* s = g_sdm_live.load()) f(s);
+  g_sdm_live_users.fetch_sub(1);
+}
+
 void SdmLedgerTap(bool front, const std::string& app, uint64_t up, uint64_t down, int64_t nowMs) {
-  if (sdm::win::Service* s = g_sdm_live.load()) s->LedgerTap(front, app, up, down, nowMs);
+  SdmWithLive([&](sdm::win::Service* s) { s->LedgerTap(front, app, up, down, nowMs); });
 }
 
 // ---- SDM S3.5 — quotas on the real traffic path ------------------------------
@@ -440,6 +453,10 @@ std::atomic<bool> g_sdm_reval_bound{false};
 std::atomic<bool> g_sdm_reval_pending{false};
 std::atomic<uint64_t> g_sdm_tun_refused{0}, g_sdm_front_refused{0}, g_sdm_reval_killed{0};
 std::atomic<uint64_t> g_sdm_owner_unknown{0};
+// S3.6: the measuring cadence the planner chose (adaptive flush) and how
+// many planner passes ran in the near-cap (fast) cadence
+std::atomic<int> g_sdm_flush_seconds_now{0};
+std::atomic<uint64_t> g_sdm_fast_flush_cycles{0};
 
 bool SdmQuotaActive() { return g_sdm_ctl_active.load(std::memory_order_acquire) && SdmCtl().AnyRefuse(); }
 
@@ -508,7 +525,7 @@ void TrafficSessionEnd() {
   }
   g_traffic_on_tun.store(false);
   g_sdm_proxy_since.store(0);
-  if (sdm::win::Service* s = g_sdm_live.load()) s->SetLedgerRunning(false);
+  SdmWithLive([](sdm::win::Service* s) { s->SetLedgerRunning(false); });
   if (g_traffic.running()) {
     g_traffic.End(NowMs());
     g_traffic.Prune(NowMs());
@@ -532,7 +549,7 @@ void TrafficSessionBegin(const routing::Policy& p, bool relay, bool tun) {
   if (!g_traffic.running()) return;  // recording switched off by the user
   // the TUN meter covers this session as the SDM fallback source (ETW
   // stays the primary; the front's reports are additive, not coverage)
-  if (sdm::win::Service* s = g_sdm_live.load()) s->SetLedgerRunning(tun);
+  SdmWithLive([tun](sdm::win::Service* s) { s->SetLedgerRunning(tun); });
   // TUN: the sampler's first read is the counter base (this runs inside
   // the bring-up, under the tunnel lock — no counter read here).
   g_traffic_on_tun.store(tun);
@@ -3855,6 +3872,23 @@ ProtectionInfo ReadProtection() {
   return out;
 }
 
+// S3.6: the channel's error answer, {"error":reason} (reason JSON-escaped)
+static std::string SdmErrorJson(const std::string& reason) {
+  std::string o = "{\"error\":\"";
+  for (const char ch : reason) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c == '"' || c == '\\') {
+      o += '\\';
+      o += ch;
+    } else if (c < 0x20) {
+      o += '?';
+    } else {
+      o += ch;
+    }
+  }
+  return o + "\"}";
+}
+
 // ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
 
 #ifdef _WIN32
@@ -3922,6 +3956,7 @@ bool SdmCycleLocked(bool force) {
   g_sdm_seen_flushes = st.flushes;
   g_sdm_seen_path_key = pathKey;
   g_sdm_last_full_at = in.now;
+  in.figuresSeq = st.flushes + 1;  // S3.6 adaptive flush: growth only from a new flush
   in.health.etwRunning = st.etwRunning;
   in.health.ledgerRunning = g_traffic_on_tun.load();
   in.health.storeDegraded = st.storeDegraded;
@@ -3974,6 +4009,21 @@ void SdmRevalidateIfNeeded(bool newBlocks) {
   g_sdm_reval_pending.store(false);
 }
 
+// S3.6 adaptive flush: 15 s normally, kSdmNearCapFlushSeconds while an
+// enforced BLOCK rule is near its cap (Controller::NearCap). Only the
+// measuring cadence changes — never the decision (D3). The service wakes
+// the planner after each flush, so a fresh figure is planned at once.
+constexpr int kSdmFlushSeconds = 15;
+constexpr int kSdmNearCapFlushSeconds = 5;
+void SdmAdaptFlushLocked() {
+  if (!g_sdm) return;
+  const bool nearCap = g_sdm_ctl_active.load() && SdmCtl().NearCap();
+  if (nearCap) g_sdm_fast_flush_cycles.fetch_add(1, std::memory_order_relaxed);
+  const int f = nearCap ? kSdmNearCapFlushSeconds : kSdmFlushSeconds;
+  g_sdm->SetFlushSeconds(f);
+  g_sdm_flush_seconds_now.store(f);
+}
+
 void SdmPlannerLoop() {
   for (;;) {
     {
@@ -3987,21 +4037,36 @@ void SdmPlannerLoop() {
     {
       std::lock_guard<std::mutex> lock(g_sdm_mutex);
       newBlocks = SdmCycleLocked(false);
+      SdmAdaptFlushLocked();
     }
     SdmRevalidateIfNeeded(newBlocks);
   }
 }
 
-// a user change: one cycle now on the caller's (worker) thread, so the
-// answer already reflects it, then the planner's own revalidation
-void SdmChanged() {
+// S3.6 — one user change, serialized with SdmStart / SdmStop and the
+// planner: under g_sdm_mutex the service is checked to be running, the
+// change applied, one forced cycle run (so the answer already reflects
+// it) and the state read — all before SdmStop can clear the hooks and save.
+// A change that finds the service stopped is refused ("not-running") and
+// touches nothing; a change can never land after the final save.
+// `apply` returns "" when done, else the reason. Returns the channel answer:
+// the new state JSON, or {"error":reason}.
+template <typename F>
+std::string SdmMutate(F apply) {
+  std::string answer;
   bool newBlocks = false;
   {
     std::lock_guard<std::mutex> lock(g_sdm_mutex);
+    if (!g_sdm || !g_sdm_ctl_active.load()) return SdmErrorJson("not-running");
+    const std::string err = apply();
+    if (!err.empty()) return SdmErrorJson(err);
     newBlocks = SdmCycleLocked(true);
+    SdmAdaptFlushLocked();
+    answer = SdmQuotaStateJson();
   }
   if (newBlocks) g_sdm_reval_pending.store(true);
   SdmWake();
+  return answer;
 }
 
 std::string LowerAscii(std::string v) {
@@ -4022,7 +4087,7 @@ void SdmStart() {
   cfg.tunAliasPrefix = "";  // Wintun is a software adapter: never an uplink
   // S3.5: a quota decision is only as fresh as the last flush — 15 s keeps
   // the overshoot past a cap small (was 60 s; the flush is in-memory)
-  cfg.flushSeconds = 15;
+  cfg.flushSeconds = kSdmFlushSeconds;  // S3.6: 5 s near a cap (SdmAdaptFlushLocked)
   // AETHONE's own processes: this exe and every bundled exe beside it (the
   // cores). Their upstream bytes carry other apps' traffic: overhead.
   wchar_t self[MAX_PATH];
@@ -4055,6 +4120,8 @@ void SdmStart() {
   g_sdm_ctl_active.store(true);
   g_sdm_planner_stop.store(false);
   SdmCycleLocked(true);  // the first plan (a held verdict is back before any flow)
+  SdmAdaptFlushLocked();
+  g_sdm->SetFlushListener(&SdmWake);  // plan each fresh flush at once (S3.6)
   g_sdm_planner = std::thread(SdmPlannerLoop);
 #endif
 }
@@ -4069,6 +4136,8 @@ void SdmStop() {
     winnet::SetFrontQuota(nullptr);
     g_sdm_live.store(nullptr);
   }
+  // S3.6: no thread may still be inside the service when it is destroyed
+  while (g_sdm_live_users.load() != 0) std::this_thread::yield();
   if (g_sdm_planner.joinable()) {
     g_sdm_planner_stop.store(true);
     SdmWake();
@@ -4077,8 +4146,9 @@ void SdmStop() {
   std::lock_guard<std::mutex> lock(g_sdm_mutex);
   std::string err;
   SdmCtl().Save(&err);
-  // the tap stays set (it reads g_sdm_live, now null): no race with a
-  // report in flight on the ledger thread
+  // the tap stays set: it reads g_sdm_live (now null) inside SdmWithLive,
+  // and every user that saw the old pointer has drained above
+  g_sdm->SetFlushListener(nullptr);
   g_sdm->Stop();
   g_sdm.reset();
 #endif
@@ -4095,7 +4165,7 @@ std::string SdmQuotaStateJson() {
   snprintf(buf, sizeof(buf),
            ",\"engine\":{\"tunRefused\":%llu,\"frontRefused\":%llu,\"openFlowsEnded\":%llu,\"ownerUnknown\":%llu,"
            "\"revalidateBound\":%s,\"tunHook\":%s,\"cycleUs\":%lld,\"maxCycleUs\":%lld,\"cycles\":%llu,"
-           "\"saveFailures\":%llu,\"skipped\":%llu}}",
+           "\"saveFailures\":%llu,\"skipped\":%llu,\"flushSeconds\":%d,\"fastFlushCycles\":%llu}}",
            static_cast<unsigned long long>(g_sdm_tun_refused.load()),
            static_cast<unsigned long long>(g_sdm_front_refused.load()),
            static_cast<unsigned long long>(g_sdm_reval_killed.load()),
@@ -4103,7 +4173,8 @@ std::string SdmQuotaStateJson() {
            g_sdm_tun_hook.load() ? "true" : "false", static_cast<long long>(g_sdm_last_cycle_us.load()),
            static_cast<long long>(g_sdm_max_cycle_us.load()), static_cast<unsigned long long>(SdmCtl().cycles()),
            static_cast<unsigned long long>(g_sdm_save_failures.load()),
-           static_cast<unsigned long long>(g_sdm_cycles_skipped.load()));
+           static_cast<unsigned long long>(g_sdm_cycles_skipped.load()), g_sdm_flush_seconds_now.load(),
+           static_cast<unsigned long long>(g_sdm_fast_flush_cycles.load()));
   return j + buf;
 #else
   return "{\"ready\":false}";
@@ -4134,93 +4205,98 @@ std::string SdmQuotaHistoryJson(const std::string& app, int limit) {
 #endif
 }
 
-std::string SdmUpsertRule(const SdmRuleInput& in) {
+std::string SdmUpsertRuleJson(const SdmRuleInput& in) {
 #ifdef _WIN32
-  if (!g_sdm_ctl_active.load()) return "not-running";
   sdm::Rule r;
   r.id = in.id;
   r.app = in.app;
   r.limitBytes = in.limitBytes;
-  if (!sdm::ParsePeriod(in.period, &r.period)) return "period";
-  if (!sdm::ParseNet(in.net.empty() ? "ANY" : in.net, &r.net)) return "net";
-  if (!sdm::ParseCost(in.cost.empty() ? "ANY" : in.cost, &r.cost)) return "cost";
-  if (!sdm::ParseAction(in.action, &r.action)) return "action";
+  if (in.id.empty()) return SdmErrorJson("id");
+  if (in.app.empty()) return SdmErrorJson("app");
+  if (in.limitBytes <= 0) return SdmErrorJson("limit");
+  if (!sdm::ParsePeriod(in.period, &r.period)) return SdmErrorJson("period");
+  if (!sdm::ParseNet(in.net.empty() ? "ANY" : in.net, &r.net)) return SdmErrorJson("net");
+  if (!sdm::ParseCost(in.cost.empty() ? "ANY" : in.cost, &r.cost)) return SdmErrorJson("cost");
+  if (!sdm::ParseAction(in.action, &r.action)) return SdmErrorJson("action");
   r.enabled = in.enabled;
   r.startDay = in.startDay;
   r.weekStart = in.weekStart;
   r.customFrom = in.customFrom;
   r.customTo = in.customTo;
   if (!in.thresholds.empty()) r.thresholds = in.thresholds;
-  const std::string err = SdmCtl().UpsertRule(r, sdm::win::NowMs());
-  if (err.empty()) SdmChanged();
-  return err;
+  return SdmMutate([&r]() { return SdmCtl().UpsertRule(r, sdm::win::NowMs()); });
 #else
   (void)in;
-  return "unsupported";
+  return SdmErrorJson("unsupported");
 #endif
 }
 
-bool SdmRuleOp(const std::string& op, const std::string& id, int64_t value) {
+std::string SdmRuleOpJson(const std::string& op, const std::string& id, int64_t value) {
 #ifdef _WIN32
-  if (!g_sdm_ctl_active.load()) return false;
-  const int64_t now = sdm::win::NowMs();
-  bool ok = false;
-  if (op == "delete") ok = SdmCtl().DeleteRule(id, now);
-  else if (op == "enable") ok = SdmCtl().SetEnabled(id, value != 0, now);
-  else if (op == "pause") ok = SdmCtl().Pause(id, value, now);
-  else if (op == "cancelGrant") ok = SdmCtl().CancelGrant(value, now);
-  if (ok) SdmChanged();
-  return ok;
+  if (op != "delete" && op != "enable" && op != "pause" && op != "cancelGrant") return SdmErrorJson("op");
+  return SdmMutate([&]() -> std::string {
+    const int64_t now = sdm::win::NowMs();
+    bool ok = false;
+    if (op == "delete") ok = SdmCtl().DeleteRule(id, now);
+    else if (op == "enable") ok = SdmCtl().SetEnabled(id, value != 0, now);
+    else if (op == "pause") ok = SdmCtl().Pause(id, value, now);
+    else ok = SdmCtl().CancelGrant(value, now);
+    return ok ? "" : (op == "cancelGrant" ? "no-such-grant" : "no-such-rule");
+  });
 #else
   (void)op;
   (void)id;
   (void)value;
-  return false;
+  return SdmErrorJson("unsupported");
 #endif
 }
 
-int64_t SdmGrant(const std::string& ruleId, const std::string& kind, int64_t extraBytes) {
+std::string SdmGrantJson(const std::string& ruleId, const std::string& kind, int64_t extraBytes) {
 #ifdef _WIN32
-  if (!g_sdm_ctl_active.load()) return 0;
-  sdm::win::OsTz tz;
-  const int64_t id = SdmCtl().AddGrant(ruleId, kind, extraBytes, sdm::win::NowMs(), tz);
-  if (id != 0) SdmChanged();
-  return id;
+  return SdmMutate([&]() -> std::string {
+    sdm::win::OsTz tz;
+    return SdmCtl().AddGrant(ruleId, kind, extraBytes, sdm::win::NowMs(), tz) != 0 ? "" : "grant-refused";
+  });
 #else
   (void)ruleId;
   (void)kind;
   (void)extraBytes;
-  return 0;
+  return SdmErrorJson("unsupported");
 #endif
 }
 
-void SdmSetExempt(const std::vector<std::string>& apps) {
+std::string SdmSetExemptJson(const std::vector<std::string>& apps) {
 #ifdef _WIN32
-  if (!g_sdm_ctl_active.load()) return;
-  SdmCtl().SetExempt(std::set<std::string>(apps.begin(), apps.end()), sdm::win::NowMs());
-  SdmChanged();
+  return SdmMutate([&]() -> std::string {
+    SdmCtl().SetExempt(std::set<std::string>(apps.begin(), apps.end()), sdm::win::NowMs());
+    return "";
+  });
 #else
   (void)apps;
+  return SdmErrorJson("unsupported");
 #endif
 }
 
-void SdmSetSwitches(bool enforce, bool atLeastMayBlock, bool holdVerified, bool ipv6Owner, bool endOpenFlows) {
+std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows) {
 #ifdef _WIN32
-  if (!g_sdm_ctl_active.load()) return;
-  sdm::EnforceSwitches s;
-  s.enforce = enforce;
-  s.lowerBoundMayBlock = atLeastMayBlock;
-  s.holdVerifiedVerdicts = holdVerified;
-  s.ipv6Owner = ipv6Owner;
-  s.endOpenFlows = endOpenFlows;
-  SdmCtl().SetSwitches(s, sdm::win::NowMs());
-  SdmChanged();
+  return SdmMutate([&]() -> std::string {
+    // a switch the caller did not name (-1) keeps its current value
+    sdm::EnforceSwitches s = SdmCtl().Switches();
+    if (enforce >= 0) s.enforce = enforce != 0;
+    if (atLeastMayBlock >= 0) s.lowerBoundMayBlock = atLeastMayBlock != 0;
+    if (holdVerified >= 0) s.holdVerifiedVerdicts = holdVerified != 0;
+    if (ipv6Owner >= 0) s.ipv6Owner = ipv6Owner != 0;
+    if (endOpenFlows >= 0) s.endOpenFlows = endOpenFlows != 0;
+    SdmCtl().SetSwitches(s, sdm::win::NowMs());
+    return "";
+  });
 #else
   (void)enforce;
   (void)atLeastMayBlock;
   (void)holdVerified;
   (void)ipv6Owner;
   (void)endOpenFlows;
+  return SdmErrorJson("unsupported");
 #endif
 }
 
@@ -4228,7 +4304,8 @@ void SdmSetSwitches(bool enforce, bool atLeastMayBlock, bool holdVerified, bool 
 namespace {
 std::string SdmJs(const std::string& s) {
   std::string o = "\"";
-  for (unsigned char c : s) {
+  for (const char ch : s) {
+    const unsigned char c = static_cast<unsigned char>(ch);
     if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
     else if (c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
     else o += static_cast<char>(c);

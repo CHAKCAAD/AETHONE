@@ -344,16 +344,25 @@ struct SdmRuleInput {
   int64_t customFrom = 0, customTo = 0;
   std::vector<int> thresholds;  // empty = 80, 100
 };
-// "" on success, else the reason (period, net, protected-app, duplicate-scope, ...)
-std::string SdmUpsertRule(const SdmRuleInput& rule);
+// ---- S3.6: every change answers the channel directly ----
+// Each returns the NEW quota state JSON (as SdmQuotaStateJson) when the
+// change was applied, else {"error":reason}. A change is applied, planned
+// and answered under the service lock, so it never races SdmStop: with the
+// service stopped the answer is {"error":"not-running"} and nothing changed.
+// Reasons: not-running | unsupported | id | app | limit | period | net |
+// cost | action | op | no-such-rule | no-such-grant | grant-refused |
+// protected-app | duplicate-scope | ... (sdm_config Upsert reasons).
+std::string SdmUpsertRuleJson(const SdmRuleInput& rule);
 // op: delete | enable (value 0/1) | pause (value = until, epoch ms) |
 // cancelGrant (value = grant id; id unused)
-bool SdmRuleOp(const std::string& op, const std::string& id, int64_t value);
-// kind: release-15m | release-1h | release-day | release-reset | extra; 0 = refused
-int64_t SdmGrant(const std::string& ruleId, const std::string& kind, int64_t extraBytes);
-void SdmSetExempt(const std::vector<std::string>& apps);
-// D1 enforce, D3 at-least may block, D2 hold verified, D5 IPv6 owner, D6 end open flows
-void SdmSetSwitches(bool enforce, bool atLeastMayBlock, bool holdVerified, bool ipv6Owner, bool endOpenFlows);
+std::string SdmRuleOpJson(const std::string& op, const std::string& id, int64_t value);
+// kind: release-15m | release-1h | release-day | release-reset | extra
+std::string SdmGrantJson(const std::string& ruleId, const std::string& kind, int64_t extraBytes);
+std::string SdmSetExemptJson(const std::vector<std::string>& apps);
+// D1 enforce, D3 at-least may block, D2 hold verified, D5 IPv6 owner, D6 end
+// open flows: 1 on, 0 off, -1 keep the current value (a partial request never
+// resets the switches it did not name)
+std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows);
 
 // ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --
 // The guard (windows_guard.h) follows the Tunnel-mode session, driven by the
