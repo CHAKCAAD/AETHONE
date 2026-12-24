@@ -97,6 +97,13 @@ void Controller::Init(const std::string& configPath, const std::set<std::string>
   store_ = ConfigStore();
   if (!path_.empty()) store_.Load(path_, now);
   dirty_ = false;
+  // S3.6: a re-Init (SdmStop then SdmStart in one process) must not keep the
+  // previous session's plan: nothing is refused until the first new cycle
+  anyRefuse_.store(false, std::memory_order_release);
+  nearCap_.store(false, std::memory_order_release);
+  lastUsed_.clear();
+  lastFiguresSeq_ = 0;
+  std::atomic_store(&snap_, std::shared_ptr<const Snapshot>());
   Republish();
 }
 
@@ -110,7 +117,10 @@ void Controller::Republish() {
   ipv6Wanted_.store(sw.enforce && anyBlock && sw.ipv6Owner, std::memory_order_release);
   endFlowsWanted_.store(sw.enforce && anyBlock && sw.endOpenFlows, std::memory_order_release);
   // switching enforcement off takes effect at once, before the next cycle
-  if (!sw.enforce) anyRefuse_.store(false, std::memory_order_release);
+  if (!sw.enforce) {
+    anyRefuse_.store(false, std::memory_order_release);
+    nearCap_.store(false, std::memory_order_release);
+  }
 }
 
 void Controller::Touch(const std::string& kind, const std::string& ruleId, const std::string& app,
@@ -300,12 +310,54 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   snap->configLost = store_.lostReason();
   snap->unloadedRules = store_.unloadedCount();
 
+  // S3.6: measuring cadence near a cap (adaptive flush; see NearCap). A
+  // pass without new figures (a user change, a timer pass) keeps the last
+  // measured growth instead of reading "no growth".
+  const bool fresh = in.figuresSeq == 0 || in.figuresSeq != lastFiguresSeq_;
+  bool nearCap = false;
+  if (sw.enforce) {
+    std::map<std::string, const Rule*> byId;
+    for (const Rule& r : rules) byId[r.id] = &r;
+    for (const Status& x : snap->eval.statuses) {
+      const auto it = byId.find(x.ruleId);
+      if (it == byId.end() || !it->second->enabled || it->second->action != Action::kBlock) continue;
+      if (x.quality == Quality::kNone || x.effLimit <= 0) continue;
+      // only a rule still below its cap: a released / paused / expired /
+      // over-but-not-refusable one gains nothing from faster measuring
+      if (x.state != State::kOk && x.state != State::kWarn && x.state != State::kNear) continue;
+      if (snap->plan.refuse.count(x.app)) continue;  // already refused: nothing to catch
+      const bool pct = x.used >= x.effLimit / 100 * kNearCapPercent;
+      const bool soon = x.depletionAt && *x.depletionAt >= now && *x.depletionAt - now <= kNearCapLeadMs;
+      // the measured growth since the previous figure: at that pace the cap
+      // is within kNearCapSteps more figures (a fast download from far below)
+      const int64_t grew = GrowthLocked(x, fresh);
+      const bool fast = grew > 0 && x.used + grew * kNearCapSteps >= x.effLimit;
+      if (pct || soon || fast) nearCap = true;
+    }
+  }
+  // remember each rule's figure for the next pass (rules gone are dropped)
+  if (fresh) {
+    std::map<std::string, std::pair<int64_t, int64_t>> seen;
+    for (const Status& x : snap->eval.statuses) {
+      if (x.quality != Quality::kNone) seen[x.ruleId] = {x.used, GrowthLocked(x, true)};
+    }
+    lastUsed_.swap(seen);
+    lastFiguresSeq_ = in.figuresSeq;
+  }
+  nearCap_.store(nearCap, std::memory_order_release);
   const bool refuseAny = sw.enforce && !snap->plan.refuse.empty();
   std::atomic_store(&snap_, std::shared_ptr<const Snapshot>(std::move(snap)));
   anyRefuse_.store(refuseAny, std::memory_order_release);
   Republish();
   cycles_.fetch_add(1);
   return out;
+}
+
+int64_t Controller::GrowthLocked(const Status& x, bool fresh) const {
+  const auto it = lastUsed_.find(x.ruleId);
+  if (it == lastUsed_.end()) return 0;
+  if (!fresh) return it->second.second;
+  return x.used > it->second.first ? x.used - it->second.first : 0;
 }
 
 bool Controller::Save(std::string* err) {

@@ -426,6 +426,164 @@ void TestPack() {
   CHECK(f.known && f.kind == Net::kCellular && !f.costKnown);
 }
 
+
+// ---- S3.6 ----
+// a re-Init in the same process (SdmStop then SdmStart) must not keep the
+// previous session's plan: nothing refused until the first new cycle
+void TestReinitClearsPlan() {
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  World w;
+  CHECK(c.UpsertRule(Block("tg", kTg, 50 * kMB), kNow - kHourMs).empty());
+  w.Set("tg", 70 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg));
+  Init(c);  // memory only: the restarted session has no rules at all
+  CHECK(!c.AnyRefuse() && !c.Refuse(kTg) && !c.NearCap());
+  CHECK(c.Current() == nullptr);
+  CHECK(c.StateJson() == "{\"ready\":false}");
+  w.Run(c);
+  CHECK(!c.Refuse(kTg));  // no rule after the re-Init: never
+  // repeated start / stop: no growth of anything, never a stale refuse
+  for (int i = 0; i < 50; ++i) {
+    Init(c);
+    CHECK(!c.Refuse(kTg));
+  }
+}
+
+// adaptive flush: near a cap only for an ENFORCED, enabled BLOCK rule with a
+// MEASURED figure; never for an unmeasured one; off once the app is refused
+void TestNearCap() {
+  Controller c;
+  Init(c);
+  World w;
+  CHECK(c.UpsertRule(Block("tg", kTg, 100 * kMB), kNow - kHourMs).empty());
+  w.Set("tg", 85 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.NearCap());  // enforcement off: the cadence never changes
+  c.SetSwitches(On(), kNow);
+  w.Run(c);
+  CHECK(c.NearCap());
+  CHECK(!c.Refuse(kTg));  // near is not over: never blocked early (D3)
+  w.Set("tg", 50 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.NearCap());
+  w.Set("tg", 95 * kMB, Quality::kNone);  // unmeasured: no cadence change
+  w.Run(c);
+  CHECK(!c.NearCap() && !c.Refuse(kTg));
+  w.Set("tg", 90 * kMB, Quality::kLowerBound);  // at least 90 %: near
+  w.Run(c);
+  CHECK(c.NearCap() && !c.Refuse(kTg));
+  w.Set("tg", 120 * kMB, Quality::kExact);  // over: refused, nothing left to catch
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && !c.NearCap());
+  // a NOTIFY rule never asks for the fast cadence
+  Controller n;
+  Init(n);
+  n.SetSwitches(On(), kNow);
+  Rule r = Block("n", kCurl, 100 * kMB);
+  r.action = Action::kNotify;
+  CHECK(n.UpsertRule(r, kNow - kHourMs).empty());
+  World v;
+  v.Set("n", 99 * kMB, Quality::kExact);
+  v.Run(n);
+  CHECK(!n.NearCap());
+  // switching enforcement off drops the fast cadence at once
+  w.Set("tg", 90 * kMB, Quality::kExact);
+  c.DeleteRule("tg", kNow);
+  CHECK(c.UpsertRule(Block("tg2", kTg, 100 * kMB), kNow).empty());
+  w.Set("tg2", 90 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.NearCap());
+  EnforceSwitches off;
+  c.SetSwitches(off, kNow);
+  CHECK(!c.NearCap());
+}
+
+// adaptive flush from measured growth: a fast download far below its cap
+// asks for the fast cadence; a pass without new figures keeps that answer;
+// growth stopping (a new figure equal to the last) ends it
+void TestNearCapGrowth() {
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  World w;
+  CHECK(c.UpsertRule(Block("dl", kCurl, 100 * kMB), kNow - kHourMs).empty());
+  w.in.figuresSeq = 1;
+  w.Set("dl", 10 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.NearCap());
+  w.in.figuresSeq = 2;
+  w.Set("dl", 40 * kMB, Quality::kExact);  // +30 MB: 40 + 3 x 30 >= 100
+  w.Run(c);
+  CHECK(c.NearCap() && !c.Refuse(kCurl));
+  w.Run(c);  // same figures (a user change / timer pass): keeps it
+  CHECK(c.NearCap());
+  w.in.figuresSeq = 3;  // a new flush with no growth: back to normal
+  w.Run(c);
+  CHECK(!c.NearCap());
+  w.in.figuresSeq = 4;
+  w.Set("dl", 45 * kMB, Quality::kExact);  // +5 MB: 45 + 15 < 100
+  w.Run(c);
+  CHECK(!c.NearCap());
+}
+
+// f137ce8 regression, end to end through the controller and the config
+// file: an overage read from a DEGRADED store on any path (VPN off, TUN
+// without the hook, proxy, exempt app) persists no verdict; after a restart
+// with the store healthy again and a figure below the cap, nothing blocks
+void TestF137ce8ThroughRestart() {
+  const std::string path = "/tmp/sdm_controller_test_f137.tsv";
+  for (int k = 0; k < 4; ++k) {
+    std::remove(path.c_str());
+    {
+      Controller c;
+      Init(c, path);
+      c.SetSwitches(On(), kNow);
+      CHECK(c.UpsertRule(Block("tg", kTg, 50 * kMB), kNow - kHourMs).empty());
+      if (k == 3) c.SetExempt({kTg}, kNow);
+      World w;
+      w.in.health.storeDegraded = true;
+      if (k == 0) w.in.path = Path::kOff;
+      if (k == 1) w.in.tunCallbackInstalled = false;
+      if (k == 2) w.in.path = Path::kProxy;
+      w.Set("tg", 80 * kMB, Quality::kLowerBound);
+      w.Run(c);
+      CHECK(!c.Refuse(kTg));
+      CHECK(c.Current() && c.Current()->plan.verdicts.empty());
+      std::string err;
+      CHECK(c.Save(&err));
+    }
+    Controller r;
+    Init(r, path);
+    if (k == 3) r.SetExempt({}, kNow);
+    World w;  // TUN with the hook, store healthy, ETW stopped: weak figures
+    w.in.health.etwRunning = false;
+    w.Set("tg", 10 * kMB, Quality::kLowerBound);
+    w.Run(r, kNow + kMinuteMs);
+    CHECK(!r.Refuse(kTg));
+    CHECK(r.Current() && r.Current()->plan.verdicts.empty());
+  }
+  std::remove(path.c_str());
+}
+
+// D5 / D6 stay OFF by default (a fresh config, a re-Init, enforcement on)
+void TestD5D6DefaultOff() {
+  Controller c;
+  Init(c);
+  CHECK(!c.Switches().ipv6Owner && !c.Switches().endOpenFlows && !c.Switches().enforce);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.UpsertRule(Block("tg", kTg, 1 * kMB), kNow).empty());
+  World w;
+  w.Set("tg", 2 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg));
+  CHECK(!c.Ipv6OwnerWanted() && !c.EndOpenFlowsWanted());
+  CHECK(c.StateJson().find("\"ipv6\":false") != std::string::npos);
+  CHECK(c.StateJson().find("\"openFlows\":false") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -442,6 +600,11 @@ int main() {
   TestNoDoubleCount();
   TestConcurrentHooks();
   TestPack();
+  TestReinitClearsPlan();
+  TestNearCap();
+  TestD5D6DefaultOff();
+  TestNearCapGrowth();
+  TestF137ce8ThroughRestart();
   std::printf("sdm_controller_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

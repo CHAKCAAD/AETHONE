@@ -39,10 +39,12 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "sdm_config.h"
@@ -62,6 +64,9 @@ struct CycleInput {
   Health health;
   std::set<std::string> proxyBypassers;  // NormalizeAppId form
   int64_t now = 0;
+  // S3.6: a number that changes whenever the usage figures may have moved
+  // (the service's flush count); 0 = unknown (every pass counts as fresh)
+  uint64_t figuresSeq = 0;
 };
 
 // one immutable published state (what the hooks and the UI read)
@@ -127,6 +132,16 @@ class Controller {
   bool NeedsRouteHook() const { return needsHook_.load(std::memory_order_acquire); }
   bool Ipv6OwnerWanted() const { return ipv6Wanted_.load(std::memory_order_acquire); }
   bool EndOpenFlowsWanted() const { return endFlowsWanted_.load(std::memory_order_acquire); }
+  // S3.6 adaptive flush: enforcement on and an enabled BLOCK rule below its
+  // cap whose measured figure (never an unmeasured one) is within
+  // kNearCapPercent of its limit, or whose forecast reaches the limit within
+  // kNearCapLeadMs, or whose last measured growth would reach it within
+  // kNearCapSteps more figures, and whose app is not refused yet. The engine then measures more often (the
+  // flush interval only: nothing is blocked earlier — D3, no prediction).
+  bool NearCap() const { return nearCap_.load(std::memory_order_acquire); }
+  static constexpr int kNearCapPercent = 80;
+  static constexpr int64_t kNearCapLeadMs = 120000;
+  static constexpr int64_t kNearCapSteps = 3;
   std::shared_ptr<const Snapshot> Current() const;
 
   // ---- UI ----
@@ -141,6 +156,7 @@ class Controller {
   void Touch(const std::string& kind, const std::string& ruleId, const std::string& app, const std::string& detail,
              int64_t now);  // mu_ held
   void Republish();         // mu_ held: flags from the configuration
+  int64_t GrowthLocked(const Status& x, bool fresh) const;  // mu_ held
 
   mutable std::mutex mu_;
   ConfigStore store_;
@@ -153,6 +169,10 @@ class Controller {
   std::atomic<bool> needsHook_{false};
   std::atomic<bool> ipv6Wanted_{false};
   std::atomic<bool> endFlowsWanted_{false};
+  std::atomic<bool> nearCap_{false};
+  // mu_ held: rule id -> (last measured figure, its last growth)
+  std::map<std::string, std::pair<int64_t, int64_t>> lastUsed_;
+  uint64_t lastFiguresSeq_ = 0;
   std::atomic<uint32_t> net_{0};
   mutable std::atomic<uint64_t> refuseHits_{0};
   std::atomic<uint64_t> cycles_{0};

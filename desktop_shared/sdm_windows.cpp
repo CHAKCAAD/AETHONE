@@ -383,6 +383,9 @@ struct Service::Impl {
   TRACEHANDLE consumer = INVALID_PROCESSTRACE_HANDLE;
   std::thread etwThread, workThread;
   std::atomic<bool> etwRunning{false}, stop{false}, netDirty{true};
+  // S3.6 adaptive flush (0 = cfg.flushSeconds) and the after-flush listener
+  std::atomic<int> flushSecondsNow{0};
+  std::atomic<void (*)()> flushListener{nullptr};
   std::mutex wakeMu;
   std::condition_variable wake;
   HANDLE ifNotify = nullptr, addrNotify = nullptr;
@@ -554,7 +557,12 @@ struct Service::Impl {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     int64_t wallBase = NowMs() - SteadyMs();
     int64_t lastWall = NowMs();
-    int64_t nextFlush = SteadyMs() + cfg.flushSeconds * 1000LL;
+    auto flushMs = [this]() -> int64_t {
+      const int f = flushSecondsNow.load();
+      return (f > 0 ? f : cfg.flushSeconds) * 1000LL;
+    };
+    int64_t lastFlush = SteadyMs();
+    int64_t nextFlush = lastFlush + flushMs();
     int64_t nextSave = SteadyMs() + cfg.saveSeconds * 1000LL;
     int64_t nextNet = 0;
     while (!stop) {
@@ -586,16 +594,22 @@ struct Service::Impl {
         RefreshNet();
         nextNet = steady + 30000;
       }
+      // a shorter interval set meanwhile applies from the last flush
+      if (lastFlush + flushMs() < nextFlush) nextFlush = lastFlush + flushMs();
       if (steady >= nextFlush) {
         const WinTz fresh = ReadSystemTz(wall);
-        std::lock_guard<std::mutex> l(mu);
-        if (!fresh.SameAs(tz)) {
-          if (!tz.key().empty()) ++stats.tzChanges;
-          tz = fresh;
-          ostz = OsTz();
+        {
+          std::lock_guard<std::mutex> l(mu);
+          if (!fresh.SameAs(tz)) {
+            if (!tz.key().empty()) ++stats.tzChanges;
+            tz = fresh;
+            ostz = OsTz();
+          }
+          FlushLocked(wall);
         }
-        FlushLocked(wall);
-        nextFlush = steady + cfg.flushSeconds * 1000LL;
+        lastFlush = steady;
+        nextFlush = steady + flushMs();
+        if (void (*fn)() = flushListener.load()) fn();  // no lock held
       }
       if (steady >= nextSave) {
         std::lock_guard<std::mutex> l(mu);
@@ -766,6 +780,18 @@ void Service::FlushNow() {
   d_->meter.RetryPending(NowMs(), LookupProcess);
   d_->FlushLocked(NowMs());
 }
+
+void Service::SetFlushSeconds(int seconds) {
+  const int v = seconds < 2 ? 2 : (seconds > 300 ? 300 : seconds);
+  if (d_->flushSecondsNow.exchange(v) != v) d_->wake.notify_all();
+}
+
+int Service::FlushSeconds() const {
+  const int f = d_->flushSecondsNow.load();
+  return f > 0 ? f : d_->cfg.flushSeconds;
+}
+
+void Service::SetFlushListener(void (*fn)()) { d_->flushListener.store(fn); }
 
 bool Service::SaveNow() {
   std::lock_guard<std::mutex> l(d_->mu);

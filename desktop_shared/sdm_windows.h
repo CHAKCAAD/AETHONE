@@ -103,6 +103,14 @@ class Service {
   // `days` daily points. JSON.
   std::string OverviewJson(const std::string& period, int weekStart, int days, int64_t nowMs);
 
+  // S3.6 adaptive flush: the flush interval from now on (clamped 2..300 s;
+  // a shorter one takes effect at once, counted from the last flush), and a
+  // function called after every periodic flush (the service's own thread,
+  // no lock held) so the planner can run on fresh figures at once.
+  void SetFlushSeconds(int seconds);
+  int FlushSeconds() const;
+  void SetFlushListener(void (*fn)());
+
   // test hooks: run a flush / a save now
   void FlushNow();
   bool SaveNow();
