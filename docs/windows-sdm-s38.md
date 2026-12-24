@@ -110,17 +110,19 @@ strip: *complete*, *partial («at least»)*, *interrupted (gap)*,
 
 A limit is checked on **measured** figures, so an app can pass its limit by
 what it downloads before the next flush is planned. Flush simulation (the
-real controller, synthetic constant-rate traffic; Host and Windows runner
-reproduce the same table — numbers are simulated, not measured on hardware):
+real controller, synthetic constant-rate traffic, random phase of flush and
+planner; numbers are **simulated, not measured on hardware**). Windows
+runner, S3.8 final head (the ubuntu CI host prints the same table; the local
+aarch64 host differs by a few % in the 1 Gbit/s rows):
 
-| Rate | Cap | Overshoot avg / max (S3.6+ adaptive) | Time to block avg / max |
+| Rate | Cap | Overshoot avg / max | Time to block avg / max |
 |---|---|---|---|
-| 1 Mbit/s | 100 MB | 0.4 / 0.7 MB | 3.6 / 5.8 s |
-| 10 Mbit/s | 100 MB | 4.3 / 7.0 MB | 3.6 / 5.9 s |
-| 100 Mbit/s | 100 MB | 57 / 113 MB | 4.8 / 9.5 s |
-| 100 Mbit/s | 1 GB | 50 / 70 MB | 4.2 / 5.9 s |
-| 1 Gbit/s | 100 MB | 939 / 1800 MB | 7.9 / 15.1 s |
-| 1 Gbit/s | 1 GB | 532 / 1085 MB | 4.5 / 9.1 s |
+| 1 Mbit/s | 100 MB | 0.4 / 0.7 MB | 3.5 / 5.6 s |
+| 10 Mbit/s | 100 MB | 4.6 / 6.9 MB | 3.9 / 5.8 s |
+| 100 Mbit/s | 100 MB | 51.9 / 104.9 MB | 4.4 / 8.8 s |
+| 100 Mbit/s | 1 GB | 40.9 / 70.3 MB | 3.4 / 5.9 s |
+| 1 Gbit/s | 100 MB | 906.6 / 1609.3 MB | 7.6 / 13.5 s |
+| 1 Gbit/s | 1 GB | 529.3 / 1084.8 MB | 4.4 / 9.1 s |
 
 So **no exact cap is claimed**: at very high speed with a small cap the
 overshoot can be several times the cap. The UI says this next to Block
@@ -196,26 +198,29 @@ D6). No document in this repository is an instruction to switch them on.
 | Limit dialog owns its controllers | «TextEditingController used after being disposed» when the dialog closed (S3.5/S3.6 bug) | widget test |
 | UI wording: states / periods / history in words; «at least» and gaps explained; edit a limit; validation messages; release end | a normal user must not need ETW / TUN / PID | widget tests |
 | `ping_readout_test` on the fake clock | real 40 ms timers raced the assertions under full-suite load (reproduced) | 37 expectations unchanged; mutation still caught |
-| Owner lookup cost on the engine thread (assessed, unchanged) | cold table read 0.65 ms (Windows runner), at most once per 40 ms per table and only while some scoped app is refused | §9 |
+| Owner lookup cost on the engine thread (assessed, unchanged) | cold table read 0.43–0.65 ms (Windows runner), at most once per 40 ms per table and only while some scoped app is refused | §9 |
 
 ## 9. Performance
 
 | Metric | Host (aarch64) | Windows runner | Real hardware |
 |---|---|---|---|
-| Planner pass, 300 apps / 123,840 buckets / 100 rules | 79.9 ms (S3.8) | S3.6: 100–126 ms; S3.8: see the CI run in the PR | not present |
-| Hook, nothing refused | 3.2 ns | S3.6: 1.4–2.7 ns | not present |
-| Hook, refusing (scope + protected lookups) | 54.0 ns | see CI | not present |
-| Peak RSS of the bench | 13.9 MB | S3.6: 23.3 MB | not present |
-| CPU at the 5 s near-cap cadence (heavy) | 1.6 % of one core | S3.6: 2.0–2.5 % | not present |
-| Owner lookup cold / warm hit / miss | — | S3.6: 649 µs / 2.19 µs / 0.20 µs | not present |
+| Planner pass, 300 apps / 123,840 buckets / 100 rules | 79.9 ms | 109.3 ms | not present |
+| Hook, nothing refused | 3.2 ns | 1.9 ns | not present |
+| Hook, refusing (S3.8: + scope / protected lookups in the snapshot) | 54.0 ns | 60.5 ns | not present |
+| Peak RSS of the bench process | 13.9 MB | 23.3 MB | not present |
+| CPU at the 5 s near-cap cadence (heavy load) | 1.6 % of one core | 2.2 % of one core | not present |
+| Owner lookup cold / warm hit / miss | — | 425 µs / 1.62 µs / 0.12 µs (S3.6: 649 / 2.19 / 0.20) | not present |
+
+(Windows runner = MSVC `/O2`, `windows-latest`, S3.8 final head; one run —
+the S3.6 runs ranged 100–126 ms per pass.)
 
 **Owner lookup on the engine thread:** the strict lookup is reached only
 when `AnyRefuse()` is true (enforcement on, a scoped app over its cap). A
 miss re-reads an owner table at most once per 40 ms per table (TCP/UDP ×
 v4/v6); an IPv4 flow consults the v4 table and the v4-mapped rows of the v6
 table. Worst case during a burst of new connections while a block is
-active: two ~0.65 ms reads per 40 ms ≈ 3 % of the engine thread, on the
-runner. No change was made: moving the read off the engine thread would add
+active: two 0.43–0.65 ms reads per 40 ms ≈ 2–3 % of the engine thread, on
+the runner. No change was made: moving the read off the engine thread would add
 a layer (and staleness) for a cost bounded by design; it is listed as a
 risk to watch on real hardware.
 
@@ -230,7 +235,12 @@ owner_match 24); controller under TSan 228 PASS, 0 warnings. Cross
 desktop_engine, engine_channel_windows — PASS. Flutter (local): analyze
 clean on the changed files; SDM channel + view tests 36 PASS;
 `ping_readout_test` 5/5 (4 under CPU load). The whole Flutter suite runs
-in CI (`windows-sdm-s36.yml` job `flutter-full`).
+in CI (`windows-sdm-s36.yml` job `flutter-full`, ubuntu): **2257 PASS /
+0 FAIL / 1 SKIP** on `bbfd032` (push and pull_request runs), then
+`ping_readout_test` five times in a row, PASS. Windows runner (`bbfd032`):
+MSVC `/W4 /WX` 8 binaries — 683 checks PASS, 0 FAIL; desktop build PASS;
+probe 15 PASS / 0 FAIL / 2 BLOCKED (E3 no IPv6 on the runner, E7 no loss
+provokable) / 2 NOT TESTED (E6b, E9b).
 
 ## 11. Real-hardware validation plan (for a test machine — not usage instructions)
 
