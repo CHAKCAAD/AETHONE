@@ -1,5 +1,7 @@
-# Smart Data Manager (Windows) — stage S3.6: integration & field validation.
-# Test-only: nothing is published, tagged or released here.
+# Smart Data Manager (Windows) — stages S3.6 (integration & field validation)
+# and S3.8 (production closure: selective enforcement, D5/D6 approval gate,
+# hook/re-Init race fix, UI hardening, the whole Flutter suite).
+# Test-only: nothing is published, tagged or released here; no installer.
 #   host     : every SDM suite (S1..S3.6) + ledger + routing under ASan/UBSan,
 #              the controller under TSan, the adaptive-flush simulation
 #   msvc     : the runner's flags (/W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0
@@ -11,7 +13,9 @@
 #   flutter  : flutter analyze + the SDM channel contract tests (ubuntu)
 #   desktop  : flutter build windows --debug — the Win32 runner incl.
 #              engine_channel_windows.cpp built by CMake with MSVC
-name: Windows SDM S3.6 (integration)
+#   flutter-full (S3.8): flutter test — every test file, with exact
+#              pass / fail / skip counts, and ping_readout_test x5
+name: Windows SDM S3.6-S3.8 (integration)
 
 on:
   workflow_dispatch:
@@ -22,6 +26,7 @@ on:
       - "lib/datamanager/**"
       - "lib/features/datamanager/**"
       - "test/sdm_win_*"
+      - "test/ping_readout_test.dart"
       - ".github/workflows/windows-sdm-s36.yml"
   push:
     branches:
@@ -38,6 +43,8 @@ on:
       - "lib/datamanager/sdm_win_client.dart"
       - "lib/features/datamanager/win_quota_view.dart"
       - "test/sdm_win_*"
+      - "test/ping_readout_test.dart"
+      - "docs/windows-sdm-s38.md"
       - ".github/workflows/windows-sdm-s36.yml"
 
 permissions:
@@ -186,3 +193,52 @@ jobs:
       - run: flutter pub get
       - name: flutter build windows --debug (no installer, nothing published)
         run: flutter build windows --debug
+
+  flutter-full:
+    name: flutter test — whole suite (S3.8) + ping_readout_test x5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: flutter test (every file; exact counts)
+        run: |
+          set +e
+          flutter test --reporter json > /tmp/all.json
+          rc=$?
+          python3 - <<'PY'
+          import json
+          ok = fail = skip = 0
+          names = {}
+          failed = []
+          for line in open('/tmp/all.json'):
+              line = line.strip()
+              if not line.startswith('{'):
+                  continue
+              e = json.loads(line)
+              if e.get('type') == 'testStart':
+                  names[e['test']['id']] = e['test']['name']
+              if e.get('type') == 'testDone' and not e.get('hidden'):
+                  if e.get('skipped'):
+                      skip += 1
+                  elif e.get('result') == 'success':
+                      ok += 1
+                  else:
+                      fail += 1
+                      failed.append(names.get(e['testID'], str(e['testID'])))
+          print(f'SUMMARY flutter test: PASS={ok} FAIL={fail} SKIP={skip}')
+          for n in failed:
+              print('FAILED:', n)
+          PY
+          exit $rc
+      - name: ping_readout_test x5 (S3.8 flake fix — fake clock)
+        run: |
+          set -e
+          for i in 1 2 3 4 5; do flutter test test/ping_readout_test.dart; done
