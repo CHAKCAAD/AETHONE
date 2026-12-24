@@ -33,7 +33,6 @@ part 'app_strings_lantern_hybrid.dart';
 part 'app_strings_ahre.dart';
 part 'app_strings_conn_details.dart';
 part 'app_strings_shadow.dart';
-part 'app_strings_shadow_v4.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -685,7 +684,6 @@ class AppStrings {
       ..._cdFa,
       ..._iapeFa,
       ..._shadowFa,
-      ..._shadowV4Fa,
       ..._ahreFa,
       ..._polishFa,
       ..._updFa,
@@ -1134,7 +1132,6 @@ class AppStrings {
       ..._cdEn,
       ..._iapeEn,
       ..._shadowEn,
-      ..._shadowV4En,
       ..._ahreEn,
       ..._polishEn,
       ..._updEn,
@@ -1570,7 +1567,6 @@ class AppStrings {
       ..._cdRu,
       ..._iapeRu,
       ..._shadowRu,
-      ..._shadowV4Ru,
       ..._ahreRu,
       ..._polishRu,
       ..._updRu,
@@ -2002,7 +1998,6 @@ class AppStrings {
       ..._cdZh,
       ..._iapeZh,
       ..._shadowZh,
-      ..._shadowV4Zh,
       ..._ahreZh,
       ..._polishZh,
       ..._updZh,
@@ -2440,7 +2435,6 @@ class AppStrings {
       ..._cdTk,
       ..._iapeTk,
       ..._shadowTk,
-      ..._shadowV4Tk,
       ..._ahreTk,
       ..._polishTk,
       ..._updTk,

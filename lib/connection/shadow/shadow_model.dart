@@ -45,31 +45,6 @@ enum MeasurementKind {
   /// a WARP edge from the physical network (TCP 443 handshake / QUIC
   /// version negotiation). Never proof that the protocol works.
   wireReachability,
-
-  /// v4 (docs §17.5) — the separate probe engine brought the protocol's
-  /// tunnel up (the core began serving its listener from the tunnel's
-  /// stack; two-layer modes: from the INNER stack). Handshake-level only:
-  /// never counted as an end-to-end success.
-  tunnelEstablishment,
-}
-
-/// v4 (docs §17.5) — HOW MUCH a route's latest measurement proves. Rows of
-/// different levels are never compared as equals (UI, recommender, Auto).
-enum MeasurementLevel {
-  /// Data travelled through the route's own engine to a controlled
-  /// destination and back with the known answer (and, for a WARP exit,
-  /// the trace attested `warp=on`; two-layer modes: both layers up).
-  endToEnd,
-
-  /// The tunnel came up (handshake + serving), but no attested data
-  /// exchange completed.
-  tunnelUp,
-
-  /// Only the outer wire reaches an edge (TCP 443 / QUIC VN).
-  edgeReachable,
-
-  /// Not measured — with a reason.
-  notEvaluable,
 }
 
 /// Why a sample may not be attributed to its route.
@@ -221,29 +196,6 @@ enum ShadowLimit {
 
   /// Nothing is connected.
   notConnected,
-
-  /// v4 — measuring it needs the isolated (separate-process) probe engine,
-  /// which this build or platform does not have.
-  needsIsolatedEngine,
-
-  /// v4 — the probe engine exists but the user has not opted in.
-  probeOptInOff,
-
-  /// v4 — battery saver / metered network / power unknown: the probe
-  /// engine does not run (policy, not a fault).
-  resourcePolicy,
-
-  /// v4 — the probe engine's own WARP identity is not confirmed yet and a
-  /// recent attempt failed (no repeated registrations).
-  probeIdentityPending,
-
-  /// v4 — Tor / Psiphon need an informed, explicit opt-in (bootstrap
-  /// cost, observable protocol use); not enabled.
-  explicitOptInRequired,
-
-  /// v4 — the last probe-engine run did not complete (cancelled, host
-  /// fault): nothing valid to show.
-  incompleteProbe,
 }
 
 /// The route identity Shadow files evidence under. Kept deliberately

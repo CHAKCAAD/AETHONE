@@ -343,11 +343,9 @@ void main() {
       expect(leg.expectation, TraceExpectation.warp);
       expect(leg.sharesActiveEngine, isTrue);
       // Psiphon & Lantern: not evaluable now, with reasons
-      // v4 (docs §17.6): Tor/Psiphon need an isolated engine AND an
-      // informed opt-in (not offered in this version).
       expect(
           m.firstWhere((t) => t.family == ShadowFamily.psiphon).limit,
-          ShadowLimit.explicitOptInRequired);
+          ShadowLimit.sharedInProcessCore);
       expect(m.firstWhere((t) => t.family == ShadowFamily.lantern).limit,
           ShadowLimit.singleInstanceSidecar);
       // v2: beside a measured WARP route the wire check is only a

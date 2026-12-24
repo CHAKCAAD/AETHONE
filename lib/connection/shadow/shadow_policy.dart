@@ -122,21 +122,6 @@ abstract final class ShadowScheduler {
     );
   }
 
-  /// v4 (docs §17.4) — how often the separate probe engine may run (one
-  /// protocol per run, rotating). Much sparser than rounds: a run is a
-  /// full tunnel bring-up (~tens of KB, one process, up to ~1 min).
-  static Duration probeEngineInterval(ShadowActivity a) => switch (a) {
-        ShadowActivity.low => const Duration(minutes: 45),
-        ShadowActivity.balanced => const Duration(minutes: 20),
-        ShadowActivity.high => const Duration(minutes: 10),
-      };
-
-  /// v4 — the resource policy of the probe engine: never on a metered
-  /// network, in battery saver, with unknown power state, or in the
-  /// background (it starts a whole engine; a round's tiny probes do not).
-  static bool probeEngineAllowed(ShadowEnvironment env) =>
-      !env.metered && !env.batterySaver && env.powerKnown && env.foreground;
-
   /// ±10 % jitter so rounds never form a fixed, fingerprintable rhythm.
   static Duration jittered(Duration d, math.Random rnd) {
     final f = 0.9 + rnd.nextDouble() * 0.2;
@@ -277,10 +262,6 @@ class ShadowRecommender {
     for (final e in entries) {
       if (e.target.isActive) continue;
       if (e.target.category != ShadowCategory.independent) continue;
-      // v4 (docs §17.8): a probe-engine row is a FRESH tunnel on its own
-      // identity, measured every ~20 min — not like-for-like with the live
-      // session. It informs; it never drives a «switch» recommendation.
-      if (e.target.viaProbeEngine) continue;
       if (!usable(e)) continue;
       if (privacyRank(e.target.family) < privacyRank(active.target.family)) {
         continue;
