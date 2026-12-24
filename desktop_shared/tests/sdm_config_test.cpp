@@ -220,6 +220,40 @@ void TestLoadFiles() {
 }
 }  // namespace
 
+// S3.8: the enforcement scope round-trips, starts empty, drops reserved /
+// non-normalized ids, and a file without "E" lines (S3.x) loads with an
+// empty scope; D5 / D6 are refused by this build's approval gate
+void TestScopeAndApproval() {
+  ConfigStore c;
+  CHECK(c.scope().empty());  // default: nobody may be blocked
+  c.SetScope({kTg, kUnmeasuredApp, "Not\\Normal", ""});
+  CHECK(c.scope().size() == 1 && c.scope().count(kTg));
+  const std::string text = c.Serialize();
+  CHECK(text.find("\nE\t") != std::string::npos);
+  ConfigStore d;
+  bool newer = true;
+  CHECK(d.Deserialize(text, &newer) && d.scope().size() == 1 && d.scope().count(kTg));
+  CHECK(d.Serialize() == text);
+  ConfigStore e;  // an S3.6 file: no E lines
+  CHECK(e.Deserialize(ConfigStore().Serialize(), &newer) && e.scope().empty());
+  // the scope is independent of exemptions and rules
+  c.SetExempt({kTg});
+  CHECK(c.scope().count(kTg) && c.exempt().count(kTg) && c.rules().empty());
+  EnforceSwitches w;
+  CHECK(UnapprovedSwitch(w).empty());
+  w.enforce = true;
+  CHECK(UnapprovedSwitch(w).empty());
+  w.ipv6Owner = true;
+  CHECK(UnapprovedSwitch(w) == (kD5Approved ? "" : "d5-not-approved"));
+  w.ipv6Owner = false;
+  w.endOpenFlows = true;
+  CHECK(UnapprovedSwitch(w) == (kD6Approved ? "" : "d6-not-approved"));
+  w.ipv6Owner = true;
+  const EnforceSwitches k = WithoutUnapproved(w);
+  CHECK(k.enforce && k.ipv6Owner == kD5Approved && k.endOpenFlows == kD6Approved);
+  CHECK(!kD5Approved && !kD6Approved);  // S3.8: neither is approved in this build
+}
+
 int main() {
   TestRules();
   TestGrants();
@@ -227,6 +261,7 @@ int main() {
   TestRoundTrip();
   TestUnknownEnumKept();
   TestLoadFiles();
+  TestScopeAndApproval();
   std::printf("sdm_config_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

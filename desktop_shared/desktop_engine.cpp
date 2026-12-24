@@ -4116,6 +4116,9 @@ void SdmStart() {
   std::string winDir = (wn > 0 && wn < MAX_PATH) ? LowerAscii(WideToUtf8(win, wn)) : std::string("c:\\windows");
   if (winDir.empty() || winDir.back() != '\\') winDir += "\\";
   SdmCtl().Init(Paths().filesDir + "\\sdm_config.tsv", cfg.overheadApps, sdm::CriticalApps(winDir), sdm::win::NowMs());
+  // S3.8: D5 / D6 written ON by an S3.5 / S3.6 build are switched off here
+  // (not approved in this build; the history records it)
+  if (SdmCtl().ClearUnapproved(sdm::win::NowMs())) fprintf(stderr, "sdm: D5/D6 not approved: switched off\n");
   winnet::SetFrontQuota(&SdmFrontQuota);
   g_sdm_ctl_active.store(true);
   g_sdm_planner_stop.store(false);
@@ -4277,6 +4280,17 @@ std::string SdmSetExemptJson(const std::vector<std::string>& apps) {
 #endif
 }
 
+std::string SdmSetScopeJson(const std::vector<std::string>& apps) {
+#ifdef _WIN32
+  return SdmMutate([&]() -> std::string {
+    return SdmCtl().SetScope(std::set<std::string>(apps.begin(), apps.end()), sdm::win::NowMs());
+  });
+#else
+  (void)apps;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
 std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows) {
 #ifdef _WIN32
   return SdmMutate([&]() -> std::string {
@@ -4287,6 +4301,9 @@ std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerifie
     if (holdVerified >= 0) s.holdVerifiedVerdicts = holdVerified != 0;
     if (ipv6Owner >= 0) s.ipv6Owner = ipv6Owner != 0;
     if (endOpenFlows >= 0) s.endOpenFlows = endOpenFlows != 0;
+    // S3.8: D5 / D6 are not approved — refused as a whole, nothing changed
+    const std::string refused = sdm::UnapprovedSwitch(s);
+    if (!refused.empty()) return refused;
     SdmCtl().SetSwitches(s, sdm::win::NowMs());
     return "";
   });

@@ -130,7 +130,7 @@ struct AppPlan {
   // held-verdict, unmeasured-warn-only, lower-bound-not-allowed,
   // vpn-off, no-route-callback, proxy-unaware, ipv6-unowned,
   // own-app, critical-app, exempt, reserved-app, store-degraded,
-  // other-network, network-unknown, enforcement-off ...
+  // other-network, network-unknown, enforcement-off, not-in-scope ...
   std::vector<std::string> reasons;
   Quality quality = Quality::kNone;  // the weakest quality behind the decision
 };
@@ -171,6 +171,13 @@ struct PlanInput {
   Protected guard;
   // apps ETW saw going around the System Proxy during this session
   std::set<std::string> proxyBypassers;
+  // S3.8 selective enforcement: the apps the user explicitly allowed AETHONE
+  // to block (sdm_config EnforceScope). An app outside it is never refused,
+  // whatever its rules say: it is planned and shown («would block»,
+  // reason not-in-scope) and nothing more. Empty (the default) = nothing is
+  // refused even with PolicyConfig::enforce on. Independent of routing
+  // rules; never filled from installed / detected apps.
+  std::set<std::string> enforceScope;
   int64_t now = 0;
 };
 

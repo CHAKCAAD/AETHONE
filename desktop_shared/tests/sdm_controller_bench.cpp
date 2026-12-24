@@ -51,6 +51,10 @@ int main() {
     r.period = Period::kMonthly;
     c.UpsertRule(r, from);
   }
+  // S3.8: every ruled app in the enforcement scope (the worst case for the hook)
+  std::set<std::string> scope;
+  for (int i = 0; i < 100; ++i) scope.insert(apps[static_cast<size_t>(i * 3)]);
+  (void)c.SetScope(scope, from);
   CycleInput in;
   in.path = Path::kTun;
   in.tunCallbackInstalled = true;

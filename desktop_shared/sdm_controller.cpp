@@ -109,15 +109,17 @@ void Controller::Init(const std::string& configPath, const std::set<std::string>
 
 void Controller::Republish() {
   const EnforceSwitches sw = store_.switches();
+  // S3.8: only a BLOCK rule of an app the user put in scope can ever refuse
   bool anyBlock = false;
   for (const Rule& r : store_.rules()) {
-    if (r.enabled && r.action == Action::kBlock) anyBlock = true;
+    if (r.enabled && r.action == Action::kBlock && store_.scope().count(r.app)) anyBlock = true;
   }
   needsHook_.store(sw.enforce && anyBlock, std::memory_order_release);
   ipv6Wanted_.store(sw.enforce && anyBlock && sw.ipv6Owner, std::memory_order_release);
   endFlowsWanted_.store(sw.enforce && anyBlock && sw.endOpenFlows, std::memory_order_release);
-  // switching enforcement off takes effect at once, before the next cycle
-  if (!sw.enforce) {
+  // switching enforcement off (or emptying the scope) takes effect at once,
+  // before the next cycle
+  if (!sw.enforce || !anyBlock) {
     anyRefuse_.store(false, std::memory_order_release);
     nearCap_.store(false, std::memory_order_release);
   }
@@ -216,6 +218,36 @@ EnforceSwitches Controller::Switches() const {
   return store_.switches();
 }
 
+std::string Controller::SetScope(const std::set<std::string>& apps, int64_t now) {
+  std::lock_guard<std::mutex> lk(mu_);
+  std::set<std::string> norm;
+  for (const std::string& a : apps) {
+    const std::string n = NormalizeAppId(a);
+    if (n.empty() || IsReservedApp(n)) return "app";
+    if (own_.count(n) || critical_.count(n)) return "protected-app";
+    norm.insert(n);
+  }
+  if (norm == store_.scope()) return "";
+  store_.SetScope(norm);
+  Touch("scope", "", "", N(static_cast<int64_t>(store_.scope().size())), now);
+  return "";
+}
+
+std::set<std::string> Controller::Scope() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return store_.scope();
+}
+
+bool Controller::ClearUnapproved(int64_t now) {
+  std::lock_guard<std::mutex> lk(mu_);
+  const EnforceSwitches cur = store_.switches();
+  const EnforceSwitches ok = WithoutUnapproved(cur);
+  if (ok.ipv6Owner == cur.ipv6Owner && ok.endOpenFlows == cur.endOpenFlows) return false;
+  store_.SetSwitches(ok);
+  Touch("switches", "", "", "unapproved-off ipv6=0 endFlows=0", now);
+  return true;
+}
+
 CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, const Tz& tz) {
   CycleOutcome out;
   std::lock_guard<std::mutex> lk(mu_);
@@ -260,6 +292,7 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   pi.health = in.health;
   pi.guard = guard;
   pi.proxyBypassers = in.proxyBypassers;
+  pi.enforceScope = store_.scope();
   pi.now = now;
   snap->plan = MakePlan(pi, pc);
 
@@ -307,6 +340,9 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   snap->rules = rules;
   snap->grants = store_.grants();
   snap->exempt = store_.exempt();
+  snap->scope = store_.scope();
+  snap->protectedApps = own_;
+  snap->protectedApps.insert(critical_.begin(), critical_.end());
   snap->configLost = store_.lostReason();
   snap->unloadedRules = store_.unloadedCount();
 
@@ -326,6 +362,7 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
       // over-but-not-refusable one gains nothing from faster measuring
       if (x.state != State::kOk && x.state != State::kWarn && x.state != State::kNear) continue;
       if (snap->plan.refuse.count(x.app)) continue;  // already refused: nothing to catch
+      if (!store_.scope().count(x.app)) continue;    // S3.8: never refused: nothing to catch
       const bool pct = x.used >= x.effLimit / 100 * kNearCapPercent;
       const bool soon = x.depletionAt && *x.depletionAt >= now && *x.depletionAt - now <= kNearCapLeadMs;
       // the measured growth since the previous figure: at that pace the cap
@@ -377,8 +414,10 @@ bool Controller::Refuse(const std::string& app) const {
   const std::shared_ptr<const Snapshot> s = std::atomic_load(&snap_);
   if (!s || !s->switches.enforce) return false;
   // own / critical are never in the refuse set (MakePlan), checked again
-  // here so a stale snapshot can never refuse them
-  if (own_.count(app) || critical_.count(app)) return false;
+  // here so a stale snapshot can never refuse them. S3.8: read from the
+  // snapshot, not from own_ / critical_ (a re-Init replaces those while a
+  // hook may still be in here); an app outside the scope never.
+  if (s->protectedApps.count(app) || !s->scope.count(app)) return false;
   const bool r = ShouldRefuse(s->plan, app, NetNow());
   if (r) refuseHits_.fetch_add(1, std::memory_order_relaxed);
   return r;
@@ -462,7 +501,16 @@ std::string Controller::StateJson() const {
     j += (first ? "" : ",") + Js(a);
     first = false;
   }
-  return j + "]}";
+  // S3.8: the apps the user allowed to be blocked, and which experimental
+  // switches this build lets the user turn on at all
+  j += "],\"scope\":[";
+  first = true;
+  for (const std::string& a : s->scope) {
+    j += (first ? "" : ",") + Js(a);
+    first = false;
+  }
+  j += "],\"approved\":{\"ipv6Owner\":" + B(kD5Approved) + ",\"endOpenFlows\":" + B(kD6Approved) + "}";
+  return j + "}";
 }
 
 std::string Controller::HistoryJson(const std::string& app, size_t limit) const {

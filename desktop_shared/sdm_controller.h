@@ -83,6 +83,10 @@ struct Snapshot {
   std::vector<Rule> rules;
   std::vector<Grant> grants;
   std::set<std::string> exempt;
+  std::set<std::string> scope;  // S3.8: the apps the user allowed to be blocked
+  // S3.8: own + critical as of this snapshot's Init (the hooks read them
+  // here, never the controller's members, which a re-Init replaces)
+  std::set<std::string> protectedApps;
   Result eval;
   Plan plan;
   std::string configLost;
@@ -115,6 +119,17 @@ class Controller {
   void SetExempt(const std::set<std::string>& apps, int64_t now);
   void SetSwitches(const EnforceSwitches& s, int64_t now);
   EnforceSwitches Switches() const;
+  // S3.8 selective enforcement: the whole set of apps the user explicitly
+  // allowed AETHONE to block (replaces the previous set; paths are
+  // normalized). "" = applied; "app" (an empty / relative / reserved id) or
+  // "protected-app" (AETHONE itself or a system-critical app) = refused and
+  // NOTHING changed. Changing the scope changes nothing else: no rule, no
+  // counting, no grant, no exemption, no routing rule.
+  std::string SetScope(const std::set<std::string>& apps, int64_t now);
+  std::set<std::string> Scope() const;
+  // S3.8: switches D5 / D6 off when this build does not approve them
+  // (sdm_config kD5Approved / kD6Approved); true when something changed
+  bool ClearUnapproved(int64_t now);
 
   // ---- the planner pass ----
   CycleOutcome RunCycle(const CycleInput& in, const UsageFn& usage, const Tz& tz);
@@ -128,7 +143,8 @@ class Controller {
   // app = NormalizeAppId of the flow's owner ("" = unknown → false)
   bool Refuse(const std::string& app) const;
   // a TUN session needs RouteTunFlow for quotas: enforcement on and at least
-  // one enabled BLOCK rule (D1: installed only when really needed)
+  // one enabled BLOCK rule whose app is in the enforcement scope (D1 + S3.8:
+  // installed only when really needed)
   bool NeedsRouteHook() const { return needsHook_.load(std::memory_order_acquire); }
   bool Ipv6OwnerWanted() const { return ipv6Wanted_.load(std::memory_order_acquire); }
   bool EndOpenFlowsWanted() const { return endFlowsWanted_.load(std::memory_order_acquire); }

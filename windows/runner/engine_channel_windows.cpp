@@ -810,7 +810,7 @@ void HandleMethodCall(
     return;
   }
   if (name == "sdmUpsertRule" || name == "sdmRuleOp" || name == "sdmGrant" || name == "sdmSetExempt" ||
-      name == "sdmSetSwitches") {
+      name == "sdmSetScope" || name == "sdmSetSwitches") {
     SharedResult shared(std::move(result));
     const std::string method = name;
     aethone::SdmRuleInput rule;
@@ -861,6 +861,8 @@ void HandleMethodCall(
         out = aethone::SdmGrantJson(rule.id, kind, bytes);
       } else if (method == "sdmSetExempt") {
         out = aethone::SdmSetExemptJson(apps);
+      } else if (method == "sdmSetScope") {
+        out = aethone::SdmSetScopeJson(apps);
       } else {
         out = aethone::SdmSetSwitchesJson(sw[0], sw[1], sw[2], sw[3], sw[4]);
       }

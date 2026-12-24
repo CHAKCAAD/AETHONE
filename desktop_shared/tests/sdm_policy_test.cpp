@@ -79,6 +79,10 @@ struct World {
   Path path = Path::kTun;
   NetState net = Wifi();
   std::set<std::string> bypass;
+  // S3.8: every app of these tests is in the user's enforcement scope unless
+  // a test says otherwise (TestScope* check what happens outside it); kSelf
+  // is in it on purpose: a protected app stays unblockable even in scope
+  std::set<std::string> scope{kTg, kSteam, kSelf};
   Result eval;
   Plan Run(const PolicyConfig& cfg, const Plan* prev = nullptr, int64_t now = kNow) {
     auto cap = [&](const std::string& a) { return CapabilityFor(a, path, guard, health, cfg); };
@@ -95,6 +99,7 @@ struct World {
     in.health = health;
     in.guard = guard;
     in.proxyBypassers = bypass;
+    in.enforceScope = scope;
     in.now = now;
     return MakePlan(in, cfg);
   }
@@ -366,6 +371,57 @@ void TestGap() {
   CHECK(!q.gapNow && q.dataState == "lower-bound");
 }
 
+// S3.8 selective enforcement: an app outside the user's scope is planned and
+// shown («would block», not-in-scope) but never refused, with enforcement on
+void TestScopeRequired() {
+  World w;
+  w.rules = {BlockRule("a", kTg, kMB), BlockRule("b", kSteam, kMB)};
+  w.usage["a"] = U(10 * kMB, Quality::kExact);
+  w.usage["b"] = U(10 * kMB, Quality::kExact);
+  w.scope = {kSteam};
+  Plan p = w.Run(On());
+  CHECK(!p.apps[kTg].block && p.apps[kTg].wouldBlock && HasReason(p, kTg, "not-in-scope"));
+  CHECK(!ShouldRefuse(p, kTg, Wifi()) && !p.refuse.count(kTg));
+  // the other app, in scope, is decided on its own (no side effect)
+  CHECK(p.apps[kSteam].block && ShouldRefuse(p, kSteam, Wifi()) && !HasReason(p, kSteam, "not-in-scope"));
+  // the verdict is still recorded (bytes are a fact): scope only gates refusing
+  CHECK(p.verdicts.size() == 2);
+  // empty scope (the default): nothing at all is refused
+  w.scope.clear();
+  Plan q = w.Run(On(), &p);
+  CHECK(q.refuse.empty() && !q.apps[kTg].block && !q.apps[kSteam].block);
+  CHECK(HasEvent(q, EventKind::kBlockEnd, kSteam));
+  // enforcement off + in scope: still nothing (two independent opt-ins)
+  w.scope = {kTg, kSteam};
+  PolicyConfig off = On();
+  off.enforce = false;
+  Plan r = w.Run(off);
+  CHECK(r.refuse.empty() && HasReason(r, kTg, "enforcement-off") && !HasReason(r, kTg, "not-in-scope"));
+  // both off: both reasons shown
+  w.scope.clear();
+  Plan z = w.Run(off);
+  CHECK(HasReason(z, kTg, "enforcement-off") && HasReason(z, kTg, "not-in-scope"));
+}
+
+// S3.8: scope never overrides a protection: own / critical / exempt / an
+// unknown or reserved owner stay unblockable inside the scope
+void TestScopeNeverOverridesProtection() {
+  World w;
+  const std::string kSvc = "c:\\windows\\system32\\svchost.exe";
+  w.rules = {BlockRule("a", kSelf, kMB), BlockRule("b", kSvc, kMB), BlockRule("c", kTg, kMB)};
+  w.usage["a"] = U(10 * kMB, Quality::kExact);
+  w.usage["b"] = U(10 * kMB, Quality::kExact);
+  w.usage["c"] = U(10 * kMB, Quality::kExact);
+  w.guard.ownApps = {kSelf};
+  w.guard.criticalApps = {kSvc};
+  w.guard.exempt = {kTg};
+  w.scope = {kSelf, kSvc, kTg, "", kUnattributedApp};
+  Plan p = w.Run(On());
+  CHECK(p.refuse.empty());
+  CHECK(HasReason(p, kSelf, "own-app") && HasReason(p, kSvc, "critical-app") && HasReason(p, kTg, "exempt"));
+  CHECK(!ShouldRefuse(p, "", Wifi()) && !ShouldRefuse(p, kUnattributedApp, Wifi()));
+}
+
 }  // namespace
 
 int main() {
@@ -382,6 +438,8 @@ int main() {
   TestEnforceOff();
   TestIndependentApps();
   TestGap();
+  TestScopeRequired();
+  TestScopeNeverOverridesProtection();
   std::printf("sdm_policy_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

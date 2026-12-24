@@ -58,6 +58,18 @@ struct EnforceSwitches {
   bool endOpenFlows = false;
 };
 
+// S3.8 — D5 and D6 are NOT approved for use (owner decision; no real
+// Windows / dual-stack validation exists). The code paths stay (tested,
+// default off), but the product surface refuses to switch them on and a
+// configuration that has them on is switched off at start. Flip only with
+// an owner decision AND the field evidence docs/windows-sdm-s38.md names.
+constexpr bool kD5Approved = false;  // ipv6Owner
+constexpr bool kD6Approved = false;  // endOpenFlows
+// "" when `want` may be applied, else d5-not-approved | d6-not-approved
+std::string UnapprovedSwitch(const EnforceSwitches& want);
+// `s` with every unapproved switch off
+EnforceSwitches WithoutUnapproved(EnforceSwitches s);
+
 class ConfigStore {
  public:
   // ---- rules ----
@@ -90,6 +102,12 @@ class ConfigStore {
   // ---- user settings ----
   void SetExempt(const std::set<std::string>& apps);
   const std::set<std::string>& exempt() const { return exempt_; }
+  // S3.8 selective enforcement: the apps the user explicitly allowed AETHONE
+  // to block (sdm_policy PlanInput::enforceScope). Empty by default; only
+  // ever filled by the user's own choice (never from installed / detected
+  // apps); reserved / non-normalized ids are dropped. Persisted as "E" lines.
+  void SetScope(const std::set<std::string>& apps);
+  const std::set<std::string>& scope() const { return scope_; }
   void SetProfile(const Profile& p) { profile_ = p; }
   const Profile& profile() const { return profile_; }
   void SetSwitches(const EnforceSwitches& s) { switches_ = s; }
@@ -116,6 +134,7 @@ class ConfigStore {
   std::map<std::string, int64_t> marks_;
   std::vector<Verdict> verdicts_;
   std::set<std::string> exempt_;
+  std::set<std::string> scope_;
   Profile profile_;
   EnforceSwitches switches_;
   std::vector<HistoryEvent> history_;  // oldest first

@@ -50,6 +50,7 @@ SimResult Run(bool adaptive, double bytesPerSec, int64_t cap, int64_t flushPhase
   r.action = Action::kBlock;
   r.period = Period::kDaily;
   c.UpsertRule(r, kT0);
+  (void)c.SetScope({kApp}, kT0);  // S3.8: the simulated app is in the user's scope
   NetState wifi;
   wifi.known = true;
   wifi.kind = Net::kWifi;

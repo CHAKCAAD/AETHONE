@@ -359,9 +359,17 @@ std::string SdmRuleOpJson(const std::string& op, const std::string& id, int64_t 
 // kind: release-15m | release-1h | release-day | release-reset | extra
 std::string SdmGrantJson(const std::string& ruleId, const std::string& kind, int64_t extraBytes);
 std::string SdmSetExemptJson(const std::vector<std::string>& apps);
+// S3.8 selective enforcement: the whole set of apps (full executable paths)
+// the user explicitly allowed AETHONE to block. Empty by default; nothing
+// outside it is ever refused. Refused as a whole: app (empty / relative /
+// reserved) | protected-app (AETHONE itself or a Windows component).
+// Independent of routing rules / app tunneling; changes nothing else.
+std::string SdmSetScopeJson(const std::vector<std::string>& apps);
 // D1 enforce, D3 at-least may block, D2 hold verified, D5 IPv6 owner, D6 end
 // open flows: 1 on, 0 off, -1 keep the current value (a partial request never
-// resets the switches it did not name)
+// resets the switches it did not name). S3.8: D5 / D6 are not approved in
+// this build — a request to switch either ON is refused as a whole
+// (d5-not-approved | d6-not-approved); switching them off is always allowed.
 std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows);
 
 // ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --

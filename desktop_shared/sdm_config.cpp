@@ -261,6 +261,25 @@ void ConfigStore::SetExempt(const std::set<std::string>& apps) {
   }
 }
 
+void ConfigStore::SetScope(const std::set<std::string>& apps) {
+  scope_.clear();
+  for (const auto& a : apps) {
+    if (!a.empty() && !IsReservedApp(a) && NormalizeAppId(a) == a) scope_.insert(a);
+  }
+}
+
+std::string UnapprovedSwitch(const EnforceSwitches& want) {
+  if (want.ipv6Owner && !kD5Approved) return "d5-not-approved";
+  if (want.endOpenFlows && !kD6Approved) return "d6-not-approved";
+  return "";
+}
+
+EnforceSwitches WithoutUnapproved(EnforceSwitches s) {
+  if constexpr (!kD5Approved) s.ipv6Owner = false;  // constexpr: no MSVC C4127
+  if constexpr (!kD6Approved) s.endOpenFlows = false;
+  return s;
+}
+
 // ---- history -------------------------------------------------------------------
 void ConfigStore::AddEvent(const HistoryEvent& e) {
   history_.push_back(e);
@@ -298,6 +317,7 @@ std::string ConfigStore::Serialize() const {
       << ToString(v.cost) << "\t" << v.app << "\n";
   }
   for (const auto& a : exempt_) o << "X\t" << a << "\n";
+  for (const auto& a : scope_) o << "E\t" << a << "\n";
   for (const auto& h : history_) {
     o << "H\t" << h.at << "\t" << Clean(h.kind) << "\t" << Clean(h.ruleId) << "\t" << Clean(h.detail) << "\t"
       << Clean(h.app) << "\n";
@@ -377,6 +397,9 @@ bool ConfigStore::Deserialize(const std::string& text, bool* newer) {
       n.verdicts_.push_back(v);
     } else if (t == "X" && f.size() == 2) {
       if (!f[1].empty() && !IsReservedApp(f[1]) && NormalizeAppId(f[1]) == f[1]) n.exempt_.insert(f[1]);
+    } else if (t == "E" && f.size() == 2) {
+      // S3.8: an older S3.x build ignores this line type (it has no scope)
+      if (!f[1].empty() && !IsReservedApp(f[1]) && NormalizeAppId(f[1]) == f[1]) n.scope_.insert(f[1]);
     } else if (t == "H" && f.size() == 6) {
       HistoryEvent h;
       if (!I64(f[1], &h.at)) return false;

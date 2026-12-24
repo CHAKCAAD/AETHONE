@@ -226,13 +226,15 @@ Plan MakePlan(const PlanInput& in, const PolicyConfig& cfg) {
     if (m == Match::kYes) ap.wouldBlock = true;
   }
 
+  // S3.8: two independent opt-ins are needed before anything is refused —
+  // the master switch (D1) AND the app in the user's enforcement scope
   for (auto& kv : plan.apps) {
     AppPlan& ap = kv.second;
     if (!ap.wouldBlock) continue;
-    if (!cfg.enforce) {
-      AddReason(&ap.reasons, "enforcement-off");
-      continue;
-    }
+    const bool inScope = in.enforceScope.count(ap.app) != 0;
+    if (!cfg.enforce) AddReason(&ap.reasons, "enforcement-off");
+    if (!inScope) AddReason(&ap.reasons, "not-in-scope");
+    if (!cfg.enforce || !inScope) continue;
     ap.block = true;
   }
   // the refuse set holds every enforceable scope (a network switch takes
@@ -241,6 +243,7 @@ Plan MakePlan(const PlanInput& in, const PolicyConfig& cfg) {
     const AppPlan& ap = kv.second;
     if (!cfg.enforce || ap.mechanism == Mechanism::kNone || ap.scopes.empty()) continue;
     if (!Protection(ap.app, in.guard).empty()) continue;
+    if (!in.enforceScope.count(ap.app)) continue;
     plan.refuse[ap.app] = ap.scopes;
   }
 

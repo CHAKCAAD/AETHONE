@@ -84,7 +84,13 @@ struct World {
   }
 };
 
-void Init(Controller& c, const std::string& path = "") { c.Init(path, {kSelf}, {kSvc}, kNow - kHourMs); }
+// S3.8: the tests of S3.5 / S3.6 run with their apps in the user's
+// enforcement scope (the scope itself is tested in TestScope*, starting
+// from a bare Init where it is empty)
+void Init(Controller& c, const std::string& path = "") {
+  c.Init(path, {kSelf}, {kSvc}, kNow - kHourMs);
+  (void)c.SetScope({kTg, kCurl, kSteam}, kNow - kHourMs);
+}
 EnforceSwitches On() {
   EnforceSwitches s;
   s.enforce = true;
@@ -596,6 +602,142 @@ void TestD5D6DefaultOff() {
   CHECK(c.StateJson().find("\"openFlows\":false") != std::string::npos);
 }
 
+// ---- S3.8 ----
+// selective enforcement: a fresh configuration has an EMPTY scope — with the
+// master switch on and a BLOCK rule over its cap nothing is refused and the
+// hook is not even needed; only the user's explicit choice puts an app in
+void TestScopeDefaultEmpty() {
+  Controller c;
+  c.Init("", {kSelf}, {kSvc}, kNow - kHourMs);
+  CHECK(c.Scope().empty());
+  c.SetSwitches(On(), kNow);
+  CHECK(c.UpsertRule(Block("tg", kTg, 50 * kMB), kNow - kHourMs).empty());
+  CHECK(!c.NeedsRouteHook());  // nothing in scope: RouteTunFlow is not needed
+  World w;
+  w.Set("tg", 80 * kMB, Quality::kExact);
+  const CycleOutcome o = w.Run(c);
+  CHECK(!o.newBlocks && !c.AnyRefuse() && !c.Refuse(kTg));
+  auto s = c.Current();
+  CHECK(s && s->plan.apps.at(kTg).wouldBlock && !s->plan.apps.at(kTg).block);
+  CHECK(c.StateJson().find("\"not-in-scope\"") != std::string::npos);
+  CHECK(c.StateJson().find("\"scope\":[]") != std::string::npos);
+  CHECK(!c.NearCap());
+  // the user's explicit choice: now (and only now) it is refused
+  CHECK(c.SetScope({kTg}, kNow).empty());
+  CHECK(c.NeedsRouteHook());
+  CHECK(w.Run(c).newBlocks && c.Refuse(kTg));
+}
+
+// SetScope: protected / reserved / empty ids are refused as a whole (nothing
+// changed); a scope change touches no rule, grant, exemption or counting
+void TestScopeChangeHasNoSideEffect() {
+  Controller c;
+  c.Init("", {kSelf}, {kSvc}, kNow - kHourMs);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.UpsertRule(Block("tg", kTg, 50 * kMB), kNow - kHourMs).empty());
+  CHECK(c.UpsertRule(Block("st", kSteam, 50 * kMB), kNow - kHourMs).empty());
+  CHECK(c.AddGrant("st", "extra", 10 * kMB, kNow, kTz) != 0);
+  c.SetExempt({kCurl}, kNow);
+  CHECK(c.SetScope({kTg, kSelf}, kNow) == "protected-app");
+  CHECK(c.SetScope({kTg, kSvc}, kNow) == "protected-app");
+  CHECK(c.SetScope({kTg, kUnattributedApp}, kNow) == "app");
+  CHECK(c.SetScope({kTg, "relative.exe"}, kNow) == "app");
+  CHECK(c.Scope().empty());  // all-or-nothing: nothing changed
+  World w;
+  w.Set("tg", 80 * kMB, Quality::kExact);
+  w.Set("st", 80 * kMB, Quality::kExact);
+  w.Run(c);
+  const auto before = c.Current();
+  CHECK(c.SetScope({"C:\\Program Files\\Telegram Desktop\\Telegram.exe"}, kNow).empty());  // normalized
+  CHECK(c.Scope().size() == 1 && c.Scope().count(kTg));
+  w.Run(c);
+  const auto after = c.Current();
+  CHECK(before->rules.size() == after->rules.size());
+  for (size_t i = 0; i < before->rules.size(); ++i) {
+    CHECK(before->rules[i].countFrom == after->rules[i].countFrom && before->rules[i].updatedAt == after->rules[i].updatedAt);
+  }
+  CHECK(before->grants.size() == 1 && after->grants.size() == 1 && after->exempt.count(kCurl));
+  CHECK(c.Refuse(kTg) && !c.Refuse(kSteam) && !c.Refuse(kCurl));
+  CHECK(c.HistoryJson("", 30).find("\"scope\"") != std::string::npos);
+  // removing the app ends its block at the next pass (the engine runs that
+  // pass inside the same change); the last app out lifts everything at once
+  CHECK(c.SetScope({}, kNow).empty());
+  CHECK(!c.AnyRefuse() && !c.Refuse(kTg) && !c.NeedsRouteHook());
+  w.Run(c);
+  CHECK(!c.Refuse(kTg) && c.HistoryJson(kTg, 20).find("block-end") != std::string::npos);
+}
+
+// the scope survives a restart; a corrupt file starts with an empty one
+void TestScopePersisted() {
+  const std::string path = TempPath("sdm_controller_test_scope.tsv");
+  std::remove(path.c_str());
+  {
+    Controller c;
+    c.Init(path, {kSelf}, {kSvc}, kNow);
+    CHECK(c.SetScope({kTg}, kNow).empty());
+    std::string err;
+    CHECK(c.Save(&err));
+  }
+  Controller r;
+  r.Init(path, {kSelf}, {kSvc}, kNow);
+  CHECK(r.Scope().size() == 1 && r.Scope().count(kTg));
+  FILE* f = std::fopen(path.c_str(), "wb");
+  if (f != nullptr) {
+    std::fputs("garbage", f);
+    std::fclose(f);
+  }
+  Controller z;
+  z.Init(path, {kSelf}, {kSvc}, kNow);
+  CHECK(z.Scope().empty());
+  std::remove(path.c_str());
+}
+
+// D5 / D6 are not approved in this build: a configuration that has them on
+// (written by an S3.5 / S3.6 build) is switched off, the rest kept
+void TestUnapprovedSwitchesCleared() {
+  Controller c;
+  c.Init("", {kSelf}, {kSvc}, kNow);
+  EnforceSwitches s = On();
+  s.ipv6Owner = true;
+  s.endOpenFlows = true;
+  c.SetSwitches(s, kNow);
+  CHECK(c.ClearUnapproved(kNow) == (!kD5Approved || !kD6Approved));
+  CHECK(c.Switches().enforce && c.Switches().ipv6Owner == kD5Approved && c.Switches().endOpenFlows == kD6Approved);
+  CHECK(!c.ClearUnapproved(kNow));  // nothing left to clear
+  CHECK(c.HistoryJson("", 5).find("unapproved-off") != std::string::npos);
+  World w;
+  w.Run(c);
+  CHECK(c.StateJson().find("\"approved\":{\"ipv6Owner\":false,\"endOpenFlows\":false}") != std::string::npos);
+}
+
+// a re-Init (SdmStop → SdmStart) while a hook thread is still inside
+// Refuse(): the hook reads only the published snapshot, never the members a
+// re-Init replaces (S3.8 fix of a data race TSan found on the S3.6 code)
+void TestReinitWhileHooksRun() {
+  Controller c;
+  std::atomic<bool> stop{false};
+  std::atomic<int> wrong{0};
+  std::thread hook([&] {
+    while (!stop.load()) {
+      (void)c.Refuse(kTg);
+      if (c.Refuse(kSelf) || c.Refuse(kSteam)) wrong.fetch_add(1);
+    }
+  });
+  for (int i = 0; i < 100; ++i) {
+    c.Init("", {kSelf, "c:\\a\\self" + std::to_string(i) + ".exe"}, {kSvc}, kNow);
+    c.SetSwitches(On(), kNow);
+    (void)c.SetScope({kTg}, kNow);
+    (void)c.UpsertRule(Block("tg", kTg, 10 * kMB), kNow - kHourMs);
+    World w;
+    w.Set("tg", 20 * kMB, Quality::kExact);
+    w.Run(c);
+  }
+  stop.store(true);
+  hook.join();
+  CHECK(wrong.load() == 0);
+  CHECK(c.Refuse(kTg));
+}
+
 }  // namespace
 
 int main() {
@@ -617,6 +759,11 @@ int main() {
   TestD5D6DefaultOff();
   TestNearCapGrowth();
   TestF137ce8ThroughRestart();
+  TestScopeDefaultEmpty();
+  TestScopeChangeHasNoSideEffect();
+  TestScopePersisted();
+  TestUnapprovedSwitchesCleared();
+  TestReinitWhileHooksRun();
   std::printf("sdm_controller_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
