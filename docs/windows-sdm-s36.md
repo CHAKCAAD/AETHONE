@@ -11,8 +11,8 @@ reduced, and everything that can run off Windows was run.
   controller; Flutter 3.47.9 (linux-arm64) for analyze / tests.
 * **Cross** = compile-only for `x86_64-windows-gnu` (clang 18 + mingw-w64
   headers), `-Wall -Wextra -Werror` (+`-Wconversion -Wshadow` on SDM files).
-* **Windows runner** (GitHub Actions) = NOT RUN (no GitHub access in this
-  stage; `.github/workflows/windows-sdm-s36.yml` is ready).
+* **Windows runner** (GitHub Actions, windows-latest = Windows Server 2025,
+  VS 2026 / MSVC) = run after GitHub was connected; see §7.
 * **Real hardware** = NOT TESTED.
 
 Enforcement stays **OFF** by default; D5 / D6 stay **OFF** (and can no
@@ -24,8 +24,8 @@ persistent / BOOTTIME filter, Kill Switch unchanged, no system-wide block.
 `feature/windows-parity`; remote head verified read-only
 (`git ls-remote`, public repo) = `2aee25f`, an ancestor of the local head;
 the stale tracking ref (`de2afd0`) was fast-forwarded by a fetch. Base branch
-`ci-bootstrap/v4.4` has moved (`ffd3090`, PR #38); a PR will need the base
-merged in (not done: needs CI).
+`ci-bootstrap/v4.4` has moved (`ffd3090`, PR #38); it was merged into this
+branch afterwards (merge commit `06972d6`, no rebase) — see §7.
 
 ## 2. Channel contract (after S3.6)
 
@@ -139,8 +139,7 @@ NOT TESTED.
   desktop_engine, **engine_channel_windows.cpp** (the first compile of its S3.5/S3.6 SDM code, with
   the Flutter 3.47.9 C++ client-wrapper headers), sdm_controller_bench,
   sdm_owner_bench_win.
-* NOT RUN (no CI): MSVC /W4 /WX, `flutter build windows`, probes E1–E12
-  (incl. E2 / E11), the Windows-runner heavy bench and owner bench.
+* Windows runner: see §7 (run after GitHub was connected).
 * NOT TESTED: every real-hardware scenario (`windows-sdm-s3.md` §10 and
   `windows-sdm-s35.md` §8), plus: adaptive flush with real ETW; the stop
   drain under load; `[::1]` clients.
@@ -148,7 +147,70 @@ NOT TESTED.
 ## 6. Selective enablement
 
 Not prepared beyond what exists: the brief asks for it only after the tests
-pass, and the Windows runner / hardware tests did not run. Today a user can
+pass; the Windows runner is green (§7) but the real-hardware plan has not
+run. Today a user can
 opt in globally (switch, default OFF) and limits name one app each; a
 per-app allow-list for a staged roll-out is the recommended next step once
 CI and the §8 manual plan are green.
+
+## 7. GitHub / Windows runner (after GitHub was connected, 2026-12-24)
+
+**Git.** `feature/windows-parity` pushed fast-forward (`2aee25f..47a924b`).
+Base `ci-bootstrap/v4.4` (`ffd3090`, 98 commits) merged in with a merge
+commit (`06972d6`). Conflicts: `lib/l10n/app_strings.dart` (both sides'
+string parts and maps kept) and `lib/features/settings/routing_page.dart`
+(the base moved per-app tunneling to its own `app_tunnel_page.dart`; its
+structure taken, the Windows parity carried into it: the row shows on
+Windows, the page uses `tunnelAppsDescWindows` there). `desktop_shared/` is
+untouched by the base. Draft PR #40 → `ci-bootstrap/v4.4`, not merged.
+
+**Found by the first runner runs and fixed** (no test or flag weakened):
+1. `sdm_controller_test` wrote to `/tmp`, absent under MSVC ⇒ `Save()`
+   failed, 8 of 187 checks failed (run 51581385403). Now `%TEMP%` on Windows.
+2. `sdm_s2_probe` link: `sdm_windows.cpp` needs `sdm_insights.cpp` since S3
+   (LNK2019 ×5; S2 + S3.6 workflows).
+3. `sdm_owner_bench_win` link: `flow_owner_windows.cpp` needs `advapi32.lib`.
+4. The owner bench looked up a socket owned by **itself**;
+   `FlowOwnerPathStrict` deliberately answers "" for the calling process, so
+   it measured the self-exclusion path (`owner-exact FAILED`, hits=0/2000).
+   Product code right, bench wrong: the client socket now lives in a child
+   process, and the bench checks exact / self-excluded / unknown.
+
+**Windows runner results** (final head `b715b03`; runs 51584536480 push and
+51584545265 pull_request, identical outcomes):
+* MSVC `/W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0`: every SDM source + test, plus
+  `flow_owner_windows`, `windows_net`, `desktop_engine` — compile clean; 8
+  test binaries run, **618 checks PASS, 0 FAIL** (controller 187,
+  owner_match 24, policy 62, config 58, model 161, usage_store 68, insights
+  25, direct 33).
+* `flutter build windows --debug` — PASS; the runner target compiles
+  `engine_channel_windows.cpp` and the SDM sources under `/W4 /WX`.
+  (One non-fatal `C4702` in the base's `native/probe_host` — not SDM.)
+* `flutter analyze` — no issues; channel contract + view tests **28 PASS**.
+* Probe (real ETW, admin): **15 PASS, 0 FAIL, 2 BLOCKED, 2 NOT TESTED**:
+  E1 E2 E4 E5 E6 E8 E9 E10 E11 E12 E13 E14 E15a E15b E16 PASS; E3 BLOCKED (no
+  IPv6 path on the runner); E7 BLOCKED (lost=0/0: no loss could be provoked);
+  E6b (real PID reuse) and E9b (Wi-Fi / cellular / multi-uplink) NOT TESTED.
+  E2 and E11 — the S3 flake targets — PASS in all 4 runner runs.
+* Heavy bench (300 apps / 123,840 buckets / 100 rules): pass 100.1 ms and
+  125.8 ms (two runs); hook 1.4 / 2.7 ns nothing refused, 47.8 / 64.4 ns
+  refusing; peak RSS 23.3 MB; CPU at the 5 s near-cap cadence 2.0 / 2.5 % of
+  one core (only while near a cap; 15 s far from a cap = 1/3 of that).
+* Owner lookup (strict): exact PASS (child PID), self-excluded PASS, unknown
+  PASS; cold 649 µs (first table read), warm hit 2.19 µs (2000/2000), miss
+  0.20 µs.
+* Adaptive-flush simulation (same code, MSVC build): matches the host table
+  in §4.
+* Regression: S1 (model/store), S2, S3, S3.5 workflows and the Kill Switch
+  guard test (WFP scoped integration) — all PASS.
+
+**Host after the merge:** UBSan 11 suites / 854 checks PASS; TSan
+controller 187 PASS; `flutter analyze` no issues; full `flutter test`
+2241 PASS, 7 SKIP, 1 FAIL — `ping_readout_test` (base test, 40 ms real-time
+warm-up) under full-suite load; PASS 3/3 alone; not touched by the merge.
+
+**Still NOT TESTED (real hardware):** the plans in `windows-sdm-s3.md` §10 /
+`windows-sdm-s35.md` §8: enforcement on a real target app (TUN and System
+Proxy), hook install / remove under real traffic, ETW stopped / Access
+Denied on a user machine, crash + restart, `curl -6` / dual-stack, Wi-Fi /
+network-profile change, adaptive flush with real traffic, `[::1]` clients.
