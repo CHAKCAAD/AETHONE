@@ -162,7 +162,7 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
               children: [
                 for (var i = 0; i < alts.length; i++) ...[
                   if (i > 0) const SubSectionDivider(),
-                  _RouteTile(entry: alts[i], t: t, detailed: false, hub: hub),
+                  _RouteTile(entry: alts[i], t: t, detailed: false),
                 ],
               ],
             ),
@@ -222,19 +222,6 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
                   description: t.shadowAutoFeedDesc,
                   value: hub.autoFeedEnabled,
                   onChanged: (v) => hub.setAutoFeed(v),
-                ),
-              ],
-              // v4 (docs §17): the separate probe engine — an informed,
-              // explicit opt-in (off by default).
-              if (ProbeEngineFlags.engine) ...[
-                const SubSectionDivider(),
-                SettingToggleRow(
-                  keyId: 'shadow-probe-engine',
-                  icon: AppAssets.iconScan1,
-                  title: t.shadowProbeOptIn,
-                  description: t.shadowProbeOptInDesc,
-                  value: hub.probeOptIn,
-                  onChanged: (v) => hub.setProbeOptIn(v),
                 ),
               ],
             ],
@@ -686,15 +673,6 @@ String routeName(AppStrings t, ShadowTarget target) {
   }
   if (k == 'leg:lantern') return t.shadowRouteLegLantern;
   if (k == 'wire:warp') return t.shadowRouteWire;
-  // v4: the separate probe engine's rows.
-  if (k == 'probe:warp') return t.shadowRouteProbeBlock;
-  if (target.viaProbeEngine) {
-    final tile = target.tile ?? target.route.protocol;
-    final name = tile == ProtocolId.masque
-        ? '${t.protocolName(tile)} (${target.h2 ? 'HTTP/2' : 'HTTP/3'})'
-        : t.protocolName(tile);
-    return t.shadowRouteProbe(name);
-  }
   return switch (target.family) {
     ShadowFamily.tor => t.shadowFamTor,
     ShadowFamily.psiphon => t.shadowFamPsiphon,
@@ -725,48 +703,8 @@ String limitText(AppStrings t, ShadowLimit l) => switch (l) {
       ShadowLimit.listenerUnknown => t.shadowLimitListener,
       ShadowLimit.platformUnsupported => t.shadowLimitUnsupported,
       ShadowLimit.notConnected => t.shadowLimitNotConnected,
-      ShadowLimit.needsIsolatedEngine => t.shadowLimitIsolated,
-      ShadowLimit.probeOptInOff => t.shadowLimitOptIn,
-      ShadowLimit.resourcePolicy => t.shadowLimitResource,
-      ShadowLimit.probeIdentityPending => t.shadowLimitIdentity,
-      ShadowLimit.explicitOptInRequired => t.shadowLimitTorOptIn,
-      ShadowLimit.incompleteProbe => t.shadowLimitIncomplete,
       ShadowLimit.none => '',
     };
-
-/// v4 (docs §17.5) — WHAT a row's measurement proves, in words. Rows of
-/// different levels are shown as such and never ranked against each other.
-String? levelText(AppStrings t, ShadowAdvisoryEntry e, ShadowHub? hub) {
-  final x = e.target;
-  if (e.status == ShadowRouteStatus.unavailable) return null; // the reason
-  if (x.isActive) return t.shadowLvlActive;
-  if (x.category == ShadowCategory.healthCheckOnly) return t.shadowLvlHealth;
-  if (x.sharesActiveEngine) return t.shadowLvlLeg;
-  if (x.viaProbeEngine) {
-    final r = hub?.engineResults[x.route.key];
-    if (r == null) return t.shadowLvlNotYet;
-    if (r.invalid != null) return t.shadowLimitIncomplete;
-    if (r.limit == ProbeLimit.identityPending) return t.shadowLimitIdentity;
-    return switch (r.level) {
-      MeasurementLevel.endToEnd => t.shadowLvlEndToEnd,
-      MeasurementLevel.tunnelUp => t.shadowLvlTunnelOnly,
-      _ => r.bringUpMs == null ? t.shadowLvlNotYet : t.shadowLvlNotUp,
-    };
-  }
-  return t.shadowLvlEndToEnd;
-}
-
-/// v4 — «last measured N min ago», plus the stale note past the Auto
-/// freshness window (an old result is never shown as current).
-List<String> freshnessLines(AppStrings t, ShadowScore? sc, int nowMs) {
-  final at = sc?.newestAtMs;
-  if (at == null) return const [];
-  final min = ((nowMs - at) / 60000).floor();
-  return [
-    if (min <= 0) t.shadowLastMeasuredNow else t.shadowLastMeasured(min),
-    if (nowMs - at > ShadowAutoPolicy.maxAge.inMilliseconds) t.shadowStaleNote,
-  ];
-}
 
 String statusText(AppStrings t, ShadowRouteStatus s) => switch (s) {
       ShadowRouteStatus.unknown => t.shadowStUnknown,
@@ -817,10 +755,6 @@ class _RouteTile extends StatelessWidget {
     } else {
       final st = statusText(t, e.status);
       if (st.isNotEmpty) lines.add(st);
-      final lvl = levelText(t, e, hub);
-      if (lvl != null) lines.add(lvl);
-      lines.addAll(freshnessLines(
-          t, sc, DateTime.now().millisecondsSinceEpoch));
       if (sc != null && sc.samples > 0 && !detailed) {
         if (!health && sc.known) {
           lines.add(switch (bandOf(sc.confidence)) {
@@ -862,7 +796,6 @@ class _RouteTile extends StatelessWidget {
             : t.shadowAnomalyTransient);
       }
       if (e.target.sharesActiveEngine) lines.add(t.shadowLegNote);
-      if (e.target.viaProbeEngine) lines.add(t.shadowProbeNote);
       if (health) lines.add(t.shadowWireNote);
     }
     final q = health ? null : sc?.quality;

@@ -42,8 +42,8 @@ class FakeEngine {
   final Set<Socket> _open = {};
   int get openConnections => _open.length;
 
-  static Future<FakeEngine> start({int port = 0}) async {
-    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+  static Future<FakeEngine> start() async {
+    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final e = FakeEngine._(s);
     s.listen(e._handle);
     return e;

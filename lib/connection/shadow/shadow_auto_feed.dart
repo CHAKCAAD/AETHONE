@@ -35,7 +35,6 @@ import '../ahre/route_scorer.dart' show RouteEvidenceSource;
 import '../iape/iape_engine.dart' show IapeExternalEvidence;
 import '../iape/iape_hub.dart' show IapeCandidates;
 import '../iape/iape_model.dart' show IapeCandidate, WireClass;
-import 'probe_engine.dart' show ProbeEngineFlags;
 import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_scorer.dart';
@@ -150,14 +149,6 @@ abstract final class ShadowAutoPolicy {
   static const Duration maxAge = Duration(minutes: 30);
   static const Duration wideWindow = Duration(minutes: 10);
 
-  /// v4 (docs §17.8) — the extra discount on probe-engine evidence: the
-  /// separate engine runs its OWN WARP identity to an edge IT picked, so a
-  /// result transfers to the user's own session only partly. ≤ 0.3 pseudo-
-  /// attempts per route (0.5 × 0.6), vs ≤ 0.5 for a leg the active session
-  /// itself carries. The simulator (test/shadow_v4_auto_sim_test.dart)
-  /// shows this never flips a decision that real attempts contradict.
-  static const double probeEngineWeight = 0.6;
-
   /// docs §16 (B4): whether [networkKey] names a network Shadow evidence
   /// may be fed for. The unknown-transport class key is shared by every
   /// network the platform could not read, so it never qualifies.
@@ -171,9 +162,7 @@ abstract final class ShadowAutoPolicy {
     required int nowMs,
     required String networkKey,
     ShadowScorer scorer = const ShadowScorer(),
-    bool? probeFeed,
   }) {
-    final probeOn = probeFeed ?? ProbeEngineFlags.autoFeed;
     final cands = <String, ShadowObservation>{};
     final routes = <String, ShadowObservation>{};
     int roundsOf(String key) => {
@@ -189,8 +178,6 @@ abstract final class ShadowAutoPolicy {
     for (final e in entries) {
       final t = e.target;
       if (t.isActive || t.category != ShadowCategory.independent) continue;
-      // v4: probe-engine rows reach Auto only behind their own kill switch.
-      if (t.viaProbeEngine && !probeOn) continue;
       final tile = t.tile;
       final sc = e.score;
       if (tile == null || sc == null || sc.successRate == null) continue;
@@ -205,21 +192,13 @@ abstract final class ShadowAutoPolicy {
       if (rounds < minRounds) continue;
       final obs = ShadowObservation(
         sc.successRate!,
-        maxWeight *
-            sc.confidence.clamp(0.0, 1.0) *
-            (t.viaProbeEngine ? probeEngineWeight : 1.0),
+        maxWeight * sc.confidence.clamp(0.0, 1.0),
         rounds: rounds,
       );
       final cand = IapeCandidates.ofTile(tile, h2: t.h2);
+      if (cand != null) cands[cand.key] = obs;
       final route = RouteTiles.routeOf(tile, h2: t.h2);
-      // A leg the active session carries outranks a probe-engine reading of
-      // the same protocol (never two levels averaged; the first wins).
-      if (cand != null && !(t.viaProbeEngine && cands.containsKey(cand.key))) {
-        cands[cand.key] = obs;
-      }
-      if (route != null && !(t.viaProbeEngine && routes.containsKey(route.key))) {
-        routes[route.key] = obs;
-      }
+      if (route != null) routes[route.key] = obs;
     }
 
     // Per-wire evidence from the wire check (all wire rows, incl. the v2

@@ -409,48 +409,6 @@ class ShadowCalibration {
 
   int count(String routeKey) => _obs[routeKey]?.length ?? 0;
 
-  bool get isEmpty => _obs.isEmpty;
-
-  /// docs §17.9 — persisted beside the history (v1–v3 kept it in memory
-  /// only, so every restart forgot what the Brier check had learned and
-  /// confidence snapped back to its uncalibrated value). Compact: per route
-  /// the last [window] (predicted, observed) pairs at 3 decimals; at most
-  /// [maxRoutes] routes. Route keys only — no network or endpoint data.
-  static const int maxRoutes = 64;
-
-  Map<String, Object?> toJson() {
-    double r(double v) => (v * 1000).roundToDouble() / 1000;
-    final out = <String, Object?>{};
-    for (final e in _obs.entries.take(maxRoutes)) {
-      out[e.key] = [
-        for (final (p, o) in e.value) [r(p), r(o)],
-      ];
-    }
-    return out;
-  }
-
-  /// Restores [toJson]'s document; malformed entries are dropped one by
-  /// one, values are clamped, the window is re-applied (never guessed).
-  void loadJson(Object? doc) {
-    _obs.clear();
-    if (doc is! Map) return;
-    for (final e in doc.entries) {
-      final k = e.key, v = e.value;
-      if (k is! String || v is! List) continue;
-      final l = <(double, double)>[];
-      for (final pair in v) {
-        if (pair is List && pair.length == 2 && pair[0] is num && pair[1] is num) {
-          final p = (pair[0] as num).toDouble(), o = (pair[1] as num).toDouble();
-          if (p.isNaN || o.isNaN) continue;
-          l.add((p.clamp(0.0, 1.0), o.clamp(0.0, 1.0)));
-        }
-      }
-      if (l.isEmpty) continue;
-      _obs[k] = l.length > window ? l.sublist(l.length - window) : l;
-      if (_obs.length >= maxRoutes) break;
-    }
-  }
-
   /// Excess Brier score: mean (p−o)² minus the irreducible mean p(1−p).
   double? excess(String routeKey) {
     final l = _obs[routeKey];

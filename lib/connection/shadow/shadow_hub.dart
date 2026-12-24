@@ -32,7 +32,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tunnel_probe.dart' show SocksCredentials, TunnelProbe;
 import '../ahre/preflight.dart' show PreflightProbeKind, ProbeVerdict;
-import 'probe_engine.dart';
 import 'shadow_auto_feed.dart';
 import 'shadow_capability.dart';
 import 'shadow_destinations.dart';
@@ -45,7 +44,6 @@ import 'shadow_scorer.dart';
 import 'shadow_selftest.dart';
 import 'shadow_store.dart';
 
-export 'probe_engine.dart';
 export 'shadow_auto_feed.dart';
 export 'shadow_capability.dart';
 export 'shadow_destinations.dart';
@@ -89,11 +87,7 @@ class ShadowHub extends ChangeNotifier {
     this.autoSchedule = true,
     this.probeTimeout = const Duration(seconds: 12),
     this.persistPrefs = true,
-    ProbeEngine? probeEngine,
-    Future<ProbeEnginePaths?> Function()? probePaths,
-  })  : _engine = probeEngine ?? ProbeEngine.instance,
-        _probePathsReader = probePaths ?? ProbeEnginePaths.resolve,
-        _history = ShadowHistory(kv ??
+  })  : _history = ShadowHistory(kv ??
             FileShadowKv(
               directory: FileShadowKv.platformDirectory,
               legacy: LegacyPrefsShadowKv(),
@@ -108,76 +102,6 @@ class ShadowHub extends ChangeNotifier {
   static const String _enabledKey = 'aethone.shadow.enabled';
   static const String _activityKey = 'aethone.shadow.activity';
   static const String _autoFeedKey = 'aethone.shadow.autoFeed';
-  static const String _probeKey = 'aethone.shadow.probeEngine';
-
-  // ------------------------------------------------ v4: probe engine
-  final ProbeEngine _engine;
-  final Future<ProbeEnginePaths?> Function() _probePathsReader;
-  ProbeEnginePaths? _probePaths;
-  bool _probePathsRead = false;
-  bool _probeOptIn = false;
-  ShadowEnvironment? _lastEnv;
-  int? _lastEngineRunMs;
-  final Map<String, int> _engineLastRun = {};
-  final Map<String, ProbeRunResult> _engineLast = {};
-
-  /// The user's informed opt-in to the separate probe engine (default off).
-  bool get probeOptIn => _probeOptIn;
-
-  /// The last probe-engine run per row key (UI: level, time, cleanup).
-  Map<String, ProbeRunResult> get engineResults =>
-      Map.unmodifiable(_engineLast);
-  Map<String, int> get engineRunAt => Map.unmodifiable(_engineLastRun);
-  ProbeEngine get probeEngine => _engine;
-
-  Future<void> setProbeOptIn(bool v) async {
-    if (_probeOptIn == v) return;
-    _probeOptIn = v;
-    if (!v) await stopProbeEngine();
-    _rebuild();
-    if (persistPrefs) {
-      try {
-        await (await SharedPreferences.getInstance()).setBool(_probeKey, v);
-      } catch (_) {}
-    }
-  }
-
-  /// Stops a running probe engine now and invalidates the round it belongs
-  /// to (a cancelled run is INVALID, never a route failure). Lifecycle /
-  /// Shadow off / opt-in off.
-  Future<void> stopProbeEngine() async {
-    if (_engine.busy) _cancel?.cancel();
-    await _engine.shutdown();
-  }
-
-  /// v4 — whether the probe engine may run beside the current session and
-  /// conditions, or why not (pure over cached inputs).
-  ProbeAvailability probeAvailability() {
-    if (!ProbeEngineFlags.engine) return ProbeAvailability.off;
-    final paths = _probePaths;
-    if (_probePathsRead && (paths == null || !paths.installed)) {
-      return ProbeAvailability.off;
-    }
-    if (!_probeOptIn) {
-      return const ProbeAvailability.unavailable(ShadowLimit.probeOptInOff);
-    }
-    if (!_probePathsRead) return ProbeAvailability.off;
-    final env = _lastEnv;
-    if (env != null && !ShadowScheduler.probeEngineAllowed(env)) {
-      return const ProbeAvailability.unavailable(ShadowLimit.resourcePolicy);
-    }
-    return const ProbeAvailability.available();
-  }
-
-  Future<void> _readProbePaths() async {
-    if (_probePathsRead) return;
-    try {
-      _probePaths = await _probePathsReader();
-    } catch (_) {
-      _probePaths = null;
-    }
-    _probePathsRead = true;
-  }
   static const int maxParallelTargets = 2;
 
   final ShadowHistory _history;
@@ -356,15 +280,11 @@ class ShadowHub extends ChangeNotifier {
 
   Future<void> load() async {
     await _history.load(nowMs: _clock());
-    // docs §17.9: the Brier calibration survives a restart (it can only
-    // LOWER confidence, so a restored window never inflates trust).
-    calibration.loadJson(_history.loadedCalibration);
     if (persistPrefs) {
       try {
         final p = await SharedPreferences.getInstance();
         _enabled = p.getBool(_enabledKey) ?? false;
         _autoFeedEnabled = p.getBool(_autoFeedKey) ?? true;
-        _probeOptIn = p.getBool(_probeKey) ?? false;
         final a = p.getString(_activityKey);
         _activity = ShadowActivity.values.firstWhere(
           (x) => x.name == a,
@@ -385,8 +305,6 @@ class ShadowHub extends ChangeNotifier {
       _stopAll();
       recommender.reset();
       anomalies.reset();
-      unawaited(_engine.shutdown());
-      unawaited(flush());
     } else {
       _schedule(const Duration(seconds: 5));
     }
@@ -573,8 +491,6 @@ class ShadowHub extends ChangeNotifier {
       env = const ShadowEnvironment(networkKey: 'c:unknown:v4', powerKnown: false);
     }
     if (cancel.isCancelled) return;
-    _lastEnv = env;
-    await _readProbePaths();
     final plan = ShadowScheduler.plan(
       enabled: _enabled,
       session: session,
@@ -597,26 +513,8 @@ class ShadowHub extends ChangeNotifier {
     final now = _clock();
     _lastRoundAtMs = now;
 
-    // v4: at most ONE probe-engine row per round, and only when due —
-    // the least recently measured protocol first (rotation).
-    final avail = probeAvailability();
-    String? engineKey;
-    if (avail.available &&
-        plan.includeLegs &&
-        (_lastEngineRunMs == null ||
-            now - _lastEngineRunMs! >=
-                ShadowScheduler.probeEngineInterval(_activity).inMilliseconds ||
-            now < _lastEngineRunMs!)) {
-      final rows = ShadowCapability.map(session, probe: avail)
-          .where((t) => t.viaProbeEngine)
-          .toList()
-        ..sort((a, b) => (_engineLastRun[a.route.key] ?? 0)
-            .compareTo(_engineLastRun[b.route.key] ?? 0));
-      if (rows.isNotEmpty) engineKey = rows.first.route.key;
-    }
-    final targets = ShadowCapability.map(session, probe: avail).where((t) {
+    final targets = ShadowCapability.map(session).where((t) {
       if (!t.probeable) return false;
-      if (t.viaProbeEngine) return t.route.key == engineKey;
       // v2: the wire check beside an already-measured WARP route is a
       // supplement for Auto's per-wire evidence — every 3rd round only.
       if (t.supplement && round % 3 != 1) return false;
@@ -638,13 +536,9 @@ class ShadowHub extends ChangeNotifier {
         _checking.add(t.route.key);
         _rebuild();
         try {
-          final got = switch (t.method) {
-            ShadowProbeMethod.socks =>
-              await _probeSocks(t, plan, round, env.networkKey, cancel),
-            ShadowProbeMethod.engine =>
-              await _probeEngine(t, plan, round, env.networkKey, cancel),
-            _ => await _probeWire(t, round, env.networkKey, cancel),
-          };
+          final got = t.method == ShadowProbeMethod.socks
+              ? await _probeSocks(t, plan, round, env.networkKey, cancel)
+              : await _probeWire(t, round, env.networkKey, cancel);
           roundSamples.addAll(got);
         } finally {
           _checking.remove(t.route.key);
@@ -720,87 +614,10 @@ class ShadowHub extends ChangeNotifier {
     if (_lastPersistMs == null || t - _lastPersistMs! >= persistEvery.inMilliseconds) {
       _lastPersistMs = t;
       try {
-        await _persist();
+        await _history.persist();
       } catch (_) {}
     }
     _rebuild(observeAnomalies: invalid == null);
-  }
-
-  /// v4 — one probe-engine run: bring [t]'s protocol up in the separate
-  /// process, measure end to end through its own listener with the same
-  /// destinations and attestation as every other row, stop it.
-  Future<List<ShadowSample>> _probeEngine(
-    ShadowTarget t,
-    ShadowPlan plan,
-    int round,
-    String net,
-    ShadowCancel cancel,
-  ) async {
-    final paths = _probePaths;
-    final tile = t.tile;
-    if (paths == null || tile == null) return const [];
-    _lastEngineRunMs = _clock();
-    _engineLastRun[t.route.key] = _clock();
-    final r = await _engine.run(
-      paths: paths,
-      tile: tile,
-      h2: t.h2,
-      cancel: cancel,
-      measure: (port, creds) => _probeSocks(t, plan, round, net, cancel,
-          port: port, creds: creds, useCreds: true),
-      avoidPorts: {
-        for (final x in ShadowCapability.map(_session()))
-          if (x.port != null) x.port!,
-      },
-    );
-    _engineLast[t.route.key] = r;
-    _bytesEstimate += r.bytesEstimate;
-    final at = _clock();
-    final out = <ShadowSample>[];
-    if (r.limit != null && r.bringUpMs == null) {
-      return out; // did not run (identity back-off, busy, not installed)
-    }
-    final invalid = r.invalid == null ? null : Validity.invalid(r.invalid!);
-    final up = r.level == MeasurementLevel.endToEnd ||
-        r.level == MeasurementLevel.tunnelUp;
-    out.add(ShadowSample(
-      routeKey: t.route.key,
-      destinationId: 'probe-bringup',
-      kind: MeasurementKind.tunnelEstablishment,
-      atMs: at,
-      ok: up,
-      failure: up ? FailureClass.none : r.failure,
-      validity: invalid ?? const Validity.valid(),
-      networkKey: net,
-      latencyMs: up ? r.bringUpMs : null,
-      round: round,
-    ));
-    if (!up && invalid == null && r.failure != FailureClass.none) {
-      // The protocol did not come up on this network: end to end, that is
-      // a failed experience (it counts against the route, like a dead leg).
-      out.add(ShadowSample(
-        routeKey: t.route.key,
-        destinationId: 'probe-bringup',
-        kind: MeasurementKind.experience,
-        atMs: at,
-        ok: false,
-        failure: r.failure,
-        validity: const Validity.valid(),
-        networkKey: net,
-        round: round,
-      ));
-    }
-    // Two-layer modes: data without the inner-layer marker is NOT the
-    // chain working (only the outer layer may have carried it).
-    final chainOk = !ProbeTiles.twoLayer(tile) || r.innerReady;
-    for (final s in r.samples) {
-      out.add(chainOk
-          ? s
-          : s.copyWith(
-              validity:
-                  const Validity.invalid(InvalidReason.attestationMismatch)));
-    }
-    return out;
   }
 
   Future<List<ShadowSample>> _probeSocks(
@@ -808,11 +625,8 @@ class ShadowHub extends ChangeNotifier {
     ShadowPlan plan,
     int round,
     String net,
-    ShadowCancel cancel, {
-    int? port,
-    SocksCredentials? creds,
-    bool useCreds = false,
-  }) async {
+    ShadowCancel cancel,
+  ) async {
     final out = <ShadowSample>[];
     final dests = ShadowDestinations.forRound(round, extra: plan.extraDestinations);
     var first = true;
@@ -821,11 +635,11 @@ class ShadowHub extends ChangeNotifier {
     for (final d in dests) {
       if (cancel.isCancelled) break;
       final o = await _socks.probe(
-        port: port ?? t.port!,
+        port: t.port!,
         destination: d,
         timeout: probeTimeout,
         cancel: cancel,
-        credentials: useCreds ? creds : credentials(),
+        credentials: credentials(),
       );
       _bytesEstimate += ShadowDestinations.bytesPerProbeEstimate;
       final att = ShadowSocksProbe.attest(o, t.expectation);
@@ -928,7 +742,7 @@ class ShadowHub extends ChangeNotifier {
     final now = _clock();
     final net = _lastNetworkKey ?? '';
     final entries = <ShadowAdvisoryEntry>[];
-    for (final t in ShadowCapability.map(session, probe: probeAvailability())) {
+    for (final t in ShadowCapability.map(session)) {
       if (!t.probeable) {
         entries.add(ShadowAdvisoryEntry(
           target: t,
@@ -1025,29 +839,10 @@ class ShadowHub extends ChangeNotifier {
         'autoFeed': autoFeedActive(),
       });
 
-  Future<void> _persist() => _history.persist(
-      calibration: calibration.isEmpty ? null : calibration.toJson(),
-      nowMs: _clock());
-
-  /// docs §17.9 — writes the history, per-network memory and calibration
-  /// NOW when anything changed since the last write. v1–v3 wrote at most
-  /// once per [persistEvery] (5 min) and never on the way out, so a kill
-  /// or a quit lost up to five minutes of measurements. Called by the app
-  /// lifecycle (Android paused/detached, desktop hide/quit) through
-  /// [ShadowLifecycle.flushAll]. Bounded by the caller; never throws.
-  Future<void> flush() async {
-    if (!_history.dirty) return;
-    _lastPersistMs = _clock();
-    try {
-      await _persist();
-    } catch (_) {}
-  }
-
   @override
   void dispose() {
     _disposed = true;
     _stopAll();
-    unawaited(_engine.shutdown());
     super.dispose();
   }
 }

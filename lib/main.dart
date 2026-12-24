@@ -15,7 +15,6 @@ import 'connection/settings_persistence.dart';
 import 'connection/iape/iape_hub.dart';
 import 'connection/shadow/shadow_environment.dart';
 import 'connection/shadow/shadow_hub.dart';
-import 'connection/shadow/shadow_lifecycle.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
 
@@ -87,15 +86,7 @@ Future<void> main() async {
   // v4.40 — the desktop window/tray bridge (owner round 15): the close
   // button's ask-dialog, the remembered pick, and the tray menu's toggle
   // entry. No-op on Android.
-  DesktopWindowBridge(
-    store,
-    beforeQuit: () async {
-      await persistence.flush();
-      // docs/shadow-mode.md §17.9 — Shadow history/memory/calibration and
-      // the IAPE posteriors are written on quit too (bounded, 2 s).
-      await ShadowLifecycle.flushAll();
-    },
-  ).bind();
+  DesktopWindowBridge(store, beforeQuit: persistence.flush).bind();
   // r31 — the Windows tray menu follows the app's palette, language and
   // connection state (owner: the tray colours were wrong). No-op elsewhere.
   DesktopTraySync(store).bind();
