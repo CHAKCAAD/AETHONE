@@ -82,6 +82,9 @@ IconData _netIcon(DmNet? n) => switch (n) {
   DmNet.mobile => Icons.signal_cellular_alt_rounded,
   DmNet.roaming => Icons.public_rounded,
   DmNet.any => Icons.all_inclusive_rounded,
+  DmNet.ethernet => Icons.settings_ethernet_rounded,
+  DmNet.cellular => Icons.signal_cellular_alt_rounded,
+  DmNet.unknown => Icons.help_outline_rounded,
   null => Icons.signal_wifi_off_rounded,
 };
 
@@ -673,9 +676,9 @@ class _SearchField extends StatelessWidget {
 
 /// An app row: icon, name, month usage (Mobile/Wi-Fi), its tightest limit.
 Color _netColor(DmNet n) => switch (n) {
-  DmNet.mobile || DmNet.roaming => DmPalette.mobile,
+  DmNet.mobile || DmNet.roaming || DmNet.cellular => DmPalette.mobile,
   DmNet.wifi => DmPalette.wifi,
-  DmNet.any => AethColors.textSecondary,
+  DmNet.any || DmNet.ethernet || DmNet.unknown => AethColors.textSecondary,
 };
 
 class _UsageRow extends StatelessWidget {
@@ -1049,7 +1052,7 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
         final s = DmStrings.of(ctx);
         final sc = dmScale(ctx);
         final periods = more ? DmPeriod.values : simplePeriods;
-        final nets = more ? DmNet.values : simpleNets;
+        final nets = more ? kDmAndroidNets : simpleNets;
         final actions = more ? DmAction.values : simpleActions;
         return _sheet(ctx, [
           Text(initial.id.isEmpty ? s.g('addRule') : s.g('editRule'), style: dmText(ctx, 15, w: FontWeight.w700)),

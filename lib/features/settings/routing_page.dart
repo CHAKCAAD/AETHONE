@@ -94,7 +94,10 @@ class RoutingSettingsPage extends StatelessWidget {
 
         // ---- Tunnel apps (Android, tunnel mode) — 2026-12-21 (owner):
         // the page's SECOND row, opening its own page (app_tunnel_page). ----
-        if (Platform.isAndroid || debugShowAppTunnel) ...[
+        // Windows parity — per-app tunneling on Windows: the flow's owning
+        // executable (IP Helper owner tables), applied to the TUN and the
+        // System Proxy front alike.
+        if (Platform.isAndroid || Platform.isWindows || debugShowAppTunnel) ...[
           SizedBox(height: 24 * s),
           SubSectionCard(
             child: AppTunnelRow(
@@ -113,7 +116,9 @@ class RoutingSettingsPage extends StatelessWidget {
         // Android: the six hybrid protocols (v1.2: + the Lantern pair), each with its own app picks
         // and an Active / Not active state, so an inactive protocol can be
         // prepared ahead of time (configuring never activates it). ----
-        if (Platform.isAndroid || debugShowHybridRouting) ...[
+        // Windows parity — the same section drives the Windows routing
+        // engine (patched zeptun route callback + the system-proxy front).
+        if (Platform.isAndroid || Platform.isWindows || debugShowHybridRouting) ...[
           SizedBox(height: 24 * s),
           SubSectionHeading(
             icon: AppAssets.iconShuffle1,

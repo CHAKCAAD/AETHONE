@@ -18,6 +18,9 @@
 #include <flutter/plugin_registrar.h>
 #include <flutter/standard_method_codec.h>
 
+#include <windows.h>
+#include <commdlg.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -27,8 +30,12 @@
 #include <thread>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "desktop_shared/desktop_engine.h"
+#include "desktop_shared/route_policy.h"
+#include "desktop_shared/windows_env.h"
+#include "desktop_shared/windows_net_watch.h"
 #include "desktop_shared/lantern_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
@@ -76,11 +83,96 @@ void SetBool(flutter::EncodableMap& m, const char* key, bool value) {
   m[flutter::EncodableValue(key)] = flutter::EncodableValue(value);
 }
 
+// SDM S3.5 — byte counts and epoch-ms times need the full 64 bits.
+int64_t ArgInt64(const flutter::EncodableMap& args, const char* key, int64_t fallback) {
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr) return fallback;
+  if (std::holds_alternative<int32_t>(*v) || std::holds_alternative<int64_t>(*v)) return v->LongValue();
+  return fallback;
+}
+
 // r31 — string args arrive as UTF-8 std::string; the tray draws UTF-16.
 std::string ArgString(const flutter::EncodableMap& args, const char* key) {
   const flutter::EncodableValue* v = ArgValue(args, key);
   if (v == nullptr || !std::holds_alternative<std::string>(*v)) return "";
   return std::get<std::string>(*v);
+}
+
+
+// Windows parity — a list of strings argument (appTunnelApps).
+std::vector<std::string> ArgStringList(const flutter::EncodableMap& args,
+                                       const char* key) {
+  std::vector<std::string> out;
+  const flutter::EncodableValue* v = ArgValue(args, key);
+  if (v == nullptr || !std::holds_alternative<flutter::EncodableList>(*v)) {
+    return out;
+  }
+  for (const auto& item : std::get<flutter::EncodableList>(*v)) {
+    if (std::holds_alternative<std::string>(item)) {
+      out.push_back(std::get<std::string>(item));
+    }
+  }
+  return out;
+}
+
+// Windows parity — the routing status (JSON from the engine layer) as the
+// channel map the Dart side already reads on Android.
+flutter::EncodableValue JsonToEncodable(const aethone::routing::Json& j) {
+  using aethone::routing::Json;
+  switch (j.type) {
+    case Json::Type::kNull:
+      return flutter::EncodableValue();
+    case Json::Type::kBool:
+      return flutter::EncodableValue(j.b);
+    case Json::Type::kNumber:
+      return flutter::EncodableValue(static_cast<int64_t>(j.n));
+    case Json::Type::kString:
+      return flutter::EncodableValue(j.s);
+    case Json::Type::kArray: {
+      flutter::EncodableList list;
+      for (const auto& e : j.arr) list.push_back(JsonToEncodable(e));
+      return flutter::EncodableValue(list);
+    }
+    case Json::Type::kObject: {
+      flutter::EncodableMap map;
+      for (const auto& kv : j.obj) {
+        map[flutter::EncodableValue(kv.first)] = JsonToEncodable(kv.second);
+      }
+      return flutter::EncodableValue(map);
+    }
+  }
+  return flutter::EncodableValue();
+}
+
+// A JSON object from the engine layer as a channel map ({} on failure).
+flutter::EncodableMap JsonMap(const std::string& json) {
+  aethone::routing::Json j;
+  if (aethone::routing::ParseJson(json, &j)) {
+    const flutter::EncodableValue v = JsonToEncodable(j);
+    if (std::holds_alternative<flutter::EncodableMap>(v)) {
+      return std::get<flutter::EncodableMap>(v);
+    }
+  }
+  return flutter::EncodableMap();
+}
+
+flutter::EncodableMap RoutingStatusMap() {
+  aethone::routing::Json j;
+  if (aethone::routing::ParseJson(aethone::RoutingStatusJson(), &j)) {
+    const flutter::EncodableValue v = JsonToEncodable(j);
+    if (std::holds_alternative<flutter::EncodableMap>(v)) {
+      return std::get<flutter::EncodableMap>(v);
+    }
+  }
+  return flutter::EncodableMap();
+}
+
+// The session's routing policy from a start's args (startVpn and the
+// System Proxy mode's setSystemProxy carry the same keys as Android).
+void ApplyRoutingArgs(const flutter::EncodableMap& args, int defaultPort) {
+  aethone::SetRoutingConfig(ArgString(args, "hybridRouting"),
+                            ArgString(args, "appTunnelMode"),
+                            ArgStringList(args, "appTunnelApps"), defaultPort);
 }
 
 std::wstring Widen(const std::string& s) {
@@ -190,6 +282,38 @@ void RunOffPlatformThread(std::function<std::function<void()>()> work) {
       delete answer;  // the window is gone: the process is exiting
     }
   }).detach();
+}
+
+// Kill Switch stage 2 — the protectionStatus map (the Android
+// AethoneVpnService.protection() keys; lib/connection/protection_channel.dart
+// ProtectionStatus.fromMap). alwaysOn / lockdown do not exist on Windows:
+// null = unknown, never guessed.
+flutter::EncodableValue ProtectionMap() {
+  const aethone::ProtectionInfo p = aethone::ReadProtection();
+  flutter::EncodableMap out;
+  SetStr(out, "state", p.state);
+  SetBool(out, "killSwitch", p.killSwitch);
+  SetStr(out, "killSwitchSource", p.killSwitchSource);
+  SetBool(out, "tunSession", p.tunSession);
+  SetBool(out, "tunHold", p.tunHold);
+  SetBool(out, "tunHoldUnverified", false);
+  SetBool(out, "consentLost", false);
+  SetInt(out, "holdAdoptions", 0);
+  SetStr(out, "systemExclusions", "off");
+  out[flutter::EncodableValue("alwaysOn")] = flutter::EncodableValue();
+  out[flutter::EncodableValue("lockdown")] = flutter::EncodableValue();
+  SetStr(out, "level", p.level);
+  if (p.holdReason.empty()) {
+    out[flutter::EncodableValue("holdReason")] = flutter::EncodableValue();
+  } else {
+    SetStr(out, "holdReason", p.holdReason);
+  }
+  // Windows-only extras: the guard's own state and the honest error.
+  SetStr(out, "guard", p.guard);
+  SetBool(out, "guardLost", p.lost);
+  if (!p.error.empty()) SetStr(out, "error", p.error);
+  SetStr(out, "platform", "windows");
+  return flutter::EncodableValue(out);
 }
 
 void HandleMethodCall(
@@ -309,6 +433,17 @@ void HandleMethodCall(
     // r32 (item 13) — the routing area's composed routes text: its [direct]
     // CIDRs become TUN excludes, its suffixes stay DIRECT in the PAC.
     aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+    // Windows parity — the per-flow routing policy of this session (hybrid
+    // routes, per-app tunneling, the routing area) joins the TUN before its
+    // first packet; the same policy serves the system-proxy companion.
+    ApplyRoutingArgs(args, port);
+    // Phase 2 — Traffic Analytics books this session under its protocol.
+    aethone::SetAnalyticsProfile(ArgString(args, "analyticsProfile"));
+    // Kill Switch stage 2 — the child cores this session really runs (fixed
+    // names; the engine resolves them to the bundled binaries). Absent = an
+    // older Dart half: every bundled core on disk is permitted.
+    aethone::SetGuardCores(ArgStringList(args, "guardCores"),
+                           ArgValue(args, "guardCores") != nullptr);
     const aethone::TunnelStartResult res =
         aethone::StartTunnel(port, session, tcpOnly, socksStrict);
     switch (res.kind) {
@@ -323,19 +458,34 @@ void HandleMethodCall(
         Emit("down", 0, res.reason.c_str(), session);
         return;
       case aethone::TunnelStartKind::kError:
-        result->Error("tunnelStartFailed", res.reason);
+        // Kill Switch stage 2 — a guard that could not be armed (or could
+        // not permit the TUN) refuses the connection with its own code.
+        result->Error(res.reason.rfind("kill-switch-", 0) == 0
+                          ? "killSwitchArmFailed"
+                          : "tunnelStartFailed",
+                      res.reason);
         return;
     }
     return;
   }
   if (name == "stopVpn") {
-    const int session = aethone::StopTunnel();
-    result->Success();
+    // Kill Switch stage 2 — the Dart `_stopArgs` reason decides: reconnect /
+    // failure (absent = reconnect, the Android StopKind.parse rule) HOLD an
+    // armed guard; user / revoked / destroy release it.
+    const std::string reason = ArgString(args, "reason");
+    const int session =
+        aethone::StopTunnel(reason.empty() ? std::string("reconnect") : reason);
+    const aethone::ProtectionInfo p = aethone::ReadProtection();
+    flutter::EncodableMap out;
+    SetStr(out, "outcome", "stopped");
+    SetStr(out, "guard", p.guard);
+    result->Success(flutter::EncodableValue(out));
     Emit("down", 0, "destroy", session);
     return;
   }
   if (name == "vpnStatus") {
     const aethone::TunnelCounters c = aethone::ReadTunnelCounters();
+    const aethone::ProtectionInfo p = aethone::ReadProtection();
     flutter::EncodableMap out;
     SetBool(out, "running", c.running);
     if (c.running) {
@@ -343,7 +493,43 @@ void HandleMethodCall(
     } else {
       out[flutter::EncodableValue("port")] = flutter::EncodableValue();
     }
+    // Kill Switch stage 2 — the Android statusOf() fields: a protection
+    // hold is NOT a session (running=false, blocking=true + holdReason).
+    // A lost guard (BFE dropped it) is an error: never blocking, and never
+    // a protected connection.
+    SetBool(out, "blocking", p.blocking);
+    if (p.blocking) SetStr(out, "holdReason", p.holdReason);
+    if (p.state == "error") {
+      SetStr(out, "error", p.error);
+      SetBool(out, "guardLost", p.lost);
+    }
     result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- Kill Switch stage 2: the Android protection contract ----
+  if (name == "protectionStatus") {
+    result->Success(ProtectionMap());
+    return;
+  }
+  if (name == "setProtectionConfig") {
+    // Only the kill switch exists on Windows (systemExclusions is an
+    // Android VpnService concept and is ignored). The answer carries the
+    // AUTHORITATIVE native state, as on Android.
+    std::string err;
+    const flutter::EncodableValue* ks = ArgValue(args, "killSwitch");
+    if (ks != nullptr && std::holds_alternative<bool>(*ks)) {
+      err = aethone::SetKillSwitch(std::get<bool>(*ks));
+    }
+    flutter::EncodableValue status = ProtectionMap();
+    auto& m = std::get<flutter::EncodableMap>(status);
+    SetBool(m, "saved", true);
+    if (!err.empty()) SetStr(m, "applyError", err);
+    result->Success(status);
+    return;
+  }
+  if (name == "vpnTerminalFailure") {
+    aethone::GuardTerminalFailure();
+    result->Success();
     return;
   }
   if (name == "zeptunCounters") {
@@ -512,6 +698,22 @@ void HandleMethodCall(
   }
   // ---- v4.40: the system-proxy companion of the tunnel mode ----
   if (name == "setSystemProxy") {
+    // Windows parity — the System Proxy MODE (no TUN): the OS proxy points
+    // at the front (never the raw core port) and the front routes every
+    // request through the same policy engine as the tunnel. The mode's
+    // start carries the routing keys; a bare call (the v4.40 companion
+    // shape) keeps whatever policy is live.
+    if (ArgBool(args, "routing", false)) {
+      // Kill Switch stage 2 — the System Proxy MODE is not covered by the
+      // Kill Switch (it would cut every app that ignores the proxy), and
+      // that mode never stops through stopVpn: a guard still held from a
+      // Tunnel session is released here.
+      aethone::GuardSystemProxySession();
+      if (ArgValue(args, "directRoutes") != nullptr) {
+        aethone::SetDirectRoutes(ArgString(args, "directRoutes"));
+      }
+      ApplyRoutingArgs(args, ArgInt(args, "port", 0));
+    }
     const std::string err = aethone::SetSystemProxy(ArgInt(args, "port", 0));
     if (!err.empty()) {
       result->Error("systemProxyFailed", err);
@@ -526,6 +728,229 @@ void HandleMethodCall(
       result->Error("systemProxyFailed", err);
     } else {
       result->Success();
+    }
+    return;
+  }
+  // ---- Windows parity: hybrid routing, per-app picker, status ----
+  if (name == "hybridRoutingUpdate") {
+    const std::string err = aethone::HybridRoutingUpdate(ArgString(args, "policy"));
+    flutter::EncodableMap out = RoutingStatusMap();
+    SetBool(out, "ok", err.empty());
+    if (err.empty()) {
+      out[flutter::EncodableValue("error")] = flutter::EncodableValue();
+    } else {
+      SetStr(out, "error", err);
+    }
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  if (name == "hybridRoutingStatus") {
+    result->Success(flutter::EncodableValue(RoutingStatusMap()));
+    return;
+  }
+  if (name == "installedApps") {
+    // Enumerating processes + reading version resources can take a moment
+    // on a busy machine: done off the platform thread, answered back on it.
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      flutter::EncodableList list;
+      for (const auto& a : aethone::ListInstalledApps()) {
+        flutter::EncodableMap m;
+        SetStr(m, "package", a.path);
+        SetStr(m, "label", a.label);
+        SetBool(m, "system", a.system);
+        SetBool(m, "running", a.running);
+        list.push_back(flutter::EncodableValue(m));
+      }
+      return [shared, list]() { shared->Success(flutter::EncodableValue(list)); };
+    });
+    return;
+  }
+  // ---- Windows parity phase 2: Traffic Analytics (docs/traffic-analytics.md §5) ----
+  if (name == "trafficQuery") {
+    SharedResult shared(std::move(result));
+    const std::string q = ArgString(args, "query");
+    RunOffPlatformThread([shared, q]() -> std::function<void()> {
+      const std::string out = aethone::TrafficQueryJson(q.empty() ? "{}" : q);
+      return [shared, out]() {
+        if (out.empty()) {
+          shared->Success();
+        } else {
+          shared->Success(flutter::EncodableValue(out));
+        }
+      };
+    });
+    return;
+  }
+  if (name == "sdmStatus") {  // read-only diagnostics (SDM S2.5)
+    result->Success(flutter::EncodableValue(JsonMap(aethone::SdmStatusJson())));
+    return;
+  }
+  // ---- SDM S3.5 — quotas (desktop_engine.h). Reads answer at once from the
+  // published snapshot; a change runs one planner cycle off the platform
+  // thread and answers the new state (or {"error":reason}).
+  if (name == "sdmQuotaState") {
+    result->Success(flutter::EncodableValue(aethone::SdmQuotaStateJson()));
+    return;
+  }
+  if (name == "sdmOverview") {
+    SharedResult shared(std::move(result));
+    const std::string period = ArgString(args, "period");
+    const int weekStart = ArgInt(args, "weekStart", 7);
+    const int days = ArgInt(args, "days", 30);
+    RunOffPlatformThread([shared, period, weekStart, days]() -> std::function<void()> {
+      const std::string out = aethone::SdmOverviewJson(period.empty() ? "day" : period, weekStart, days);
+      return [shared, out]() { shared->Success(flutter::EncodableValue(out)); };
+    });
+    return;
+  }
+  if (name == "sdmQuotaHistory") {
+    result->Success(flutter::EncodableValue(
+        aethone::SdmQuotaHistoryJson(ArgString(args, "app"), ArgInt(args, "limit", 100))));
+    return;
+  }
+  if (name == "sdmUpsertRule" || name == "sdmRuleOp" || name == "sdmGrant" || name == "sdmSetExempt" ||
+      name == "sdmSetScope" || name == "sdmSetSwitches") {
+    SharedResult shared(std::move(result));
+    const std::string method = name;
+    aethone::SdmRuleInput rule;
+    rule.id = ArgString(args, "id");
+    rule.app = ArgString(args, "app");
+    rule.limitBytes = ArgInt64(args, "limit", 0);
+    rule.period = ArgString(args, "period");
+    rule.net = ArgString(args, "net");
+    rule.cost = ArgString(args, "cost");
+    rule.action = ArgString(args, "action");
+    rule.enabled = ArgBool(args, "enabled", true);
+    rule.startDay = ArgInt(args, "startDay", 1);
+    rule.weekStart = ArgInt(args, "weekStart", 7);
+    rule.customFrom = ArgInt64(args, "customFrom", 0);
+    rule.customTo = ArgInt64(args, "customTo", 0);
+    if (const flutter::EncodableValue* tl = ArgValue(args, "thresholds")) {
+      if (std::holds_alternative<flutter::EncodableList>(*tl)) {
+        for (const flutter::EncodableValue& t : std::get<flutter::EncodableList>(*tl)) {
+          if (std::holds_alternative<int32_t>(t) || std::holds_alternative<int64_t>(t)) {
+            rule.thresholds.push_back(static_cast<int>(t.LongValue()));
+          }
+        }
+      }
+    }
+    const std::string op = ArgString(args, "op");
+    const std::string kind = ArgString(args, "kind");
+    const int64_t value = ArgInt64(args, "value", 0);
+    const int64_t bytes = ArgInt64(args, "bytes", 0);
+    const std::vector<std::string> apps = ArgStringList(args, "apps");
+    // S3.6: a switch the request does not carry (or carries with another
+    // type) is -1 = keep; a partial request never resets the others
+    auto tri = [&](const char* key) {
+      const flutter::EncodableValue* v = ArgValue(args, key);
+      if (v == nullptr || !std::holds_alternative<bool>(*v)) return -1;
+      return std::get<bool>(*v) ? 1 : 0;
+    };
+    const int sw[5] = {tri("enforce"), tri("atLeastMayBlock"), tri("holdVerified"), tri("ipv6Owner"),
+                       tri("endOpenFlows")};
+    RunOffPlatformThread([shared, method, rule, op, kind, value, bytes, apps, sw]() -> std::function<void()> {
+      // every change answers the engine's own result: the new state, or
+      // {"error":reason} (desktop_engine.h) — never a success it did not get
+      std::string out;
+      if (method == "sdmUpsertRule") {
+        out = aethone::SdmUpsertRuleJson(rule);
+      } else if (method == "sdmRuleOp") {
+        out = aethone::SdmRuleOpJson(op, rule.id, value);
+      } else if (method == "sdmGrant") {
+        out = aethone::SdmGrantJson(rule.id, kind, bytes);
+      } else if (method == "sdmSetExempt") {
+        out = aethone::SdmSetExemptJson(apps);
+      } else if (method == "sdmSetScope") {
+        out = aethone::SdmSetScopeJson(apps);
+      } else {
+        out = aethone::SdmSetSwitchesJson(sw[0], sw[1], sw[2], sw[3], sw[4]);
+      }
+      return [shared, out]() { shared->Success(flutter::EncodableValue(out)); };
+    });
+    return;
+  }
+  if (name == "trafficLive") {
+    result->Success(flutter::EncodableValue(JsonMap(aethone::TrafficLiveJson())));
+    return;
+  }
+  if (name == "trafficConfig") {
+    auto tri = [&](const char* key) {
+      const flutter::EncodableValue* v = ArgValue(args, key);
+      if (v == nullptr || !std::holds_alternative<bool>(*v)) return -1;
+      return std::get<bool>(*v) ? 1 : 0;
+    };
+    const int retention = ArgInt(args, "retentionDays", -1);
+    result->Success(flutter::EncodableValue(JsonMap(
+        aethone::TrafficConfigure(tri("enabled"), tri("domains"), retention))));
+    return;
+  }
+  if (name == "trafficClear") {
+    aethone::TrafficClear();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (name == "trafficLabels") {
+    SharedResult shared(std::move(result));
+    const std::vector<std::string> apps = ArgStringList(args, "apps");
+    RunOffPlatformThread([shared, apps]() -> std::function<void()> {
+      flutter::EncodableMap m;
+      for (const auto& a : apps) {
+        if (a.empty() || a[0] == '~') continue;
+        SetStr(m, a.c_str(), aethone::AppLabelOf(a));
+      }
+      return [shared, m]() { shared->Success(flutter::EncodableValue(m)); };
+    });
+    return;
+  }
+  if (name == "trafficExport") {
+    // The system «Save as» picker (comdlg32) on the platform thread, then
+    // the export written as UTF-8. Cancel = {ok:false}, never an error.
+    const std::string format = ArgString(args, "format") == "json" ? "json" : "csv";
+    wchar_t file[MAX_PATH] = L"";
+    wcscpy_s(file, format == "json" ? L"aethone-traffic.json" : L"aethone-traffic.csv");
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = format == "json" ? L"JSON\0*.json\0" : L"CSV\0*.csv\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = format == "json" ? L"json" : L"csv";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    flutter::EncodableMap out;
+    bool ok = false;
+    if (GetSaveFileNameW(&ofn)) {
+      const std::string text = aethone::TrafficExport(format);
+      FILE* f = _wfopen(file, L"wb");
+      if (f != nullptr) {
+        ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+        fclose(f);
+      }
+    }
+    SetBool(out, "ok", ok);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+  // ---- Windows parity phase 2: IAPE / AHRE environment signals ----
+  if (name == "networkContext") {
+    SharedResult shared(std::move(result));
+    const std::string files = aethone::Paths().filesDir;
+    RunOffPlatformThread([shared, files]() -> std::function<void()> {
+      flutter::EncodableMap m = JsonMap(aethone::winenv::NetworkContextJson(files));
+      return [shared, m]() { shared->Success(flutter::EncodableValue(m)); };
+    });
+    return;
+  }
+  if (name == "powerState") {
+    result->Success(flutter::EncodableValue(JsonMap(aethone::winenv::PowerStateJson())));
+    return;
+  }
+  if (name == "processCpuMs") {
+    const int64_t ms = aethone::winenv::ProcessCpuMs();
+    if (ms < 0) {
+      result->Success();
+    } else {
+      result->Success(flutter::EncodableValue(ms));
     }
     return;
   }
@@ -578,6 +1003,29 @@ void RegisterEngineChannel(FlutterDesktopPluginRegistrarRef registrar) {
   // v4.40 — the tray menu's «قطع و وصل اتصال» entry forwards into Dart
   // (the connection state machine lives there).
   TrayController::Instance()->SetToggleConnectionCallback(&EmitTrayToggle);
+  // Windows parity phase 3 — the settled physical-network changes reach
+  // network_recovery.dart exactly like Android's NetworkWatch events
+  // (onNetworkEvent: change / present / captive / validated / transport).
+  std::string watch_err;
+  const HWND target = g_dispatch_window;
+  if (!aethone::winnetwatch::Start(
+          aethone::Paths().filesDir,
+          [target](const std::string& json) {
+            if (target == nullptr) return;
+            auto* task = new std::function<void()>([json]() {
+              if (g_channel == nullptr) return;
+              g_channel->InvokeMethod(
+                  "onNetworkEvent",
+                  std::make_unique<flutter::EncodableValue>(JsonMap(json)));
+            });
+            if (!PostMessageW(target, kRunOnPlatformThread, 0,
+                              reinterpret_cast<LPARAM>(task))) {
+              delete task;
+            }
+          },
+          &watch_err)) {
+    fprintf(stderr, "net-watch: not started (%s)\n", watch_err.c_str());
+  }
 }
 
 void RegisterMainWindowForChannel(HWND window) {
@@ -595,6 +1043,7 @@ bool NotifyWindowCloseRequested() {
 
 void UnregisterEngineChannel() {
   // The channel lives with the process; only the emitting pointer is nulled.
+  aethone::winnetwatch::Stop();
   g_channel = nullptr;
 }
 

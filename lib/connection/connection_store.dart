@@ -592,9 +592,13 @@ class ConnectionStore extends ChangeNotifier
 
   /// True when a hybrid tunnel of [profile] is up right now (the rules
   /// apply live instead of at the next connect).
+  ///
+  /// Windows parity — the System Proxy mode routes through the same native
+  /// engine (the front), so its rules apply live too.
   bool hybridLive(ProtocolId profile) =>
       _machine.current == VpnState.connected &&
-      connectionMode == ConnectionMode.tunnel &&
+      (connectionMode == ConnectionMode.tunnel ||
+          (Platform.isWindows && coreSettings.systemProxy)) &&
       effectiveProtocol == profile;
 
   Future<void> pushHybridRules() async {

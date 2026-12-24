@@ -39,7 +39,9 @@ import '../../connection/app_catalog.dart';
 import '../../datamanager/dm_client.dart';
 import '../../datamanager/dm_models.dart';
 import '../../datamanager/dm_strings.dart';
+import '../../datamanager/sdm_win_client.dart';
 import '../datamanager/data_manager_page.dart' show DmAppDetailPage, DmDeviceCard, DmLimitsView;
+import '../datamanager/win_quota_view.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
@@ -481,6 +483,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   late int _tab = widget.initialTab;
 
   bool get _dm => (widget.dmClient ?? DmClient.instance).supported;
+  // Windows (SDM S3.5): the same two tabs; «Limits» is the desktop quota view
+  bool get _win => !_dm && SdmWinClient.instance.supported;
 
   @override
   Future<TrafficSummary?> fetch(RangeWindow w) => TrafficClient.instance.query(w, compare: true);
@@ -533,7 +537,7 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
         final w = range.window;
         final x = sum;
         final tabs = <Widget>[
-          if (_dm) ...[
+          if (_dm || _win) ...[
             SettingSegmented<int>(
               keyId: 'hub-tab',
               options: [(0, dms.g('tabUsage')), (1, dms.g('tabLimits'))],
@@ -543,6 +547,13 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
             SizedBox(height: 14 * s),
           ],
         ];
+        if (_win && _tab == 1) {
+          return _dir(context, [
+            ...tabs,
+            const WinQuotaView(key: ValueKey('hub-win-quotas')),
+            SizedBox(height: 24 * s),
+          ]);
+        }
         if (_dm && _tab == 1) {
           return _dir(context, [
             ...tabs,

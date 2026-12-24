@@ -316,6 +316,7 @@ class CoreSettings {
     this.lanternConnectSecs = 180,
     this.lanternUdp = true,
     this.lanternStrictSocks = true,
+    this.systemProxy = false,
     // v1.0.1 — the combined Tor and Psiphon modes' AETHER leg defaults to
     // MASQUE (owner decree: «پروتکل دیفالت حالت های ترکیبی سایفون و تور
     // رو هم ماسک قرار بده») — the v4.31c WireGuard leg default retired.
@@ -529,6 +530,13 @@ class CoreSettings {
   /// at once instead of waiting on a UDP path.
   bool lanternUdp;
 
+  /// Windows parity (2026-12-21) — the System Proxy connection mode: with
+  /// [ConnectionMode.proxy] on Windows, the OS proxy points at AETHONE's
+  /// routing front (never at a core's raw port) for the session, and the
+  /// previous Windows proxy state is restored on disconnect / exit. Off
+  /// (default) keeps the plain local-SOCKS proxy mode. Ignored elsewhere.
+  bool systemProxy;
+
   /// Lantern tunnel — zeptun speaks strictly sequential SOCKS5 to the
   /// sidecar (`pipeline = false` + `optimistic_data = false`), the same
   /// shape Telegram's own SOCKS client uses on 1822 (owner round: the
@@ -730,6 +738,7 @@ class CoreSettings {
         'torLog': torLog.name,
         'lanternConnectSecs': lanternConnectSecs,
         'lanternUdp': lanternUdp,
+        'systemProxy': systemProxy,
         'lanternStrictSocks': lanternStrictSocks,
         'torLegProtocol': torLegProtocol.name,
         'psiphonLegProtocol': psiphonLegProtocol.name,
@@ -892,6 +901,7 @@ class CoreSettings {
       s.lanternConnectSecs = (m['lanternConnectSecs'] as int).clamp(30, 300);
     }
     if (m['lanternUdp'] is bool) s.lanternUdp = m['lanternUdp'];
+    if (m['systemProxy'] is bool) s.systemProxy = m['systemProxy'];
     if (m['lanternStrictSocks'] is bool) {
       s.lanternStrictSocks = m['lanternStrictSocks'];
     }

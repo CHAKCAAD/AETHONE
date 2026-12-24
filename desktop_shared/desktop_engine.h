@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace aethone {
 
@@ -119,7 +120,12 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
 
 // The hardened stop (requestStop twin): generation bump + synchronous
 // teardown. Returns the session id the `down` event should echo.
-int StopTunnel();
+// Kill Switch stage 2 (Windows): `reason` is the Dart `_stopArgs` reason
+// (user | reconnect | failure | …, absent = reconnect on the channel). A
+// reconnect / failure stop HOLDS an armed guard (TUN permit removed, every
+// other app blocked); user / revoked / destroy release it. The default
+// ("user") keeps the old full teardown for every other caller.
+int StopTunnel(const std::string& reason = "user");
 
 // ---- v4.37: the Linux privilege bring-up (Polkit helper) ----------------
 //
@@ -258,6 +264,147 @@ bool SystemProxyBackupExists();
 // the OS's own truth (the settings toggle reads it at open).
 std::string SetAutoStart(bool enabled);
 bool AutoStartIsEnabled();
+
+
+// ---- Windows parity: the per-flow routing engine ---------------------------
+// One policy (desktop_routing.h) drives BOTH Windows data paths: the TUN
+// (patched zeptun route callback, installed between create and start) and
+// the system-proxy front. Call SetRoutingConfig BEFORE StartTunnel /
+// SetSystemProxy of a session; SetDirectRoutes feeds its routing area.
+// hybridJson = HybridRouting.policyJson ("" for a single-tunnel protocol);
+// appMode = all | allow | disallow; apps = executables (name.exe or a full
+// path). No-ops off Windows.
+void SetRoutingConfig(const std::string& hybridJson, const std::string& appMode,
+                      const std::vector<std::string>& apps, int defaultPort);
+// Live hybrid rule update: "" on success, else "invalid-policy" /
+// "not-running" / "profile-mismatch" (the Android HybridRouter contract).
+std::string HybridRoutingUpdate(const std::string& policyJson);
+// The hybridRoutingStatus map as a JSON object.
+std::string RoutingStatusJson();
+
+struct DesktopAppInfo {
+  std::string path;   // lower-cased image path: the rule / picker value
+  std::string label;
+  bool system;
+  bool running;
+};
+// The `installedApps` picker list (Windows; empty elsewhere).
+std::vector<DesktopAppInfo> ListInstalledApps();
+
+// ---- Windows parity phase 2: Traffic Analytics (traffic_ledger.h) --------
+// The Android trafficQuery / trafficLive / trafficConfig / trafficClear
+// contract (docs/traffic-analytics.md §5). Sessions start and end with the
+// routed TUN (zeptun meter) or the System Proxy front; the ledger persists
+// in <filesDir>/traffic.tsv. Empty / not-running answers off Windows.
+void SetAnalyticsProfile(const std::string& profile);
+std::string TrafficQueryJson(const std::string& query);
+std::string TrafficLiveJson();
+// -1 = keep; returns the config JSON.
+std::string TrafficConfigure(int enabled, int domains, int retentionDays);
+void TrafficClear();
+// format: csv | json
+std::string TrafficExport(const std::string& format);
+// The display label of an executable path (FileDescription, else its name).
+std::string AppLabelOf(const std::string& path);
+
+// ---- Smart Data Manager S2.5 (Windows; desktop_shared/sdm_windows.h) -----
+// The measurement service runs for the whole life of the app process (not
+// only while connected): a closed AETHONE is a coverage gap, never zero.
+// It measures only — no route, rule or connection changes. Off Windows
+// every call is a no-op and the status says {"running":false}.
+void SdmStart();
+void SdmStop();
+// Read-only diagnostics: ETW state and why it is not measuring, the network
+// verdict, time zone, store state, meter counters, CPU / RAM of this process,
+// and (during a System Proxy session) the apps that reached the network
+// around the proxy. App paths only: no domain, address or SSID.
+std::string SdmStatusJson();
+
+// ---- Smart Data Manager S3.5 — quotas (desktop_shared/sdm_controller.h) ----
+// The quota state: rules with their status (figure, quality, state,
+// forecast), the plan per app (block / would-block, mechanism, coverage,
+// the reasons), grants, exemptions, the enforcement switches (all OFF by
+// default) and what the enforcement really covers now. Off Windows
+// {"ready":false}.
+std::string SdmQuotaStateJson();
+// usage overview: period day | week | month, weekStart 1..7 (7 = Saturday),
+// `days` daily points (sdm_insights JSON; never "exact" for a partial figure)
+std::string SdmOverviewJson(const std::string& period, int weekStart, int days);
+// newest first; app "" = all
+std::string SdmQuotaHistoryJson(const std::string& app, int limit);
+struct SdmRuleInput {
+  std::string id, app;          // app = the executable's full path
+  int64_t limitBytes = 0;
+  std::string period = "DAILY";  // DAILY | WEEKLY | MONTHLY | BILLING | CUSTOM
+  std::string net = "ANY";       // ANY | WIFI | ETHERNET | CELLULAR
+  std::string cost = "ANY";      // ANY | METERED | UNMETERED
+  std::string action = "NOTIFY";  // NOTIFY | BLOCK
+  bool enabled = true;
+  int startDay = 1, weekStart = 7;
+  int64_t customFrom = 0, customTo = 0;
+  std::vector<int> thresholds;  // empty = 80, 100
+};
+// ---- S3.6: every change answers the channel directly ----
+// Each returns the NEW quota state JSON (as SdmQuotaStateJson) when the
+// change was applied, else {"error":reason}. A change is applied, planned
+// and answered under the service lock, so it never races SdmStop: with the
+// service stopped the answer is {"error":"not-running"} and nothing changed.
+// Reasons: not-running | unsupported | id | app | limit | period | net |
+// cost | action | op | no-such-rule | no-such-grant | grant-refused |
+// protected-app | duplicate-scope | ... (sdm_config Upsert reasons).
+std::string SdmUpsertRuleJson(const SdmRuleInput& rule);
+// op: delete | enable (value 0/1) | pause (value = until, epoch ms) |
+// cancelGrant (value = grant id; id unused)
+std::string SdmRuleOpJson(const std::string& op, const std::string& id, int64_t value);
+// kind: release-15m | release-1h | release-day | release-reset | extra
+std::string SdmGrantJson(const std::string& ruleId, const std::string& kind, int64_t extraBytes);
+std::string SdmSetExemptJson(const std::vector<std::string>& apps);
+// S3.8 selective enforcement: the whole set of apps (full executable paths)
+// the user explicitly allowed AETHONE to block. Empty by default; nothing
+// outside it is ever refused. Refused as a whole: app (empty / relative /
+// reserved) | protected-app (AETHONE itself or a Windows component).
+// Independent of routing rules / app tunneling; changes nothing else.
+std::string SdmSetScopeJson(const std::vector<std::string>& apps);
+// D1 enforce, D3 at-least may block, D2 hold verified, D5 IPv6 owner, D6 end
+// open flows: 1 on, 0 off, -1 keep the current value (a partial request never
+// resets the switches it did not name). S3.8: D5 / D6 are not approved in
+// this build — a request to switch either ON is refused as a whole
+// (d5-not-approved | d6-not-approved); switching them off is always allowed.
+std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows);
+
+// ---- Kill Switch stage 2 (Windows, option D; docs/windows-killswitch.md) --
+// The guard (windows_guard.h) follows the Tunnel-mode session, driven by the
+// pure lifecycle in guard_lifecycle.h. Off Windows every call is a no-op and
+// the status says "off".
+//
+// The child cores this session really runs (startVpn `guardCores`: psiphon /
+// lyrebird / lantern / tor — fixed names, resolved to the bundled binaries).
+// declared=false = an older Dart half: every bundled core on disk.
+void SetGuardCores(const std::vector<std::string>& names, bool declared);
+// setProtectionConfig(killSwitch): on arms at the next connect (or now, for
+// a live TUN session); off releases. "" on success, else why the live arm
+// failed (the status then reports error, never protected).
+std::string SetKillSwitch(bool on);
+// vpnTerminalFailure: a reconnect hold becomes a failure hold.
+void GuardTerminalFailure();
+// A System Proxy session starts: the Kill Switch is Tunnel-only, so a held
+// guard is released (the proxy mode never stops through stopVpn).
+void GuardSystemProxySession();
+
+struct ProtectionInfo {
+  std::string state = "off";  // protected | blocking | error | starting | off
+  std::string level = "none";  // app-kill-switch | none
+  bool killSwitch = false;
+  std::string killSwitchSource = "default";  // stored | default
+  std::string guard = "off";  // off | armed | holding | lost | failed
+  std::string holdReason;     // "" = none
+  std::string error;
+  bool tunSession = false;
+  bool tunHold = false;
+  bool blocking = false;
+  bool lost = false;
+};
+ProtectionInfo ReadProtection();
 
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,

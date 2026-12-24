@@ -4,7 +4,10 @@
 // construction: every size_t -> int narrowing is an explicit cast, no
 // exceptions (_HAS_EXCEPTIONS=0), no deprecated Winsock calls.
 #include "windows_net.h"
+#include "socks_udp.h"
 #include "proxy_text.h"
+#include "desktop_routing.h"     // Windows parity — the shared routing policy
+#include "flow_owner_windows.h"  // Windows parity — who opened the connection
 
 // Winsock before windows.h (otherwise windows.h drags the old winsock.h in).
 #include <winsock2.h>
@@ -19,6 +22,8 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <map>
+#include <functional>
 #include <set>
 #include <string>
 #include <thread>
@@ -315,6 +320,11 @@ std::atomic<int> g_pac_front_port{0};
 std::mutex g_pac_rules_mutex;
 std::vector<std::string> g_pac_direct;  // r32 — the [direct] suffixes
 
+int PacServerPortForGuard() {
+  std::lock_guard<std::mutex> lock(g_pac_mutex);
+  return g_pac_port;
+}
+
 void PacServe(SOCKET listener) {
   for (;;) {
     SOCKET c = accept(listener, nullptr, nullptr);
@@ -449,6 +459,121 @@ void Pump(SOCKET a, SOCKET b) {
 
 // One SOCKS5 client: no-auth greeting, CONNECT only (the cores' upstream
 // dials are TCP: arti's channel proxy and psiphon's UpstreamProxyURL).
+// Phase 2 — SOCKS5 UDP ASSOCIATE for the bypass relay: the datagrams of a
+// flow the routing engine sent DIRECT leave through a UDP socket pinned to
+// the physical uplink (IP_UNICAST_IF), names resolved over the physical
+// adapter's DNS. Only loopback clients are served, the association is
+// locked to the first client endpoint, and it lives exactly as long as its
+// TCP control connection (RFC 1928 §7) or 120 s without a datagram.
+// IPv4 only (the TUN is IPv4; v6 is blocked by the strict WFP filters).
+void RelayUdpAssociate(SOCKET c, const std::function<void(unsigned char, const sockaddr_in*)>& reply) {
+  const NET_IFINDEX idx = BestPhysicalIndex(AF_INET);
+  SOCKET local = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  SOCKET out = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  auto done = [&]() {
+    if (local != INVALID_SOCKET) CloseTracked(local);
+    if (out != INVALID_SOCKET) CloseTracked(out);
+  };
+  if (local != INVALID_SOCKET) TrackSocket(local);
+  if (out != INVALID_SOCKET) TrackSocket(out);
+  sockaddr_in bound{};
+  bound.sin_family = AF_INET;
+  bound.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  int blen = sizeof(bound);
+  if (idx == 0 || local == INVALID_SOCKET || out == INVALID_SOCKET ||
+      bind(local, reinterpret_cast<sockaddr*>(&bound), sizeof(bound)) != 0 ||
+      getsockname(local, reinterpret_cast<sockaddr*>(&bound), &blen) != 0 ||
+      !PinToInterface(out, AF_INET, idx)) {
+    reply(0x01, nullptr);
+    done();
+    return;
+  }
+  sockaddr_in any{};
+  any.sin_family = AF_INET;
+  bind(out, reinterpret_cast<sockaddr*>(&any), sizeof(any));
+  reply(0x00, &bound);
+  sockaddr_in client{};
+  bool locked = false;
+  std::map<std::string, in_addr> names;  // per-association resolve cache
+  std::vector<char> buf(64 * 1024 + 300);
+  for (;;) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(c, &rd);
+    FD_SET(local, &rd);
+    FD_SET(out, &rd);
+    timeval tv{120, 0};
+    if (select(0, &rd, nullptr, nullptr, &tv) <= 0) break;
+    if (FD_ISSET(c, &rd)) {
+      char x;
+      if (recv(c, &x, 1, 0) <= 0) break;  // control closed = association over
+    }
+    if (FD_ISSET(local, &rd)) {
+      sockaddr_in from{};
+      int flen = sizeof(from);
+      const int n = recvfrom(local, buf.data(), static_cast<int>(buf.size()), 0,
+                             reinterpret_cast<sockaddr*>(&from), &flen);
+      if (n > 0 && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+          (!locked || (from.sin_port == client.sin_port))) {
+        if (!locked) {
+          client = from;
+          locked = true;
+        }
+        const auto g = socksudp::Parse(reinterpret_cast<const uint8_t*>(buf.data()),
+                                       static_cast<size_t>(n));
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        bool have = false;
+        if (g.ok && g.atyp == 1) {
+          std::memcpy(&to.sin_addr, g.v4, 4);
+          have = true;
+        } else if (g.ok && g.atyp == 3) {
+          auto it = names.find(g.name);
+          if (it != names.end()) {
+            to.sin_addr = it->second;
+            have = true;
+          } else {
+            std::vector<in_addr> addrs;
+            in_addr lit{};
+            if (inet_pton(AF_INET, g.name.c_str(), &lit) == 1) {
+              addrs.push_back(lit);
+            } else {
+              ResolvePhysical(g.name, idx, &addrs);
+            }
+            if (!addrs.empty() && names.size() < 256) {
+              names[g.name] = addrs.front();
+            }
+            if (!addrs.empty()) {
+              to.sin_addr = addrs.front();
+              have = true;
+            }
+          }
+        }
+        if (have) {
+          to.sin_port = htons(g.port);
+          sendto(out, buf.data() + g.payload, n - static_cast<int>(g.payload), 0,
+                 reinterpret_cast<sockaddr*>(&to), sizeof(to));
+        }
+      }
+    }
+    if (FD_ISSET(out, &rd) && locked) {
+      sockaddr_in from{};
+      int flen = sizeof(from);
+      const int n = recvfrom(out, buf.data() + 10, static_cast<int>(buf.size()) - 10, 0,
+                             reinterpret_cast<sockaddr*>(&from), &flen);
+      if (n > 0 && from.sin_family == AF_INET) {
+        uint8_t a[4];
+        std::memcpy(a, &from.sin_addr, 4);
+        const std::string h = socksudp::HeaderV4(a, ntohs(from.sin_port));
+        std::memcpy(buf.data(), h.data(), 10);
+        sendto(local, buf.data(), n + 10, 0, reinterpret_cast<sockaddr*>(&client),
+               sizeof(client));
+      }
+    }
+  }
+  done();
+}
+
 void RelayClient(SOCKET c) {
   unsigned char hdr[2];
   SOCKET up = INVALID_SOCKET;
@@ -469,7 +594,27 @@ void RelayClient(SOCKET c) {
       const char r[10] = {5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
       SendAll(c, r, 10);
     };
-    if (req[1] != 1) {  // CONNECT only
+    if (req[1] == 3) {  // Phase 2: UDP ASSOCIATE
+      // DST.ADDR / DST.PORT of the request: the client's hint, skipped.
+      size_t skip = req[3] == 1 ? 6 : (req[3] == 4 ? 18 : 0);
+      if (req[3] == 3) {
+        unsigned char nlen = 0;
+        if (!RecvExact(c, reinterpret_cast<char*>(&nlen), 1, 10000)) break;
+        skip = static_cast<size_t>(nlen) + 2;
+      }
+      char junk[300];
+      if (skip == 0 || !RecvExact(c, junk, static_cast<int>(skip), 10000)) break;
+      RelayUdpAssociate(c, [&](unsigned char code, const sockaddr_in* at) {
+        char r[10] = {5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
+        if (at != nullptr) {
+          std::memcpy(r + 4, &at->sin_addr, 4);
+          std::memcpy(r + 8, &at->sin_port, 2);
+        }
+        SendAll(c, r, 10);
+      });
+      break;
+    }
+    if (req[1] != 1) {  // CONNECT or UDP ASSOCIATE only
       reply(0x07);
       break;
     }
@@ -544,10 +689,42 @@ void RelayClient(SOCKET c) {
   CloseTracked(c);
 }
 
+// Kill Switch (option D): while the guard is armed the relay is the one
+// path out of the machine that is not the tunnel (aethone.exe is permitted
+// by the guard). It must then serve ONLY this process (zeptun's in-process
+// dial for direct flows): any other local program could otherwise use the
+// loopback SOCKS port to leave the physical NIC around the kill switch.
+std::atomic<bool> g_relay_own_only{false};
+
+bool RelayClientIsOwnProcess(SOCKET c) {
+  sockaddr_in peer{};
+  int len = sizeof(peer);
+  if (getpeername(c, reinterpret_cast<sockaddr*>(&peer), &len) != 0) return false;
+  const std::string owner = LoopbackClientOwnerPath(ntohs(peer.sin_port),
+                                                    static_cast<uint16_t>(g_relay_port));
+  if (owner.empty()) return false;  // unknown owner: refused (fail closed)
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  std::string me;
+  for (DWORD i = 0; i < n; ++i) {
+    const wchar_t ch = self[i];
+    me += static_cast<char>(ch < 0x80 ? towlower(ch) : '?');
+  }
+  // LoopbackClientOwnerPath answers the lower-cased image path.
+  return owner.size() == me.size() &&
+         std::equal(owner.begin(), owner.end(), me.begin(), [](char a, char b) {
+           return b == '?' || a == b;
+         });
+}
+
 void RelayServe(SOCKET listener) {
   for (;;) {
     SOCKET c = accept(listener, nullptr, nullptr);
     if (c == INVALID_SOCKET) return;  // closed by BypassRelayStop
+    if (g_relay_own_only.load() && !RelayClientIsOwnProcess(c)) {
+      closesocket(c);
+      continue;
+    }
     TrackSocket(c);
     std::thread(RelayClient, c).detach();
   }
@@ -589,8 +766,8 @@ void FrontClose(SOCKET s) {
 // SOCKS5 CONNECT through the core's listener. `host` is a name or an IP
 // literal (v4 or v6, brackets stripped). Returns the connected socket or
 // INVALID_SOCKET.
-SOCKET DialCore(const std::string& host, int port) {
-  const int core = g_front_upstream.load();
+SOCKET DialCore(const std::string& host, int port, int upstreamPort = 0) {
+  const int core = upstreamPort > 0 ? upstreamPort : g_front_upstream.load();
   if (core <= 0 || host.empty() || host.size() > 255 || port <= 0 ||
       port > 65535) {
     return INVALID_SOCKET;
@@ -748,51 +925,180 @@ DirectDial DialDirectPhysical(const std::string& host, int port, SOCKET* out,
   return DirectDial::kConnectFailed;
 }
 
-// The front's one dial: a [direct] match (that no [block] rule overrides)
-// goes out over the physical uplink; everything else goes to the core.
-// A name the physical DNS cannot resolve falls back to the core (the
-// tunnel still reaches it); a direct connect that fails stays failed, as on
-// Android.
-SOCKET FrontDial(const std::string& host, int port) {
+// Windows parity — the request as the routing engine sees it.
+struct FrontRequestCtx {
+  uint16_t clientPort = 0;  // the app's loopback source port (0 = unknown)
+  // Phase 2 — Traffic Analytics: who / where this request went (filled by
+  // FrontDial, reported by FrontPump through the meter hook).
+  std::string app, route, domain;
+  bool metered = false;
+};
+
+std::atomic<FrontMeterFn> g_front_meter{nullptr};
+std::atomic<FrontQuotaFn> g_front_quota{nullptr};
+
+// Our own loopback listeners are never a proxy TARGET: a request for the
+// front / PAC / relay port would dial back into this process forever (the
+// routing loop guard). Any other loopback target is the user's own local
+// service and stays a plain loopback dial.
+bool IsOwnListener(const std::string& host, int port) {
+  if (host != "127.0.0.1" && host != "localhost" && host != "::1") return false;
+  return port == ProxyFrontPort() || port == BypassRelayPort() ||
+         port == PacServerPortForGuard();
+}
+
+SOCKET DialDirectOrFail(const std::string& host, int port, bool* resolveFailed) {
+  SOCKET s = INVALID_SOCKET;
+  std::string why;
+  const DirectDial r = DialDirectPhysical(host, port, &s, &why);
+  *resolveFailed = r == DirectDial::kResolveFailed;
+  if (r == DirectDial::kOk) {
+    BOOL nodelay = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay),
+               sizeof(nodelay));
+    return s;
+  }
+  Log("proxy-front: direct " + host + ":" + std::to_string(port) + " failed (" + why + ")");
+  return INVALID_SOCKET;
+}
+
+// The front's one dial. With a live routing policy (routing::Current —
+// installed by the System Proxy mode and by every Windows tunnel) the
+// SAME engine as the TUN decides: per-app tunneling, [block] / [direct],
+// the hybrid app / domain / wildcard / CIDR rules and the default route;
+// the chosen tunnel's own listener is dialled. Without one, the r32
+// behaviour: [direct] matches over the physical uplink, the rest to the
+// core. A refused request stays refused (fail-closed): never re-routed,
+// never sent direct.
+SOCKET FrontDial(const std::string& host, int port, FrontRequestCtx& ctx) {
+  if (IsOwnListener(host, port)) {
+    Log("proxy-front: refused a request for our own listener " + host + ":" +
+        std::to_string(port) + " (loop guard)");
+    return INVALID_SOCKET;
+  }
+  // SDM S3.5 (D1): a data quota refuses the app's request at the front —
+  // before routing, whatever the route would have been. Unknown owner:
+  // never refused (the check answers false).
+  const FrontQuotaFn quota = g_front_quota.load();
+  if (quota != nullptr && ctx.clientPort != 0 &&
+      quota(ctx.clientPort, static_cast<uint16_t>(ProxyFrontPort()))) {
+    Log("proxy-front: refused " + host + ":" + std::to_string(port) + " (data quota reached)");
+    return INVALID_SOCKET;
+  }
+  const auto policy = routing::Current();
+  if (policy) {
+    routing::FlowQuery q;
+    q.port = port;
+    std::vector<uint8_t> lit;
+    if (routing::Policy::ParseAddress(host, &lit)) {
+      q.dst = lit;
+    } else {
+      q.domain = host;
+    }
+    const bool metering = g_front_meter.load() != nullptr;
+    if ((policy->NeedsApp() || metering) && ctx.clientPort != 0) {
+      q.appPath = LoopbackClientOwnerPath(ctx.clientPort,
+                                          static_cast<uint16_t>(ProxyFrontPort()));
+      if (q.appPath.empty() && policy->NeedsApp()) routing::CountUnattributed();
+    }
+    const routing::Decision d = policy->Decide(q);
+    routing::CountDecision(*policy, d);
+    if (metering && d.kind != routing::Decision::Kind::kRefuse) {
+      ctx.metered = true;
+      ctx.app = q.appPath;
+      ctx.domain = q.domain;
+      if (d.kind == routing::Decision::Kind::kDirect) {
+        ctx.route = "direct";
+      } else {
+        const auto& tt = policy->tunnels();
+        const size_t ti = static_cast<size_t>(d.tunnel);
+        ctx.route = ti < tt.size() ? tt[ti].id : "";
+      }
+    }
+    switch (d.kind) {
+      case routing::Decision::Kind::kRefuse:
+        Log(std::string("proxy-front: refused ") + host + ":" + std::to_string(port) +
+            " (" + d.reason + ")");
+        return INVALID_SOCKET;
+      case routing::Decision::Kind::kDirect: {
+        bool resolveFailed = false;
+        // An app kept OUT of the tunnel never falls back into it.
+        return DialDirectOrFail(host, port, &resolveFailed);
+      }
+      case routing::Decision::Kind::kTunnel: {
+        const auto& ts = policy->tunnels();
+        const size_t i = static_cast<size_t>(d.tunnel);
+        const int upstream = (d.tunnel == 0 || i >= ts.size()) ? 0 : ts[i].port;
+        return DialCore(host, port, upstream);
+      }
+    }
+    return INVALID_SOCKET;
+  }
   const std::shared_ptr<const RouteRules> rules = FrontRules();
   if (rules && FrontDialsDirect(*rules, host, port)) {
-    SOCKET s = INVALID_SOCKET;
-    std::string why;
-    const DirectDial r = DialDirectPhysical(host, port, &s, &why);
-    if (r == DirectDial::kOk) {
-      BOOL nodelay = TRUE;
-      setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
-                 reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
-      return s;
-    }
-    Log("proxy-front: direct " + host + ":" + std::to_string(port) +
-        " failed (" + why + ")" +
-        (r == DirectDial::kResolveFailed ? "; via the tunnel instead" : ""));
-    if (r == DirectDial::kConnectFailed) return INVALID_SOCKET;
+    bool resolveFailed = false;
+    SOCKET s = DialDirectOrFail(host, port, &resolveFailed);
+    if (s != INVALID_SOCKET) return s;
+    // A name the physical DNS cannot resolve falls back to the core (the
+    // tunnel still reaches it); a direct connect that fails stays failed.
+    if (!resolveFailed) return INVALID_SOCKET;
+    Log("proxy-front: " + host + " via the tunnel instead");
   }
   return DialCore(host, port);
 }
 
 // The counted pump: client -> core is UP, core -> client is DOWN.
-void FrontPump(SOCKET client, SOCKET core) {
+// Phase 2 — reports the bytes of one proxied request to Traffic Analytics
+// (deltas, like the zeptun meter): at most every 2 s / 256 KiB, and once
+// more when the request ends. `pending_up` carries bytes sent before the
+// pump (an HTTP request's first line + headers).
+void FrontPump(SOCKET client, SOCKET core, FrontRequestCtx* ctx = nullptr,
+               uint64_t pending_up = 0) {
   std::vector<char> buf(64 * 1024);
+  uint64_t up = pending_up, down = 0;
+  bool first = true;
+  ULONGLONG last = GetTickCount64();
+  auto report = [&](bool force) {
+    if (ctx == nullptr || !ctx->metered) return;
+    const FrontMeterFn fn = g_front_meter.load();
+    if (fn == nullptr) return;
+    if (!force && up + down < 256 * 1024 && GetTickCount64() - last < 2000) return;
+    if (up == 0 && down == 0 && !first) return;
+    fn(ctx->app, ctx->route, ctx->domain, up, down, first);
+    first = false;
+    up = down = 0;
+    last = GetTickCount64();
+  };
   for (;;) {
     fd_set rd;
     FD_ZERO(&rd);
     FD_SET(client, &rd);
     FD_SET(core, &rd);
-    timeval tv{300, 0};
-    if (select(0, &rd, nullptr, nullptr, &tv) <= 0) return;
-    for (int side = 0; side < 2; ++side) {
+    timeval tv{2, 0};
+    const int ready = select(0, &rd, nullptr, nullptr, &tv);
+    if (ready < 0) break;
+    if (ready == 0) {
+      report(false);
+      if (GetTickCount64() - last > 300000) break;  // 5 min idle ceiling
+      continue;
+    }
+    bool done = false;
+    for (int side = 0; side < 2 && !done; ++side) {
       SOCKET from = side == 0 ? client : core;
       SOCKET to = side == 0 ? core : client;
       if (!FD_ISSET(from, &rd)) continue;
       const int n = recv(from, buf.data(), static_cast<int>(buf.size()), 0);
-      if (n <= 0) return;
-      if (!SendAll(to, buf.data(), n)) return;
+      if (n <= 0 || !SendAll(to, buf.data(), n)) {
+        done = true;
+        break;
+      }
       (side == 0 ? g_front_up : g_front_down).fetch_add(n);
+      (side == 0 ? up : down) += static_cast<uint64_t>(n);
     }
+    if (done) break;
+    report(false);
   }
+  report(true);
 }
 
 void HttpError(SOCKET c, const char* status) {
@@ -801,7 +1107,7 @@ void HttpError(SOCKET c, const char* status) {
   SendAll(c, r.data(), static_cast<int>(r.size()));
 }
 
-void FrontSocks(SOCKET c) {
+void FrontSocks(SOCKET c, FrontRequestCtx& ctx) {
   unsigned char hdr[2];
   if (!RecvExact(c, reinterpret_cast<char*>(hdr), 2, 10000) || hdr[0] != 5 ||
       hdr[1] == 0) {
@@ -850,18 +1156,18 @@ void FrontSocks(SOCKET c) {
   unsigned char pr[2];
   if (!RecvExact(c, reinterpret_cast<char*>(pr), 2, 10000)) return;
   const int port = (pr[0] << 8) | pr[1];
-  SOCKET up = FrontDial(host, port);
+  SOCKET up = FrontDial(host, port, ctx);
   if (up == INVALID_SOCKET) {
     reply(0x05);
     return;
   }
   FrontTrack(up);
   reply(0x00);
-  FrontPump(c, up);
+  FrontPump(c, up, &ctx);
   FrontClose(up);
 }
 
-void FrontHttp(SOCKET c) {
+void FrontHttp(SOCKET c, FrontRequestCtx& ctx) {
   // Read the request head (bounded); keep whatever body bytes followed it.
   std::string head;
   char buf[4096];
@@ -888,29 +1194,41 @@ void FrontHttp(SOCKET c) {
     HttpError(c, "400 Bad Request");
     return;
   }
-  SOCKET up = FrontDial(r.host, r.port);
+  SOCKET up = FrontDial(r.host, r.port, ctx);
   if (up == INVALID_SOCKET) {
     HttpError(c, "502 Bad Gateway");
     return;
   }
   FrontTrack(up);
   bool ok = true;
+  uint64_t sent_first = 0;
   if (r.connect) {
     const char est[] = "HTTP/1.1 200 Connection Established\r\n\r\n";
     ok = SendAll(c, est, static_cast<int>(sizeof(est) - 1));
   } else {
     ok = SendAll(up, r.forward.data(), static_cast<int>(r.forward.size()));
     if (ok) g_front_up.fetch_add(static_cast<long long>(r.forward.size()));
+    if (ok) sent_first += r.forward.size();
   }
   if (ok && !rest.empty()) {
     ok = SendAll(up, rest.data(), static_cast<int>(rest.size()));
     if (ok) g_front_up.fetch_add(static_cast<long long>(rest.size()));
+    if (ok) sent_first += rest.size();
   }
-  if (ok) FrontPump(c, up);
+  if (ok) FrontPump(c, up, &ctx, sent_first);
   FrontClose(up);
 }
 
 void FrontClient(SOCKET c) {
+  FrontRequestCtx ctx;
+  {
+    sockaddr_in peer{};
+    int plen = sizeof(peer);
+    if (getpeername(c, reinterpret_cast<sockaddr*>(&peer), &plen) == 0 &&
+        peer.sin_family == AF_INET) {
+      ctx.clientPort = ntohs(peer.sin_port);
+    }
+  }
   char first = 0;
   fd_set rd;
   FD_ZERO(&rd);
@@ -919,9 +1237,9 @@ void FrontClient(SOCKET c) {
   if (select(0, &rd, nullptr, nullptr, &tv) > 0 &&
       recv(c, &first, 1, MSG_PEEK) == 1) {
     if (first == 5) {
-      FrontSocks(c);
+      FrontSocks(c, ctx);
     } else {
-      FrontHttp(c);
+      FrontHttp(c, ctx);
     }
   }
   FrontClose(c);
@@ -939,6 +1257,9 @@ void FrontServe(SOCKET listener) {
 }  // namespace
 
 // ------------------------------------------------------------- public ----
+
+void SetFrontMeter(FrontMeterFn fn) { g_front_meter.store(fn); }
+void SetFrontQuota(FrontQuotaFn fn) { g_front_quota.store(fn); }
 
 void SetPacDirectSuffixes(const std::vector<std::string>& suffixes) {
   std::lock_guard<std::mutex> lock(g_pac_rules_mutex);
@@ -1039,6 +1360,8 @@ void PacServerStop() {
   g_pac_port = 0;
 }
 
+void SetRelayOwnProcessOnly(bool on) { g_relay_own_only.store(on); }
+
 int BypassRelayStart(std::string* err) {
   std::lock_guard<std::mutex> lock(g_relay_mutex);
   if (g_relay_listen != INVALID_SOCKET) return g_relay_port;
@@ -1080,6 +1403,12 @@ void BypassRelayStop() {
 int BypassRelayPort() {
   std::lock_guard<std::mutex> lock(g_relay_mutex);
   return g_relay_port;
+}
+
+uint64_t TunAdapterLuid() {
+  NET_LUID luid{};
+  if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) return 0;
+  return luid.Value;
 }
 
 std::string SetTunInterfaceMetric() {

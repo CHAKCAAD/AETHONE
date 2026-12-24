@@ -199,6 +199,9 @@ abstract final class HybridRouting {
     final v = input.trim();
     switch (kind) {
       case HybridRuleKind.app:
+        // An executable first: `telegram.exe` also has the shape of a
+        // package id, and the Windows engine matches it lower-cased.
+        if (v.toLowerCase().endsWith('.exe')) return windowsExe(v);
         return _package.hasMatch(v) ? v : null;
       case HybridRuleKind.domain:
         if (v.startsWith('*.')) return null;
@@ -210,6 +213,20 @@ abstract final class HybridRouting {
       case HybridRuleKind.cidr:
         return _cidr(v);
     }
+  }
+
+  /// Windows parity — an `app` rule on Windows names an executable: a bare
+  /// image name (`telegram.exe`) or an absolute path, stored lower-cased
+  /// with backslashes. Mirrors desktop_shared/route_policy.cpp
+  /// CanonicalApp byte for byte; null when invalid.
+  static String? windowsExe(String input) {
+    final s = input.trim().toLowerCase().replaceAll('/', r'\');
+    if (s.length < 5 || s.length > 1024 || !s.endsWith('.exe')) return null;
+    if (RegExp(r'[\x00-\x1f"*?<>|]').hasMatch(s)) return null;
+    final absolute = RegExp(r'^[a-z]:\\').hasMatch(s) || s.startsWith(r'\\');
+    if (absolute) return s;
+    if (s.contains(r'\') || s.contains(':')) return null;
+    return s;
   }
 
   /// A domain field accepts both `example.com` and `*.example.com`.

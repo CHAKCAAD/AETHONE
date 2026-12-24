@@ -11,6 +11,8 @@
 /// of apps only decodes the icons on screen (round 25, item 9).
 library;
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -61,7 +63,11 @@ class AppTunnelPage extends StatelessWidget {
       store: store,
       title: strings.tunnelApps,
       icon: AppAssets.iconCategory,
-      subtitle: strings.tunnelAppsDesc,
+      // Windows parity: on Windows apps are matched by their executable and
+      // the choice applies to the TUN and the System Proxy front alike.
+      subtitle: Platform.isWindows
+          ? strings.tunnelAppsDescWindows
+          : strings.tunnelAppsDesc,
       children: () => [
         SubSectionCard(
           child: Directionality(

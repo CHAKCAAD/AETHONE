@@ -765,6 +765,10 @@ class _CategoryList extends StatelessWidget {
         // r31 — Android only: the meter (TrafficMeter.kt) has no desktop
         // twin, so the entry is hidden on Windows/Linux (owner: remove
         // traffic analysis from the Windows build completely).
+        // Windows parity phase 2 (2026-12-21): the meter HAS a desktop twin
+        // now (desktop_shared/traffic_ledger.cpp), so the entry is back on
+        // Windows (the owner's phase-2 brief asks for per-app usage); Linux
+        // stays hidden. The Data Manager limits inside stay Android-only.
         // Smart Data Manager (docs/data-manager.md) — the same entry (same
         // key) now opens the Data Manager; the tunnel dashboard above is one
         // tap away inside it («Tunnel analytics»).

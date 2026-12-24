@@ -7,7 +7,9 @@
 ///  * the system connectivity exclusion profile ('off' | 'public_wifi').
 ///
 /// Every call degrades to null / false off Android, without a platform
-/// (tests), or on an older native half — never throws.
+/// (tests), or on an older native half — never throws. Windows answers the
+/// same contract natively (Kill Switch stage 2) but stays disabled here
+/// behind [ProtectionChannel.windowsPreviewOverride] until approved.
 library;
 
 import 'dart:async';
@@ -197,8 +199,33 @@ class ProtectionChannel {
   @visibleForTesting
   static bool? supportedOverride;
 
+  /// Windows Kill Switch stage 2 (docs/windows-killswitch.md) — the Win32
+  /// runner answers the same contract (protectionStatus /
+  /// setProtectionConfig / vpnTerminalFailure, `blocking` + `holdReason` in
+  /// vpnStatus) over a dynamic WFP guard, but the channel stays OFF on
+  /// Windows until the owner approves the public rollout. Only tests (and a
+  /// deliberate local test build) flip this; it never ships true.
+  @visibleForTesting
+  static bool windowsPreviewOverride = false;
+
+  /// Pure, for tests: whether the protection channel is live on a platform.
+  @visibleForTesting
+  static bool supportedOn({
+    required bool android,
+    required bool windows,
+    required bool web,
+    required bool windowsPreview,
+  }) =>
+      !web && (android || (windows && windowsPreview));
+
   static bool get supported =>
-      supportedOverride ?? (!kIsWeb && Platform.isAndroid);
+      supportedOverride ??
+      supportedOn(
+        android: !kIsWeb && Platform.isAndroid,
+        windows: !kIsWeb && Platform.isWindows,
+        web: kIsWeb,
+        windowsPreview: windowsPreviewOverride,
+      );
 
   static Future<ProtectionStatus?> status() async {
     if (!supported) return null;

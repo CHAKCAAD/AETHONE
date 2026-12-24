@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,8 +56,17 @@ extern char** environ;
 #ifdef _WIN32
 #include <tlhelp32.h>     // r32 — the orphaned child-core reaper
 #include "proxy_text.h"   // r32 — PAC/bypass text, routes-file parsing
+#include "sdm_windows.h"  // SDM S2.5 — the measurement service
+#include "sdm_controller.h"  // SDM S3.5 — quotas: config + planner + hooks
+#include "sdm_direct.h"      // SDM S3 — the system-critical (never blocked) list
+#include <psapi.h>
 #include "windows_net.h"  // r31 — PAC server, bypass relay, TUN metric
 #include "lantern_windows.h"  // r32 — the Lantern sidecar (ShutdownCleanup)
+#include "desktop_routing.h"     // Windows parity — the per-flow routing engine
+#include "flow_owner_windows.h"  // Windows parity — flow -> owning process
+#include "traffic_ledger.h"      // Windows parity phase 2 — Traffic Analytics
+#include "guard_lifecycle.h"     // Kill Switch stage 2 — the pure lifecycle
+#include "windows_guard.h"       // Kill Switch option D — the dynamic WFP guard
 #endif
 
 namespace aethone {
@@ -83,6 +94,20 @@ struct ZeptunApi {
   int (*stats)(Zeptun*, ZeptunStats*) = nullptr;
   const char* (*strerror_)(int) = nullptr;
   int (*set_log_callback)(zeptun_log_cb, void*, int) = nullptr;
+  // Windows parity — the AETHONE routing patch (scripts/zeptun-hybrid-
+  // routing.patch, now applied on the Windows leg too). Optional: a
+  // pristine zeptun.dll has none of them and the tunnel then runs the
+  // unchanged single-upstream path (routing reported unavailable).
+  int (*set_route_callback)(Zeptun*, uint32_t (*)(void*, const ZeptunFlow*,
+                                                  const char*, size_t),
+                            void*) = nullptr;
+  int (*set_route_servers)(Zeptun*, const char*) = nullptr;
+  // Phase 2 — the per-flow byte meter of the same patch (Traffic Analytics).
+  int (*set_meter_callback)(Zeptun*, void (*)(void*, const void*), void*) = nullptr;
+  // SDM S3.5 (D6) — the same patch's flow revalidation (optional symbols).
+  int (*set_revalidate_callback)(Zeptun*, uint32_t (*)(void*, const ZeptunFlow*, const char*, size_t, uint32_t),
+                                 void*) = nullptr;
+  int (*revalidate_flows)(Zeptun*) = nullptr;
 };
 
 ZeptunApi g_zeptun;
@@ -256,6 +281,16 @@ void LoadZeptunOnce() {
   g_zeptun.set_log_callback =
       Sym<decltype(g_zeptun.set_log_callback)>(g_zeptun.handle,
                                                "zeptun_set_log_callback");
+  g_zeptun.set_route_callback = Sym<decltype(g_zeptun.set_route_callback)>(
+      g_zeptun.handle, "zeptun_set_route_callback");
+  g_zeptun.set_route_servers = Sym<decltype(g_zeptun.set_route_servers)>(
+      g_zeptun.handle, "zeptun_set_route_servers");
+  g_zeptun.set_meter_callback = Sym<decltype(g_zeptun.set_meter_callback)>(
+      g_zeptun.handle, "zeptun_set_meter_callback");
+  g_zeptun.set_revalidate_callback = Sym<decltype(g_zeptun.set_revalidate_callback)>(
+      g_zeptun.handle, "zeptun_set_revalidate_callback");
+  g_zeptun.revalidate_flows =
+      Sym<decltype(g_zeptun.revalidate_flows)>(g_zeptun.handle, "zeptun_revalidate_flows");
   if (!g_zeptun.create_from_toml || !g_zeptun.start || !g_zeptun.stop ||
       !g_zeptun.destroy || !g_zeptun.stats || !g_zeptun.strerror_) {
     g_zeptun_error = "zeptun shared library is missing required symbols";
@@ -284,9 +319,391 @@ struct TunnelState {
   int session = 0;
   int liveSession = 0;
   int stopGeneration = 0;
+  std::string routeKey;  // Windows parity: the route layout's tunnels
 };
 std::mutex g_tunnel_mutex;
 TunnelState g_tunnel;
+
+
+#ifdef _WIN32
+// ---- Windows parity: the per-flow routing engine on the TUN -------------
+//
+// ---- Phase 2: Traffic Analytics (traffic_ledger.h) ----------------------
+// The ledger lives for the process; a session (TUN or System Proxy) feeds
+// it. A 1 s sampler books the TUN's unmeasured share and the 2 s rate
+// windows, and writes the ledger to <filesDir>/traffic.tsv every 15 s when
+// it changed (and at session end) — atomically (tmp + MoveFileEx).
+
+// zeptun's ZeptunMeterRecord (scripts/zeptun-hybrid-routing.patch).
+struct AethMeterRecord {
+  ZeptunFlow flow;
+  uint8_t route;
+  uint8_t closed;
+  uint64_t up;
+  uint64_t down;
+};
+
+traffic::Ledger g_traffic;
+std::once_flag g_traffic_load_once;
+std::mutex g_traffic_thread_mutex;
+std::thread g_traffic_thread;
+std::atomic<bool> g_traffic_stop{false};
+std::atomic<bool> g_traffic_on_tun{false};
+std::string g_analytics_profile;  // guarded by g_traffic_thread_mutex
+
+int64_t NowMs() {
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  const uint64_t t = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+  return static_cast<int64_t>((t - 116444736000000000ULL) / 10000ULL);
+}
+
+std::wstring TrafficPathW(const char* suffix) {
+  return Utf8ToWide(Paths().filesDir + "\\traffic.tsv" + suffix);
+}
+
+void TrafficLoadOnce() {
+  std::call_once(g_traffic_load_once, [] {
+    FILE* f = _wfopen(TrafficPathW("").c_str(), L"rb");
+    if (f == nullptr) return;
+    std::string text;
+    char buf[64 * 1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    fclose(f);
+    if (!g_traffic.Deserialize(text)) {
+      fprintf(stderr, "traffic: ledger file unreadable — starting empty\n");
+    }
+  });
+}
+
+void TrafficSave() {
+  if (!g_traffic.dirty()) return;
+  const std::string text = g_traffic.Serialize();
+  const std::wstring tmp = TrafficPathW(".tmp");
+  FILE* f = _wfopen(tmp.c_str(), L"wb");
+  if (f == nullptr) return;
+  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  fclose(f);
+  if (ok && MoveFileExW(tmp.c_str(), TrafficPathW("").c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    g_traffic.MarkClean();
+  }
+}
+
+// TUN upstream counters (the meter's own measuring point), -1 when none.
+void TunUpstream(int64_t* up, int64_t* down);
+
+std::mutex g_traffic_wake_mutex;
+std::condition_variable g_traffic_wake;
+
+void TrafficSampler() {
+  int ticks = 0;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lk(g_traffic_wake_mutex);
+      g_traffic_wake.wait_for(lk, std::chrono::seconds(1),
+                              [] { return g_traffic_stop.load(); });
+    }
+    if (g_traffic_stop.load()) break;
+    int64_t up = -1, down = -1;
+    if (g_traffic_on_tun.load()) TunUpstream(&up, &down);
+    g_traffic.Tick(NowMs(), up, down);
+    if (++ticks % 15 == 0) TrafficSave();
+  }
+}
+
+// ---- SDM S2.5 ----------------------------------------------------------------
+std::mutex g_sdm_mutex;
+std::unique_ptr<sdm::win::Service> g_sdm;  // guarded by g_sdm_mutex (pointer only)
+std::atomic<sdm::win::Service*> g_sdm_live{nullptr};
+std::atomic<int64_t> g_sdm_proxy_since{0};  // a System Proxy session's start, 0 = none
+
+// S3.6: every use of the live service from another thread (the ledger's tap,
+// a TUN / proxy session start or end) is counted in flight; SdmStop clears
+// g_sdm_live and then waits for the count to drain before it destroys the
+// service, so no thread can be inside a Service method while it is freed
+// (both sides seq_cst: a user that entered after the drain read null).
+std::atomic<int> g_sdm_live_users{0};
+template <typename F>
+void SdmWithLive(F f) {
+  g_sdm_live_users.fetch_add(1);
+  if (sdm::win::Service* s = g_sdm_live.load()) f(s);
+  g_sdm_live_users.fetch_sub(1);
+}
+
+void SdmLedgerTap(bool front, const std::string& app, uint64_t up, uint64_t down, int64_t nowMs) {
+  SdmWithLive([&](sdm::win::Service* s) { s->LedgerTap(front, app, up, down, nowMs); });
+}
+
+// ---- SDM S3.5 — quotas on the real traffic path ------------------------------
+// The controller lives for the whole process (never destroyed: a hook on
+// zeptun's engine thread or a front request thread may hold it at any
+// moment). g_sdm_ctl_active gates every hook: false before SdmStart and
+// after SdmStop, so a stale plan can never refuse anything.
+sdm::Controller& SdmCtl() {
+  static sdm::Controller* c = new sdm::Controller();  // intentionally leaked
+  return *c;
+}
+std::atomic<bool> g_sdm_ctl_active{false};
+// RouteTunFlow is installed on the live TUN (with or without a routing policy)
+std::atomic<bool> g_sdm_tun_hook{false};
+// the revalidate callback is bound on the live TUN (D6)
+std::atomic<bool> g_sdm_reval_bound{false};
+std::atomic<bool> g_sdm_reval_pending{false};
+std::atomic<uint64_t> g_sdm_tun_refused{0}, g_sdm_front_refused{0}, g_sdm_reval_killed{0};
+std::atomic<uint64_t> g_sdm_owner_unknown{0};
+// S3.6: the measuring cadence the planner chose (adaptive flush) and how
+// many planner passes ran in the near-cap (fast) cadence
+std::atomic<int> g_sdm_flush_seconds_now{0};
+std::atomic<uint64_t> g_sdm_fast_flush_cycles{0};
+
+bool SdmQuotaActive() { return g_sdm_ctl_active.load(std::memory_order_acquire) && SdmCtl().AnyRefuse(); }
+
+// One TUN flow: refuse it for a quota? Strict owner only (owner_match.h);
+// an IPv6 flow only when D5 is switched on; an unknown owner never.
+bool SdmQuotaRefusesFlow(const ZeptunFlow* flow) {
+  if (flow == nullptr || !SdmQuotaActive()) return false;
+  if (flow->protocol != 6 && flow->protocol != 17) return false;
+  if (flow->family == 6 && !SdmCtl().Ipv6OwnerWanted()) return false;
+  if (flow->family != 4 && flow->family != 6) return false;
+  const std::string owner = winnet::FlowOwnerPathStrict(flow->family, flow->protocol == 6, flow->source,
+                                                        flow->source_port, flow->destination_port);
+  if (owner.empty()) {
+    g_sdm_owner_unknown.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  return SdmCtl().Refuse(sdm::NormalizeAppId(owner));
+}
+
+// zeptun asks this for every live flow after zeptun_revalidate_flows (D6):
+// non-zero ends the flow. Only a flow whose owner is certain and refused.
+uint32_t SdmRevalidateFlow(void*, const ZeptunFlow* flow, const char*, size_t, uint32_t) {
+  if (!SdmCtl().EndOpenFlowsWanted()) return 0;
+  const bool kill = SdmQuotaRefusesFlow(flow);
+  if (kill) g_sdm_reval_killed.fetch_add(1, std::memory_order_relaxed);
+  return kill ? 1u : 0u;
+}
+
+// the System Proxy front asks this per request (its own thread)
+bool SdmFrontQuota(uint16_t clientPort, uint16_t serverPort) {
+  if (!SdmQuotaActive() || clientPort == 0) return false;
+  const std::string owner = winnet::LoopbackClientOwnerPathStrict(clientPort, serverPort);
+  if (owner.empty()) {
+    g_sdm_owner_unknown.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  const bool r = SdmCtl().Refuse(sdm::NormalizeAppId(owner));
+  if (r) g_sdm_front_refused.fetch_add(1, std::memory_order_relaxed);
+  return r;
+}
+
+// binds the D6 callback on a TUN being created (before zeptun_start)
+void SdmBindRevalidate(Zeptun* engine) {
+  g_sdm_reval_bound.store(false);
+  if (!g_zeptun.set_revalidate_callback || !g_zeptun.revalidate_flows) return;
+  if (g_zeptun.set_revalidate_callback(engine, &SdmRevalidateFlow, nullptr) == ZEPTUN_OK) {
+    g_sdm_reval_bound.store(true);
+  }
+}
+
+void FrontMeterHook(const std::string& app, const std::string& route,
+                    const std::string& domain, uint64_t up, uint64_t down, bool newFlow) {
+  g_traffic.Add(app, route, domain, up, down, newFlow, NowMs());
+}
+
+void TrafficSessionEnd() {
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  winnet::SetFrontMeter(nullptr);
+  if (g_traffic_thread.joinable()) {
+    {
+      std::lock_guard<std::mutex> lk(g_traffic_wake_mutex);
+      g_traffic_stop.store(true);
+    }
+    g_traffic_wake.notify_all();
+    g_traffic_thread.join();
+  }
+  g_traffic_on_tun.store(false);
+  g_sdm_proxy_since.store(0);
+  SdmWithLive([](sdm::win::Service* s) { s->SetLedgerRunning(false); });
+  if (g_traffic.running()) {
+    g_traffic.End(NowMs());
+    g_traffic.Prune(NowMs());
+    TrafficSave();
+    fprintf(stderr, "traffic: metering off\n");
+  }
+}
+
+void TrafficSessionBegin(const routing::Policy& p, bool relay, bool tun) {
+  TrafficLoadOnce();
+  TrafficSessionEnd();
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  std::vector<std::string> ids;
+  for (const auto& t : p.tunnels()) ids.push_back(t.id);
+  if (ids.empty()) ids.push_back(g_analytics_profile.empty() ? "default" : g_analytics_profile);
+  if (relay) ids.push_back("direct");
+  const std::string profile =
+      !g_analytics_profile.empty() ? g_analytics_profile : (p.profile().empty() ? "unknown" : p.profile());
+  g_traffic.Begin(profile, ids, NowMs());
+  g_sdm_proxy_since.store(tun ? 0 : NowMs());
+  if (!g_traffic.running()) return;  // recording switched off by the user
+  // the TUN meter covers this session as the SDM fallback source (ETW
+  // stays the primary; the front's reports are additive, not coverage)
+  SdmWithLive([tun](sdm::win::Service* s) { s->SetLedgerRunning(tun); });
+  // TUN: the sampler's first read is the counter base (this runs inside
+  // the bring-up, under the tunnel lock — no counter read here).
+  g_traffic_on_tun.store(tun);
+  if (!tun) winnet::SetFrontMeter(&FrontMeterHook);
+  g_traffic_stop.store(false);
+  g_traffic_thread = std::thread(TrafficSampler);
+  fprintf(stderr, "traffic: metering on (%s, profile=%s, routes=%zu)\n",
+          tun ? "tunnel" : "system proxy", profile.c_str(), ids.size());
+}
+
+void MeterTunFlow(void*, const void* raw) {
+  const auto* r = static_cast<const AethMeterRecord*>(raw);
+  if (r == nullptr) return;
+  g_traffic.Meter(r->flow.protocol, r->flow.source_port, r->route, r->up, r->down,
+                  r->closed != 0, NowMs());
+}
+
+// The Android HybridRouter twin. zeptun (patched) asks RouteTunFlow once
+// per new TCP/UDP flow, on its engine thread, BEFORE the upstream dial:
+//   * the owner comes from the IP Helper owner tables (flow_owner_windows),
+//     looked up only when the live policy has an app rule / app mode;
+//   * routing::Policy decides (per-app tunneling, [block]/[direct],
+//     hybrid app / domain / wildcard / CIDR rules, default);
+//   * the answer names a route of the layout fixed at this TUN's start
+//     (desktop_routing.h): the default listener, the hybrid second
+//     listener, or the loopback bypass relay for "direct".
+// Never throws; anything unexpected rejects the flow (fail-closed).
+std::mutex g_route_layout_mutex;
+routing::Layout g_route_layout;
+std::atomic<bool> g_routing_on_tun{false};
+
+uint32_t RouteTunFlow(void*, const ZeptunFlow* flow, const char* name,
+                      size_t nameLen) {
+  try {
+    if (flow == nullptr) return routing::kRouteDefault;
+    // SDM S3.5 (D1): a quota REJECT comes before the routing decision and
+    // only for an app the published plan refuses; with nothing refused this
+    // is one atomic load. The routing answer for every other flow is
+    // exactly what it was.
+    if (SdmQuotaRefusesFlow(flow)) {
+      g_sdm_tun_refused.fetch_add(1, std::memory_order_relaxed);
+      return routing::kRouteReject;
+    }
+    const auto policy = routing::Current();
+    if (!policy) return routing::kRouteDefault;
+    routing::FlowQuery q;
+    q.port = flow->destination_port;
+    if (name != nullptr && nameLen > 0 && nameLen < 256) {
+      q.domain.assign(name, nameLen);
+    } else if (flow->family == 4) {
+      q.dst.assign(flow->destination, flow->destination + 4);
+    } else if (flow->family == 6) {
+      q.dst.assign(flow->destination, flow->destination + 16);
+    }
+    const bool metering = flow->protocol == 6 && g_traffic_on_tun.load();
+    if ((policy->NeedsApp() || metering) && flow->family == 4) {
+      q.appPath = winnet::FlowOwnerPath(flow->protocol == 6, flow->source,
+                                        flow->source_port,
+                                        flow->destination_port);
+      if (q.appPath.empty() && policy->NeedsApp()) routing::CountUnattributed();
+    }
+    const routing::Decision d = policy->Decide(q);
+    routing::CountDecision(*policy, d);
+    if (metering && d.kind != routing::Decision::Kind::kRefuse) {
+      g_traffic.FlowOpen(6, flow->source_port, q.appPath, q.domain, NowMs());
+    }
+    routing::Layout layout;
+    {
+      std::lock_guard<std::mutex> lock(g_route_layout_mutex);
+      layout = g_route_layout;
+    }
+    return routing::ZeptunAnswer(d, layout, flow->protocol == 17);
+  } catch (...) {
+    return routing::kRouteReject;
+  }
+}
+
+// The tunnels a TUN session's route layout was fixed with: a start whose
+// policy names other listeners (another hybrid profile on the same default
+// port, e.g. PSIPHON → AETHER and TOR → AETHER both on 1819) must restart.
+std::string CurrentRouteKey() {
+  const auto policy = routing::Current();
+  // SDM S3.5: a TUN started without the quota hook restarts on the next
+  // connect once quotas need it (and the other way round)
+  const std::string sdmKey = g_sdm_ctl_active.load() && SdmCtl().NeedsRouteHook() ? "|sdm-quota" : "";
+  if (!g_zeptun.set_route_callback) return "";
+  if (!policy) return sdmKey;
+  std::string key = policy->profile() + sdmKey;
+  for (const auto& t : policy->tunnels()) key += "|" + t.id + "@" + std::to_string(t.port);
+  return key;
+}
+
+// Called between zeptun_create and zeptun_start: fixes this session's route
+// layout and installs the callback. "" on success (or nothing to do), the
+// honest reason otherwise — the tunnel then runs unrouted, never half-routed.
+std::string InstallTunnelRouting(Zeptun* engine) {
+  g_routing_on_tun.store(false);
+  g_sdm_tun_hook.store(false);
+  g_sdm_reval_bound.store(false);
+  const auto policy = routing::Current();
+  if (!policy) {
+    // SDM S3.5 (D1): no routing policy — the route callback is installed
+    // ONLY when quotas really need it (enforcement on + an enabled BLOCK
+    // rule). No route servers, no relay: every answer is the default
+    // route except a quota REJECT.
+    if (!(g_sdm_ctl_active.load() && SdmCtl().NeedsRouteHook())) return "";
+    if (!g_zeptun.set_route_callback) return "zeptun.dll has no routing ABI (quota hook unavailable)";
+    {
+      std::lock_guard<std::mutex> lock(g_route_layout_mutex);
+      g_route_layout = routing::Layout{};
+    }
+    if (g_zeptun.set_route_callback(engine, &RouteTunFlow, nullptr) != ZEPTUN_OK) {
+      return "zeptun_set_route_callback failed (quota hook)";
+    }
+    g_sdm_tun_hook.store(true);
+    SdmBindRevalidate(engine);
+    fprintf(stderr, "sdm: TUN quota hook installed (no routing policy; revalidate %s)\n",
+            g_sdm_reval_bound.load() ? "bound" : "unavailable");
+    return "";
+  }
+  if (!g_zeptun.set_route_callback || !g_zeptun.set_route_servers) {
+    return "zeptun.dll has no routing ABI (pristine build)";
+  }
+  std::string relay_err;
+  const int relay = winnet::BypassRelayStart(&relay_err);
+  routing::Layout layout;
+  const std::string servers = routing::RouteServersText(*policy, relay, &layout);
+  if (!servers.empty() && g_zeptun.set_route_servers(engine, servers.c_str()) != ZEPTUN_OK) {
+    return "zeptun_set_route_servers refused \"" + servers + "\"";
+  }
+  if (g_zeptun.set_route_callback(engine, &RouteTunFlow, nullptr) != ZEPTUN_OK) {
+    return "zeptun_set_route_callback failed";
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_route_layout_mutex);
+    g_route_layout = layout;
+  }
+  g_routing_on_tun.store(true);
+  g_sdm_tun_hook.store(true);  // RouteTunFlow carries the quota check too
+  SdmBindRevalidate(engine);
+  // Phase 2 — Traffic Analytics rides the same patch (optional symbol).
+  if (g_zeptun.set_meter_callback &&
+      g_zeptun.set_meter_callback(engine, &MeterTunFlow, nullptr) == ZEPTUN_OK) {
+    TrafficSessionBegin(*policy, layout.relay, true);
+  } else {
+    fprintf(stderr, "traffic: zeptun.dll has no meter ABI — analytics off\n");
+  }
+  fprintf(stderr,
+          "routing: TUN routed (tunnels=%d, direct relay %s, servers \"%s\"%s)\n",
+          layout.tunnels, layout.relay ? "on" : ("off: " + relay_err).c_str(),
+          servers.c_str(), policy->NeedsApp() ? ", per-app attribution on" : "");
+  return "";
+}
+#endif  // _WIN32
 
 int64_t g_core_job = 0;  // 0 = none (see header)
 std::mutex g_core_job_mutex;
@@ -860,6 +1277,9 @@ const char* kWarpExcludeWindows[] = {
 // the PAC / the manual bypass list.
 std::mutex g_direct_mutex;
 std::vector<std::string> g_direct_cidrs;
+// Windows parity — the full routes text, kept for the routing policy.
+std::mutex g_routes_text_mutex;
+std::string g_routes_text;
 // Round 32 routing (Iran profile): zeptun at the pin (08a1ab05) keeps at
 // most 32 excludes in its fixed list (config.zig max_prefixes) and its
 // Windows route code installs ONLY that list (route/windows.zig applyRoutes
@@ -1471,7 +1891,8 @@ void ClearCoreJob() {
 namespace {
 
 // The shared zeptun bring-up: TOML in, engine up (or the honest error).
-TunnelStartResult BringUpZeptun(const std::string& toml) {
+TunnelStartResult BringUpZeptun(const std::string& toml,
+                                bool routed = false) {
   TunnelStartResult res{TunnelStartKind::kError, ""};
   const std::string load_err = LoadZeptunLibrary();
   if (!load_err.empty()) {
@@ -1492,6 +1913,18 @@ TunnelStartResult BringUpZeptun(const std::string& toml) {
     if (!detail.empty()) res.reason += " [" + detail + "]";
     return res;
   }
+#ifdef _WIN32
+  // Windows parity — the routing engine joins BEFORE the first packet.
+  if (routed) {
+    const std::string route_err = InstallTunnelRouting(engine);
+    if (!route_err.empty()) {
+      fprintf(stderr, "routing: TUN NOT routed (%s) — default route only\n",
+              route_err.c_str());
+    }
+  }
+#else
+  (void)routed;
+#endif
   const int rc2 = g_zeptun.start(engine);
   if (rc2 != ZEPTUN_OK) {
     g_zeptun.destroy(engine);
@@ -1510,6 +1943,132 @@ TunnelStartResult BringUpZeptun(const std::string& toml) {
 
 }  // namespace
 
+#ifdef _WIN32
+// ---- Kill Switch stage 2 (option D) — the guard follows the TUN session ----
+// guard_lifecycle.h decides; this block only executes its steps against
+// windows_guard (one DYNAMIC WFP session: it dies with aethone.exe, so it
+// can never outlive the app). Lock order: g_tunnel_mutex, then g_guard_mutex.
+namespace {
+
+std::mutex g_guard_mutex;
+guardlife::Lifecycle g_guard_life;
+std::vector<std::string> g_guard_cores;
+bool g_guard_cores_declared = false;
+bool g_kill_switch_stored = false;
+
+bool FileExistsUtf8(const std::string& path) {
+  if (path.empty()) return false;
+  const DWORD a = GetFileAttributesW(Utf8ToWide(path).c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+// The guard config of the session about to start (caller holds g_guard_mutex).
+guardlife::ConfigResult GuardConfigLocked() {
+  const DesktopPaths& p = Paths();
+  guardlife::ConfigInputs in;
+  in.exePath = ExePath();
+  in.bundled["psiphon"] = {p.psiphonBin, FileExistsUtf8(p.psiphonBin)};
+  in.bundled["lyrebird"] = {p.lyrebirdBin, FileExistsUtf8(p.lyrebirdBin)};
+  in.bundled["lantern"] = {p.lanternBin, FileExistsUtf8(p.lanternBin)};
+  in.bundled["tor"] = {p.torBin, FileExistsUtf8(p.torBin)};
+  in.coresDeclared = g_guard_cores_declared;
+  in.cores = g_guard_cores;
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    in.routesText = g_routes_text;
+  }
+  in.directBudget = DirectExcludeBudget();
+  in.allowLan = false;  // "Allow local network": not offered yet (default OFF)
+  return guardlife::BuildConfig(in);
+}
+
+// Executes one lifecycle step (caller holds g_guard_mutex). false = the
+// step failed (*err says why); the lifecycle already recorded the outcome.
+bool RunGuardStep(guardlife::Step step, std::string* err) {
+  using guardlife::Step;
+  std::string e;
+  bool ok = true;
+  switch (step) {
+    case Step::kNone:
+    case Step::kKeep:
+      return true;
+    case Step::kArm:
+      // The relay serves only aethone.exe's own clients while guarded, so
+      // no other program can escape through its loopback port.
+      winnet::SetRelayOwnProcessOnly(true);
+      ok = winguard::Arm(g_guard_life.pending(), &e);
+      if (!ok) winnet::SetRelayOwnProcessOnly(false);
+      g_guard_life.ArmResult(step, ok, e);
+      break;
+    case Step::kReconfigure:
+      ok = winguard::Reconfigure(g_guard_life.pending(), &e);
+      g_guard_life.ArmResult(step, ok, e);
+      break;
+    case Step::kSetTunZero:
+      ok = winguard::SetTun(0, &e);
+      break;
+    case Step::kRelease:
+      winguard::Release();  // dynamic session closed: BFE deletes everything
+      winnet::SetRelayOwnProcessOnly(false);
+      g_guard_life.Released();
+      break;
+  }
+  fprintf(stderr, "guard: %s %s%s\n", guardlife::StepName(step),
+          ok ? "ok" : "FAILED: ", ok ? "" : e.c_str());
+  if (!ok && err) *err = e;
+  return ok;
+}
+
+// Before zeptun / any core starts (caller holds g_tunnel_mutex). false =
+// the connection is refused with *err: nothing starts, nothing is claimed.
+bool GuardBeforeStart(std::string* err) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::ConfigResult cfg = GuardConfigLocked();
+  if (!cfg.error.empty()) {
+    if (!g_guard_life.killSwitch()) return true;  // no guard wanted
+    *err = cfg.error;
+    g_guard_life.ArmResult(guardlife::Step::kArm, false, cfg.error);
+    fprintf(stderr, "guard: config refused: %s — connection refused\n", cfg.error.c_str());
+    return false;
+  }
+  // A live TUN (re-entry / restart of the same session) keeps its permit.
+  const uint64_t live = g_tunnel.up ? winnet::TunAdapterLuid() : 0;
+  const guardlife::Step step = g_guard_life.BeforeStart(cfg.config, live);
+  return RunGuardStep(step, err);
+}
+
+// zeptun is up (caller holds g_tunnel_mutex): install the TUN permit.
+bool GuardAfterTunUp(std::string* err) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  if (!g_guard_life.NeedsTunPermit()) return true;
+  const uint64_t luid = winnet::TunAdapterLuid();
+  std::string e = luid == 0 ? std::string("the Wintun adapter was not found") : std::string();
+  const bool ok = luid != 0 && winguard::SetTun(luid, &e);
+  g_guard_life.TunResult(ok, luid, e);
+  fprintf(stderr, "guard: TUN permit %s%s\n", ok ? "installed" : "FAILED: ", ok ? "" : e.c_str());
+  if (!ok) *err = e;
+  return ok;
+}
+
+void GuardStartFailed() {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  RunGuardStep(g_guard_life.StartFailedAfterArm(), nullptr);
+}
+
+void GuardOnStop(const std::string& reason) {
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::StopKind kind = guardlife::ParseStopKind(reason);
+  const guardlife::Step step = g_guard_life.OnStop(kind);
+  if (step != guardlife::Step::kNone) {
+    fprintf(stderr, "guard: stop (%s) -> %s\n", guardlife::StopKindWire(kind),
+            guardlife::StepName(step));
+  }
+  RunGuardStep(step, nullptr);
+}
+
+}  // namespace
+#endif  // _WIN32
+
 TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
                                bool socksStrict) {
   std::lock_guard<std::mutex> lock(g_tunnel_mutex);
@@ -1523,10 +2082,29 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
     return res;
   }
 
+#ifdef _WIN32
+  // Kill Switch stage 2 — with the switch on the guard is armed HERE, before
+  // zeptun and before any core (the Dart walk starts the core only after
+  // startVpn answered). An arm failure refuses the connection outright.
+  {
+    std::string guard_err;
+    if (!GuardBeforeStart(&guard_err)) {
+      res.kind = TunnelStartKind::kError;
+      res.reason = "kill-switch-arm-failed: " + guard_err;
+      return res;
+    }
+  }
+#endif
+
   // A different target (port / udp mode) is a full restart, exactly like the
   // Kotlin port-change branch; the same target is the plain re-entry.
   if (g_tunnel.up) {
-    if (port != g_tunnel.port || tcpOnly != g_tunnel.tcpOnly) {
+#ifdef _WIN32
+    const bool layoutChanged = CurrentRouteKey() != g_tunnel.routeKey;
+#else
+    const bool layoutChanged = false;
+#endif
+    if (port != g_tunnel.port || tcpOnly != g_tunnel.tcpOnly || layoutChanged) {
       Zeptun* old = g_tunnel.engine;
       g_tunnel.engine = nullptr;
       g_tunnel.up = false;
@@ -1540,10 +2118,41 @@ TunnelStartResult StartTunnel(int port, int session, bool tcpOnly,
     }
   }
 
-  res = BringUpZeptun(BuildZeptunToml(port, tcpOnly, socksStrict));
+  res = BringUpZeptun(BuildZeptunToml(port, tcpOnly, socksStrict),
+                      /*routed=*/true);
+#ifdef _WIN32
+  if (res.kind != TunnelStartKind::kOk) {
+    GuardStartFailed();  // an armed guard stays as a failure hold
+  } else {
+    // The TUN is up: permit its interface. Without that permit nothing
+    // could pass, so a failure tears the TUN down and keeps the hold.
+    std::string guard_err;
+    if (!GuardAfterTunUp(&guard_err)) {
+      Zeptun* failed = g_tunnel.engine;
+      g_tunnel.engine = nullptr;
+      g_tunnel.up = false;
+      if (failed) {
+        if (g_zeptun.stop) g_zeptun.stop(failed);
+        if (g_zeptun.destroy) g_zeptun.destroy(failed);
+      }
+      // The same routing / analytics teardown StopTunnel does.
+      g_routing_on_tun.store(false);
+      g_sdm_tun_hook.store(false);
+      g_sdm_reval_bound.store(false);
+      routing::Clear();
+      TrafficSessionEnd();
+      res.kind = TunnelStartKind::kError;
+      res.reason = "kill-switch-tun-permit-failed: " + guard_err;
+      return res;
+    }
+  }
+#endif
   if (res.kind == TunnelStartKind::kOk) {
     g_tunnel.port = port;
     g_tunnel.tcpOnly = tcpOnly;
+#ifdef _WIN32
+    g_tunnel.routeKey = CurrentRouteKey();
+#endif
     g_tunnel.session = session;
     if (session > g_tunnel.liveSession) g_tunnel.liveSession = session;
 #ifdef _WIN32
@@ -1762,11 +2371,19 @@ TunnelPathProbe VerifyTunnelPath() {
 
 #endif  // !_WIN32
 
-int StopTunnel() {
+int StopTunnel(const std::string& reason) {
   std::lock_guard<std::mutex> lock(g_tunnel_mutex);
   if (g_tunnel.liveSession > g_tunnel.stopGeneration) {
     g_tunnel.stopGeneration = g_tunnel.liveSession;
   }
+#ifdef _WIN32
+  // Kill Switch stage 2 — the hold is taken BEFORE the TUN goes away
+  // (reconnect / failure: TUN permit removed, the guard stays) or the guard
+  // is released (user / revoked / destroy). No guard: nothing happens.
+  GuardOnStop(reason);
+#else
+  (void)reason;
+#endif
 #ifndef _WIN32
   g_async_stop_gen.store(g_tunnel.stopGeneration);  // cancel an in-flight bring-up
 #endif
@@ -1777,6 +2394,14 @@ int StopTunnel() {
     if (g_zeptun.stop) g_zeptun.stop(engine);  // idempotent by bridge design
     if (g_zeptun.destroy) g_zeptun.destroy(engine);
   }
+#ifdef _WIN32
+  // Windows parity — the session's routing state ends with its TUN (the
+  // Android markLive(false) twin); the next start installs a fresh policy.
+  g_tunnel.routeKey.clear();
+  g_routing_on_tun.store(false);
+  g_sdm_tun_hook.store(false);
+  g_sdm_reval_bound.store(false);
+#endif
 #ifndef _WIN32
   // The helper pair goes down too (routes/rules/resolved reverted; the
   // helper exits on the socket close — EOF is its teardown trigger).
@@ -1796,6 +2421,10 @@ int StopTunnel() {
               proxy_err.c_str());
     }
   }
+#ifdef _WIN32
+  routing::Clear();
+  TrafficSessionEnd();
+#endif
   return g_tunnel.session;
 }
 
@@ -2548,6 +3177,12 @@ std::string SetSystemProxy(int port) {
     }
   } while (false);
   RegCloseKey(key);
+  // Phase 2 — a System Proxy session (no routed TUN) meters at the front.
+  if (err.empty() && !g_routing_on_tun.load()) {
+    if (const auto policy = routing::Current()) {
+      TrafficSessionBegin(*policy, true, false);
+    }
+  }
   return err;
 #else
   // v1.0.1 — save EVERY available backend, then set them all: gsettings
@@ -2707,6 +3342,12 @@ std::string ClearSystemProxy() {
   FileRemove(ProxyBackupPath());
   winnet::PacServerStop();
   winnet::ProxyFrontStop();
+  // Windows parity — a System Proxy session (no TUN) ends here: its routing
+  // state goes with it. A TUN session keeps its policy until StopTunnel.
+  if (!g_routing_on_tun.load()) {
+    routing::Clear();
+    if (!g_traffic_on_tun.load()) TrafficSessionEnd();
+  }
   return err;
 #else
   std::string saved;
@@ -2985,13 +3626,779 @@ std::string SetAutoStart(bool enabled) {
 
 #endif  // !_WIN32
 
+
+// ---- Windows parity: the routing engine surface --------------------------
+
+void SetRoutingConfig(const std::string& hybridJson, const std::string& appMode,
+                      const std::vector<std::string>& apps, int defaultPort) {
+#ifdef _WIN32
+  routing::RoutingConfig cfg;
+  cfg.hybridJson = hybridJson;
+  cfg.appMode = routing::AppModeFromName(appMode);
+  cfg.apps = apps;
+  cfg.defaultPort = defaultPort;
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    cfg.routesText = g_routes_text;
+  }
+  routing::Install(cfg);
+  const auto p = routing::Current();
+  fprintf(stderr,
+          "routing: policy installed (profile=%s, tunnels=%zu, rules=%zu, "
+          "rejected=%zu, apps=%s/%zu)\n",
+          p->profile().empty() ? "-" : p->profile().c_str(), p->tunnels().size(),
+          p->activeRules(), p->rejected().size(), appMode.c_str(), apps.size());
+#else
+  (void)hybridJson;
+  (void)appMode;
+  (void)apps;
+  (void)defaultPort;
+#endif
+}
+
+std::string HybridRoutingUpdate(const std::string& policyJson) {
+#ifdef _WIN32
+  routing::Json probe;
+  if (!routing::ParseJson(policyJson, &probe) || probe.type != routing::Json::Type::kObject) {
+    return "invalid-policy";
+  }
+  return routing::UpdateHybrid(policyJson);
+#else
+  (void)policyJson;
+  return "unsupported";
+#endif
+}
+
+std::string RoutingStatusJson() {
+#ifdef _WIN32
+  bool live = false;
+  {
+    std::lock_guard<std::mutex> lock(g_tunnel_mutex);
+    live = g_tunnel.up && g_routing_on_tun.load();
+  }
+  live = live || (winnet::ProxyFrontPort() > 0 && SystemProxyBackupExists());
+  return routing::StatusJson(live);
+#else
+  return "{\"live\":false,\"appRoutingSupported\":false}";
+#endif
+}
+
+// ---- Phase 2: Traffic Analytics + environment surface ----------------------
+
+#ifdef _WIN32
+namespace {  // the sampler's forward-declared helper (same unnamed namespace)
+void TunUpstream(int64_t* up, int64_t* down) {
+  *up = *down = -1;
+  // try_lock: StopTunnel holds the tunnel lock while it joins the sampler.
+  std::unique_lock<std::mutex> lock(g_tunnel_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  if (!g_tunnel.up || g_tunnel.engine == nullptr || !g_zeptun.stats) return;
+  ZeptunStats st{};
+  if (g_zeptun.stats(g_tunnel.engine, &st) != ZEPTUN_OK) return;
+  *up = static_cast<int64_t>(st.upstream_tx_bytes);
+  *down = static_cast<int64_t>(st.upstream_rx_bytes);
+}
+}  // namespace
+#endif
+
+void SetAnalyticsProfile(const std::string& profile) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_traffic_thread_mutex);
+  g_analytics_profile = profile;
+#else
+  (void)profile;
+#endif
+}
+
+std::string TrafficQueryJson(const std::string& query) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return g_traffic.QueryJson(query);
+#else
+  (void)query;
+  return "";
+#endif
+}
+
+std::string TrafficLiveJson() {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return g_traffic.LiveJson();
+#else
+  return "{\"running\":false,\"enabled\":false}";
+#endif
+}
+
+std::string TrafficConfigure(int enabled, int domains, int retentionDays) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  if (enabled >= 0) g_traffic.enabled = enabled != 0;
+  if (domains >= 0) g_traffic.domains = domains != 0;
+  if (retentionDays >= 0) g_traffic.retentionDays = retentionDays > 3650 ? 3650 : retentionDays;
+  if (enabled >= 0 || domains >= 0 || retentionDays >= 0) {
+    g_traffic.Prune(NowMs());
+    // The config lives in the same file: write it now.
+    const std::string text = g_traffic.Serialize();
+    const std::wstring tmp = TrafficPathW(".tmp");
+    if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
+      const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+      fclose(f);
+      if (ok) MoveFileExW(tmp.c_str(), TrafficPathW("").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+  }
+  return g_traffic.ConfigJson();
+#else
+  (void)enabled;
+  (void)domains;
+  (void)retentionDays;
+  return "{\"enabled\":false,\"domains\":false,\"retentionDays\":0,\"appAttribution\":false}";
+#endif
+}
+
+void TrafficClear() {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  g_traffic.Clear();
+  TrafficSave();
+#endif
+}
+
+std::string TrafficExport(const std::string& format) {
+#ifdef _WIN32
+  TrafficLoadOnce();
+  return format == "json" ? g_traffic.ExportJson() : g_traffic.ExportCsv();
+#else
+  (void)format;
+  return "";
+#endif
+}
+
+std::string AppLabelOf(const std::string& path) {
+#ifdef _WIN32
+  return winnet::AppLabel(path);
+#else
+  return path;
+#endif
+}
+
+std::vector<DesktopAppInfo> ListInstalledApps() {
+  std::vector<DesktopAppInfo> out;
+#ifdef _WIN32
+  for (const auto& a : winnet::ListDesktopApps()) {
+    out.push_back(DesktopAppInfo{a.path, a.label, a.system, a.running});
+  }
+#endif
+  return out;
+}
+
+// ---- Kill Switch stage 2 — the protection surface -----------------------
+
+void SetGuardCores(const std::vector<std::string>& names, bool declared) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_guard_cores = names;
+  g_guard_cores_declared = declared;
+#else
+  (void)names;
+  (void)declared;
+#endif
+}
+
+std::string SetKillSwitch(bool on) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> tunnel_lock(g_tunnel_mutex);
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_kill_switch_stored = true;
+  const bool up = g_tunnel.up;
+  const uint64_t luid = up ? winnet::TunAdapterLuid() : 0;
+  const guardlife::Step step = g_guard_life.OnKillSwitch(on, up, luid);
+  fprintf(stderr, "guard: kill switch %s -> %s\n", on ? "on" : "off",
+          guardlife::StepName(step));
+  std::string err;
+  if (!RunGuardStep(step, &err)) return err;
+  if (step == guardlife::Step::kArm) {
+    // Armed for a live session: its TUN permit was part of the arm.
+    g_guard_life.TunResult(true, luid, "");
+  }
+  return g_guard_life.lastError();
+#else
+  (void)on;
+  return "the Kill Switch guard is Windows-only on desktop";
+#endif
+}
+
+void GuardTerminalFailure() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  g_guard_life.OnTerminalFailure();
+#endif
+}
+
+void GuardSystemProxySession() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::Step step = g_guard_life.OnSystemProxySession();
+  if (step != guardlife::Step::kNone) {
+    fprintf(stderr, "guard: System Proxy session — the Kill Switch is Tunnel-only, guard released\n");
+  }
+  RunGuardStep(step, nullptr);
+#endif
+}
+
+ProtectionInfo ReadProtection() {
+  ProtectionInfo out;
+#ifdef _WIN32
+  bool running = false;
+  {
+    std::lock_guard<std::mutex> lock(g_tunnel_mutex);
+    running = g_tunnel.up && g_tunnel.engine != nullptr;
+  }
+  guardlife::GuardReport g;
+  winguard::Snapshot(&g.installed, &g.lost, &g.lastError);
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::Status st = g_guard_life.Derive(g, running);
+  out.state = st.state;
+  out.level = st.level;
+  out.killSwitch = st.killSwitch;
+  out.killSwitchSource = g_kill_switch_stored ? "stored" : "default";
+  out.guard = st.guard;
+  out.holdReason = st.holdReason;
+  out.error = st.error;
+  out.tunSession = running;
+  out.tunHold = st.tunHold;
+  out.blocking = st.blocking;
+  out.lost = st.guard == "lost";
+#endif
+  return out;
+}
+
+// S3.6: the channel's error answer, {"error":reason} (reason JSON-escaped)
+static std::string SdmErrorJson(const std::string& reason) {
+  std::string o = "{\"error\":\"";
+  for (const char ch : reason) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c == '"' || c == '\\') {
+      o += '\\';
+      o += ch;
+    } else if (c < 0x20) {
+      o += '?';
+    } else {
+      o += ch;
+    }
+  }
+  return o + "\"}";
+}
+
 // ---- r31: lifecycle hygiene + the Windows bypass relay ------------------
+
+#ifdef _WIN32
+namespace {
+// ---- SDM S3.5 — the planner thread ----------------------------------------
+// Every kSdmCycleMs (and at once after a user change): read the session
+// path / network / measurement health, run one controller cycle (S1
+// evaluate + S3 plan, published as an immutable snapshot the hooks read),
+// save the configuration when it changed, and — D6, when switched on — ask
+// zeptun to re-check the open flows of a newly blocked app. All file I/O of
+// the quota feature happens here, never on the engine / front threads.
+constexpr int kSdmCycleMs = 5000;
+std::thread g_sdm_planner;
+std::mutex g_sdm_wake_mutex;
+std::condition_variable g_sdm_wake;
+bool g_sdm_wake_flag = false;           // guarded by g_sdm_wake_mutex
+std::atomic<bool> g_sdm_planner_stop{false};
+std::atomic<int64_t> g_sdm_proxy_seen_since{0};
+std::atomic<int64_t> g_sdm_last_cycle_us{0};
+std::atomic<int64_t> g_sdm_max_cycle_us{0};
+std::atomic<uint64_t> g_sdm_save_failures{0};
+
+void SdmWake() {
+  {
+    std::lock_guard<std::mutex> lk(g_sdm_wake_mutex);
+    g_sdm_wake_flag = true;
+  }
+  g_sdm_wake.notify_all();
+}
+
+uint64_t g_sdm_seen_flushes = 0;   // guarded by g_sdm_mutex
+int g_sdm_seen_path_key = -1;       // guarded by g_sdm_mutex
+int64_t g_sdm_last_full_at = 0;     // guarded by g_sdm_mutex
+std::atomic<uint64_t> g_sdm_cycles_skipped{0};
+
+// one cycle; the caller holds g_sdm_mutex (the service cannot go away).
+// Without `force` a full pass runs only when its inputs can have changed:
+// a new service flush (the figures move only then), a path / hook change,
+// or 30 s since the last pass (grants ending, window roll-over). Otherwise
+// only the network of the moment is re-published (cheap).
+bool SdmCycleLocked(bool force) {
+  if (!g_sdm || !g_sdm_ctl_active.load()) return false;
+  const auto t0 = std::chrono::steady_clock::now();
+  sdm::CycleInput in;
+  in.now = sdm::win::NowMs();
+  bool tunUp = g_sdm_tun_hook.load();
+  {
+    std::unique_lock<std::mutex> tl(g_tunnel_mutex, std::try_to_lock);
+    if (tl.owns_lock()) tunUp = tunUp || g_tunnel.up;
+  }
+  const bool proxyOn = winnet::ProxyFrontPort() > 0;
+  in.path = tunUp ? sdm::Path::kTun : proxyOn ? sdm::Path::kProxy : sdm::Path::kOff;
+  in.tunCallbackInstalled = g_sdm_tun_hook.load();
+  in.tunOwnerIpv6 = true;  // FlowOwnerPathStrict covers family 6 (the D5 switch decides use)
+  in.revalidateBound = g_sdm_reval_bound.load();
+  const sdm::win::ServiceStats st = g_sdm->Stats();
+  in.net = st.net;
+  const int pathKey = static_cast<int>(in.path) * 4 + (in.tunCallbackInstalled ? 2 : 0) + (in.revalidateBound ? 1 : 0);
+  if (!force && st.flushes == g_sdm_seen_flushes && pathKey == g_sdm_seen_path_key &&
+      in.now - g_sdm_last_full_at < 30000 && in.now >= g_sdm_last_full_at) {
+    SdmCtl().PublishNet(in.net);
+    g_sdm_cycles_skipped.fetch_add(1);
+    return false;
+  }
+  g_sdm_seen_flushes = st.flushes;
+  g_sdm_seen_path_key = pathKey;
+  g_sdm_last_full_at = in.now;
+  in.figuresSeq = st.flushes + 1;  // S3.6 adaptive flush: growth only from a new flush
+  in.health.etwRunning = st.etwRunning;
+  in.health.ledgerRunning = g_traffic_on_tun.load();
+  in.health.storeDegraded = st.storeDegraded;
+  in.health.coveredUntil = g_sdm->CoveredUntil();
+  // apps ETW saw going around the System Proxy this session (partial coverage)
+  if (in.path == sdm::Path::kProxy) {
+    int64_t since = g_sdm_proxy_since.load();
+    if (since <= 0) {
+      int64_t expected = 0;
+      g_sdm_proxy_seen_since.compare_exchange_strong(expected, in.now);
+      since = g_sdm_proxy_seen_since.load();
+    }
+    if (st.etwRunning) {
+      for (const auto& a : g_sdm->DirectApps(since, 64 * 1024)) in.proxyBypassers.insert(a.first);
+    }
+  } else {
+    g_sdm_proxy_seen_since.store(0);
+  }
+  sdm::Controller& c = SdmCtl();
+  c.PublishNet(in.net);
+  sdm::win::OsTz tz;
+  sdm::win::Service* svc = g_sdm.get();
+  const sdm::CycleOutcome out =
+      c.RunCycle(in, [svc](const sdm::Rule& r, int64_t now) { return svc->Query(r, now); }, tz);
+  std::string err;
+  if (!c.Save(&err)) {
+    g_sdm_save_failures.fetch_add(1);
+    fprintf(stderr, "sdm: quota config not saved (%s)\n", err.c_str());
+  }
+  const int64_t us =
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+  g_sdm_last_cycle_us.store(us);
+  if (us > g_sdm_max_cycle_us.load()) g_sdm_max_cycle_us.store(us);
+  return out.newBlocks;
+}
+
+// D6: end the open flows of a newly blocked app (owner-certain only). Never
+// waits on the tunnel lock (a bring-up can hold it for seconds): retried at
+// the next cycle instead.
+void SdmRevalidateIfNeeded(bool newBlocks) {
+  if (newBlocks) g_sdm_reval_pending.store(true);
+  if (!g_sdm_reval_pending.load()) return;
+  if (!SdmCtl().EndOpenFlowsWanted() || !g_sdm_reval_bound.load() || !g_zeptun.revalidate_flows) {
+    g_sdm_reval_pending.store(false);
+    return;
+  }
+  std::unique_lock<std::mutex> tl(g_tunnel_mutex, std::try_to_lock);
+  if (!tl.owns_lock()) return;
+  if (g_tunnel.engine != nullptr && g_tunnel.up) g_zeptun.revalidate_flows(g_tunnel.engine);
+  g_sdm_reval_pending.store(false);
+}
+
+// S3.6 adaptive flush: 15 s normally, kSdmNearCapFlushSeconds while an
+// enforced BLOCK rule is near its cap (Controller::NearCap). Only the
+// measuring cadence changes — never the decision (D3). The service wakes
+// the planner after each flush, so a fresh figure is planned at once.
+constexpr int kSdmFlushSeconds = 15;
+constexpr int kSdmNearCapFlushSeconds = 5;
+void SdmAdaptFlushLocked() {
+  if (!g_sdm) return;
+  const bool nearCap = g_sdm_ctl_active.load() && SdmCtl().NearCap();
+  if (nearCap) g_sdm_fast_flush_cycles.fetch_add(1, std::memory_order_relaxed);
+  const int f = nearCap ? kSdmNearCapFlushSeconds : kSdmFlushSeconds;
+  g_sdm->SetFlushSeconds(f);
+  g_sdm_flush_seconds_now.store(f);
+}
+
+void SdmPlannerLoop() {
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lk(g_sdm_wake_mutex);
+      g_sdm_wake.wait_for(lk, std::chrono::milliseconds(kSdmCycleMs),
+                          [] { return g_sdm_wake_flag || g_sdm_planner_stop.load(); });
+      g_sdm_wake_flag = false;
+    }
+    if (g_sdm_planner_stop.load()) break;
+    bool newBlocks = false;
+    {
+      std::lock_guard<std::mutex> lock(g_sdm_mutex);
+      newBlocks = SdmCycleLocked(false);
+      SdmAdaptFlushLocked();
+    }
+    SdmRevalidateIfNeeded(newBlocks);
+  }
+}
+
+// S3.6 — one user change, serialized with SdmStart / SdmStop and the
+// planner: under g_sdm_mutex the service is checked to be running, the
+// change applied, one forced cycle run (so the answer already reflects
+// it) and the state read — all before SdmStop can clear the hooks and save.
+// A change that finds the service stopped is refused ("not-running") and
+// touches nothing; a change can never land after the final save.
+// `apply` returns "" when done, else the reason. Returns the channel answer:
+// the new state JSON, or {"error":reason}.
+template <typename F>
+std::string SdmMutate(F apply) {
+  std::string answer;
+  bool newBlocks = false;
+  {
+    std::lock_guard<std::mutex> lock(g_sdm_mutex);
+    if (!g_sdm || !g_sdm_ctl_active.load()) return SdmErrorJson("not-running");
+    const std::string err = apply();
+    if (!err.empty()) return SdmErrorJson(err);
+    newBlocks = SdmCycleLocked(true);
+    SdmAdaptFlushLocked();
+    answer = SdmQuotaStateJson();
+  }
+  if (newBlocks) g_sdm_reval_pending.store(true);
+  SdmWake();
+  return answer;
+}
+
+std::string LowerAscii(std::string v) {
+  for (char& ch : v) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return v;
+}
+}  // namespace
+#endif
+
+void SdmStart() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (g_sdm) return;
+  sdm::win::ServiceConfig cfg;
+  cfg.storePath = Paths().filesDir + "\\sdm_usage.tsv";
+  cfg.tunAliasPrefix = "";  // Wintun is a software adapter: never an uplink
+  // S3.5: a quota decision is only as fresh as the last flush — 15 s keeps
+  // the overshoot past a cap small (was 60 s; the flush is in-memory)
+  cfg.flushSeconds = kSdmFlushSeconds;  // S3.6: 5 s near a cap (SdmAdaptFlushLocked)
+  // AETHONE's own processes: this exe and every bundled exe beside it (the
+  // cores). Their upstream bytes carry other apps' traffic: overhead.
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) cfg.overheadApps.insert(sdm::NormalizeAppId(WideToUtf8(self, n)));
+  WIN32_FIND_DATAW fd;
+  const std::wstring pattern = Utf8ToWide(Paths().exeDir + "\\*.exe");
+  HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      const std::string id = sdm::NormalizeAppId(Paths().exeDir + "\\" + WideToUtf8(fd.cFileName, wcslen(fd.cFileName)));
+      if (!id.empty()) cfg.overheadApps.insert(id);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
+  g_sdm.reset(new sdm::win::Service());
+  std::string err;
+  g_sdm->Start(cfg, &err);
+  if (!err.empty()) fprintf(stderr, "sdm: measuring without ETW (%s): Ledger lower bound only\n", err.c_str());
+  g_traffic.sdmTap = &SdmLedgerTap;
+  g_sdm_live.store(g_sdm.get());
+  if (g_traffic_on_tun.load()) g_sdm->SetLedgerRunning(true);
+  // ---- S3.5: quotas ----
+  wchar_t win[MAX_PATH];
+  const UINT wn = GetWindowsDirectoryW(win, MAX_PATH);
+  std::string winDir = (wn > 0 && wn < MAX_PATH) ? LowerAscii(WideToUtf8(win, wn)) : std::string("c:\\windows");
+  if (winDir.empty() || winDir.back() != '\\') winDir += "\\";
+  SdmCtl().Init(Paths().filesDir + "\\sdm_config.tsv", cfg.overheadApps, sdm::CriticalApps(winDir), sdm::win::NowMs());
+  // S3.8: D5 / D6 written ON by an S3.5 / S3.6 build are switched off here
+  // (not approved in this build; the history records it)
+  if (SdmCtl().ClearUnapproved(sdm::win::NowMs())) fprintf(stderr, "sdm: D5/D6 not approved: switched off\n");
+  winnet::SetFrontQuota(&SdmFrontQuota);
+  g_sdm_ctl_active.store(true);
+  g_sdm_planner_stop.store(false);
+  SdmCycleLocked(true);  // the first plan (a held verdict is back before any flow)
+  SdmAdaptFlushLocked();
+  g_sdm->SetFlushListener(&SdmWake);  // plan each fresh flush at once (S3.6)
+  g_sdm_planner = std::thread(SdmPlannerLoop);
+#endif
+}
+
+void SdmStop() {
+#ifdef _WIN32
+  {
+    std::lock_guard<std::mutex> lock(g_sdm_mutex);
+    if (!g_sdm) return;
+    // hooks first: nothing is refused once the service is going away
+    g_sdm_ctl_active.store(false);
+    winnet::SetFrontQuota(nullptr);
+    g_sdm_live.store(nullptr);
+  }
+  // S3.6: no thread may still be inside the service when it is destroyed
+  while (g_sdm_live_users.load() != 0) std::this_thread::yield();
+  if (g_sdm_planner.joinable()) {
+    g_sdm_planner_stop.store(true);
+    SdmWake();
+    g_sdm_planner.join();
+  }
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  std::string err;
+  SdmCtl().Save(&err);
+  // the tap stays set: it reads g_sdm_live (now null) inside SdmWithLive,
+  // and every user that saw the old pointer has drained above
+  g_sdm->SetFlushListener(nullptr);
+  g_sdm->Stop();
+  g_sdm.reset();
+#endif
+}
+
+// ---- SDM S3.5 — the quota surface (sdm* channel methods) --------------------
+std::string SdmQuotaStateJson() {
+#ifdef _WIN32
+  if (!g_sdm_ctl_active.load()) return "{\"ready\":false}";
+  std::string j = SdmCtl().StateJson();
+  if (j.size() < 2 || j.back() != '}') return j;
+  j.pop_back();
+  char buf[512];
+  snprintf(buf, sizeof(buf),
+           ",\"engine\":{\"tunRefused\":%llu,\"frontRefused\":%llu,\"openFlowsEnded\":%llu,\"ownerUnknown\":%llu,"
+           "\"revalidateBound\":%s,\"tunHook\":%s,\"cycleUs\":%lld,\"maxCycleUs\":%lld,\"cycles\":%llu,"
+           "\"saveFailures\":%llu,\"skipped\":%llu,\"flushSeconds\":%d,\"fastFlushCycles\":%llu}}",
+           static_cast<unsigned long long>(g_sdm_tun_refused.load()),
+           static_cast<unsigned long long>(g_sdm_front_refused.load()),
+           static_cast<unsigned long long>(g_sdm_reval_killed.load()),
+           static_cast<unsigned long long>(g_sdm_owner_unknown.load()), g_sdm_reval_bound.load() ? "true" : "false",
+           g_sdm_tun_hook.load() ? "true" : "false", static_cast<long long>(g_sdm_last_cycle_us.load()),
+           static_cast<long long>(g_sdm_max_cycle_us.load()), static_cast<unsigned long long>(SdmCtl().cycles()),
+           static_cast<unsigned long long>(g_sdm_save_failures.load()),
+           static_cast<unsigned long long>(g_sdm_cycles_skipped.load()), g_sdm_flush_seconds_now.load(),
+           static_cast<unsigned long long>(g_sdm_fast_flush_cycles.load()));
+  return j + buf;
+#else
+  return "{\"ready\":false}";
+#endif
+}
+
+std::string SdmOverviewJson(const std::string& period, int weekStart, int days) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (!g_sdm) return "{\"running\":false}";
+  return g_sdm->OverviewJson(period, weekStart, days, sdm::win::NowMs());
+#else
+  (void)period;
+  (void)weekStart;
+  (void)days;
+  return "{\"running\":false}";
+#endif
+}
+
+std::string SdmQuotaHistoryJson(const std::string& app, int limit) {
+#ifdef _WIN32
+  if (!g_sdm_ctl_active.load()) return "[]";
+  return SdmCtl().HistoryJson(app, static_cast<size_t>(limit > 0 && limit <= 500 ? limit : 100));
+#else
+  (void)app;
+  (void)limit;
+  return "[]";
+#endif
+}
+
+std::string SdmUpsertRuleJson(const SdmRuleInput& in) {
+#ifdef _WIN32
+  sdm::Rule r;
+  r.id = in.id;
+  r.app = in.app;
+  r.limitBytes = in.limitBytes;
+  if (in.id.empty()) return SdmErrorJson("id");
+  if (in.app.empty()) return SdmErrorJson("app");
+  if (in.limitBytes <= 0) return SdmErrorJson("limit");
+  if (!sdm::ParsePeriod(in.period, &r.period)) return SdmErrorJson("period");
+  if (!sdm::ParseNet(in.net.empty() ? "ANY" : in.net, &r.net)) return SdmErrorJson("net");
+  if (!sdm::ParseCost(in.cost.empty() ? "ANY" : in.cost, &r.cost)) return SdmErrorJson("cost");
+  if (!sdm::ParseAction(in.action, &r.action)) return SdmErrorJson("action");
+  r.enabled = in.enabled;
+  r.startDay = in.startDay;
+  r.weekStart = in.weekStart;
+  r.customFrom = in.customFrom;
+  r.customTo = in.customTo;
+  if (!in.thresholds.empty()) r.thresholds = in.thresholds;
+  return SdmMutate([&r]() { return SdmCtl().UpsertRule(r, sdm::win::NowMs()); });
+#else
+  (void)in;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+std::string SdmRuleOpJson(const std::string& op, const std::string& id, int64_t value) {
+#ifdef _WIN32
+  if (op != "delete" && op != "enable" && op != "pause" && op != "cancelGrant") return SdmErrorJson("op");
+  return SdmMutate([&]() -> std::string {
+    const int64_t now = sdm::win::NowMs();
+    bool ok = false;
+    if (op == "delete") ok = SdmCtl().DeleteRule(id, now);
+    else if (op == "enable") ok = SdmCtl().SetEnabled(id, value != 0, now);
+    else if (op == "pause") ok = SdmCtl().Pause(id, value, now);
+    else ok = SdmCtl().CancelGrant(value, now);
+    return ok ? "" : (op == "cancelGrant" ? "no-such-grant" : "no-such-rule");
+  });
+#else
+  (void)op;
+  (void)id;
+  (void)value;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+std::string SdmGrantJson(const std::string& ruleId, const std::string& kind, int64_t extraBytes) {
+#ifdef _WIN32
+  return SdmMutate([&]() -> std::string {
+    sdm::win::OsTz tz;
+    return SdmCtl().AddGrant(ruleId, kind, extraBytes, sdm::win::NowMs(), tz) != 0 ? "" : "grant-refused";
+  });
+#else
+  (void)ruleId;
+  (void)kind;
+  (void)extraBytes;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+std::string SdmSetExemptJson(const std::vector<std::string>& apps) {
+#ifdef _WIN32
+  return SdmMutate([&]() -> std::string {
+    SdmCtl().SetExempt(std::set<std::string>(apps.begin(), apps.end()), sdm::win::NowMs());
+    return "";
+  });
+#else
+  (void)apps;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+std::string SdmSetScopeJson(const std::vector<std::string>& apps) {
+#ifdef _WIN32
+  return SdmMutate([&]() -> std::string {
+    return SdmCtl().SetScope(std::set<std::string>(apps.begin(), apps.end()), sdm::win::NowMs());
+  });
+#else
+  (void)apps;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+std::string SdmSetSwitchesJson(int enforce, int atLeastMayBlock, int holdVerified, int ipv6Owner, int endOpenFlows) {
+#ifdef _WIN32
+  return SdmMutate([&]() -> std::string {
+    // a switch the caller did not name (-1) keeps its current value
+    sdm::EnforceSwitches s = SdmCtl().Switches();
+    if (enforce >= 0) s.enforce = enforce != 0;
+    if (atLeastMayBlock >= 0) s.lowerBoundMayBlock = atLeastMayBlock != 0;
+    if (holdVerified >= 0) s.holdVerifiedVerdicts = holdVerified != 0;
+    if (ipv6Owner >= 0) s.ipv6Owner = ipv6Owner != 0;
+    if (endOpenFlows >= 0) s.endOpenFlows = endOpenFlows != 0;
+    // S3.8: D5 / D6 are not approved — refused as a whole, nothing changed
+    const std::string refused = sdm::UnapprovedSwitch(s);
+    if (!refused.empty()) return refused;
+    SdmCtl().SetSwitches(s, sdm::win::NowMs());
+    return "";
+  });
+#else
+  (void)enforce;
+  (void)atLeastMayBlock;
+  (void)holdVerified;
+  (void)ipv6Owner;
+  (void)endOpenFlows;
+  return SdmErrorJson("unsupported");
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+std::string SdmJs(const std::string& s) {
+  std::string o = "\"";
+  for (const char ch : s) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+    else o += static_cast<char>(c);
+  }
+  return o + "\"";
+}
+}  // namespace
+#endif
+
+std::string SdmStatusJson() {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (!g_sdm) return "{\"running\":false}";
+  const sdm::win::ServiceStats s = g_sdm->Stats();
+  FILETIME c, e, k, u;
+  GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+  auto sec = [](const FILETIME& t) {
+    return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 1e7;
+  };
+  PROCESS_MEMORY_COUNTERS pmc{};
+  GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+  std::string j = "{\"running\":true";
+  j += ",\"etw\":" + std::string(s.etwRunning ? "true" : "false");
+  j += ",\"etwReason\":" + SdmJs(s.etwRunning ? "" : (s.etwReason.empty() ? "stopped" : s.etwReason));
+  // what the figures are without ETW: never exact
+  j += ",\"quality\":" + SdmJs(s.etwRunning ? "per-window" : "lower-bound");
+  j += ",\"net\":{\"known\":" + std::string(s.net.known ? "true" : "false") + ",\"kind\":" +
+       SdmJs(s.net.known ? sdm::ToString(s.net.kind) : "UNKNOWN") + ",\"metered\":" +
+       SdmJs(!s.net.costKnown ? "unknown" : s.net.metered ? "yes" : "no") + ",\"why\":" +
+       SdmJs(s.netKindWhy.empty() ? s.netCostWhy : s.netKindWhy) + "}";
+  j += ",\"tz\":" + SdmJs(s.tzKey);
+  j += ",\"store\":{\"buckets\":" + std::to_string(s.storeBuckets) + ",\"degraded\":" +
+       (s.storeDegraded ? "true" : "false") + ",\"load\":" + SdmJs(s.loadReason) + ",\"saves\":" +
+       std::to_string(s.saves) + ",\"saveFailures\":" + std::to_string(s.saveFailures) + "}";
+  j += ",\"meter\":{\"events\":" + std::to_string(s.meter.events) + ",\"local\":" + std::to_string(s.meter.local) +
+       ",\"decodeFail\":" + std::to_string(s.meter.decodeFail) + ",\"attributed\":" +
+       std::to_string(s.meter.attributedBytes) + ",\"unattributed\":" + std::to_string(s.meter.unattributedBytes) +
+       ",\"overhead\":" + std::to_string(s.meter.overheadBytes) + ",\"eventsLost\":" + std::to_string(s.eventsLost) +
+       ",\"buffersLost\":" + std::to_string(s.rtBuffersLost) + ",\"clockJumps\":" + std::to_string(s.clockJumps) +
+       ",\"tzChanges\":" + std::to_string(s.tzChanges) + "}";
+  char perf[96];
+  snprintf(perf, sizeof(perf), ",\"process\":{\"cpuSec\":%.3f,\"workingSetKB\":%llu}", sec(k) + sec(u),
+           static_cast<unsigned long long>(pmc.WorkingSetSize / 1024));
+  j += perf;
+  j += ",\"directApps\":[";
+  const int64_t since = g_sdm_proxy_since.load();
+  if (since > 0 && s.etwRunning) {
+    bool first = true;
+    for (const auto& a : g_sdm->DirectApps(since, 256 * 1024)) {
+      if (!first) j += ",";
+      first = false;
+      j += "{\"app\":" + SdmJs(a.first) + ",\"bytes\":" + std::to_string(a.second) + "}";
+    }
+  }
+  return j + "]}";
+#else
+  return "{\"running\":false}";
+#endif
+}
 
 void ShutdownCleanup() {
   // The tunnel (routes, the adapter's DNS, the WFP filters) and the OS proxy
   // go down BEFORE the process does: a quit while connected used to leave
   // the proxy pointing at a dead listener until the next launch.
-  StopTunnel();
+  StopTunnel("destroy");
+  // the session's last bytes are booked by StopTunnel's ledger end; the
+  // measurement service saves and ends its ETW session last
+  SdmStop();
+#ifdef _WIN32
+  // Kill Switch stage 2 — the guard never outlives a clean quit (and a
+  // crash removes it anyway: the WFP session is dynamic).
+  {
+    std::lock_guard<std::mutex> lock(g_guard_mutex);
+    RunGuardStep(g_guard_life.OnShutdown(), nullptr);
+  }
+#endif
   if (SystemProxyBackupExists()) ClearSystemProxy();
 #ifdef _WIN32
   winnet::BypassRelayStop();
@@ -3023,6 +4430,13 @@ void SetDirectRoutes(const std::string& routesText) {
   }
   winnet::SetPacDirectSuffixes(std::vector<std::string>());
   winnet::SetFrontDirectRoutes(routesText);
+  {
+    std::lock_guard<std::mutex> lock(g_routes_text_mutex);
+    g_routes_text = routesText;
+  }
+  // Windows parity — the routing engine sees the same text (live: the next
+  // flow / request already decides with it, the TUN included).
+  routing::UpdateRoutes(routesText);
   fprintf(stderr,
           "routing: %zu direct ranges (%zu TUN excludes, zeptun slots left "
           "%zu), %zu name rules -> front dials them over the physical uplink\n",

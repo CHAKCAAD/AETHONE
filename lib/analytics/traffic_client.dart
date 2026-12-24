@@ -1,7 +1,8 @@
 /// Traffic Analytics — the Flutter side of the native contract
 /// (docs/traffic-analytics.md §5). Every call goes to the Android meter
-/// (TrafficMeter.kt / TrafficStore.kt) over the app's engine channel; on a
-/// platform without it (desktop, tests) every read answers «unavailable»,
+/// (TrafficMeter.kt / TrafficStore.kt) or the Windows engine
+/// (traffic_ledger.cpp) over the app's engine channel; on a platform
+/// without it (Linux, tests) every read answers «unavailable»,
 /// never a made-up figure.
 library;
 
@@ -20,7 +21,13 @@ class TrafficClient {
 
   static final TrafficClient instance = TrafficClient();
 
-  bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  /// Android (TrafficMeter.kt) and — Windows parity phase 2 — Windows
+  /// (desktop_shared/traffic_ledger.cpp: the patched zeptun meter for the
+  /// TUN, the routing front for the System Proxy mode). Same contract.
+  bool get supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   Future<TrafficSummary?> query(
     RangeWindow w, {

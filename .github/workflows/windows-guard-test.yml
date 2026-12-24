@@ -1,0 +1,88 @@
+# Windows Kill Switch (option D) — the SCOPED WFP integration test on the
+# ephemeral windows-latest runner (docs/windows-killswitch.md §6). Every
+# block filter is limited to 1.1.1.1/32 + 1.0.0.1/32, so the runner's own
+# connection is never cut; the job is thrown away afterwards. No persistent
+# or boot-time filter is ever created (option E is out of scope).
+name: Windows guard (Kill Switch) test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+    paths:
+      - "desktop_shared/guard_plan.*"
+      - "desktop_shared/windows_guard.*"
+      - "desktop_shared/guard_lifecycle.*"
+      - "desktop_shared/tests/guard_*"
+      - ".github/workflows/windows-guard-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  guard-plan-host:
+    name: guard_plan host tests (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: guard_plan_test
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Werror -fsanitize=address,undefined \
+            -I.. guard_plan_test.cpp ../guard_plan.cpp -o /tmp/guard_plan_test
+          /tmp/guard_plan_test
+      - name: guard_lifecycle_test (Kill Switch stage 2 — hold / release by reason)
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Werror -fsanitize=address,undefined \
+            -I.. guard_lifecycle_test.cpp ../guard_lifecycle.cpp ../guard_plan.cpp ../proxy_text.cpp \
+            -o /tmp/guard_lifecycle_test
+          /tmp/guard_lifecycle_test
+
+  wfp-scoped:
+    name: WFP scoped integration (windows-latest, admin, ephemeral)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build (MSVC; windows_guard.cpp at /W4 /WX)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX /c desktop_shared\windows_guard.cpp desktop_shared\guard_plan.cpp desktop_shared\guard_lifecycle.cpp /Foout\ || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W3 /DNOMINMAX /c desktop_shared\proxy_text.cpp /Foout\ || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /c desktop_shared\tests\guard_win_test.cpp /Foout\ || exit /b 1
+          link /nologo out\guard_win_test.obj out\windows_guard.obj out\guard_plan.obj out\guard_lifecycle.obj out\proxy_text.obj fwpuclnt.lib ws2_32.lib iphlpapi.lib advapi32.lib /OUT:out\guard_win_test.exe || exit /b 1
+      - name: Scoped WFP test (block, own-image permit, TUN permit + hold, atomic failure, release, crash, normal exit)
+        shell: pwsh
+        run: |
+          .\out\guard_win_test.exe test
+          $rc = $LASTEXITCODE
+          if ($rc -eq 2) { Write-Host "::warning::BLOCKED — the runner could not reach the test target" }
+          exit $rc
+      - name: Lifecycle scenario (stage 2 — arm before start, TUN permit, reconnect / failure hold, keep, reconfigure, user release, switch off, shutdown)
+        shell: pwsh
+        run: |
+          .\out\guard_win_test.exe lifecycle
+          $rc = $LASTEXITCODE
+          if ($rc -eq 2) { Write-Host "::warning::BLOCKED — the runner could not reach the test target" }
+          exit $rc
+      - name: BFE loss + re-arm (stops and restarts the Base Filtering Engine on the throwaway runner)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          .\out\guard_win_test.exe bfe
+          exit $LASTEXITCODE
+      - name: Independent cleanup audit (netsh wfp — zero AETHONE objects)
+        if: always()
+        shell: pwsh
+        run: |
+          netsh wfp show filters file=filters.xml | Out-Null
+          $n = (Select-String -Path filters.xml -Pattern "AETHONE guard" -SimpleMatch | Measure-Object).Count
+          $s = (Select-String -Path filters.xml -Pattern "8f2b6e3a-5c1d-4b7e-9a41-ae7400000001" -SimpleMatch | Measure-Object).Count
+          Write-Host "AETHONE guard filters left: $n ; sublayer mentions: $s"
+          if ($n -ne 0 -or $s -ne 0) { Write-Host "::error::guard objects left behind"; exit 1 }

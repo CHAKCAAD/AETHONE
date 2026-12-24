@@ -96,6 +96,28 @@ class ConfigStoreTest {
         assertEquals(listOf("b"), c.rules.map { it.id })
     }
 
+    /// Windows SDM (S1): the Windows contract adds the networks ETHERNET and
+    /// CELLULAR and a separate cost (METERED / UNMETERED). Android does not
+    /// know them: a rule or budget that names one must be SKIPPED, never read
+    /// as a wider scope (ANY) and never as MOBILE.
+    @Test fun windowsOnlyNetworkValuesAreSkippedNeverWidened() {
+        prefs.edit().putString(
+            "config",
+            """{"v":1,"rules":[
+              {"id":"eth","app":"x","limit":5,"period":"DAILY","net":"ETHERNET","action":"BLOCK"},
+              {"id":"cell","app":"x","limit":5,"period":"DAILY","net":"CELLULAR","action":"BLOCK"},
+              {"id":"low","app":"x","limit":5,"period":"DAILY","net":"wifi","action":"BLOCK"},
+              {"id":"ok","app":"y","limit":6,"period":"DAILY","net":"WIFI","action":"BLOCK"}],
+              "budgets":[{"net":"ETHERNET","limit":7,"startDay":1},{"net":"MOBILE","limit":8,"startDay":1}]}""".trimIndent(),
+        ).commit()
+        val c = ConfigStore(prefs).read()
+        assertEquals(listOf("ok"), c.rules.map { it.id })
+        assertEquals(NetScope.WIFI, c.rules.single().net)
+        assertTrue(c.rules.none { it.net == NetScope.ANY || it.net == NetScope.MOBILE })
+        assertEquals(listOf(NetScope.MOBILE), c.budgets.map { it.net })
+        assertEquals(listOf(8L), c.budgets.map { it.limitBytes })
+    }
+
     // ----------------------------------------------------------- phase 2 --
 
     @Test fun newerVersionIsKeptIntactBeforeAnyWrite() {

@@ -225,6 +225,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                              .c_str());
     }
   }
+  // SDM S2.5 — measurement runs for the whole life of the process
+  aethone::SdmStart();
   const std::string preload_error = aethone::PreloadAetherLibrary();
   if (!preload_error.empty()) {
     OutputDebugStringA(("aethone: " + preload_error + "\n").c_str());

@@ -175,6 +175,30 @@ class AetherArguments {
   }) =>
       windows && overlay == ProtocolId.torChain;
 
+  /// Windows Kill Switch stage 2 — the child cores a Tunnel session REALLY
+  /// runs beside aethone.exe, by their fixed names (the runner resolves
+  /// them to the bundled binaries and permits exactly those images in the
+  /// guard). Mirrors [build]: lyrebird for the in-process Tor PT, tor.exe
+  /// for «Tor over WARP», psiphon for the psiphon family or a
+  /// `--handshake-via` region, lantern.exe for Lantern and its hybrids.
+  static List<String> windowsGuardCores({
+    required ProtocolId? overlay,
+    required bool externalTor,
+    required bool lantern,
+    required ProtocolId? lanternHybrid,
+    required bool psiphonHandshake,
+  }) {
+    final inProcessTor = overlay != null &&
+        overlay.isTor &&
+        !(externalTor && overlay == ProtocolId.torChain);
+    return <String>[
+      if ((overlay != null && overlay.isPsiphon) || psiphonHandshake) 'psiphon',
+      if (inProcessTor) 'lyrebird',
+      if (lantern || lanternHybrid != null) 'lantern',
+      if (externalTor) 'tor',
+    ];
+  }
+
   /// `args` without the core's tor-family bridge switches (each
   /// `--tor-bridge` with its line, and `--no-tor-bridges`) — the external
   /// tor.exe takes no bridges when chained over WARP.
@@ -2910,9 +2934,33 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
           ? await composeDirectRoutes(config)
           : null;
       if (_stale(gen)) return false;
+      // Windows Kill Switch stage 2 — the child cores this session runs
+      // (the guard permits exactly their images); null off Windows, so the
+      // Android startVpn arguments stay byte-identical.
+      final List<String>? guardCores;
+      if (_windowsRouting) {
+        // The same core layer [AetherArguments.build] receives below.
+        final guardCore = lanternHybrid != null
+            ? AetherArguments.lanternHybridCore(
+                coreOverride ?? config.coreSettings, lanternHybrid)
+            : (coreOverride ?? config.coreSettings);
+        final via =
+            AetherArguments.handshakeViaValue(guardCore, leg, overlay);
+        guardCores = AetherArguments.windowsGuardCores(
+          overlay: overlay,
+          externalTor: externalTor,
+          lantern: lantern,
+          lanternHybrid: lanternHybrid,
+          psiphonHandshake:
+              via != null && RegExp(r'^[A-Z]{2}$').hasMatch(via),
+        );
+      } else {
+        guardCores = null;
+      }
       try {
         await _channel.invokeMethod<void>('startVpn', {
           'directRoutes': ?directRoutes,
+          'guardCores': ?guardCores,
           'port': _activePort,
           'session': _tunnelSession,
           // Security Phase 1.2 × IAPE — the intent this start belongs to:
@@ -3501,6 +3549,20 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     }
     if (smartMeasure) {
       return true;
+    }
+    // Windows parity — the System Proxy mode: only after the core proved
+    // its data path does the OS proxy move, and it points at the routing
+    // FRONT (never the raw core port), whose policy is this session's
+    // hybrid routes + per-app pick + routing area. A refusal is an honest
+    // failure — never a Connected that proxies nothing.
+    if (!tunnel && config.coreSettings.systemProxy && _windowsRouting) {
+      final err = await _enableWindowsSystemProxy(config, modeId);
+      if (_stale(gen)) return false;
+      if (err != null) {
+        await _hardCleanup();
+        fail('systemProxyFailed', err);
+        return false;
+      }
     }
     _emitState(VpnState.connected);
     // IAPE battery audit — the 1 s Lantern liveness poll exists for the
@@ -4922,6 +4984,19 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         _coreLogLine('[tor.exe] stopped');
       });
     }
+    // Windows parity — the System Proxy mode ends FIRST: the OS proxy goes
+    // back to the user's own state before the front's upstream (the core)
+    // disappears, so no proxied app is left pointing at a dead listener.
+    if (_systemProxyActive) {
+      _systemProxyActive = false;
+      await step('system-proxy', () async {
+        try {
+          await _channel.invokeMethod<void>('clearSystemProxy');
+        } on PlatformException {
+          // restored by the next start's hygiene at worst
+        }
+      });
+    }
     // r31 — the Windows bypass relay dies with the session it served.
     if (_bypassRelayActive) {
       _bypassRelayActive = false;
@@ -5070,6 +5145,57 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   static bool? debugWindowsRouting;
   static bool get _windowsRouting => debugWindowsRouting ?? Platform.isWindows;
 
+  /// Windows parity — true while THIS session owns the OS proxy (the
+  /// System Proxy mode); the cleanup restores it.
+  bool _systemProxyActive = false;
+
+  /// The `setSystemProxy` arguments of the System Proxy mode: the port the
+  /// front forwards to by default, plus the SAME routing keys `startVpn`
+  /// carries (one policy engine for both Windows data paths).
+  @visibleForTesting
+  static Future<Map<String, Object?>> systemProxyArgs(
+    EngineConfigSource config,
+    ProtocolId modeId, {
+    required int port,
+    int portOffset = 0,
+    Future<String> Function(String asset)? loadAsset,
+  }) async =>
+      <String, Object?>{
+        'routing': true,
+        'port': port,
+        'directRoutes': await composeDirectRoutes(config, loadAsset: loadAsset),
+        if (HybridRouting.isHybrid(modeId))
+          'hybridRouting': HybridRouting.policyJson(
+            modeId,
+            config.hybridRulesFor(modeId),
+            portOffset: portOffset,
+          ),
+        'appTunnelMode': config.appTunnelMode.name,
+        'appTunnelApps': config.appTunnelApps.toList(growable: false),
+      };
+
+  /// Null on success, else the honest reason.
+  Future<String?> _enableWindowsSystemProxy(
+    EngineConfigSource config,
+    ProtocolId modeId,
+  ) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'setSystemProxy',
+        await systemProxyArgs(config, modeId,
+            port: _activePort, portOffset: portOffset),
+      );
+      _systemProxyActive = true;
+      _coreLogLine('[system-proxy] Windows proxy -> AETHONE routing front '
+          '(core 127.0.0.1:$_activePort)');
+      return null;
+    } on PlatformException catch (e) {
+      return e.message ?? e.code;
+    } on MissingPluginException {
+      return 'this runner has no system-proxy support';
+    }
+  }
+
   /// r32 (item 13) — the routing area as ONE routes text: the selected
   /// country profile ([direct]/[block] verbatim) plus the user's own
   /// expert [direct] list — the same two inputs the core combines.
@@ -5101,7 +5227,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<void> applyDirectRoutesLive() async {
     final config = _config;
     if (!_windowsRouting || config == null) return;
-    if (_activeMode != ConnectionMode.tunnel) return;
+    if (_activeMode != ConnectionMode.tunnel && !_systemProxyActive) return;
     try {
       await _channel.invokeMethod<void>('setDirectRoutes', {
         'directRoutes': await composeDirectRoutes(config),

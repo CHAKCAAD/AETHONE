@@ -17,6 +17,30 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/proxy_text.cpp"
   "../../desktop_shared/lantern_text.cpp"
   "../../desktop_shared/lantern_windows.cpp"
+  "../../desktop_shared/route_policy.cpp"
+  "../../desktop_shared/desktop_routing.cpp"
+  "../../desktop_shared/flow_owner_windows.cpp"
+  "../../desktop_shared/env_text.cpp"
+  "../../desktop_shared/socks_udp.cpp"
+  "../../desktop_shared/traffic_ledger.cpp"
+  "../../desktop_shared/net_watch_text.cpp"
+  "../../desktop_shared/windows_net_watch.cpp"
+  "../../desktop_shared/windows_env.cpp"
+  "../../desktop_shared/guard_plan.cpp"
+  "../../desktop_shared/windows_guard.cpp"
+  "../../desktop_shared/guard_lifecycle.cpp"
+  "../../desktop_shared/sdm_model.cpp"
+  "../../desktop_shared/usage_store.cpp"
+  "../../desktop_shared/sdm_net.cpp"
+  "../../desktop_shared/sdm_tz.cpp"
+  "../../desktop_shared/sdm_meter.cpp"
+  "../../desktop_shared/sdm_windows.cpp"
+  "../../desktop_shared/sdm_policy.cpp"
+  "../../desktop_shared/sdm_config.cpp"
+  "../../desktop_shared/sdm_direct.cpp"
+  "../../desktop_shared/sdm_insights.cpp"
+  "../../desktop_shared/sdm_controller.cpp"
+  "../../desktop_shared/owner_match.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -69,6 +93,18 @@ target_link_libraries(${BINARY_NAME} PRIVATE "ws2_32.lib" "iphlpapi.lib")
 # r32 Lantern — BCryptGenRandom for the sidecar's control-socket token
 # (desktop_shared/lantern_windows.cpp).
 target_link_libraries(${BINARY_NAME} PRIVATE "bcrypt.lib")
+# Windows parity — the app picker reads each executable's FileDescription
+# (GetFileVersionInfoW / VerQueryValueW: desktop_shared/flow_owner_windows.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "version.lib")
+# Windows parity phase 2 — INetworkCostManager (metered) via COM.
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
+# Phase 2 — the Traffic Analytics export «Save as» picker.
+target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
+# Kill Switch stage 2 (option D) — the dynamic WFP guard
+# (desktop_shared/windows_guard.cpp: FwpmEngineOpen0 … FwpmFilterAdd0).
+target_link_libraries(${BINARY_NAME} PRIVATE "fwpuclnt.lib")
+# SDM S2.5 — ETW consumer + TDH decode, process memory (desktop_shared/sdm_windows.cpp)
+target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "tdh.lib" "oleaut32.lib" "psapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
@@ -90,7 +126,24 @@ target_include_directories(${BINARY_NAME} PRIVATE
 # (deprecation, "consider fopen_s"), and the template's /WX turns it fatal.
 # Silence it for THIS file only — /W4 /WX stay fully armed everywhere else.
 set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
-  "../../desktop_shared/windows_net.cpp" PROPERTIES
+  "../../desktop_shared/windows_net.cpp"
+  "../../desktop_shared/flow_owner_windows.cpp"
+  "../../desktop_shared/windows_env.cpp"
+  "engine_channel_windows.cpp"
+  # SDM S2.5 (native-ci 51048929355: C4996 _wfopen in usage_store.cpp)
+  "../../desktop_shared/sdm_model.cpp"
+  "../../desktop_shared/usage_store.cpp"
+  "../../desktop_shared/sdm_net.cpp"
+  "../../desktop_shared/sdm_tz.cpp"
+  "../../desktop_shared/sdm_meter.cpp"
+  "../../desktop_shared/sdm_windows.cpp"
+  # SDM S3.5 — the quota layer (sdm_config writes its file with fopen)
+  "../../desktop_shared/sdm_policy.cpp"
+  "../../desktop_shared/sdm_config.cpp"
+  "../../desktop_shared/sdm_direct.cpp"
+  "../../desktop_shared/sdm_insights.cpp"
+  "../../desktop_shared/sdm_controller.cpp"
+  "../../desktop_shared/owner_match.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same
