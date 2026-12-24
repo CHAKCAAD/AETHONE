@@ -48,7 +48,7 @@ double WallMs() {
   return static_cast<double>(t - 116444736000000000ULL) / 10000.0;
 }
 
-SOCKET Dial(const char* host, const char* port) {
+SOCKET Dial(const char* host, const char* port, int rcvBuf = 0) {
   addrinfo hints{};
   hints.ai_family = AF_INET;
   hints.ai_socktype = SOCK_STREAM;
@@ -58,6 +58,11 @@ SOCKET Dial(const char* host, const char* port) {
   for (addrinfo* a = res; a != nullptr; a = a->ai_next) {
     s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
     if (s == INVALID_SOCKET) continue;
+    // a paced reader: a small fixed receive buffer (set before connect, so
+    // no window auto-tuning) keeps the WIRE paced by the reads — else the
+    // kernel receives megabytes ahead of the app and the app's own byte
+    // count is no longer the true crossing time
+    if (rcvBuf > 0) setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof(rcvBuf));
     if (connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) break;
     closesocket(s);
     s = INVALID_SOCKET;
@@ -89,7 +94,7 @@ void Account(long long n) {
 }
 
 void DlOne(const char* host, const char* path, double rateBps, long long stopAfter, int onMs, int offMs, bool* ok) {
-  SOCKET s = Dial(host, "80");
+  SOCKET s = Dial(host, "80", rateBps > 0 || onMs > 0 ? 32768 : 0);
   if (s == INVALID_SOCKET) return;
   {
     const double w = WallMs();
