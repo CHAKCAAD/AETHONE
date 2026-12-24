@@ -17,6 +17,8 @@
 //   E11 crash (TerminateProcess) + restart: saved data intact, gap flagged
 //   E12 CPU / RAM under normal and heavy load
 //   E13 wall clock set back (admin): future buckets quarantined
+//   E17 (S3.9) cap watch: a watched app's unrecorded bytes reaching its
+//       headroom are recorded at once (early flush); nothing watched => none
 // Output: one line per check "RESULT <id> <PASS|FAILED|BLOCKED|NOT TESTED> ..."
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -48,6 +50,11 @@ using namespace aethone::sdm::win;
 namespace {
 
 int g_failed = 0;
+std::atomic<int64_t> g_watchFlushAt{0};  // E17: first flush after arming
+void OnWatchFlush() {
+  int64_t z = 0;
+  g_watchFlushAt.compare_exchange_strong(z, NowMs());
+}
 void Report(const char* id, const char* verdict, const std::string& detail) {
   std::printf("RESULT %s %s %s\n", id, verdict, detail.c_str());
   std::fflush(stdout);
@@ -820,6 +827,55 @@ int main(int argc, char** argv) {
     for (const auto& a : apps) found = found || a.first == curlApp;
     Report("E16-direct-apps", ok ? (found ? "PASS" : "FAILED") : "BLOCKED", "apps=" + std::to_string(apps.size()));
     DeleteFileA(c5.storePath.c_str());
+  }
+
+  // ---- E17 (S3.9) cap watch on real ETW: timed flush 1 h, so only the
+  // watch can record during the download; a control download unwatched ----
+  {
+    Service cw;
+    ServiceConfig c6;
+    c6.storePath = dir + "aethone_sdm_s2_watch.tsv";
+    DeleteFileA(c6.storePath.c_str());
+    c6.sessionName = "AETHONE-SDM-S2-WATCH";
+    c6.flushSeconds = 3600;
+    cw.Start(c6, &err);
+    Sleep(1000);
+    cw.SetFlushListener(&OnWatchFlush);
+    const ServiceStats s0 = cw.Stats();
+    bool ok1 = false;
+    CurlDownload(curl, std::string("http://") + kHost4 + "/5MB.zip", &ok1, nullptr);  // nothing watched
+    Sleep(2500);
+    const ServiceStats s1 = cw.Stats();
+    const int64_t headroom = 1024 * 1024;
+    g_watchFlushAt.store(0);
+    cw.SetCapWatch({{curlApp, headroom}});
+    const int64_t w0 = NowMs();
+    bool ok2 = false;
+    const uint64_t truth = CurlDownload(curl, std::string("http://") + kHost4 + "/10MB.zip", &ok2, nullptr);
+    const int64_t w1 = NowMs();
+    Sleep(2500);
+    const ServiceStats s2 = cw.Stats();
+    cw.SetCapWatch({});
+    cw.FlushNow();
+    const Usage wu = Q(cw, curlApp, w0 - kMinuteMs);
+    cw.Stop();
+    const int64_t at = g_watchFlushAt.load();
+    const bool controlQuiet = s1.flushes == s0.flushes && s1.earlyFlushes == s0.earlyFlushes;
+    const bool early = s2.earlyFlushes > s1.earlyFlushes && at > 0;
+    // rough crossing estimate: start + duration x headroom / bytes (includes connect time: an estimate only)
+    const double wdur = static_cast<double>(w1 - w0);
+    const double crossEst = truth > 0 ? static_cast<double>(w0) + wdur * static_cast<double>(headroom) / static_cast<double>(truth) : 0;
+    char info[256];
+    std::snprintf(info, sizeof(info),
+                  "control(flushes+%llu early+%llu) early=%llu first_early_after_start_ms=%lld download_ms=%.0f "
+                  "bytes=%llu est_latency_after_crossing_ms=%.0f recorded_down=%lld",
+                  static_cast<unsigned long long>(s1.flushes - s0.flushes),
+                  static_cast<unsigned long long>(s1.earlyFlushes - s0.earlyFlushes),
+                  static_cast<unsigned long long>(s2.earlyFlushes - s1.earlyFlushes),
+                  static_cast<long long>(at > 0 ? at - w0 : -1), wdur, static_cast<unsigned long long>(truth),
+                  at > 0 && crossEst > 0 ? static_cast<double>(at) - crossEst : -1.0, static_cast<long long>(wu.down));
+    Report("E17-cap-watch", ok1 && ok2 ? (controlQuiet && early ? "PASS" : "FAILED") : "BLOCKED", info);
+    DeleteFileA(c6.storePath.c_str());
   }
 
   // leftover sessions
