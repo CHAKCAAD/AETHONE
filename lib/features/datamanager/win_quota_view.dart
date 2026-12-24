@@ -12,7 +12,6 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../analytics/traffic_client.dart';
 import '../../core/app_assets.dart';
@@ -40,7 +39,30 @@ class _S {
   static const _t = <String, List<String>>{
     'status': ['What AETHONE can do now', 'وضعیت فعلی اعمال سهمیه'],
     'enfOff': ['Enforcement off — limits only warn («would block»)', 'اعمال خاموش — فقط هشدار («مسدود می‌شد»)'],
-    'enfOn': ['Enforcement on', 'اعمال روشن'],
+    // S3.6: what the engine really does, never the switch alone
+    'enfIdle': ['Enforcement on — no Block limit to enforce', 'اعمال روشن — سهمیهٔ مسدودکننده‌ای نیست'],
+    'enfVpnOff': ['Enforcement on — not active: VPN off', 'اعمال روشن — غیرفعال: VPN خاموش است'],
+    'enfReconnect': ['Enforcement on — not active yet: reconnect the VPN', 'اعمال روشن — هنوز فعال نیست: VPN را دوباره وصل کنید'],
+    'enfTun': ['Enforcing (TUN): new connections of an app over its limit are refused',
+      'در حال اعمال (TUN): اتصال‌های جدید برنامهٔ عبورکرده از سقف رد می‌شوند'],
+    'enfProxy': ['Enforcing (System Proxy): only apps that use the system proxy; open requests continue',
+      'در حال اعمال (System Proxy): فقط برنامه‌های پیرو پراکسی سیستم؛ درخواست‌های باز ادامه می‌یابند'],
+    'ownerUnknown': ['connections with an unknown owner were let through (never blocked)',
+      'اتصال با مالک نامعلوم عبور داده شد (هرگز مسدود نمی‌شود)'],
+    'delay': ['A limit is checked on measured figures: about every 15 s, every 5 s near the cap. An app can pass its limit by what it downloads in that time — it is never blocked on a guess.',
+      'سهمیه با ارقام اندازه‌گیری‌شده بررسی می‌شود: حدود هر ۱۵ ثانیه و نزدیک سقف هر ۵ ثانیه. برنامه ممکن است به اندازهٔ دانلود همین فاصله از سقف بگذرد — هیچ‌وقت بر اساس حدس مسدود نمی‌شود.'],
+    'notValidated': ['Not available yet — awaiting validation on real Windows', 'هنوز در دسترس نیست — در انتظار آزمون روی ویندوز واقعی'],
+    'loadFailed': ['Could not read the quota state from the engine', 'خواندن وضعیت سهمیه از موتور ممکن نشد'],
+    'retry': ['Retry', 'تلاش دوباره'],
+    'errnot-running': ['The measuring service is not running — nothing was changed.', 'سرویس اندازه‌گیری اجرا نمی‌شود — چیزی تغییر نکرد.'],
+    'errprotected-app': ['This app is protected (AETHONE or a Windows component) and cannot be blocked.', 'این برنامه محافظت‌شده است (ایتن یا جزء ویندوز) و مسدود نمی‌شود.'],
+    'errduplicate-scope': ['A limit for this app, period and network already exists.', 'برای این برنامه، دوره و شبکه قبلاً سهمیه تعریف شده است.'],
+    'errno-such-rule': ['That limit no longer exists — the list was refreshed.', 'این سهمیه دیگر وجود ندارد — فهرست به‌روز شد.'],
+    'errgrant-refused': ['The release could not be granted.', 'آزادسازی پذیرفته نشد.'],
+    'errchannel': ['The engine did not answer — nothing was changed.', 'موتور پاسخ نداد — چیزی تغییر نکرد.'],
+    'errno-handler': ['This build has no quota support in its engine.', 'موتور این نسخه از سهمیه پشتیبانی نمی‌کند.'],
+    'errbad-answer': ['The engine gave an unreadable answer — nothing is shown as done.', 'پاسخ موتور خوانا نبود — چیزی انجام‌شده نمایش داده نمی‌شود.'],
+    'errother': ['The change was not applied', 'تغییر اعمال نشد'],
     'dataok': ['Measuring: complete', 'اندازه‌گیری: کامل'],
     'datalower-bound': ['Measuring: at least (ETW off)', 'اندازه‌گیری: حداقلی (ETW خاموش)'],
     'datagap': ['Measuring: gap', 'اندازه‌گیری: وقفه'],
@@ -75,8 +97,8 @@ class _S {
     'enable': ['Enable', 'فعال'],
     'delete': ['Delete', 'حذف'],
     'advanced': ['Enforcement (advanced)', 'اعمال محدودیت (پیشرفته)'],
-    'advDesc': ['Off by default. Blocks only the app a limit names, only its new connections, only on AETHONE\'s own path.',
-      'به‌طور پیش‌فرض خاموش. فقط برنامهٔ همان سهمیه، فقط اتصال‌های جدید و فقط در مسیر خود ایتن.'],
+    'advDesc': ['Off by default. Blocks only the app a limit names, only its new connections, only on AETHONE\'s own path. Turning it on is not the same as enforcing: the status above says what really runs.',
+      'به‌طور پیش‌فرض خاموش. فقط برنامهٔ همان سهمیه، فقط اتصال‌های جدید و فقط در مسیر خود ایتن. روشن بودن کلید یعنی اعمال واقعی نیست: نوار وضعیت بالا می‌گوید واقعاً چه اجرا می‌شود.'],
     'swEnforce': ['Block apps over their limit', 'مسدودسازی برنامه پس از سهمیه'],
     'swAtLeast': ['Block on an «at least» figure that reached the limit', 'Block با رقم «دست‌کم» که به سقف رسیده'],
     'swHold': ['Keep a verified block while measuring is interrupted', 'حفظ Block تأییدشده هنگام قطع اندازه‌گیری'],
@@ -101,6 +123,10 @@ class _S {
     if (v == null) return k;
     return fa ? v[1] : v[0];
   }
+
+  /// a readable message for an engine / channel failure (the code kept for
+  /// diagnosis when it has no wording yet)
+  String err(SdmChannelError e) => _t.containsKey('err${e.code}') ? g('err${e.code}') : '${g('errother')} (${e.code})';
 
   // plain words for the planner's reasons (sdm_policy.h)
   static const _r = <String, List<String>>{
@@ -161,6 +187,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   SdmWinClient get _c => widget.client ?? SdmWinClient.instance;
 
   SdmQuotaState? _st;
+  String? _loadError;
   Map<String, dynamic> _ov = const {};
   List<Map<String, dynamic>> _hist = const [];
   String _period = 'day';
@@ -191,29 +218,52 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         for (final r in st.rules) r['app'] as String? ?? '',
         for (final a in ((ov['overview'] as Map?)?['apps'] as List? ?? const [])) (a as Map)['app'] as String? ?? '',
       }..remove('');
-      await TrafficClient.instance.resolveLabels(apps);
+      // labels are cosmetic: a failure there never hides the engine state
+      try {
+        await TrafficClient.instance.resolveLabels(apps);
+      } catch (e) {
+        debugPrint('WinQuota: labels failed: $e');
+      }
       if (!mounted) return;
       setState(() {
-        _st = st;
+        _accept(st);
         _ov = ov;
         _hist = h;
+        _loadError = null;
       });
+    } on SdmChannelError catch (e) {
+      debugPrint('WinQuota: load failed: $e');
+      if (mounted) setState(() => _loadError = e.code);
     } catch (e) {
       debugPrint('WinQuota: load failed: $e');
+      if (mounted) setState(() => _loadError = 'bad-answer');
     }
   }
+
+  // S3.6: a poll that left before a change can answer after it — the older
+  // state (lower generation) never overwrites the newer one
+  void _accept(SdmQuotaState st) {
+    final cur = _st;
+    if (cur == null || !st.ready || !cur.ready || st.generation >= cur.generation) _st = st;
+  }
+
+  void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _run(Future<SdmQuotaState> Function() op) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      // the view changes ONLY from the engine's own answer (the new state)
       final st = await op();
-      if (mounted) setState(() => _st = st);
+      if (mounted) setState(() => _accept(st));
       unawaited(_load());
-    } on PlatformException catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e.code)));
+    } on SdmChannelError catch (e) {
+      if (mounted) _say(_S.of(context).err(e));
+      unawaited(_load());  // show the engine's real state again
     } catch (e) {
       debugPrint('WinQuota: change failed: $e');
+      if (mounted) _say(_S.of(context).err(SdmChannelError('bad-answer', '$e')));
+      unawaited(_load());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -224,6 +274,17 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final s = _S.of(context);
     final st = _st;
     if (!_c.supported) return const SizedBox.shrink();
+    if (st == null && _loadError != null) {
+      return SubSectionCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(s.g('loadFailed'), style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(s.err(SdmChannelError(_loadError!)), style: TextStyle(color: AethColors.textSecondary)),
+          const SizedBox(height: 8),
+          TextButton(onPressed: () => unawaited(_load()), child: Text(s.g('retry'))),
+        ]),
+      );
+    }
     if (st == null) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
     if (!st.ready) return SubSectionCard(child: Text(s.g('notRunning'), style: TextStyle(color: AethColors.textSecondary)));
     return Column(
@@ -272,7 +333,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
           Text(s.g('status'), style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700)),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            _pill(st.enforce ? s.g('enfOn') : s.g('enfOff'), st.enforce ? ok : _amber),
+            _enforcementPill(s, st, ok),
             _pill(s.g('data$data'), data == 'ok' ? ok : (data == 'lower-bound' ? _amber : _red)),
             _pill(s.g('path${st.path}'), st.path == 'off' ? _amber : ok),
             if (st.path == 'tun') ...[
@@ -281,6 +342,14 @@ class _WinQuotaViewState extends State<WinQuotaView> {
                   st.coverage['openFlows'] == true ? ok : AethColors.textSecondary),
             ],
           ]),
+          if (st.enforce && st.ownerUnknown > 0) ...[
+            const SizedBox(height: 8),
+            Text('${st.ownerUnknown} ${s.g('ownerUnknown')}', style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+          ],
+          if (_loadError != null) ...[
+            const SizedBox(height: 8),
+            Text('${s.g('loadFailed')}: ${s.err(SdmChannelError(_loadError!))}', style: const TextStyle(color: _amber, fontSize: 12)),
+          ],
           if (st.configLost.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(s.g('lost'), style: const TextStyle(color: _red)),
@@ -288,6 +357,24 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         ],
       ),
     );
+  }
+
+  // S3.6: the enforcement as the engine really runs it (SdmEnforcement)
+  Widget _enforcementPill(_S s, SdmQuotaState st, Color ok) {
+    switch (st.enforcement) {
+      case SdmEnforcement.off:
+        return _pill(s.g('enfOff'), _amber);
+      case SdmEnforcement.idle:
+        return _pill(s.g('enfIdle'), AethColors.textSecondary);
+      case SdmEnforcement.vpnOff:
+        return _pill(s.g('enfVpnOff'), _amber);
+      case SdmEnforcement.reconnect:
+        return _pill(s.g('enfReconnect'), _amber);
+      case SdmEnforcement.activeTun:
+        return _pill(s.g('enfTun'), ok);
+      case SdmEnforcement.activeProxy:
+        return _pill(s.g('enfProxy'), ok);
+    }
   }
 
   // a usage figure with its quality, never upgraded
@@ -384,6 +471,12 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       out.add(_ruleCard(s, st, r));
       out.add(const SizedBox(height: 10));
     }
+    if (st.rules.any((r) => r['action'] == 'BLOCK')) {
+      out.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(s.g('delay'), style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+      ));
+    }
     out.add(Align(
       alignment: AlignmentDirectional.centerStart,
       child: OutlinedButton.icon(
@@ -467,27 +560,38 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   Widget _switches(_S s, SdmQuotaState st) {
     final w = st.switches;
     bool b(String k, bool d) => w[k] is bool ? w[k] as bool : d;
+    // only the switch the user moved is sent; the engine keeps the others
     Future<void> apply({bool? enforce, bool? atLeast, bool? hold, bool? v6, bool? flows}) => _run(() => _c.setSwitches(
-          enforce: enforce ?? b('enforce', false),
-          atLeastMayBlock: atLeast ?? b('atLeastMayBlock', true),
-          holdVerified: hold ?? b('holdVerified', true),
-          ipv6Owner: v6 ?? b('ipv6Owner', false),
-          endOpenFlows: flows ?? b('endOpenFlows', false),
+          enforce: enforce,
+          atLeastMayBlock: atLeast,
+          holdVerified: hold,
+          ipv6Owner: v6,
+          endOpenFlows: flows,
         ));
-    Widget tile(String k, bool v, ValueChanged<bool> on) => SwitchListTile(
+    // D5 / D6 stay off until validated on real Windows: they can be turned
+    // OFF here (if a config file has them on) but not on
+    Widget tile(String k, bool v, ValueChanged<bool> on, {bool lockedOn = false}) => SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: v,
-          onChanged: _busy ? null : on,
+          onChanged: _busy || (lockedOn && !v) ? null : on,
           title: Text(s.g(k), style: TextStyle(color: AethColors.textPrimary)),
+          subtitle: lockedOn && !v
+              ? Text(s.g('notValidated'), style: TextStyle(color: AethColors.textSecondary, fontSize: 12))
+              : null,
         );
+    // the tiles paint on their own transparent Material: the card's
+    // background would otherwise hide their ink (ListTile asserts on it)
     return SubSectionCard(
-      child: Column(children: [
-        tile('swEnforce', b('enforce', false), (v) => unawaited(apply(enforce: v))),
-        tile('swAtLeast', b('atLeastMayBlock', true), (v) => unawaited(apply(atLeast: v))),
-        tile('swHold', b('holdVerified', true), (v) => unawaited(apply(hold: v))),
-        tile('swV6', b('ipv6Owner', false), (v) => unawaited(apply(v6: v))),
-        tile('swFlows', b('endOpenFlows', false), (v) => unawaited(apply(flows: v))),
-      ]),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(children: [
+          tile('swEnforce', b('enforce', false), (v) => unawaited(apply(enforce: v))),
+          tile('swAtLeast', b('atLeastMayBlock', true), (v) => unawaited(apply(atLeast: v))),
+          tile('swHold', b('holdVerified', true), (v) => unawaited(apply(hold: v))),
+          tile('swV6', b('ipv6Owner', false), (v) => unawaited(apply(v6: v)), lockedOn: true),
+          tile('swFlows', b('endOpenFlows', false), (v) => unawaited(apply(flows: v)), lockedOn: true),
+        ]),
+      ),
     );
   }
 
