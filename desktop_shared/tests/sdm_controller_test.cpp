@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 
@@ -247,10 +248,21 @@ void TestVerdictHoldAndEnd() {
   CHECK(!d.Refuse(kTg));
 }
 
+// a writable scratch path: there is no /tmp under MSVC (the Windows runner
+// failed Save() here), so use %TEMP% there, as sdm_config_test does
+std::string TempPath(const char* name) {
+#ifdef _WIN32
+  const char* tmp = std::getenv("TEMP");
+  return std::string(tmp ? tmp : ".") + "\\" + name;
+#else
+  return std::string("/tmp/") + name;
+#endif
+}
+
 // crash + restart: the verdict comes back from the file; a new controller
 // with no data yet still refuses (D2), and a lost file starts empty
 void TestRestart() {
-  const std::string path = "/tmp/sdm_controller_test_cfg.tsv";
+  const std::string path = TempPath("sdm_controller_test_cfg.tsv");
   std::remove(path.c_str());
   {
     Controller c;
@@ -534,7 +546,7 @@ void TestNearCapGrowth() {
 // without the hook, proxy, exempt app) persists no verdict; after a restart
 // with the store healthy again and a figure below the cap, nothing blocks
 void TestF137ce8ThroughRestart() {
-  const std::string path = "/tmp/sdm_controller_test_f137.tsv";
+  const std::string path = TempPath("sdm_controller_test_f137.tsv");
   for (int k = 0; k < 4; ++k) {
     std::remove(path.c_str());
     {

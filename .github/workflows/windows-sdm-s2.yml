@@ -67,7 +67,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
-          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
       - name: run probe
         shell: pwsh
         run: |

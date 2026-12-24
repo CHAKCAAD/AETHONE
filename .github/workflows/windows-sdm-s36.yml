@@ -105,7 +105,7 @@ jobs:
           cl %CF% /O2 desktop_shared\tests\sdm_flush_sim.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sim.exe || exit /b 1
           cl %CF% /c desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp || exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ /c desktop_shared\flow_owner_windows.cpp desktop_shared\windows_net.cpp desktop_shared\desktop_engine.cpp || exit /b 1
-          cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foout\ desktop_shared\tests\sdm_owner_bench_win.cpp desktop_shared\flow_owner_windows.cpp desktop_shared\owner_match.cpp ws2_32.lib iphlpapi.lib psapi.lib version.lib shell32.lib ole32.lib user32.lib /Feout\ownerbench.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foout\ desktop_shared\tests\sdm_owner_bench_win.cpp desktop_shared\flow_owner_windows.cpp desktop_shared\owner_match.cpp ws2_32.lib iphlpapi.lib psapi.lib version.lib shell32.lib ole32.lib user32.lib advapi32.lib /Feout\ownerbench.exe || exit /b 1
           for %%t in (c1 c2 c3 c4 c5 c6 c7 c8) do out\%%t.exe || exit /b 1
       - name: heavy-load bench (300 apps / 123,840 buckets / 100 BLOCK rules) — Windows runner
         shell: cmd
@@ -129,7 +129,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
-          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
       - name: run probe
         shell: pwsh
         run: |
