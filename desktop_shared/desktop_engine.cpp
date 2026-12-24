@@ -4370,6 +4370,13 @@ std::string SdmStatusJson() {
        ",\"overhead\":" + std::to_string(s.meter.overheadBytes) + ",\"eventsLost\":" + std::to_string(s.eventsLost) +
        ",\"buffersLost\":" + std::to_string(s.rtBuffersLost) + ",\"clockJumps\":" + std::to_string(s.clockJumps) +
        ",\"tzChanges\":" + std::to_string(s.tzChanges) + "}";
+  // S3.9.1 cap-watch diagnostics (set on a crossing / a flush, never per event)
+  j += ",\"capWatch\":{\"watchedApps\":" + std::to_string(g_sdm_watched_apps.load()) + ",\"hits\":" +
+       std::to_string(s.watchHits) + ",\"earlyFlushes\":" + std::to_string(s.earlyFlushes) + ",\"flushes\":" +
+       std::to_string(s.flushes) + ",\"saves\":" + std::to_string(s.saves) + ",\"hitEventMs\":" +
+       std::to_string(s.watchHitEventMs) + ",\"hitSeenMs\":" + std::to_string(s.watchHitSeenMs) +
+       ",\"earlyFlushMs\":" + std::to_string(s.lastEarlyFlushMs) + ",\"lastFlushMs\":" +
+       std::to_string(s.lastFlushMs) + ",\"attributed\":" + std::to_string(s.meter.attributedBytes) + "}";
   char perf[96];
   snprintf(perf, sizeof(perf), ",\"process\":{\"cpuSec\":%.3f,\"workingSetKB\":%llu}", sec(k) + sec(u),
            static_cast<unsigned long long>(pmc.WorkingSetSize / 1024));

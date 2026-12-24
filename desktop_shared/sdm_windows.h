@@ -60,6 +60,12 @@ struct ServiceStats {
   uint64_t procInstances = 0, reuseRejected = 0, unknownPid = 0;
   uint64_t flushes = 0, saves = 0, saveFailures = 0, clockJumps = 0, tzChanges = 0;
   uint64_t earlyFlushes = 0;  // S3.9: flushes the cap watch brought forward
+  // S3.9.1 diagnostics (set only on a cap-watch crossing / an early flush —
+  // never per event): the newest crossing's source time (the ETW event's own
+  // kernel timestamp, or the Ledger report's time), the wall time the
+  // service saw it, and the wall time of the newest early flush (the record)
+  uint64_t watchHits = 0;
+  int64_t watchHitEventMs = 0, watchHitSeenMs = 0, lastEarlyFlushMs = 0, lastFlushMs = 0;
   std::string netKindWhy, netCostWhy;
   NetState net;
   std::string tzKey;

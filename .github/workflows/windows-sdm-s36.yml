@@ -15,7 +15,15 @@
 #              engine_channel_windows.cpp built by CMake with MSVC
 #   flutter-full (S3.8): flutter test — every test file, with exact
 #              pass / fail / skip counts, and ping_readout_test x5
-name: Windows SDM S3.6-S3.9 (integration)
+#   e2e (S3.9.1): the production quota chain end to end on a real Windows
+#              runner (admin): real traffic of a test app -> ETW -> Meter /
+#              CapWatch -> service wake -> early flush -> store -> flush
+#              listener -> planner -> plan -> System Proxy front hook refuses
+#              the app's NEW connection; an out-of-scope app runs alongside
+#              unaffected. Production engine entry points (desktop_engine.h)
+#              + the production front / relay; no system setting is changed
+#              (the System Proxy is not set; test apps name the front).
+name: Windows SDM S3.6-S3.9.1 (integration)
 
 on:
   workflow_dispatch:
@@ -39,6 +47,7 @@ on:
       - "desktop_shared/desktop_engine.*"
       - "desktop_shared/usage_store.*"
       - "desktop_shared/tests/sdm_*"
+      - "desktop_shared/tests/sdm_e2e/**"
       - "desktop_shared/tests/owner_match_test.cpp"
       - "windows/runner/engine_channel_windows.cpp"
       - "lib/datamanager/sdm_win_client.dart"
@@ -47,6 +56,7 @@ on:
       - "test/ping_readout_test.dart"
       - "docs/windows-sdm-s38.md"
       - "docs/windows-sdm-s39.md"
+      - "docs/sdm-hardware-test-template.md"
       - ".github/workflows/windows-sdm-s36.yml"
 
 permissions:
@@ -250,3 +260,33 @@ jobs:
         run: |
           set -e
           for i in 1 2 3 4 5; do flutter test test/ping_readout_test.dart; done
+
+  e2e:
+    name: S3.9.1 end-to-end quota chain (ETW -> CapWatch -> flush -> planner -> front refuse), real Windows runner
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build harness (production engine sources, runner flags) + traffic generator
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          mkdir tgen
+          set S=desktop_shared
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fotgen\ %S%\tests\sdm_e2e\sdm_e2e_tgen.cpp ws2_32.lib /Fetgen\sdm_e2e_tgen.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ %S%\tests\sdm_e2e\sdm_e2e_win.cpp %S%\desktop_engine.cpp %S%\core_log_text.cpp %S%\windows_net.cpp %S%\proxy_text.cpp %S%\lantern_text.cpp %S%\lantern_windows.cpp %S%\route_policy.cpp %S%\desktop_routing.cpp %S%\flow_owner_windows.cpp %S%\env_text.cpp %S%\socks_udp.cpp %S%\traffic_ledger.cpp %S%\net_watch_text.cpp %S%\windows_net_watch.cpp %S%\windows_env.cpp %S%\guard_plan.cpp %S%\windows_guard.cpp %S%\guard_lifecycle.cpp %S%\sdm_model.cpp %S%\usage_store.cpp %S%\sdm_net.cpp %S%\sdm_tz.cpp %S%\sdm_meter.cpp %S%\sdm_windows.cpp %S%\sdm_policy.cpp %S%\sdm_config.cpp %S%\sdm_direct.cpp %S%\sdm_insights.cpp %S%\sdm_controller.cpp %S%\owner_match.cpp ws2_32.lib iphlpapi.lib bcrypt.lib version.lib ole32.lib oleaut32.lib comdlg32.lib fwpuclnt.lib advapi32.lib tdh.lib psapi.lib shell32.lib user32.lib wininet.lib dwmapi.lib shlwapi.lib /Feout\sdm_e2e_win.exe || exit /b 1
+      - name: run (admin runner; isolated under C:\sdm-e2e; cleaned up by the harness)
+        shell: pwsh
+        run: |
+          & .\out\sdm_e2e_win.exe .\tgen\sdm_e2e_tgen.exe 4 2>&1 | Tee-Object -FilePath sdm_e2e.log
+          $rc = $LASTEXITCODE
+          Get-Content sdm_e2e.log | Select-String '^(RESULT|SAMPLE|STAT|INFO|SUMMARY)'
+          if (Test-Path C:\sdm-e2e) { Write-Host "leftover C:\sdm-e2e"; exit 1 }
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sdm-s391-e2e-log
+          path: sdm_e2e.log

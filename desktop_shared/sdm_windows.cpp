@@ -395,9 +395,13 @@ struct Service::Impl {
   static constexpr int64_t kWatchSaveMs = 30000;
   bool watchWake = false;
   bool watchSignalled = false;
-  void SignalWatchLocked() {  // mu held
+  // evMs: the source time of the bytes that may have crossed (S3.9.1 diagnostics)
+  void SignalWatchLocked(int64_t evMs) {  // mu held
     if (watchSignalled || !meter.watch().hit()) return;
     watchSignalled = true;
+    ++stats.watchHits;
+    stats.watchHitEventMs = evMs;
+    stats.watchHitSeenMs = NowMs();
     {
       std::lock_guard<std::mutex> wl(wakeMu);
       watchWake = true;
@@ -427,7 +431,7 @@ struct Service::Impl {
         return;
       }
       meter.OnEvent(e, ts, tag, local, LookupProcess);
-      SignalWatchLocked();
+      SignalWatchLocked(ts);
       return;
     }
     if (IsEqualGUID(ev->EventHeader.ProviderId, kKernelProcess)) {
@@ -560,6 +564,7 @@ struct Service::Impl {
     procs.Prune(to);
     watchSignalled = false;  // S3.9: Meter::Flush restarted the watch counts
     ++stats.flushes;
+    stats.lastFlushMs = NowMs();
   }
 
   bool SaveLocked(int64_t now) {
@@ -642,6 +647,7 @@ struct Service::Impl {
             ostz = OsTz();
           }
           FlushLocked(wall);
+          if (early) stats.lastEarlyFlushMs = stats.lastFlushMs;
         }
         lastFlush = steady;
         nextFlush = steady + flushMs();
@@ -739,14 +745,14 @@ void Service::LedgerTap(bool front, const std::string& app, uint64_t up, uint64_
   // counted twice: an early flush, never a late or wrong block)
   if (!d_->meter.watch().empty() && !IsReservedApp(id)) {
     d_->meter.watch().Add(id, static_cast<int64_t>(up + down));
-    d_->SignalWatchLocked();
+    d_->SignalWatchLocked(nowMs);
   }
 }
 
 void Service::SetCapWatch(const std::map<std::string, int64_t>& headroom) {
   std::lock_guard<std::mutex> l(d_->mu);
   d_->meter.watch().Set(headroom);
-  d_->SignalWatchLocked();
+  d_->SignalWatchLocked(NowMs());
 }
 
 void Service::SetLedgerRunning(bool on) {
