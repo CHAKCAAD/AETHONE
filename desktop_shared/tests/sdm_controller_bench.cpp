@@ -5,7 +5,12 @@
 #include <chrono>
 #include <cstdio>
 #include <string>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <sys/resource.h>
+#endif
 
 #include "../sdm_controller.h"
 #include "../usage_store.h"
@@ -73,11 +78,19 @@ int main() {
   for (int i = 0; i < hooks; ++i) hit += c.Refuse(apps[static_cast<size_t>(i % 300)]) ? 1 : 0;
   const double idleNs =
       std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / hooks;
+#ifdef _WIN32
+  // S3.6: the same bench on a Windows runner (peak working set)
+  PROCESS_MEMORY_COUNTERS pmc{};
+  GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+  const double peakMb = static_cast<double>(pmc.PeakWorkingSetSize) / (1024.0 * 1024.0);
+#else
   rusage ru{};
   getrusage(RUSAGE_SELF, &ru);
+  const double peakMb = static_cast<double>(ru.ru_maxrss) / 1024.0;
+#endif
   std::printf("buckets=%zu adds=%zu rules=100 refused=%d\n", st.bucketCount(), adds, hit);
   std::printf("cycle_ms=%.2f hook_ns_refusing=%.1f hook_ns_nothing_refused=%.1f peak_rss_mb=%.1f\n", cycleMs, hookNs,
-              idleNs, static_cast<double>(ru.ru_maxrss) / 1024.0);
+              idleNs, peakMb);
   std::printf("cpu_at_5s_cadence_pct_of_one_core=%.3f\n", cycleMs / 5000.0 * 100.0);
   return 0;
 }
