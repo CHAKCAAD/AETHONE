@@ -20,6 +20,7 @@ import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class WinQuotaView extends StatefulWidget {
   const WinQuotaView({super.key, this.client});
@@ -320,7 +321,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     if (cur == null || !st.ready || !cur.ready || st.generation >= cur.generation) _st = st;
   }
 
-  void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) => AppMessage.show(context, text);
 
   Future<void> _run(Future<SdmQuotaState> Function() op) async {
     if (_busy) return;

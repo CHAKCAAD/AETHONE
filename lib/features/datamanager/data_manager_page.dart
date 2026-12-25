@@ -33,6 +33,7 @@ import '../analytics/traffic_analytics_page.dart' show AppIconBox;
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'dm_widgets.dart';
+import '../../core/app_message.dart';
 
 List<Widget> _dir(BuildContext context, List<Widget> blocks) {
   final d = appContentDirection(context);
@@ -51,11 +52,7 @@ String _label(BuildContext context, String app) {
 }
 
 void _toast(BuildContext context, String text) {
-  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    SnackBar(
-      content: Text(text, style: dmText(context, 12, color: Colors.white)),
-    ),
-  );
+  AppMessage.show(context, text);
 }
 
 /// Most constrained active status of an app (highest %), or null.

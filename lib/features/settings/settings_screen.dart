@@ -60,6 +60,7 @@ import 'routing_page.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
 import 'updates_page.dart';
+import '../../core/app_message.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -1101,11 +1102,11 @@ class _CoreLogPageState extends State<CoreLogPage> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _snapshot.text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppStrings.of(context).coreLogCopied),
-        duration: const Duration(seconds: 2),
-      ),
+    AppMessage.show(
+      context,
+      AppStrings.of(context).coreLogCopied,
+      tone: AppMessageTone.success,
+      duration: const Duration(seconds: 3),
     );
   }
 

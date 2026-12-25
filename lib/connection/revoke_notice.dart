@@ -37,6 +37,7 @@ import 'package:flutter/services.dart';
 import '../core/app_activity.dart';
 import '../l10n/app_strings.dart';
 import 'desktop_window.dart' show appNavigatorKey;
+import '../core/app_message.dart';
 
 /// What one [RevokeNotice.clearStale] did (diagnostics + tests).
 enum StaleNoticeOutcome {
@@ -126,11 +127,12 @@ class RevokeNotice {
   static void _defaultShowInApp(String title, String body) {
     final ctx = appNavigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return;
-    ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 8),
-        content: Text('$title\n$body'),
-      ),
+    AppMessage.show(
+      ctx,
+      '$title\n$body',
+      key: const ValueKey('revoke-notice'),
+      tone: AppMessageTone.warning,
+      duration: const Duration(seconds: 8),
     );
   }
 

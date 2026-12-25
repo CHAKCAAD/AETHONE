@@ -33,6 +33,7 @@ import 'psiphon_page.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
+import '../../core/app_message.dart';
 
 double _sc(BuildContext context) =>
     MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
@@ -53,21 +54,13 @@ void _toastUndo(
   CoreSettings before,
 ) {
   final strings = AppStrings.of(context);
-  ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(fontFamily: 'IRANYekanX'),
-        ),
-        action: SnackBarAction(
-          key: const ValueKey('pro-undo'),
-          label: strings.pro('undo'),
-          onPressed: () => proApply(store, before),
-        ),
-      ),
-    );
+  AppMessage.show(
+    context,
+    message,
+    actionLabel: strings.pro('undo'),
+    actionKey: const ValueKey('pro-undo'),
+    onAction: () => proApply(store, before),
+  );
 }
 
 /// Opens the category page of [cat].
@@ -550,16 +543,11 @@ class _CommandPreviewCard extends StatelessWidget {
             onTap: () async {
               await Clipboard.setData(ClipboardData(text: full));
               if (!context.mounted) return;
-              ScaffoldMessenger.maybeOf(context)
-                ?..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      strings.pro('copied'),
-                      style: const TextStyle(fontFamily: 'IRANYekanX'),
-                    ),
-                  ),
-                );
+              AppMessage.show(
+                context,
+                strings.pro('copied'),
+                tone: AppMessageTone.success,
+              );
             },
           ),
         ],
