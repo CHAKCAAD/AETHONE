@@ -205,11 +205,12 @@ class _AethoneAppState extends State<AethoneApp>
 
   void _onSdmAlert(SdmAlert a) {
     final ctx = appNavigatorKey.currentContext;
-    final fa = ctx != null && ctx.mounted
-        ? Localizations.maybeLocaleOf(ctx)?.languageCode == 'fa'
-        : WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'fa';
+    final code = (ctx != null && ctx.mounted
+            ? Localizations.maybeLocaleOf(ctx)?.languageCode
+            : null) ??
+        WidgetsBinding.instance.platformDispatcher.locale.languageCode;
     final label = TrafficClient.instance.labelOf(a.app) ?? a.app.split(r'\').last;
-    final (title, body) = sdmAlertText(fa, a, label);
+    final (title, body) = sdmAlertText(code, a, label);
     if (ctx != null && ctx.mounted) {
       AppMessage.show(ctx, '$title\n$body', key: const ValueKey('sdm-alert'), tone: AppMessageTone.warning);
     }

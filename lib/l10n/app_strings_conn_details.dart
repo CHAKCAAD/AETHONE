@@ -163,4 +163,32 @@ const Map<String, String> _cdZh = {
   'cdAutoShowDesc': '每次连接成功时，弹出显示入口 IP、端口和 SNI 的面板。也可随时点按连接状态下方的摘要打开。',
 };
 
-const Map<String, String> _cdTk = _cdEn;
+const Map<String, String> _cdTk = {
+  'cdTitle': 'Birikme jikme-jiklikleri',
+  'cdEntry': 'Giriş',
+  'cdExit': 'Çykyş',
+  'cdHopMasque': 'Derweze',
+  'cdHopOuter': 'Daşky derweze',
+  'cdHopInner': 'Içki derweze',
+  'cdHopWireguard': 'WireGuard derwezesi',
+  'cdHopPsiphon': 'Psiphon serweri',
+  'cdIp': 'IP',
+  'cdPort': 'Port',
+  'cdSni': 'SNI',
+  'cdTransport': 'Transport',
+  'cdProfile': 'Gizleme profili',
+  'cdExitIp': 'Çykyş IP',
+  'cdColo': 'Maglumat merkezi',
+  'cdCountry': 'Ýurt',
+  'cdPing': 'Ping',
+  'cdNoEntry': 'Bu protokol öz giriş nokadyny habar bermeýär.',
+  'cdWaiting': 'Birikme jikme-jiklikleri okalýar…',
+  'cdCopy': 'Jikme-jiklikleri göçür',
+  'cdCopied': 'Birikme jikme-jiklikleri göçürildi',
+  'cdSourceCore': 'Çeşme: ýadronyň hasabaty',
+  'cdSourceLastconn': 'Çeşme: ýadronyň soňky derweze faýly',
+  'cdSourceLog': 'Çeşme: ýadronyň žurnaly',
+  'cdAutoShowTitle': 'Birikende jikme-jiklikleri görkez',
+  'cdAutoShowDesc':
+      'Her gezek birikme gurlanda giriş IP-si, porty we SNI bilen sahypa açylýar. Ony birikme ýagdaýynyň aşagyndaky gysga beýana basyp hemişe açyp bilersiňiz.',
+};

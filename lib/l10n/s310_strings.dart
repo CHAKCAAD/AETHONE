@@ -91,5 +91,18 @@ class S310Strings {
       'accentPreview': '预览',
       'accentSelected': '已选择',
     },
+    'tk': {
+      'addApp': 'Programma goş…',
+      'addAppHint': 'Sanawda ýokmy? Programmany (.exe) özüňiz saýlaň.',
+      'addedApp': '{app} sanawa goşuldy',
+      'filterRunning': 'Işleýänler',
+      'customBadge': 'Goşulan',
+      'removeCustom': 'Sanawdan aýyr',
+      'removedApp': '{app} sanawdan aýryldy',
+      'showDescription': 'Düşündirişi görkez',
+      'hideDescription': 'Düşündirişi gizle',
+      'accentPreview': 'Öňünden görmek',
+      'accentSelected': 'saýlandy',
+    },
   };
 }

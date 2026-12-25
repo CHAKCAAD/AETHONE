@@ -62,8 +62,8 @@ class SdmAlertWatcher {
     SdmWinClient? client,
     Future<SharedPreferences>? prefs,
     required this.onAlert,
-  })  : _c = client ?? SdmWinClient.instance,
-        _prefs = prefs ?? SharedPreferences.getInstance();
+  }) : _c = client ?? SdmWinClient.instance,
+       _prefs = prefs ?? SharedPreferences.getInstance();
 
   static const String prefKey = 'sdm.win.lastAlertAt';
 
@@ -84,9 +84,8 @@ class SdmAlertWatcher {
     try {
       final prefs = await _prefs;
       final events = await _c.history(limit: 40);
-      final alerts = [
-        for (final e in events) ?SdmAlert.fromEvent(e),
-      ]..sort((a, b) => a.at.compareTo(b.at));
+      final alerts = [for (final e in events) ?SdmAlert.fromEvent(e)]
+        ..sort((a, b) => a.at.compareTo(b.at));
       final newest = alerts.isEmpty ? 0 : alerts.last.at;
       final last = prefs.getInt(prefKey);
       if (last == null) {
@@ -94,7 +93,10 @@ class SdmAlertWatcher {
         await prefs.setInt(prefKey, newest);
         return const [];
       }
-      final fresh = [for (final a in alerts) if (a.at > last) a];
+      final fresh = [
+        for (final a in alerts)
+          if (a.at > last) a,
+      ];
       if (fresh.isEmpty) return const [];
       await prefs.setInt(prefKey, fresh.last.at);
       for (final a in fresh) {
@@ -122,21 +124,53 @@ class SdmAlertWatcher {
   }
 }
 
-/// The words of an alert ([fa] = Persian), title + body.
-(String, String) sdmAlertText(bool fa, SdmAlert a, String appLabel) {
-  final p = '${a.atLeast ? (fa ? 'دست‌کم ' : 'at least ') : ''}${a.percent}%';
-  if (fa) {
-    return (
-      'سهمیهٔ داده',
-      a.percent >= 100
-          ? '$appLabel به سقف سهمیه‌اش رسید ($p)${a.blocked ? ' — اتصال‌های جدیدش مسدود است' : ''}'
-          : '$appLabel به $p سهمیه‌اش رسید',
-    );
-  }
-  return (
-    'Data limit',
-    a.percent >= 100
-        ? '$appLabel reached its limit ($p)${a.blocked ? ' — its new connections are blocked' : ''}'
-        : '$appLabel reached $p of its limit',
-  );
+/// The words of an alert in the active language ([code]: fa / en / ru /
+/// zh / tk; anything else = en), title + body.
+(String, String) sdmAlertText(String code, SdmAlert a, String appLabel) {
+  final w = kSdmAlertWords[code] ?? kSdmAlertWords['en']!;
+  final p = '${a.atLeast ? w['atLeast']! : ''}${a.percent}%';
+  final body = a.percent >= 100
+      ? w['over']!.replaceAll('{app}', appLabel).replaceAll('{p}', p) +
+            (a.blocked ? w['blocked']! : '')
+      : w['near']!.replaceAll('{app}', appLabel).replaceAll('{p}', p);
+  return (w['title']!, body);
 }
+
+/// S3.11 item 11 — every language of the alert wording.
+const Map<String, Map<String, String>> kSdmAlertWords = {
+  'en': {
+    'title': 'Data limit',
+    'atLeast': 'at least ',
+    'over': '{app} reached its limit ({p})',
+    'blocked': ' — its new connections are blocked',
+    'near': '{app} reached {p} of its limit',
+  },
+  'fa': {
+    'title': 'سهمیهٔ داده',
+    'atLeast': 'دست‌کم ',
+    'over': '{app} به سقف سهمیه‌اش رسید ({p})',
+    'blocked': ' — اتصال‌های جدیدش مسدود است',
+    'near': '{app} به {p} سهمیه‌اش رسید',
+  },
+  'ru': {
+    'title': 'Лимит данных',
+    'atLeast': 'не менее ',
+    'over': '{app} достигло лимита ({p})',
+    'blocked': ' — его новые подключения блокируются',
+    'near': '{app} израсходовало {p} лимита',
+  },
+  'zh': {
+    'title': '流量限额',
+    'atLeast': '至少 ',
+    'over': '{app} 已达到限额（{p}）',
+    'blocked': '——其新连接已被阻止',
+    'near': '{app} 已用掉限额的 {p}',
+  },
+  'tk': {
+    'title': 'Maglumat çägi',
+    'atLeast': 'iň az ',
+    'over': '{app} öz çägine ýetdi ({p})',
+    'blocked': ' — onuň täze birikmeleri petiklenýär',
+    'near': '{app} öz çäginiň {p}-ine ýetdi',
+  },
+};

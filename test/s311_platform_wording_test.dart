@@ -59,6 +59,11 @@ void main() {
       expect(TrafficStrings.forCode(l).android10, isNot(matches(_android)), reason: l);
     }
     expect(TrafficStrings.forCode('fa').android10, contains('ویندوز'));
+    for (final l in _locales) {
+      expect(TrafficStrings.forCode(l).historyDesc,
+          isNot(matches(RegExp(r'phone|گوشی|телефон|手机|telefon', caseSensitive: false))),
+          reason: l);
+    }
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(TrafficStrings.forCode('en').android10, contains('Android 10'));
   });
