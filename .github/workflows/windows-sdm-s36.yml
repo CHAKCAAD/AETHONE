@@ -40,7 +40,15 @@ on:
     branches:
       - feature/windows-parity
       - feature/sdm-s3.9
+      - feature/ui-s3.10
     paths:
+      # S3.10 (UI/UX): the whole Flutter app + the Windows runner + the
+      # shared desktop engine run the suite on feature/ui-s3.10 pushes.
+      - "lib/**"
+      - "test/**"
+      - "windows/**"
+      - "desktop_shared/**"
+      - "pubspec.yaml"
       - "desktop_shared/sdm_*"
       - "desktop_shared/owner_match.*"
       - "desktop_shared/flow_owner_windows.*"
