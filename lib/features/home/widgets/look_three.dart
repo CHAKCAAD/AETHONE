@@ -602,9 +602,9 @@ class _Look3SlideState extends State<Look3Slide>
   bool _dragging = false;
 
   /// S3.10 item 11 — the mouse wheel (and a trackpad's two-finger scroll
-  /// signal) drives the knob too. Wheel DOWN (or sideways toward the far
-  /// end) pushes the knob toward the end that acts; wheel UP pulls it
-  /// back. When the wheel goes quiet for [look3WheelSettle] the same rule
+  /// signal) drives the knob too. S3.11 item 8: wheel DOWN pushes toward
+  /// CONNECT (off), wheel UP toward DISCONNECT / stop (on); the other
+  /// direction only pulls the knob back (or does nothing at rest). When the wheel goes quiet for [look3WheelSettle] the same rule
   /// as a released drag decides: past 80 % acts, otherwise it springs back.
   bool _wheeling = false;
   Timer? _wheelIdle;
@@ -667,8 +667,16 @@ class _Look3SlideState extends State<Look3Slide>
       }
       final d = (event as PointerScrollEvent).scrollDelta;
       final on = look3SlideOn(widget.state);
-      // Advance = toward the end that acts (on: right, off: left).
-      final advance = d.dy.abs() >= d.dx.abs() ? d.dy : (on ? d.dx : -d.dx);
+      // S3.11 item 8 (owner): wheel DOWN connects, wheel UP disconnects —
+      // a fixed direction per action, not «toward the far end». Off: down
+      // (dy > 0) advances, up only pulls a pushed knob back (at rest: no-op).
+      // On (connecting / connected): up (dy < 0) advances toward
+      // stop / disconnect, down only pulls back (connected + down = no-op).
+      // scrollDelta is the OS's own delta, so Windows' wheel direction
+      // setting (and natural scrolling on a trackpad that reports wheel
+      // signals) is already applied. Sideways (shift+wheel / tilt) still
+      // pushes toward the end that acts.
+      final advance = d.dy.abs() >= d.dx.abs() ? (on ? -d.dy : d.dy) : (on ? d.dx : -d.dx);
       if (advance == 0) return;
       if (!_wheeling) {
         _wheeling = true;

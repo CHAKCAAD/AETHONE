@@ -55,7 +55,7 @@ class ProxyAddressChip extends StatelessWidget {
         ? const SizedBox(width: double.infinity)
         : Padding(
             padding: EdgeInsets.only(top: padTop ? 8 * s : 0),
-            child: Center(child: _chip(context, s, value)),
+            child: Center(heightFactor: 1, child: _chip(context, s, value)),
           );
     final duration = motionDuration(style, MotionDurations.quick);
     // Animations off: an instant cut (a zero-length AnimatedSize re-dirties

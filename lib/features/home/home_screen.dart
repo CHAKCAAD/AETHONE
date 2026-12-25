@@ -517,6 +517,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       // Look 3 (owner 2026-12-22): cover the whole screen
                       // in every state, connecting included.
                       fillHeight: isLookThree,
+                      // S3.11 item 9 — proxy mode only (the address chip is
+                      // on screen): the city tag rises clear of the orb,
+                      // which itself rose to make room for the chip.
+                      cityLift: isLookThree && store.visibleProxyAddress != null
+                          ? look3ProxyCityLift * size.width / AethGeometry.refWidth
+                          : 0,
                     ),
                   ),
                 SafeArea(
@@ -1112,6 +1118,10 @@ class _CenterConnectButton extends StatelessWidget {
 /// stats row, the flag wheel + country row (look 2's own [LocationHeader],
 /// its flags fully round under look 3) and the bottom row. The vertical
 /// rhythm and the bottom margin are look 2's.
+/// S3.11 item 9 — how far (design px, × the width scale) look 3's city tag
+/// rises while the proxy address chip is shown.
+const double look3ProxyCityLift = 18;
+
 /// S3.11 item 7 — look 3's flex band: the status orb centred in it, the
 /// proxy address chip centred (both axes) in the gap between the orb's
 /// bottom and the speed-test button's top. The button sits in the stats row

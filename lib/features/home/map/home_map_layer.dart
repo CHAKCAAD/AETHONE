@@ -98,6 +98,7 @@ class HomeMapLayer extends StatefulWidget {
     this.showCity = false,
     this.cityAbove = false,
     this.fillHeight = false,
+    this.cityLift = 0,
   });
 
   /// Look 3 — the map covers the whole band down to its bottom edge (the
@@ -112,6 +113,12 @@ class HomeMapLayer extends StatefulWidget {
 
   /// Look 3 — the city tag sits above the marker instead of under it.
   final bool cityAbove;
+
+  /// S3.11 item 9 — extra lift (logical px, already scaled) of the city tag
+  /// ABOVE its normal spot. Look 3 sets it only while the proxy address
+  /// chip is shown (the orb rises to make room for the chip); 0 everywhere
+  /// else, so every other mode keeps the tag exactly where it was.
+  final double cityLift;
 
   /// The band the map occupies from the top of the screen.
   final double height;
@@ -336,7 +343,7 @@ class _HomeMapLayerState extends State<HomeMapLayer>
     return Positioned(
       left: 0,
       right: 0,
-      top: widget.cityAbove ? markerY - 14 * s - h : markerY + 14 * s,
+      top: (widget.cityAbove ? markerY - 14 * s - h : markerY + 14 * s) - widget.cityLift,
       child: IgnorePointer(
         child: Center(
           child: AnimatedSwitcher(

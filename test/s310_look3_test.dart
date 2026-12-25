@@ -13,6 +13,7 @@ import 'package:aethone/core/app_assets.dart' show ProtocolId;
 import 'package:aethone/core/fx/github_spark.dart';
 import 'package:aethone/core/motion.dart';
 import 'package:aethone/features/home/home_screen.dart';
+import 'package:aethone/features/home/map/home_map_layer.dart';
 import 'package:aethone/features/home/map/ip_location_provider.dart';
 import 'package:aethone/features/home/map/world_map_data.dart';
 import 'package:aethone/features/home/widgets/glow_pill.dart'
@@ -146,17 +147,56 @@ void main() {
       expect(c.connect, 1);
     });
 
-    testWidgets('connected: wheel down disconnects', (t) async {
+    // S3.11 item 8 — wheel DOWN connects, wheel UP disconnects
+    testWidgets('connected: wheel UP disconnects, once', (t) async {
       _phone(t);
       final c = await _pumpSlide(t, VpnState.connected);
       final x0 = t.getTopLeft(_knob).dx;
-      await _wheel(t, const Offset(0, 60));
+      await _wheel(t, const Offset(0, -60));
       expect(t.getTopLeft(_knob).dx, greaterThan(x0));
-      await _wheel(t, const Offset(0, 150), times: 4);
+      // one long spin: acts once, the rest of the burst is swallowed
+      await _wheel(t, const Offset(0, -150), times: 10);
       await t.pump(look3WheelSettle * 2);
       await t.pumpAndSettle();
       expect(c.disconnect, 1);
       expect(c.connect, 0);
+    });
+
+    testWidgets('connected: wheel DOWN does nothing', (t) async {
+      _phone(t);
+      final c = await _pumpSlide(t, VpnState.connected);
+      final x0 = t.getTopLeft(_knob).dx;
+      await _wheel(t, const Offset(0, 200), times: 4);
+      await t.pump(look3WheelSettle * 2);
+      await t.pumpAndSettle();
+      expect(c.connect + c.disconnect, 0);
+      expect(t.getTopLeft(_knob).dx, moreOrLessEquals(x0, epsilon: 0.5));
+    });
+
+    testWidgets('connecting: wheel UP cancels (disconnect), wheel DOWN does nothing', (t) async {
+      _phone(t);
+      var c = await _pumpSlide(t, VpnState.connecting);
+      await _wheel(t, const Offset(0, 200), times: 4);
+      await t.pump(look3WheelSettle * 2);
+      await t.pumpAndSettle();
+      expect(c.connect + c.disconnect, 0);
+      await t.pumpWidget(const SizedBox());
+      c = await _pumpSlide(t, VpnState.connecting);
+      await _wheel(t, const Offset(0, -200), times: 4);
+      await t.pump(look3WheelSettle * 2);
+      await t.pumpAndSettle();
+      expect(c.disconnect, 1);
+      expect(c.connect, 0);
+    });
+
+    testWidgets('off: one long wheel-down spin connects exactly once', (t) async {
+      _phone(t);
+      final c = await _pumpSlide(t, VpnState.disconnected);
+      await _wheel(t, const Offset(0, 120), times: 12);
+      await t.pump(look3WheelSettle * 2);
+      await t.pumpAndSettle();
+      expect(c.connect, 1);
+      expect(c.disconnect, 0);
     });
 
     testWidgets('disconnecting: the wheel is locked like the drag',
@@ -272,6 +312,15 @@ void main() {
             expect(r.bottom, lessThanOrEqualTo(speed.top));
             // S3.11 item 7 — exactly halfway (±2 px) between the orb's
             // bottom and the speed button's top, horizontally centred
+            // S3.11 item 9 — proxy mode: the city tag sits higher by the
+            // proxy lift, with clear air to the orb and the chip
+            final sc = w / 402;
+            final city = t.getRect(find.byKey(const ValueKey('home-map-city')));
+            expect(city.top,
+                moreOrLessEquals(h * HomeMapLayer.anchor.dy - 40 * sc - look3ProxyCityLift * sc, epsilon: 0.6));
+            expect(orb.top - city.bottom, greaterThanOrEqualTo(12 * sc), reason: 'city $city vs orb $orb');
+            expect(r.top - city.bottom, greaterThanOrEqualTo(12 * sc));
+            expect(city.top, greaterThanOrEqualTo(0));
             final above = r.top - orb.bottom;
             final below = speed.top - r.bottom;
             expect((above - below).abs(), lessThanOrEqualTo(2),
@@ -284,6 +333,51 @@ void main() {
           await t.pump(const Duration(seconds: 1));
         });
       }
+    }
+  });
+
+  group('S3.11 item 9 — the city tag moves ONLY in proxy mode', () {
+    final map = WorldMapData.parse(
+      ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
+    );
+    for (final (w, h) in [(402.0, 700.0), (402.0, 874.0), (402.0, 1000.0), (420.0, 780.0)]) {
+      testWidgets('tunnel mode @${w.toInt()}x${h.toInt()}: the tag keeps its spot', (t) async {
+        t.view.physicalSize = Size(w, h);
+        t.view.devicePixelRatio = 1.0;
+        addTearDown(t.view.reset);
+        final engine = _Engine();
+        final store = ConnectionStore(engine: engine)
+          ..homeLook = HomeLook.psiphon
+          ..animationsEnabled = false
+          ..setConnectionMode(ConnectionMode.tunnel);
+        await t.pumpWidget(MaterialApp(
+          locale: const Locale('fa'),
+          supportedLocales: AethoneApp.supportedLocales,
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: HomeScreen(store: store, mapData: map, locationProvider: _Loc()),
+        ));
+        await t.pump(const Duration(milliseconds: 500));
+        unawaited(store.connect());
+        engine.c.add(const EngineStateChanged(VpnState.connecting));
+        engine.c.add(EngineExitLocationResolved(ExitLocation.fromCloudflareColo('FRA')!));
+        engine.c.add(const EngineStateChanged(VpnState.connected));
+        for (var i = 0; i < 8; i++) {
+          await t.pump(const Duration(milliseconds: 250));
+        }
+        expect(store.visibleProxyAddress, isNull);
+        expect(find.byKey(const ValueKey('proxy-address-chip')), findsNothing);
+        final sc = w / 402;
+        final city = t.getRect(find.byKey(const ValueKey('home-map-city')));
+        // the pre-S3.11 spot: 14 px + the 26 px tag above the marker
+        expect(city.top, moreOrLessEquals(h * HomeMapLayer.anchor.dy - 40 * sc, epsilon: 0.6));
+        expect(t.takeException(), isNull);
+        await t.pumpWidget(const SizedBox());
+        await t.pump(const Duration(seconds: 1));
+      });
     }
   });
 
