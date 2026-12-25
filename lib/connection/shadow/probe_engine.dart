@@ -43,6 +43,7 @@ import '../../core/app_assets.dart' show ProtocolId;
 import '../tunnel_probe.dart' show SocksCredentials;
 import 'shadow_model.dart';
 import 'shadow_probe.dart' show ShadowCancel;
+import 'shadow_release.dart';
 
 /// Build-time kill switches (docs §17.7).
 abstract final class ProbeEngineFlags {
@@ -202,6 +203,7 @@ class ProbeEngine {
     this.registrationBackoff = const Duration(hours: 6),
     math.Random? random,
     this.parentEnvironment,
+    this.released = true,
   })  : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
         _rnd = random ?? math.Random.secure();
 
@@ -220,7 +222,14 @@ class ProbeEngine {
   /// process's own). Never passed through as a whole.
   final Map<String, String>? parentEnvironment;
 
-  static final ProbeEngine instance = ProbeEngine();
+  /// The app's engine. Gated by [ShadowRelease.enabled] (default OFF): in
+  /// a normal build the probe host is never launched.
+  static final ProbeEngine instance =
+      ProbeEngine(released: ShadowRelease.enabled);
+
+  /// False: Shadow is withdrawn from this build — [run] never launches the
+  /// host (shadow_release.dart). Test engines default to true.
+  final bool released;
 
   Process? _proc;
   bool _busy = false;
@@ -339,7 +348,7 @@ class ProbeEngine {
         measure,
     Set<int> avoidPorts = const {},
   }) async {
-    if (!ProbeEngineFlags.engine) {
+    if (!ProbeEngineFlags.engine || !released) {
       return const ProbeRunResult(
           level: MeasurementLevel.notEvaluable, limit: ProbeLimit.killSwitch);
     }
