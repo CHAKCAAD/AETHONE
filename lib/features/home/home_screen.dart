@@ -360,7 +360,19 @@ class _HomeScreenState extends State<HomeScreen> {
                     hideConnectedAura: true,
                     size: halo,
                   ),
-                  GitHubSparkBurst(state: store.state, style: style, size: halo),
+                  // S3.10 item 17 — the landing sparks are born UNDER the
+                  // orb (birth 0.62 of the band ≈ ¾ of the orb's radius:
+                  // hidden by the orb drawn on top) and stream out past
+                  // its rim, well beyond the band.
+                  GitHubSparkBurst(
+                    key: const ValueKey('look3-spark'),
+                    state: store.state,
+                    style: style,
+                    size: halo,
+                    birth: 0.62,
+                    reachMin: 1.25,
+                    reachMax: 2.9,
+                  ),
                 ],
               ),
             ),

@@ -10,6 +10,7 @@ import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/core/app_assets.dart' show ProtocolId;
+import 'package:aethone/core/fx/github_spark.dart';
 import 'package:aethone/core/motion.dart';
 import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/map/ip_location_provider.dart';
@@ -274,5 +275,135 @@ void main() {
         });
       }
     }
+  });
+
+  group('item 17 — the landing sparks (wider, longer, look 3 behind the orb)',
+      () {
+    test('longer: every style runs ×2.4 its celebration slot; off = none',
+        () {
+      expect(GitHubSparkBurst.tempo, 2.4);
+      expect(GitHubSparkBurst.durationFor(MotionStyle.standard),
+          const Duration(milliseconds: 2280));
+      for (final st in MotionStyle.values) {
+        final d = GitHubSparkBurst.durationFor(st);
+        if (st == MotionStyle.off) {
+          expect(d, Duration.zero);
+        } else {
+          // longer than the old ×1.5
+          expect(d.inMilliseconds,
+              greaterThan((st.recipe.celebrationMs * 1.5).round()));
+        }
+      }
+    });
+
+    test('wider: the default family reaches further than round 24', () {
+      const b = GitHubSparkBurst(
+          state: VpnState.disconnected,
+          style: MotionStyle.standard,
+          size: 100);
+      expect(b.quantity, greaterThan(34));
+      expect(b.reachMin, greaterThan(0.95));
+      expect(b.reachMax, greaterThan(2.0));
+      expect(b.birth, 0);
+    });
+
+    Future<(_Engine, ConnectionStore)> pumpHome(WidgetTester t,
+        {bool osReduce = false, bool appAnimations = true}) async {
+      t.view.physicalSize = const Size(402, 874);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      final engine = _Engine();
+      final store = ConnectionStore(engine: engine)
+        ..homeLook = HomeLook.psiphon
+        ..animationsEnabled = appAnimations;
+      await t.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AethoneApp.supportedLocales,
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: osReduce),
+          child: child!,
+        ),
+        home: HomeScreen(store: store),
+      ));
+      await t.pump(const Duration(milliseconds: 500));
+      unawaited(store.connect());
+      engine.c.add(const EngineStateChanged(VpnState.connecting));
+      await t.pump();
+      await t.pump();
+      engine.c.add(const EngineStateChanged(VpnState.connected));
+      await t.pump();
+      await t.pump();
+      return (engine, store);
+    }
+
+    final sparkPaint = find.descendant(
+      of: find.byKey(const ValueKey('look3-spark')),
+      matching: find.byType(CustomPaint),
+    );
+
+    testWidgets('look 3: the edge fires the burst BEHIND the orb, once',
+        (t) async {
+      await pumpHome(t);
+      expect(find.byKey(const ValueKey('look3-spark')), findsOneWidget);
+      expect(sparkPaint, findsOneWidget);
+      final burst = t.widget<GitHubSparkBurst>(
+          find.byKey(const ValueKey('look3-spark')));
+      expect(burst.birth, greaterThan(0));
+      // born under the orb: birth radius inside the orb's radius
+      final orb = t.getRect(find.byKey(const ValueKey('look3-orb')));
+      expect(burst.size / 2 * burst.birth, lessThan(orb.width / 2));
+      // and flies past the rim
+      expect(burst.size / 2 * burst.reachMin, greaterThan(orb.width / 2));
+      // paint order: the spark's branch comes BEFORE the orb's in the
+      // shared Stack (drawn first = behind).
+      final stack = find
+          .ancestor(
+              of: find.byKey(const ValueKey('look3-orb')),
+              matching: find.byType(Stack))
+          .evaluate()
+          .firstWhere((e) => find
+              .descendant(
+                  of: find.byWidget(e.widget),
+                  matching: find.byKey(const ValueKey('look3-spark')))
+              .evaluate()
+              .isNotEmpty);
+      final kids = (stack.widget as Stack).children;
+      int indexOf(Key k) => kids.indexWhere((w) => find
+          .descendant(of: find.byWidget(w), matching: find.byKey(k))
+          .evaluate()
+          .isNotEmpty);
+      final iSpark = indexOf(const ValueKey('look3-spark'));
+      final iOrb = indexOf(const ValueKey('look3-orb'));
+      expect(iSpark, greaterThanOrEqualTo(0));
+      expect(iSpark, lessThan(iOrb));
+      // still in flight past the old 1425 ms (longer now)
+      await t.pump(const Duration(milliseconds: 1600));
+      expect(sparkPaint, findsOneWidget);
+      await t.pump(const Duration(milliseconds: 800));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(sparkPaint, findsNothing, reason: 'one-shot, nothing loops');
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('OS reduce-motion: no burst', (t) async {
+      await pumpHome(t, osReduce: true);
+      expect(sparkPaint, findsNothing);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('app animations off: no burst', (t) async {
+      await pumpHome(t, appAnimations: false);
+      expect(sparkPaint, findsNothing);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 1));
+    });
   });
 }
