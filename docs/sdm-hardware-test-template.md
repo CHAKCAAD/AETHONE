@@ -30,6 +30,54 @@ data (user names, SSIDs, IP addresses, MAC addresses) before sharing.
    never be refused; an app without a limit unaffected.
 9. Restore the renamed files.
 
+## A2. S3.9.1 — the end-to-end harness on a physical PC (executable procedure)
+
+The CI job `e2e` (`.github/workflows/windows-sdm-s36.yml`) runs the same
+harness on a GitHub runner. On hardware it gives the numbers the runner
+cannot (a real NIC, Wi-Fi, a home uplink, a desktop's background load).
+A runner result is NOT a hardware result; fill this section only from a run
+on the PC itself.
+
+Preconditions
+- Windows 10/11 x64, an **administrator** console (real-time ETW needs it),
+  Visual Studio 2022+ Build Tools (x64 Native Tools prompt), the repo at the
+  commit under test, internet access to `ipv4.download.thinkbroadband.com`
+  (plain HTTP, port 80). AETHONE itself **closed** (the harness hosts its own
+  engine; two engines would fight over the ETW session name).
+- Nothing else needed: no driver, no TUN, no System Proxy setting. The test
+  apps are copies of a small generator under `C:\sdm-e2e`; they name the
+  harness's loopback front explicitly.
+
+Build (x64 Native Tools prompt, repo root) — the two `cl` lines of the `e2e`
+job, unchanged (they produce `tgen\sdm_e2e_tgen.exe` and `out\sdm_e2e_win.exe`).
+
+Run: `out\sdm_e2e_win.exe tgen\sdm_e2e_tgen.exe 4 > sdm_e2e_hw.log 2>&1`
+(about 6 min + up to 15 min waiting for the next 15-min bucket boundary of
+the «exact» phase). Do not use the PC's network heavily meanwhile; note what
+else ran.
+
+Evidence to capture: `sdm_e2e_hw.log` (all RESULT / SAMPLE / STAT lines),
+`systeminfo` (edition / build / CPU / RAM), the adapter (`Get-NetAdapter`,
+link speed, Wi-Fi or Ethernet), Task Manager CPU graph screenshot during the
+run (optional).
+
+Pass / fail
+- PASS: `E2E-chain`, `E2E-early-flush`, `E2E-d3-no-refuse-before-record`,
+  `E2E-quality-kept`, `E2E-refusal-holds`, `E2E-out-of-scope-unaffected`,
+  `E2E-watch-follows-config`, `E2E-toggle-restart`, `E2E-wake-stress`,
+  `E2E-persist-*`, `E2E-cleanup` all PASS and `SUMMARY failed=0`.
+- FAIL: any FAILED line. BLOCKED (ETW not running, front not reachable,
+  downloads failing) is not a pass — fix the precondition and re-run.
+- Report the `STAT lat_*` / `seg_*` lines as the hardware latency
+  distribution (n, mean, p95, min, max) next to the runner's — never merged.
+
+Cleanup: the harness removes `C:\sdm-e2e`, deletes its own
+`%APPDATA%\aethone\sdm_config.tsv` / `sdm_usage.tsv` and puts the user's
+originals back (moved aside to `*.e2e-bak` at the start). If it was
+interrupted: delete `C:\sdm-e2e`, rename the `*.e2e-bak` files back, and
+`logman stop AETHONE-SDM -ets` / `logman stop AETHONE-SDM-E2E-STRESS -ets`
+if `logman query -ets` still lists them.
+
 ## B. Result sheet
 
 | Field | Value |
@@ -53,6 +101,8 @@ data (user names, SSIDs, IP addresses, MAC addresses) before sharing.
 | H8 | crash + restart | | | | | |
 | H9 | out-of-scope app never refused | | | | | |
 | H10 | CPU / RAM of AETHONE during H2 | | | | | |
+| H11 | S3.9.1 harness (§A2): SUMMARY failed= / samples | | | | | |
+| H12 | S3.9.1 latency cross → refused (n / mean / p95 / max) | | | | | |
 
 Attach: screenshots of the usage page, `sdmQuotaState` JSON (engine block:
 `flushSeconds`, `watchedApps`, `tunRefused`, `ownerUnknown`), the curl outputs.
