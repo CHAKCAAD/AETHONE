@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aethone/app.dart';
-import 'package:aethone/connection/connection_details.dart';
 import 'package:aethone/connection/connection_state.dart';
 import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
