@@ -24,6 +24,8 @@ import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
 import '../../l10n/hybrid_ux_strings.dart';
+import '../../l10n/s310_strings.dart';
+import 'add_app_button.dart';
 import 'app_icon_image.dart';
 import 'hybrid_app_picker_page.dart' show HxFilter;
 import 'hybrid_route_widgets.dart';
@@ -263,6 +265,19 @@ class _AppTunnelPickerState extends State<AppTunnelPicker> {
     }
   }
 
+  /// S3.10 (item 6) — a program added through «Add app…»: listed and
+  /// chosen at once.
+  void _added(InstalledApp app) {
+    widget.store.toggleAppTunnelApp(app.packageName, selected: true);
+    setState(() {
+      final list = [...?_apps];
+      if (!list.any((a) => a.packageName.toLowerCase() == app.packageName.toLowerCase())) {
+        list.add(app);
+      }
+      _apps = list;
+    });
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -288,6 +303,7 @@ class _AppTunnelPickerState extends State<AppTunnelPicker> {
           HxFilter.chosen => picked.contains(a.packageName),
           HxFilter.user => !a.isSystem,
           HxFilter.system => a.isSystem,
+          HxFilter.running => a.isRunning,
         };
         if (keep) list.add(a);
       }
@@ -376,8 +392,16 @@ class _AppTunnelPickerState extends State<AppTunnelPicker> {
           _Filters(
             selected: _filter,
             chosenCount: picked.length,
+            showRunning: (apps ?? const <InstalledApp>[]).any((a) => a.isRunning),
             onSelect: (f) => setState(() => _filter = f),
           ),
+          if (AppCatalog.canPickExecutable) ...[
+            SizedBox(height: 10 * s),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: AddAppButton(onAdded: _added),
+            ),
+          ],
           SizedBox(height: 10 * s),
           Row(
             children: [
@@ -477,8 +501,10 @@ class _Filters extends StatelessWidget {
     required this.selected,
     required this.chosenCount,
     required this.onSelect,
+    this.showRunning = false,
   });
 
+  final bool showRunning;
   final HxFilter selected;
   final int chosenCount;
   final ValueChanged<HxFilter> onSelect;
@@ -493,12 +519,14 @@ class _Filters extends StatelessWidget {
       HxFilter.chosen => '${hx.filterChosen} ($chosenCount)',
       HxFilter.user => hx.filterUser,
       HxFilter.system => hx.filterSystem,
+      HxFilter.running => S310Strings.of(context).filterRunning,
     };
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          for (final f in HxFilter.values) ...[
+          for (final f in HxFilter.values)
+            if (f != HxFilter.running || showRunning || selected == HxFilter.running) ...[
             Semantics(
               button: true,
               selected: f == selected,

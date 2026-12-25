@@ -186,6 +186,25 @@ class AppearanceSettingsPage extends StatelessWidget {
             ],
           ),
         ),
+
+        // ---- 7. Connection details (S3.10 item 8 — moved here from
+        // General: how the connected home presents the session) ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconInformationCircle,
+          title: strings.cdTitle,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingToggleRow(
+            keyId: 'connection-details-on-connect',
+            icon: AppAssets.iconInformationCircle,
+            title: strings.cdAutoShowTitle,
+            description: strings.cdAutoShowDesc,
+            value: store.showConnectionDetailsOnConnect,
+            onChanged: store.setShowConnectionDetailsOnConnect,
+          ),
+        ),
       ],
     );
   }

@@ -18,7 +18,8 @@ CoreSettings restart(CoreSettings c) =>
 void main() {
   group('L1 selection', () {
     test('1-2 select one, deselect it; nothing else moves', () {
-      final c = CoreSettings();
+      // a one-name selection (the pre-S3.11 default) — toggle mechanics
+      final c = CoreSettings(masqueSnis: [kDefaultMasqueSni]);
       expect(selectedSnis(c), ['chatgpt.com']);
       expect(toggleSni(c, 'grok.com'), SniToggleOutcome.selected);
       expect(selectedSnis(c), ['chatgpt.com', 'grok.com']);
@@ -92,7 +93,7 @@ void main() {
     test('an unknown name cannot be selected', () {
       final c = CoreSettings();
       expect(toggleSni(c, 'not-listed.example'), SniToggleOutcome.unknown);
-      expect(selectedSnis(c), ['chatgpt.com']);
+      expect(selectedSnis(c), defaultSniSelection());
     });
   });
 
@@ -103,7 +104,7 @@ void main() {
       expect(r.ok, isTrue);
       expect(c.customSnis.single.host, 'cdn.example.com');
       expect(c.customSnis.single.id, startsWith('c-'));
-      expect(selectedSnis(c), ['chatgpt.com']);
+      expect(selectedSnis(c), defaultSniSelection());
       final a = availableSnis(c).first;
       expect(a.host, 'cdn.example.com');
       expect(a.source, SniSource.custom);
@@ -249,18 +250,20 @@ void main() {
     test('a v2 single name and a v1 blob keep their old migration', () {
       expect(CoreSettings.fromJson({'v': 2, 'masqueSni': 'grok.com'}).masqueSnis,
           ['grok.com']);
+      // v1 reset the name to chatgpt.com — the untouched one-name default,
+      // which S3.11 item 3 migrates to the first six
       expect(
         CoreSettings.fromJson({'v': 1, 'masqueSni': 'grok.com'}).masqueSnis,
-        ['chatgpt.com'],
+        defaultSniSelection(),
       );
     });
 
     test('an old blob\'s empty/garbage list is NOT read as an empty '
         'manager selection', () {
       expect(CoreSettings.fromJson({'v': 3, 'masqueSnis': []}).masqueSnis,
-          [kDefaultMasqueSni]);
+          defaultSniSelection());
       expect(CoreSettings.fromJson({'v': 3, 'masqueSnis': [1, 'x']}).masqueSnis,
-          [kDefaultMasqueSni]);
+          defaultSniSelection());
     });
 
     test('broken custom entries are dropped, never crash', () {

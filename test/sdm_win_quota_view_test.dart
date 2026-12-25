@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:aethone/datamanager/sdm_win_client.dart';
 import 'package:aethone/features/datamanager/win_quota_view.dart';
+import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -121,8 +122,8 @@ void main() {
   testWidgets('a refused change keeps the engine state and says why', (t) async {
     await pump(t);
     onChange = (_) => '{"error":"not-running"}';
-    final enforce = find.widgetWithText(SwitchListTile, 'Block apps over their limit');
-    expect(t.widget<SwitchListTile>(enforce).value, isFalse);
+    final enforce = find.byKey(const ValueKey('sw-swEnforce'));  // S3.10: AethSwitch rows
+    expect(t.widget<AethSwitch>(enforce).value, isFalse);
     await t.ensureVisible(enforce);
     await t.pump();
     await t.tap(enforce);
@@ -130,7 +131,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 50));
     await t.pump(const Duration(milliseconds: 750));  // the snack bar slides in
     expect(find.textContaining('not running — nothing was changed'), findsOneWidget);
-    expect(t.widget<SwitchListTile>(enforce).value, isFalse);  // never flipped by the UI itself
+    expect(t.widget<AethSwitch>(enforce).value, isFalse);  // never flipped by the UI itself
     // only the switch that moved was sent
     final sent = calls.where((c) => c.method == 'sdmSetSwitches').single;
     expect((sent.arguments as Map).keys, ['enforce']);
@@ -139,9 +140,10 @@ void main() {
 
   testWidgets('D5 / D6 cannot be switched on before field validation', (t) async {
     await pump(t);
-    final v6 = t.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Decide IPv6 connections per app (experimental)'));
-    final flows =
-        t.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'End open connections of a blocked app (experimental)'));
+    expect(find.text('Decide IPv6 connections per app (experimental)'), findsOneWidget);
+    expect(find.text('End open connections of a blocked app (experimental)'), findsOneWidget);
+    final v6 = t.widget<AethSwitch>(find.byKey(const ValueKey('sw-swV6')));
+    final flows = t.widget<AethSwitch>(find.byKey(const ValueKey('sw-swFlows')));
     expect(v6.onChanged, isNull);
     expect(flows.onChanged, isNull);
     await unmount(t);
@@ -168,7 +170,7 @@ void main() {
     current = _state(scoped: false);
     await pump(t);
     final tile = find.byKey(const ValueKey('scope-r1'));
-    expect(t.widget<SwitchListTile>(tile).value, isFalse);
+    expect(t.widget<AethSwitch>(tile).value, isFalse);
     expect(find.textContaining('No app is ever blocked unless you allow it here'), findsOneWidget);
     onChange = (c) {
       current = _state(scoped: true, generation: 2);
@@ -181,7 +183,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 50));
     final sent = calls.where((c) => c.method == 'sdmSetScope').single;
     expect((sent.arguments as Map)['apps'], ['c:\\apps\\curl.exe']);
-    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    expect(t.widget<AethSwitch>(tile).value, isTrue);
     // a refused scope change (protected app) is said, the switch stays
     onChange = (_) => '{"error":"protected-app"}';
     await t.tap(tile);
@@ -189,7 +191,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 50));
     await t.pump(const Duration(milliseconds: 750));
     expect(find.textContaining('protected'), findsOneWidget);
-    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    expect(t.widget<AethSwitch>(tile).value, isTrue);
     await unmount(t);
   });
 

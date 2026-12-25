@@ -249,6 +249,29 @@ ReleaseAsset? selectApkAsset(
   return release.assetNamed(apkAssetName(version, 'universal'));
 }
 
+/// S3.11 item 5 — the Windows installer name windows-installer.yml builds
+/// (aethone.iss OutputBaseFilename = `aethone-<ver>-windows-<arch>-setup`)
+/// and the release publishes, e.g. aethone-1.0.6-windows-x64-setup.exe.
+String windowsAssetName(String version, String arch) => 'aethone-$version-windows-$arch-setup.exe';
+
+/// The `supportedAbis` entry a Windows host reports (`windows-x64`,
+/// `windows-arm64`); Android ABIs never start with it.
+bool isWindowsAbi(String abi) => abi.startsWith('windows-');
+
+/// Picks the Windows installer for the host's architecture. An arm64 host
+/// falls back to the x64 installer (Windows on ARM runs x64 apps); an x64
+/// host never takes the arm64 one.
+ReleaseAsset? selectWindowsAsset(ReleaseInfo release, List<String> supportedAbis) {
+  final v = release.version;
+  if (v == null) return null;
+  for (final abi in supportedAbis) {
+    if (!isWindowsAbi(abi)) continue;
+    final a = release.assetNamed(windowsAssetName(v.core, abi.substring('windows-'.length)));
+    if (a != null) return a;
+  }
+  return null;
+}
+
 /// Parses `sha256sum` output (GNU `<hex>  <name>` / `<hex> *<name>`, CRLF
 /// tolerated, `./` or `dist/` prefixes reduced to the base name) and the
 /// BSD form `SHA256 (<name>) = <hex>`. Hashes are lower-cased. Two

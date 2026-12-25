@@ -12,6 +12,7 @@ import 'package:aethone/features/home/home_screen.dart';
 import 'package:aethone/features/home/widgets/connection_details_sheet.dart';
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -150,6 +151,53 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.byType(ConnectionDetailsSheet), findsNothing);
+  });
+
+  testWidgets('S3.10 item 13: «Copy details» copies, closes the panel and '
+      'confirms at the top (a single value copy keeps it open)', (tester) async {
+    await useReferenceSurface(tester);
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    final engine = _ScriptedEngine();
+    final store = ConnectionStore(engine: engine);
+    await tester.pumpWidget(_booth(HomeScreen(store: store)));
+    await tester.pumpAndSettle();
+    await _connect(tester, engine, store);
+    engine.emit(const EngineConnectionDetails(_details));
+    await _settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('status-pill-tap')));
+    await _settle(tester);
+    expect(find.byType(ConnectionDetailsSheet), findsOneWidget);
+
+    // One value: copied, the panel stays.
+    await tester.tap(find.text('104.28.1.1'));
+    await _settle(tester);
+    expect(copied, ['104.28.1.1']);
+    expect(find.byType(ConnectionDetailsSheet), findsOneWidget);
+
+    // Copy all: copied, the panel closes, the confirmation is on screen
+    // in the TOP half.
+    final copy = find.byKey(const ValueKey('connection-details-copy'));
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await _settle(tester);
+    expect(copied.length, 2);
+    expect(copied.last, contains('162.159.198.1'));
+    expect(find.byType(ConnectionDetailsSheet), findsNothing);
+    final msg = find.byKey(const ValueKey('connection-details-copied'));
+    expect(msg, findsOneWidget);
+    expect(tester.getTopLeft(msg).dy, lessThan(874 / 2));
   });
 
   testWidgets('«show on connect» opens the sheet once per session',

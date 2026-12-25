@@ -192,6 +192,25 @@ struct TunnelCounters {
 /// keep the struct type and the accessor from colliding in C++ lookup.
 TunnelCounters ReadTunnelCounters();
 
+/// S3.10 (item 2) — the home counters of the two proxy modes (no TUN).
+///  * front: the System Proxy front is up; frontUp/frontDown are the bytes
+///    it carried this session (reset when the front starts).
+///  * meter: the SDM measurement service is running with ETW; overheadUp /
+///    overheadDown are the CUMULATIVE non-local bytes of AETHONE's own
+///    processes (the core dialing out) — the caller keeps a per-session
+///    baseline. This is what the plain Proxy mode can measure: apps dial the
+///    core's listener directly, there is no front to count them.
+/// Fields are 0 / false where the source does not exist (never estimated).
+struct ProxyCounters {
+  bool front = false;
+  int64_t frontUp = 0;
+  int64_t frontDown = 0;
+  bool meter = false;
+  int64_t overheadUp = 0;
+  int64_t overheadDown = 0;
+};
+ProxyCounters ReadProxyCounters();
+
 // ---- v4.39: the Linux root-from-start model (the owner's decree) --------
 //
 // The owner's decree (delivered in Persian, 2026-11-07): the tunnel must

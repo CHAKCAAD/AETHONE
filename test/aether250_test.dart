@@ -31,17 +31,26 @@ String? valueOf(List<String> args, String flag) {
 CoreSettings h3() => CoreSettings()..h2Transport = false;
 
 void main() {
-  group('MASQUE transport default (1.0.5)', () {
-    test('fresh objects and blobs without the key take HTTP/3; a saved '
-        'pick is kept', () {
-      expect(CoreSettings().h2Transport, isFalse);
-      expect(CoreSettings.fromJson({'v': 3}).h2Transport, isFalse);
-      expect(CoreSettings.fromJson(<String, dynamic>{}).h2Transport, isFalse);
+  group('MASQUE transport default (S3.11 item 4: HTTP/2)', () {
+    test('fresh objects and blobs without the marker take HTTP/2; an '
+        'explicit pick is kept', () {
+      expect(CoreSettings().h2Transport, isTrue);
+      expect(CoreSettings.fromJson({'v': 3}).h2Transport, isTrue);
+      expect(CoreSettings.fromJson(<String, dynamic>{}).h2Transport, isTrue);
       expect(CoreSettings.fromJson({'v': 3, 'h2Transport': true}).h2Transport,
           isTrue);
+      // a pre-S3.11 blob cannot tell a user's «off» from the old default:
+      // it takes the new default (documented migration)
       expect(CoreSettings.fromJson({'v': 3, 'h2Transport': false}).h2Transport,
+          isTrue);
+      // an explicit choice (marker written by S3.11+) is kept
+      expect(
+          CoreSettings.fromJson(
+              {'v': 3, 'h2Transport': false, 'h2Explicit': true}).h2Transport,
           isFalse);
-      expect(build(core: CoreSettings()), isNot(contains('--h2')));
+      expect(CoreSettings.fromJson(h3().toJson()).h2Transport, isFalse);
+      expect(build(core: CoreSettings()), contains('--h2'));
+      expect(build(core: h3()), isNot(contains('--h2')));
     });
   });
 
@@ -84,7 +93,7 @@ void main() {
       final c = CoreSettings()
         ..handshakeViaMode = HandshakeViaMode.country
         ..handshakeViaCountry = 'de';
-      expect(c.h2Transport, isFalse); // the app default (1.0.5: HTTP/3)
+      expect(c.h2Transport, isTrue); // the app default (S3.11: HTTP/2)
       c.h2Transport = true;
       expect(build(core: c), isNot(contains('--handshake-via')));
       c.h2Transport = false;
@@ -144,12 +153,13 @@ void main() {
       expect(m.masqueSnis, ['grok.com']);
       expect(m.handshakeViaMode, HandshakeViaMode.off);
       expect(m.nat64Exit, Nat64Exit.auto);
-      // the TLS fragment preset survives the migration untouched
+      // S3.10 (item 15) — a stored TLS fragment preset is dropped: the
+      // option no longer exists and always reads off
       final f = CoreSettings.fromJson({
         'v': 2,
         'fragmentPreset': 'aggressive',
       });
-      expect(f.fragmentPreset, FragmentPreset.aggressive);
+      expect(f.fragmentPreset, FragmentPreset.off);
     });
 
     test('a v3 blob round-trips; garbage values fall back', () {
@@ -168,21 +178,31 @@ void main() {
         'handshakeViaCountry': 'germany',
         'nat64Exit': 'mars',
       });
-      expect(g.masqueSnis, [kDefaultMasqueSni]);
+      expect(g.masqueSnis, defaultSniSelection()); // S3.11 item 3
       expect(g.handshakeViaMode, HandshakeViaMode.off);
       expect(g.handshakeViaCountry, kDefaultHandshakeCountry);
       expect(g.nat64Exit, Nat64Exit.auto);
     });
   });
 
-  group('TLS fragment (audit: real core flags)', () {
-    test('a preset passes --fragment with its shard size/delay', () {
+  group('TLS fragment — removed (S3.10, item 15)', () {
+    test('no preset ever reaches the core: no --fragment* flag', () {
       final c = CoreSettings()..fragmentPreset = FragmentPreset.aggressive;
+      expect(c.fragmentPreset, FragmentPreset.off);
       final a = build(core: c);
-      expect(a, contains('--fragment'));
-      expect(valueOf(a, '--fragment-size'), '1-3');
-      expect(valueOf(a, '--fragment-delay'), '1-3');
+      expect(a.any((x) => x.startsWith('--fragment')), isFalse);
       expect(build(core: CoreSettings()), isNot(contains('--fragment')));
+      // a stored «on» blob from an older build migrates to off
+      final old = CoreSettings.fromJson({
+        'v': 3,
+        'fragmentPreset': 'custom',
+        'fragmentSize': '20-40',
+        'fragmentDelay': '5',
+      });
+      expect(old.fragmentPreset, FragmentPreset.off);
+      expect(build(core: old).any((x) => x.startsWith('--fragment')), isFalse);
+      // and is written back as off
+      expect(old.toJson()['fragmentPreset'], 'off');
     });
   });
 }

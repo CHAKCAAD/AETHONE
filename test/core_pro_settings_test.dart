@@ -84,6 +84,21 @@ bool _has(List<String> a, String flag, [String? value]) {
   return false;
 }
 
+/// The 1.0.6 argument list minus the TLS fragment flags (S3.10 item 15).
+List<String> _withoutFragment(List<String> args) {
+  final out = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--fragment') continue;
+    if (a == '--fragment-size' || a == '--fragment-delay') {
+      i++; // its value
+      continue;
+    }
+    out.add(a);
+  }
+  return out;
+}
+
 CoreSettings _withPro(void Function(CoreProSettings p) f) {
   final c = CoreSettings();
   f(c.pro);
@@ -103,20 +118,54 @@ void main() {
 
     for (final b in _blobs.entries) {
       test('${b.key}: every protocol / overlay / pin, direct and re-saved', () {
-        final core = b.value.isEmpty
+        final migrated = b.value.isEmpty
             ? CoreSettings()
             : CoreSettings.fromJson(b.value);
+        // S3.11 items 3 + 4 deliberately move two DEFAULTS for blobs that
+        // carry no explicit choice: HTTP/2 on, and the first six SNIs. Pin
+        // those two back to what 1.0.6 derived from the same blob; every
+        // other argument must still be byte-identical.
+        CoreSettings as106(CoreSettings c) {
+          c.h2Transport = b.value['h2Transport'] == true;
+          if (b.value['sniExplicit'] != true &&
+              c.sniSelectionOrder.length == defaultSniSelection().length &&
+              c.sniSelectionOrder.toSet().containsAll(defaultSniSelection())) {
+            c.masqueSnis = [kDefaultMasqueSni];
+            c.masqueSniOrder = [kDefaultMasqueSni];
+          }
+          return c;
+        }
+
+        final core =
+            as106(CoreSettings.fromJson(jsonDecode(migrated.encode())));
         // The same object after a schema-4 save + load (the migration path
         // every install takes on its first start of this build).
         final resaved = CoreSettings.fromJson(jsonDecode(core.encode()));
+        // The migrated object differs from the 1.0.6-pinned one ONLY by the
+        // two moved defaults (transport + SNI selection). Their downstream
+        // effects (e.g. `--handshake-via` is HTTP/3-only, so it is not
+        // passed on the HTTP/2 default) are derived from the same builder.
+        final pinnedNew = CoreSettings.fromJson(jsonDecode(core.encode()))
+          ..h2Transport = migrated.h2Transport
+          ..masqueSnis = List.of(migrated.masqueSnis)
+          ..masqueSniOrder = List.of(migrated.masqueSniOrder);
+
         for (final leg in _legs) {
           for (final ov in _overlays) {
             for (final country in [null, 'DE']) {
               final key = '${b.key}|${leg.name}|${ov?.name}|$country';
-              final want = (fixture[key] as List).cast<String>();
+              // S3.10 (item 15) — the one intended deviation from 1.0.6:
+              // TLS fragmentation is removed, so a blob that stored a
+              // preset no longer folds `--fragment*`.
+              final want = _withoutFragment(
+                (fixture[key] as List).cast<String>(),
+              );
               expect(_args(core, leg, ov, country), want, reason: key);
               expect(_args(resaved, leg, ov, country), want,
                   reason: 'resaved $key');
+              expect(_args(migrated, leg, ov, country),
+                  _args(pinnedNew, leg, ov, country),
+                  reason: 'migrated $key');
             }
           }
         }
@@ -485,7 +534,10 @@ void main() {
 
     test('--opener: HTTP/3 MASQUE hops only; --no-quic-v2 stays as before',
         () {
-      final c = _withPro((p) => p.opener = MasqueOpener.stun);
+      // the opener is an HTTP/3 flag: the user's HTTP/3 choice (S3.11 made
+      // HTTP/2 the default)
+      final c = _withPro((p) => p.opener = MasqueOpener.stun)
+        ..h2Transport = false;
       expect(_has(_pro(c, ProtocolId.masque), '--opener', 'stun'), isTrue);
       expect(_has(_pro(c, ProtocolId.gool), '--opener', 'stun'), isTrue);
       c.pro.opener = MasqueOpener.quicV2;
@@ -505,7 +557,9 @@ void main() {
     });
 
     test('--h2-peer: HTTP/2 MASQUE hops (switch or reverse) only', () {
-      final c = _withPro((p) => p.h2Peer = '162.159.198.2:443');
+      // on the user's HTTP/3 choice the plain MASQUE hop is not HTTP/2
+      final c = _withPro((p) => p.h2Peer = '162.159.198.2:443')
+        ..h2Transport = false;
       expect(_has(_pro(c, ProtocolId.masque), '--h2-peer'), isFalse);
       expect(_has(_pro(c, ProtocolId.masque, ProtocolId.psiphonReverse),
           '--h2-peer', '162.159.198.2:443'), isTrue);

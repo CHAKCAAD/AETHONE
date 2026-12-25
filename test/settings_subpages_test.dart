@@ -33,6 +33,7 @@ import 'package:aethone/features/settings/security_page.dart';
 import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:aethone/features/settings/tor_page.dart';
+import 'package:aethone/l10n/app_strings.dart';
 
 Widget _booth(Widget child) => MaterialApp(
       locale: const Locale('fa'),
@@ -184,36 +185,26 @@ void main() {
       expect(find.byKey(const ValueKey('nav-aether-telegram')), findsNothing);
     });
 
-    testWidgets('fragment presets commit; custom reveals its fields', (
+    testWidgets('S3.10 item 15: the TLS fragment section is gone', (
       tester,
     ) async {
       await _useReferenceSurface(tester);
       final store = makeStore();
       await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
       await tester.pumpAndSettle();
-
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('pill-fragment-متعادل')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pill-fragment-استاندارد')),
-          findsOneWidget);
-      expect(find.byKey(const ValueKey('pill-fragment-تهاجمی')),
-          findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('pill-fragment-متعادل')));
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.fragmentPreset, FragmentPreset.balanced);
-
-      await tester.tap(find.byKey(const ValueKey('pill-fragment-سفارشی')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('field-frag-size')), findsOneWidget);
-      await tester.enterText(
-        find.byKey(const ValueKey('field-frag-size')),
-        '25-60',
-      );
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.fragmentSize, '25-60');
+      for (final k in const [
+        'pill-fragment-خاموش',
+        'pill-fragment-استاندارد',
+        'pill-fragment-متعادل',
+        'pill-fragment-تهاجمی',
+        'pill-fragment-سفارشی',
+        'field-frag-size',
+        'field-frag-delay',
+      ]) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
+            reason: k);
+      }
+      expect(store.coreSettings.fragmentPreset, FragmentPreset.off);
     });
 
     // v1.1 (SNI round) — the simple view shows ONLY the few impactful
@@ -222,6 +213,11 @@ void main() {
         (tester) async {
       await _useReferenceSurface(tester);
       final store = makeStore();
+      // the user's explicit HTTP/3 choice (S3.11 made HTTP/2 the default):
+      // the QUIC v2 switch belongs to HTTP/3 only
+      store.coreSettings
+        ..h2Transport = false
+        ..h2Explicit = true;
       expect(store.coreSettings.expertRevealed, isFalse);
       await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
       await tester.pumpAndSettle();
@@ -232,7 +228,6 @@ void main() {
         'pill-scan-reuse-استفاده از نتیجهٔ قبلی',
         'pill-scan-reuse-اسکن تازه',
         'toggle-h2-transport',
-        'pill-fragment-خاموش',
         'field-nat64-prefixes',
         'toggle-quic-v2', // 2026-12-21: main page, HTTP/3 (the test store)
         'toggle-expert',
@@ -265,8 +260,10 @@ void main() {
         expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
             reason: k);
       }
-      // The SNI row shows the app default.
-      expect(find.text('chatgpt.com'), findsOneWidget);
+      // The SNI row shows the app default (S3.11: the first six — the
+      // first name, then «+5»).
+      expect(find.text('chatgpt.com ${AppStrings.forLocale('fa').sniMore(5)}'),
+          findsOneWidget);
 
       // Scan reuse commits.
       final fresh = find.byKey(const ValueKey('pill-scan-reuse-اسکن تازه'));
@@ -752,40 +749,35 @@ void main() {
 
   group('AetherArguments.coreArgs — the CLI folding', () {
     test('a fresh CoreSettings carries EXACTLY the app defaults '
-        '(1.0.5: HTTP/3 masque + balanced noize)', () {
+        '(S3.11: HTTP/2 masque + first six SNIs + balanced noize)', () {
       final args = AetherArguments.coreArgs(
         CoreSettings(),
         ProtocolId.wireguard,
         null,
       );
-      // 1.0.5 — MASQUE defaults to HTTP/3 (explicit --h3, never --h2);
+      // S3.11 item 4 — MASQUE defaults to HTTP/2 (--h2, never --h3);
       // noize stays «متعادل» (v4.34); everything ELSE stays silent.
-      expect(args, isNot(contains('--h2')));
-      expect(args, contains('--h3'));
+      expect(args, contains('--h2'));
+      expect(args, isNot(contains('--h3')));
       expect(args, containsAllInOrder(['--noize', 'balanced']));
-      // v1.1 — the MASQUE SNI is always explicit (app default chatgpt.com).
-      expect(args, containsAllInOrder(['--masque-sni', 'chatgpt.com']));
+      // S3.11 item 3 — the MASQUE SNI is explicit: the first six presets.
+      expect(args, containsAllInOrder([
+        '--masque-sni',
+        kMasqueSniPresets.take(kMaxMasqueSnis).join(','),
+      ]));
+      expect(kMaxMasqueSnis, 6);
       expect(args.where((a) => a.startsWith('--')).length, 3,
-          reason: 'only --h3 + --noize + --masque-sni ride a fresh object');
+          reason: 'only --h2 + --noize + --masque-sni ride a fresh object');
     });
 
-    test('the balanced fragment profile folds size + delay', () {
-      final c = CoreSettings()..fragmentPreset = FragmentPreset.balanced;
-      final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
-      expect(args, containsAllInOrder(['--fragment']));
-      expect(
-        args,
-        containsAllInOrder(['--fragment-size', '40-100']),
-      );
-      expect(args, containsAllInOrder(['--fragment-delay', '10-20']));
-    });
-
-    test('the standard profile is the bare --fragment', () {
-      final c = CoreSettings()..fragmentPreset = FragmentPreset.standard;
-      final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
-      expect(args, contains('--fragment'));
-      expect(args.any((a) => a.startsWith('--fragment-size')), isFalse);
-      expect(args.any((a) => a.startsWith('--fragment-delay')), isFalse);
+    test('S3.10 item 15: no fragment preset ever folds a --fragment* flag',
+        () {
+      for (final p in FragmentPreset.values) {
+        final c = CoreSettings()..fragmentPreset = p;
+        final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
+        expect(args.any((a) => a.startsWith('--fragment')), isFalse,
+            reason: p.name);
+      }
     });
 
     test('v1.1: the retired fingerprint/perf/keepalive flags never ride',
@@ -914,7 +906,7 @@ void main() {
 
       final a = makeStore();
       a.updateCore((c) {
-        c.fragmentPreset = FragmentPreset.aggressive;
+        c.fragmentPreset = FragmentPreset.aggressive; // ignored (S3.10)
         c.masqueSni = 'grok.com';
         c.reuseLastScan = false;
         c.manualPeer = '162.159.198.2:443';
@@ -934,7 +926,8 @@ void main() {
 
       final b = makeStore();
       await persistence.restore(b);
-      expect(b.coreSettings.fragmentPreset, FragmentPreset.aggressive);
+      // S3.10 (item 15): the fragment option is gone — always off.
+      expect(b.coreSettings.fragmentPreset, FragmentPreset.off);
       expect(b.coreSettings.masqueSni, 'grok.com');
       expect(b.coreSettings.reuseLastScan, isFalse);
       expect(b.coreSettings.manualPeer, '162.159.198.2:443');

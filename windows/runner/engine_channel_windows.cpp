@@ -32,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "desktop_shared/app_icon_windows.h"
 #include "desktop_shared/desktop_engine.h"
 #include "desktop_shared/route_policy.h"
 #include "desktop_shared/windows_env.h"
@@ -353,6 +354,8 @@ void HandleMethodCall(
     o.location = ArgString(args, "location");
     o.routesFile = ArgString(args, "routesFile");
     o.socksAuthFile = ArgString(args, "socksAuthFile");
+    // S3.10 (item 16) — «Lantern over WARP» on Windows (was ignored).
+    o.upstreamSocks = ArgString(args, "upstream");
     SharedResult shared(std::move(result));
     RunOffPlatformThread([o, shared]() -> std::function<void()> {
       const std::string err = aethone::lantern::Start(o);
@@ -532,6 +535,21 @@ void HandleMethodCall(
     result->Success();
     return;
   }
+  // S3.10 (item 2) — the home counters of the proxy modes (no TUN): the
+  // System Proxy front's session bytes and the measured overhead of
+  // AETHONE's own processes (plain Proxy; the Dart side keeps a baseline).
+  if (name == "proxyCounters") {
+    const aethone::ProxyCounters c = aethone::ReadProxyCounters();
+    flutter::EncodableMap out;
+    SetBool(out, "front", c.front);
+    SetInt(out, "frontUp", c.frontUp);
+    SetInt(out, "frontDown", c.frontDown);
+    SetBool(out, "meter", c.meter);
+    SetInt(out, "overheadUp", c.overheadUp);
+    SetInt(out, "overheadDown", c.overheadDown);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
   if (name == "zeptunCounters") {
     const aethone::TunnelCounters c = aethone::ReadTunnelCounters();
     flutter::EncodableMap out;
@@ -631,6 +649,14 @@ void HandleMethodCall(
       return;
     }
     result->Success();
+    return;
+  }
+  // S3.11 item 1 — a quota alert balloon while the window sits in the tray
+  // (answers false when there is no tray icon: nothing is shown natively).
+  if (name == "window.notify") {
+    const bool shown = aethone::TrayController::Instance()->ShowBalloon(
+        Widen(ArgString(args, "title")), Widen(ArgString(args, "body")));
+    result->Success(flutter::EncodableValue(shown));
     return;
   }
   if (name == "window.quit") {
@@ -746,6 +772,55 @@ void HandleMethodCall(
   }
   if (name == "hybridRoutingStatus") {
     result->Success(flutter::EncodableValue(RoutingStatusMap()));
+    return;
+  }
+  // S3.10 (item 5) — the real icons of executables (the Android
+  // appIcons / appIcon contract: path -> PNG bytes; a path without an icon is
+  // simply absent). Extracted off the platform thread; the Dart AppCatalog
+  // caches every answer.
+  if (name == "appIcons" || name == "appIcon") {
+    const bool batch = name == "appIcons";
+    std::vector<std::string> paths =
+        batch ? ArgStringList(args, "packages") : std::vector<std::string>{ArgString(args, "package")};
+    const int size = ArgInt(args, "size", 96);
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared, paths, size, batch]() -> std::function<void()> {
+      flutter::EncodableMap out;
+      std::vector<uint8_t> single;
+      for (const auto& p : paths) {
+        if (p.empty()) continue;
+        std::vector<uint8_t> png = aethone::appicon::ExeIconPng(p, size);
+        if (png.empty()) continue;
+        if (batch) {
+          out[flutter::EncodableValue(p)] = flutter::EncodableValue(std::move(png));
+        } else {
+          single = std::move(png);
+        }
+      }
+      return [shared, out, single, batch]() {
+        if (batch) {
+          shared->Success(flutter::EncodableValue(out));
+        } else if (single.empty()) {
+          shared->Success();
+        } else {
+          shared->Success(flutter::EncodableValue(single));
+        }
+      };
+    });
+    return;
+  }
+  // S3.10 (item 6) — «Add app…»: the system Open dialog filtered to
+  // programs. Answers {path, label} or null when cancelled.
+  if (name == "pickExecutable") {
+    const std::string path = aethone::appicon::PickExecutable(GetActiveWindow());
+    if (path.empty()) {
+      result->Success();
+      return;
+    }
+    flutter::EncodableMap m;
+    SetStr(m, "package", path);
+    SetStr(m, "label", aethone::AppLabelOf(path));
+    result->Success(flutter::EncodableValue(m));
     return;
   }
   if (name == "installedApps") {

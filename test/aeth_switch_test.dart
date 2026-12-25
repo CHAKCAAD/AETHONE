@@ -111,4 +111,38 @@ void main() {
     expect(size.width, greaterThanOrEqualTo(48));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
   });
+
+  // S3.10 (item 4) — desktop: a compact track (smaller than the phone one)
+  // that follows the page scale; the phone track stays 54×32 / 48 dp.
+  for (final platform in [TargetPlatform.windows, TargetPlatform.linux]) {
+    testWidgets('desktop ($platform): the compact track', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(platform: platform),
+        home: const Scaffold(body: Center(child: _Harness())),
+      ));
+      final track = tester.getSize(
+        find.byKey(const ValueKey('aeth-switch-track')),
+      );
+      expect(track.width, lessThan(AethSwitch.width));
+      expect(track.height, lessThan(AethSwitch.height));
+      expect(track.width,
+          greaterThanOrEqualTo(AethSwitch.desktopWidth * AethSwitch.minScale));
+      expect(track.width,
+          lessThanOrEqualTo(AethSwitch.desktopWidth * AethSwitch.maxScale));
+      // the knob still travels and the switch still flips on a click
+      await tester.tap(find.byType(AethSwitch));
+      await tester.pumpAndSettle();
+      final t = tester.getRect(find.byKey(const ValueKey('aeth-switch-thumb')));
+      final r = tester.getRect(find.byKey(const ValueKey('aeth-switch-track')));
+      expect(t.right, lessThanOrEqualTo(r.right));
+      expect(t.left, greaterThanOrEqualTo(r.left));
+    });
+  }
+
+  testWidgets('phone (android): the 54×32 track is unchanged', (tester) async {
+    await tester.pumpWidget(_host(const _Harness()));
+    final track =
+        tester.getSize(find.byKey(const ValueKey('aeth-switch-track')));
+    expect(track, const Size(AethSwitch.width, AethSwitch.height));
+  });
 }

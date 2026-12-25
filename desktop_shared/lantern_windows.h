@@ -43,6 +43,9 @@ struct WinStartOptions {
   std::string location;       // ISO alpha-2 or ""
   std::string routesFile;     // passed only when the file exists
   std::string socksAuthFile;  // passed only when the file exists
+  // S3.10 (item 16) — «Lantern over WARP»: 127.0.0.1:<port> of the WARP
+  // listener (`--upstream-socks`); "" = standalone Lantern.
+  std::string upstreamSocks;
 };
 
 // "" on success, the honest reason otherwise (e.g. lantern.exe missing).

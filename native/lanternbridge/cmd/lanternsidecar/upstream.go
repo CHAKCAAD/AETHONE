@@ -237,7 +237,7 @@ func (b *bufferedConn) CloseWrite() error {
 // otherwise dial its config/fronting traffic around the chain.
 func startChainedBypass(ctx context.Context, address string, up *upstreamSOCKS) (*bypassProxy, error) {
 	if !ownProcessCheckSupported() {
-		return nil, errors.New("the chained bypass relay needs the own-process check (Linux/Android only)")
+		return nil, errors.New("the chained bypass relay needs the own-process check (Linux/Android/Windows only)")
 	}
 	p, err := startBypassProxyWith(ctx, address, bypassConfig{upstream: up, admit: ownProcessConn})
 	if err != nil {

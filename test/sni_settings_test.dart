@@ -135,7 +135,7 @@ void main() {
       expect(c.manualPeer, isEmpty);
       expect(c.chromeFingerprint, isFalse);
       expect(c.toJson()['v'], 3);
-      expect(c.masqueSnis, ['chatgpt.com']);
+      expect(c.masqueSnis, defaultSniSelection()); // S3.11 item 3
     });
 
     test('a v1 blob with the old empty SNI takes the new default; the '
@@ -153,7 +153,8 @@ void main() {
         'noize': 'gfw',
         'tlsVerify': true,
       });
-      expect(m.fragmentPreset, FragmentPreset.aggressive);
+      // S3.10 (item 15): a stored fragment preset is dropped (always off).
+      expect(m.fragmentPreset, FragmentPreset.off);
       expect(m.noize, NoizeProfile.gfw);
       expect(m.tlsVerify, isTrue);
       expect(m.masqueSni, 'chatgpt.com');

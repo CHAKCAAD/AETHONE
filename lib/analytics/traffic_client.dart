@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../connection/app_catalog.dart';
 import 'traffic_models.dart';
 
 class TrafficClient {
@@ -91,12 +92,19 @@ class TrafficClient {
     }
   }
 
-  /// The real launcher icon (the existing per-app tunneling icon call).
+  /// The real launcher icon. S3.10 (item 5): through the app-wide
+  /// [AppCatalog] — ONE cache and batched `appIcons` calls shared with the
+  /// routing pickers (Android: PackageManager; Windows: the executable's own
+  /// icon, an SDM app id resolved back to its folder). Null = no icon.
   Future<Uint8List?> iconOf(String app) {
     if (!supported || TrafficKeys.isSpecial(app) || app.startsWith('uid:')) return Future.value(null);
     return _icons.putIfAbsent(
       app,
-      () => _ch.invokeMethod<Uint8List>('appIcon', {'package': app}).catchError((_) => null),
+      () => (iconSource ?? AppCatalog.instance).icon(app).catchError((Object _) => null),
     );
   }
+
+  /// Test seam: the catalog icons come from (defaults to [AppCatalog.instance]).
+  @visibleForTesting
+  AppCatalog? iconSource;
 }

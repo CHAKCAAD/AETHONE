@@ -53,7 +53,10 @@ class _Config implements EngineConfigSource {
   @override
   int get scanSpeed => 5;
   @override
-  final CoreSettings coreSettings = CoreSettings();
+  // Written for a user on HTTP/3 (the walk order follows the user's
+  // transport); S3.11 made HTTP/2 the DEFAULT, so HTTP/3 is pinned as the
+  // user's explicit choice — the revocation rules under test are the same.
+  final CoreSettings coreSettings = CoreSettings(h2Transport: false);
   @override
   String? get routingRegion => null;
   @override

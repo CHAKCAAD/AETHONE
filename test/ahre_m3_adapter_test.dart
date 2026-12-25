@@ -52,7 +52,11 @@ class _Config implements EngineConfigSource, AhreSettingsSource {
   @override
   int get scanSpeed => 5;
   @override
-  final CoreSettings coreSettings = CoreSettings();
+  // These AHRE scenarios were written for a user on HTTP/3; S3.11 made
+  // HTTP/2 the DEFAULT, so HTTP/3 is pinned here as the user's explicit
+  // choice (the scenarios keep testing what they test; the new default
+  // itself is covered by s311_defaults_test / aether250_test).
+  final CoreSettings coreSettings = CoreSettings(h2Transport: false);
   @override
   String? get routingRegion => null;
   @override

@@ -46,6 +46,7 @@ import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'traffic_charts.dart';
+import '../../core/app_message.dart';
 
 // ---------------------------------------------------------------------------
 // shared helpers
@@ -1282,7 +1283,7 @@ class _TrafficHistoryPageState extends State<TrafficHistoryPage> {
     if (mounted) setState(() => _cfg = c);
   }
 
-  void _toast(String m) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
+  void _toast(String m) => AppMessage.show(context, m);
 
   @override
   Widget build(BuildContext context) {

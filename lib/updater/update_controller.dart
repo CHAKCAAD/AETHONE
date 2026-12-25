@@ -62,6 +62,11 @@ class UpdateController extends ChangeNotifier {
 
   /// True after the system installer was opened (the user confirms there).
   bool installerOpened = false;
+
+  /// S3.11 item 5 — run once the installer has started (Windows: quit the
+  /// app so no file stays locked). null = nothing (Android: the system
+  /// installer replaces the app itself).
+  Future<void> Function()? onInstallerStarted;
   int received = 0;
   int total = 0;
   bool autoCheck = true;
@@ -310,6 +315,10 @@ class UpdateController extends ChangeNotifier {
       // The system installer is on screen; the user confirms there.
       installerOpened = true;
       _set(UpdatePhase.ready);
+      // S3.11 item 5 — Windows: the app leaves so the installer can
+      // replace its files (set by the app; null on Android / in tests)
+      final after = onInstallerStarted;
+      if (after != null) await after();
     } on UpdateException catch (e) {
       failure = e.failure;
       if (e.failure == UpdateFailure.installPermissionMissing) {
