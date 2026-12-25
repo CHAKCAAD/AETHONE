@@ -41,6 +41,7 @@ import 'shadow_insight.dart';
 import 'shadow_model.dart';
 import 'shadow_policy.dart';
 import 'shadow_probe.dart';
+import 'shadow_release.dart';
 import 'shadow_scorer.dart';
 import 'shadow_selftest.dart';
 import 'shadow_store.dart';
@@ -53,6 +54,7 @@ export 'shadow_history.dart';
 export 'shadow_insight.dart';
 export 'shadow_memory.dart';
 export 'shadow_model.dart';
+export 'shadow_release.dart';
 export 'shadow_policy.dart';
 export 'shadow_scorer.dart';
 export 'shadow_store.dart';
@@ -91,6 +93,7 @@ class ShadowHub extends ChangeNotifier {
     this.persistPrefs = true,
     ProbeEngine? probeEngine,
     Future<ProbeEnginePaths?> Function()? probePaths,
+    this.available = true,
   })  : _engine = probeEngine ?? ProbeEngine.instance,
         _probePathsReader = probePaths ?? ProbeEnginePaths.resolve,
         _history = ShadowHistory(kv ??
@@ -103,7 +106,18 @@ class ShadowHub extends ChangeNotifier {
         _wire = wireProbe,
         _rnd = random ?? math.Random();
 
-  static final ShadowHub instance = ShadowHub();
+  /// The app's hub. Gated by [ShadowRelease.enabled] (default OFF): in a
+  /// normal build it never loads, never runs and never feeds Auto, whatever
+  /// the user stored in an earlier build.
+  static final ShadowHub instance =
+      ShadowHub(available: ShadowRelease.enabled);
+
+  /// False: Shadow is withdrawn from this build (shadow_release.dart). The
+  /// hub then stays OFF for good — [load] reads nothing, [setEnabled] and
+  /// [setProbeOptIn] refuse to turn anything on, no round, passive sample,
+  /// probe-engine run or Auto evidence ever happens. Test hubs default to
+  /// true so the core logic stays testable directly.
+  final bool available;
 
   static const String _enabledKey = 'aethone.shadow.enabled';
   static const String _activityKey = 'aethone.shadow.activity';
@@ -131,6 +145,7 @@ class ShadowHub extends ChangeNotifier {
   ProbeEngine get probeEngine => _engine;
 
   Future<void> setProbeOptIn(bool v) async {
+    if (v && !available) return;
     if (_probeOptIn == v) return;
     _probeOptIn = v;
     if (!v) await stopProbeEngine();
@@ -274,7 +289,8 @@ class ShadowHub extends ChangeNotifier {
 
   /// Whether Auto may read Shadow evidence right now.
   bool autoFeedActive({bool? flag}) =>
-      (flag ?? ShadowFlags.autoFeed) && _enabled && _autoFeedEnabled;
+      available && (flag ?? ShadowFlags.autoFeed) && _enabled &&
+      _autoFeedEnabled;
 
   /// v2 — the evidence Auto (IAPE/AHRE) may use for a walk on
   /// [networkKey]: null unless [autoFeedActive], the evidence belongs to
@@ -314,7 +330,7 @@ class ShadowHub extends ChangeNotifier {
   }
 
   ShadowAutoEvidence? autoEvidence(String networkKey, {bool? flag}) {
-    if (!autoFeedActive(flag: flag) || _disposed) return null;
+    if (!available || !autoFeedActive(flag: flag) || _disposed) return null;
     if (_lastNetworkKey == null || _lastNetworkKey != networkKey) return null;
     // docs §16 (B4): an unidentified network ('c:unknown:*' — the platform
     // read failed, or Windows, which has no network-context reader) is not
@@ -355,6 +371,13 @@ class ShadowHub extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    if (!available) {
+      // Withdrawn build: no history read, the stored «on» is ignored (left
+      // as is, never deleted), nothing is scheduled.
+      _enabled = false;
+      _probeOptIn = false;
+      return;
+    }
     await _history.load(nowMs: _clock());
     // docs §17.9: the Brier calibration survives a restart (it can only
     // LOWER confidence, so a restored window never inflates trust).
@@ -379,6 +402,7 @@ class ShadowHub extends ChangeNotifier {
   }
 
   Future<void> setEnabled(bool v) async {
+    if (v && !available) return;
     if (_enabled == v) return;
     _enabled = v;
     if (!v) {
@@ -436,7 +460,7 @@ class ShadowHub extends ChangeNotifier {
   /// Called by the store/adapter on every state change: a session change
   /// cancels the in-flight round at once (its samples become invalid).
   void onSessionChanged() {
-    if (_disposed) return;
+    if (_disposed || !available) return;
     final s = _session();
     if (_lastStamp != null && s.stamp != _lastStamp) {
       _cancel?.cancel();
@@ -459,7 +483,7 @@ class ShadowHub extends ChangeNotifier {
     bool listenerAlive = true,
     bool? warp,
   }) {
-    if (!_enabled || _disposed) return;
+    if (!available || !_enabled || _disposed) return;
     final s = _session();
     if (!s.connected || s.activePort != port || s.modeId == null) return;
     final net = _lastNetworkKey;
@@ -513,7 +537,7 @@ class ShadowHub extends ChangeNotifier {
   Future<void> runRoundNow() {
     final f = _inFlight;
     if (f != null) return f;
-    if (!_enabled) return Future<void>.value();
+    if (!available || !_enabled) return Future<void>.value();
     _timer?.cancel();
     _timer = null;
     final run = _runRound().whenComplete(() {
@@ -535,7 +559,7 @@ class ShadowHub extends ChangeNotifier {
   }
 
   void _schedule(Duration d) {
-    if (!autoSchedule || _disposed || !_enabled) return;
+    if (!available || !autoSchedule || _disposed || !_enabled) return;
     _timer?.cancel();
     _nextRoundAtMs = _clock() + d.inMilliseconds;
     _timer = Timer(d, () {
@@ -1036,7 +1060,7 @@ class ShadowHub extends ChangeNotifier {
   /// lifecycle (Android paused/detached, desktop hide/quit) through
   /// [ShadowLifecycle.flushAll]. Bounded by the caller; never throws.
   Future<void> flush() async {
-    if (!_history.dirty) return;
+    if (!available || !_history.dirty) return;
     _lastPersistMs = _clock();
     try {
       await _persist();

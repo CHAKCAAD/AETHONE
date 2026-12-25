@@ -1053,3 +1053,33 @@ heuristics on a child that loads aether.dll). CPU / RAM / battery / real
 data per run: NOT TESTED. Real core log markers were taken from the pinned
 sources; a core update that rewords them turns runs into `tunnelUp` /
 timeouts (safe direction).
+
+## 18. Withdrawn from the release (2026-12) — hidden and forced off
+
+Owner decision: Shadow Mode is off by default and completely removed from
+the user interface for the next release, until its performance is
+improved. The code stays so it can return; one build flag brings it back.
+
+**Gate.** `lib/connection/shadow/shadow_release.dart` —
+`ShadowRelease.enabled = bool.fromEnvironment('AETHONE_SHADOW_UI',
+defaultValue: false)`. Rebuild with `--dart-define=AETHONE_SHADOW_UI=true`
+to restore everything exactly as in v4.
+
+**With the flag off (default):**
+
+| Surface | Behaviour |
+|---|---|
+| Connection settings page | the Shadow section/row (`nav-shadow-mode`) is not built — it was the only route into the Shadow page, so the page, its self-test button, probe-engine opt-in toggle, activity picker, «check now», and the «why Auto last switched» line are all unreachable |
+| Settings search, home, details sheet, tray, deep links | never had a Shadow entry (verified by `test/shadow_withdrawn_test.dart` in fa/en/ru/zh/tk) |
+| `main.dart` | does not bind or load `ShadowHub.instance` |
+| `ShadowHub.instance` (`available: false`) | `load()` reads neither the history file nor the stored «on»; `setEnabled(true)` / `setProbeOptIn(true)` are refused; no round is ever scheduled; no passive sample is filed; `autoEvidence` / `advisoryForAuto` are always null; `flush()` writes nothing |
+| `ProbeEngine.instance` (`released: false`) | `run()` returns `notEvaluable / killSwitch` before any launch — `libaethoneprobe.so` / `aethone_probe_host.exe` is never started (still packaged by the build) |
+| AHRE / IAPE / Auto | run the «no Shadow evidence» path (`autoEvidence → null`) — the same path every Shadow-off user always had; the connection path is untouched |
+
+**Users who had turned Shadow on in an earlier build.** The stored
+`aethone.shadow.*` preferences and `filesDir/shadow/history.json` are left
+untouched (not deleted) and simply ignored: Shadow does not start, measure,
+probe or feed Auto. If the flag returns, those values are read again.
+
+Test hubs/engines constructed directly default to `available: true` /
+`released: true`, so the Shadow core-logic suites keep testing the logic.

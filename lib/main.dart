@@ -61,15 +61,20 @@ Future<void> main() async {
   // Shadow Mode (docs/shadow-mode.md) — background, read-only evaluation of
   // the routes the live session exposes. OFF unless the user turned it on;
   // bound to the adapter's read-only session view and the IAPE sensors.
-  final shadowEngine = store.engineAdapter;
-  if (shadowEngine is PlatformEngineAdapter) {
-    ShadowHub.instance.bind(
-      session: shadowEngine.shadowSnapshot,
-      environment: readShadowEnvironment,
-      failoverDecisions: () => shadowEngine.ahreFailoverDecisions,
-    );
+  // 2026-12: withdrawn until its performance is improved — a normal build
+  // (AETHONE_SHADOW_UI off) neither binds nor loads it; a user who had
+  // turned it on in an earlier build keeps the stored value, ignored.
+  if (ShadowRelease.enabled) {
+    final shadowEngine = store.engineAdapter;
+    if (shadowEngine is PlatformEngineAdapter) {
+      ShadowHub.instance.bind(
+        session: shadowEngine.shadowSnapshot,
+        environment: readShadowEnvironment,
+        failoverDecisions: () => shadowEngine.ahreFailoverDecisions,
+      );
+    }
+    await ShadowHub.instance.load();
   }
-  await ShadowHub.instance.load();
   final cachedScorecard = await loadCachedScorecard();
   if (cachedScorecard != null) {
     store.smartScorecard.loadFrom(cachedScorecard.toJson());
