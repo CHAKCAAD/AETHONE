@@ -10,6 +10,7 @@
 /// where CI verifies codegen. Replacing this class is mechanical.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../connection/core_settings.dart';
@@ -306,7 +307,9 @@ class AppStrings {
   /// v1.0.0 (round 18) — the Instagram link row (the About card).
   String get instagramRow => _v['instagramRow']!;
   String get secNotifications => _v['secNotifications']!;
-  String get notificationsComing => _v['notificationsComing']!;
+  // S3.11 item 10 — Windows has no Android notification: its own wording
+  String get notificationsComing =>
+      _v[defaultTargetPlatform == TargetPlatform.windows ? 'notificationsWindows' : 'notificationsComing']!;
 
   /// v4.41 (round 17, item 12) — the notifications section's row + value.
   String get notificationsRow => _v['notificationsRow']!;
@@ -355,7 +358,9 @@ class AppStrings {
   String get hybridAppUnsupported => _v['hybridAppUnsupported']!;
   String get hybridWildcardNote => _v['hybridWildcardNote']!;
   String get hybridPriority => _v['hybridPriority']!;
-  String get hybridLimits => _v['hybridLimits']!;
+  // S3.11 item 10 — Windows routes in TUN and System Proxy alike
+  String get hybridLimits =>
+      _v[defaultTargetPlatform == TargetPlatform.windows ? 'hybridLimitsWin' : 'hybridLimits']!;
   String get hybridPickTunnel => _v['hybridPickTunnel']!;
   String get hybridFlows => _v['hybridFlows']!;
   String get tunnelAppsLoadFailed => _v['tunnelAppsLoadFailed']!;
@@ -915,6 +920,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com فقط خود همین دامنه را می‌گیرد؛ *.example.com فقط زیردامنه‌ها (مثل www.example.com) را، نه خود example.com.",
       'hybridPriority': "اولویت: برنامه ← دامنهٔ دقیق ← دامنهٔ wildcard (دقیق‌ترین) ← IP/CIDR (کوچک‌ترین محدوده) ← مسیر پیش‌فرض. قانون برنامه بر قوانین دامنه و IP همان برنامه مقدم است.",
       'hybridLimits': "محدودیت‌ها: دامنه از DNS خود تونل تشخیص داده می‌شود؛ برنامه‌هایی که DNS رمزگذاری‌شدهٔ خودشان (DoH/DoT) را دارند یا مستقیم به IP وصل می‌شوند فقط با قانون برنامه یا IP مسیریابی می‌شوند. قوانین IP فقط روی اتصال‌های مستقیم به IP اعمال می‌شوند. اگر تونل انتخاب‌شده در دسترس نباشد، ترافیک آن قانون مسدود می‌شود و هرگز مستقیم نمی‌رود. در این پروتکل‌ها UDP (به‌جز DNS) منتقل نمی‌شود. فقط در حالت «تونل» روی اندروید.",
+      'hybridLimitsWin': "محدودیت‌ها: دامنه از DNS خود تونل تشخیص داده می‌شود؛ برنامه‌هایی که DNS رمزگذاری‌شدهٔ خودشان (DoH/DoT) را دارند یا مستقیم به IP وصل می‌شوند فقط با قانون برنامه یا IP مسیریابی می‌شوند. قوانین IP فقط روی اتصال‌های مستقیم به IP اعمال می‌شوند. اگر تونل انتخاب‌شده در دسترس نباشد، ترافیک آن قانون مسدود می‌شود و هرگز مستقیم نمی‌رود. در این پروتکل‌ها UDP (به‌جز DNS) منتقل نمی‌شود. روی ویندوز در هر دو حالت TUN و پراکسی سیستم.",
       'hybridPickTunnel': "مسیر",
       'hybridFlows': "{n} اتصال",
       'secProtocolMode': 'حالت پروتکل',
@@ -930,7 +936,8 @@ class AppStrings {
       'githubRow': 'مخزن گیت‌هاب',
       'instagramRow': 'اینستاگرام',
       'secNotifications': 'اعلان و رویداد',
-      'notificationsComing': 'اعلان اندروید هنگام اتصال نمایش داده می‌شود و دکمهٔ «قطع اتصال» همان‌جا در دسترس است؛ در دسکتاپ از منوی آیکون سینی سیستم قطع و وصل کنید.',
+      'notificationsWindows': 'هنگام اتصال، منوی آیکون ایتن در سینی سیستم اتصال را قطع و وصل می‌کند؛ هشدارهای سهمیهٔ داده در برنامه و، وقتی ایتن در سینی است، به‌صورت اعلان ویندوز نمایش داده می‌شوند.',
+      'notificationsComing': 'اعلان اندروید هنگام اتصال نمایش داده می‌شود و دکمهٔ «قطع اتصال» همان‌جا در دسترس است.',
       'notificationsRow': 'اعلان اتصال',
       'notificationsOn': 'روشن',
       'secCloseBehavior': 'رفتار دکمهٔ بستن',
@@ -1351,6 +1358,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com matches only that exact name; *.example.com matches its subdomains (like www.example.com), not example.com itself.",
       'hybridPriority': "Priority: app → exact domain → wildcard domain (most specific) → IP/CIDR (smallest range) → default route. An app rule beats domain and IP rules for that app.",
       'hybridLimits': "Limits: domains are recognised from the tunnel's own DNS; apps with their own encrypted DNS (DoH/DoT) or that connect straight to an IP are routed only by app or IP rules. IP rules apply only to direct-to-IP connections. If the chosen tunnel is down, that rule's traffic is blocked — it never goes direct. UDP (except DNS) is not carried in these protocols. Tunnel mode on Android only.",
+      'hybridLimitsWin': "Limits: domains are recognised from the tunnel's own DNS; apps with their own encrypted DNS (DoH/DoT) or that connect straight to an IP are routed only by app or IP rules. IP rules apply only to direct-to-IP connections. If the chosen tunnel is down, that rule's traffic is blocked — it never goes direct. UDP (except DNS) is not carried in these protocols. On Windows it applies in both TUN and System Proxy modes.",
       'hybridPickTunnel': "Route",
       'hybridFlows': "{n} connections",
       'secProtocolMode': 'Protocol mode',
@@ -1366,8 +1374,9 @@ class AppStrings {
       'githubRow': 'GitHub repository',
       'instagramRow': 'Instagram',
       'secNotifications': 'Notifications & events',
+      'notificationsWindows': "While connected, the menu of AETHONE's tray icon toggles the connection; data-limit alerts show in the app and, while AETHONE sits in the tray, as Windows notifications.",
       'notificationsComing':
-          "While connected, Android's notification carries a Disconnect action right on it; on the desktop the system-tray menu toggles the connection.",
+          "While connected, Android's notification carries a Disconnect action right on it.",
       'notificationsRow': 'Connection notification',
       'notificationsOn': 'On',
       'secCloseBehavior': 'Close-button behavior',
@@ -1785,6 +1794,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com — только это имя; *.example.com — только поддомены (www.example.com), но не сам example.com.",
       'hybridPriority': "Приоритет: приложение → точный домен → wildcard (самый точный) → IP/CIDR (самый узкий) → маршрут по умолчанию.",
       'hybridLimits': "Ограничения: домены определяются по DNS туннеля; приложения со своим шифрованным DNS (DoH/DoT) или прямым подключением к IP маршрутизируются только правилами приложений или IP. Правила IP действуют только для прямых подключений к IP. Если выбранный туннель недоступен, трафик правила блокируется и никогда не идёт напрямую. UDP (кроме DNS) не передаётся. Только режим туннеля на Android.",
+      'hybridLimitsWin': "Ограничения: домены определяются по DNS туннеля; приложения со своим шифрованным DNS (DoH/DoT) или прямым подключением к IP маршрутизируются только правилами приложений или IP. Правила IP действуют только для прямых подключений к IP. Если выбранный туннель недоступен, трафик правила блокируется и никогда не идёт напрямую. UDP (кроме DNS) не передаётся. В Windows действует в режимах TUN и системного прокси.",
       'hybridPickTunnel': "Маршрут",
       'hybridFlows': "{n} соединений",
       'secProtocolMode': 'Режим протокола',
@@ -1800,7 +1810,8 @@ class AppStrings {
       'githubRow': 'Репозиторий GitHub',
       'instagramRow': 'Instagram',
       'secNotifications': 'Уведомления и события',
-      'notificationsComing': 'Во время подключения уведомление Android несёт действие «Отключить» прямо в себе; на десктопе соединением управляет меню значка в трее.',
+      'notificationsWindows': 'Во время подключения меню значка AETHONE в трее включает и отключает соединение; предупреждения о лимитах данных показываются в приложении, а когда AETHONE свёрнут в трей — как уведомления Windows.',
+      'notificationsComing': 'Во время подключения уведомление Android несёт действие «Отключить» прямо в себе.',
       'notificationsRow': 'Уведомление о подключении',
       'notificationsOn': 'Вкл',
       'secCloseBehavior': 'Поведение кнопки закрытия',
@@ -2218,6 +2229,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com 只匹配该名称本身；*.example.com 只匹配子域名（如 www.example.com），不含 example.com 本身。",
       'hybridPriority': "优先级：应用 → 精确域名 → 通配域名（最具体）→ IP/CIDR（最小范围）→ 默认路由。",
       'hybridLimits': "限制：域名通过隧道自身的 DNS 识别；使用自带加密 DNS（DoH/DoT）或直连 IP 的应用只能按应用或 IP 规则路由。IP 规则仅作用于直连 IP 的连接。所选隧道不可用时，该规则的流量会被阻止，绝不直连。这些协议不传输 UDP（DNS 除外）。仅限 Android 隧道模式。",
+      'hybridLimitsWin': "限制：域名通过隧道自身的 DNS 识别；使用自带加密 DNS（DoH/DoT）或直连 IP 的应用只能按应用或 IP 规则路由。IP 规则仅作用于直连 IP 的连接。所选隧道不可用时，该规则的流量会被阻止，绝不直连。这些协议不传输 UDP（DNS 除外）。在 Windows 上适用于 TUN 和系统代理两种模式。",
       'hybridPickTunnel': "路由",
       'hybridFlows': "{n} 个连接",
       'secProtocolMode': '协议模式',
@@ -2233,7 +2245,8 @@ class AppStrings {
       'githubRow': 'GitHub 仓库',
       'instagramRow': 'Instagram',
       'secNotifications': '通知与事件',
-      'notificationsComing': '连接时，Android 通知栏内即带有「断开连接」按钮；桌面端可通过系统托盘菜单切换连接。',
+      'notificationsWindows': '连接时，可通过 AETHONE 系统托盘图标的菜单切换连接；流量限额提醒显示在应用内，AETHONE 位于托盘时以 Windows 通知显示。',
+      'notificationsComing': '连接时，Android 通知栏内即带有「断开连接」按钮。',
       'notificationsRow': '连接通知',
       'notificationsOn': '开启',
       'secCloseBehavior': '关闭按钮行为',
@@ -2660,6 +2673,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com diňe şol ady; *.example.com diňe subdomenleri (www.example.com) tutýar, example.com-yň özüni däl.",
       'hybridPriority': "Ileri tutma: programma → takyk domen → wildcard → IP/CIDR → esasy ugur.",
       'hybridLimits': "Çäkler: domenler tuneliň öz DNS-i arkaly tanalýar; öz şifrlenen DNS-i (DoH/DoT) bar ýa-da göni IP-ä birikýän programmalar diňe programma ýa-da IP düzgünleri bilen ugrukdyrylýar. Saýlanan tunel elýeterli bolmasa, düzgüniň traffigi petiklenýär we hiç haçan göni gitmeýär. Bu protokollarda UDP (DNS-den başga) geçirilmeýär. Diňe Android-da tunel tertibi.",
+      'hybridLimitsWin': "Çäkler: domenler tuneliň öz DNS-i arkaly tanalýar; öz şifrlenen DNS-i (DoH/DoT) bar ýa-da göni IP-ä birikýän programmalar diňe programma ýa-da IP düzgünleri bilen ugrukdyrylýar. Saýlanan tunel elýeterli bolmasa, düzgüniň traffigi petiklenýär we hiç haçan göni gitmeýär. Bu protokollarda UDP (DNS-den başga) geçirilmeýär. Windows-da TUN we ulgam proksi tertipleriniň ikisinde-de işleýär.",
       'hybridPickTunnel': "Ugur",
       'hybridFlows': "{n} birikme",
       'secProtocolMode': 'Protokol režimi',
@@ -2676,7 +2690,8 @@ class AppStrings {
       'githubRow': 'GitHub repozitoriýasy',
       'instagramRow': 'Instagram',
       'secNotifications': 'Bildirişler we wakalar',
-      'notificationsComing': 'Birikdirilen wagty Android-iň bildirişinda «Birikmegi kes» düwmesi bar; iş stolynda sistema treý menyusy birikmäni dolandyrýar.',
+      'notificationsWindows': 'Birikdirilen wagty AETHONE-iň treý nyşanynyň menýusy birikmäni açýar we ýapýar; maglumat çägi duýduryşlary programmada, AETHONE treýde bolanda bolsa Windows bildirişi hökmünde görkezilýär.',
+      'notificationsComing': 'Birikdirilen wagty Android-iň bildirişinda «Birikmegi kes» düwmesi bar.',
       'notificationsRow': 'Birikme bildirişi',
       'notificationsOn': 'Açyk',
       'secCloseBehavior': 'Ýapma düwmesiniň hereketi',

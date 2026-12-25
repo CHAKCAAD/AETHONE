@@ -266,8 +266,11 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
                 ..._installBlock(t, s),
                 SizedBox(height: 12 * s),
                 SettingInfoText(_w('note', t.updInstallNote)),
-                SizedBox(height: 8 * s),
-                SettingInfoText(t.updOldKeyNote),
+                // S3.11 item 10 — the old signing key is an Android matter
+                if (!_win) ...[
+                  SizedBox(height: 8 * s),
+                  SettingInfoText(t.updOldKeyNote),
+                ],
               ],
             ),
           ),
@@ -332,6 +335,11 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
         UpdateFailure.installFailed when _win => _w('errInstall', ''),
         UpdateFailure.noApkForDevice when _win => _w('errNoAsset', ''),
         UpdateFailure.unreadableApk when _win => _w('errNoAsset', ''),
+        UpdateFailure.noChecksumFile ||
+        UpdateFailure.checksumMissingForAsset ||
+        UpdateFailure.checksumConflict when _win => _w('errNoChecksum', ''),
+        UpdateFailure.versionNotHigher ||
+        UpdateFailure.versionNameMismatch when _win => _w('errVersion', ''),
         _ => updateFailureText(t, f),
       };
 
@@ -342,28 +350,11 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
   /// Android installer and APK signatures).
   String _w(String key, String fallback) {
     if (!_win) return fallback;
-    final fa = Localizations.maybeLocaleOf(context)?.languageCode == 'fa';
-    final v = _winStrings[key]!;
-    return fa ? v.$2 : v.$1;
+    final code = Localizations.maybeLocaleOf(context)?.languageCode ?? 'en';
+    final v = windowsUpdaterStrings[key]!;
+    return v[code] ?? v['en']!;
   }
 
-  static const _winStrings = <String, (String, String)>{
-    'verifying': ('Checking the installer against the published SHA-256 and GitHub\'s digest…',
-        'در حال تطبیق نصب‌کننده با SHA-256 منتشرشده و چکیدهٔ GitHub…'),
-    'verified': ('Installer verified: it matches the published SHA-256 and GitHub\'s digest.',
-        'نصب‌کننده تأیید شد: با SHA-256 منتشرشده و چکیدهٔ GitHub یکسان است.'),
-    'opening': ('Starting the installer… AETHONE closes so its files can be replaced.',
-        'در حال اجرای نصب‌کننده… ایتن بسته می‌شود تا فایل‌هایش جایگزین شوند.'),
-    'opened': ('The installer is running; confirm the Windows prompt (UAC) and follow it.',
-        'نصب‌کننده اجرا شد؛ پیام ویندوز (UAC) را تأیید کنید و مراحل را ادامه دهید.'),
-    'note': ('The installer asks Windows for permission (UAC); AETHONE closes while it installs and can be started again from its last page. The installer is not code-signed: SmartScreen may warn — the checksum above is what vouches for it.',
-        'نصب‌کننده از ویندوز اجازه می‌خواهد (UAC)؛ ایتن هنگام نصب بسته می‌شود و از صفحهٔ آخر نصب‌کننده دوباره باز می‌شود. نصب‌کننده امضای دیجیتال ندارد و ممکن است SmartScreen هشدار دهد — آنچه درستی آن را تضمین می‌کند checksum بالاست.'),
-    'install': ('Install update', 'نصب به‌روزرسانی'),
-    'errInstall': ('The installer did not start (was the Windows permission prompt declined?). Try again.',
-        'نصب‌کننده اجرا نشد (آیا پیام اجازهٔ ویندوز رد شد؟). دوباره امتحان کنید.'),
-    'errNoAsset': ('This release has no Windows installer for this PC.',
-        'این انتشار نصب‌کنندهٔ ویندوز مناسب این رایانه را ندارد.'),
-  };
 
   List<Widget> _installBlock(AppStrings t, double s) {
     final failureText =
@@ -543,3 +534,78 @@ class _ProgressBar extends StatelessWidget {
     );
   }
 }
+
+/// S3.11 items 5 + 10 — the Windows wording of the update steps (the
+/// shared strings speak of the Android installer and APK signatures).
+const windowsUpdaterStrings = <String, Map<String, String>>{
+  'verifying': {
+    'en': 'Checking the installer against the published SHA-256 and GitHub\'s digest…',
+    'fa': 'در حال تطبیق نصب‌کننده با SHA-256 منتشرشده و چکیدهٔ GitHub…',
+    'ru': 'Проверяем установщик по опубликованному SHA-256 и дайджесту GitHub…',
+    'zh': '正在根据发布的 SHA-256 和 GitHub 摘要校验安装程序…',
+    'tk': 'Gurnaýjy çap edilen SHA-256 we GitHub-yň jemi bilen barlanýar…',
+  },
+  'verified': {
+    'en': 'Installer verified: it matches the published SHA-256 and GitHub\'s digest.',
+    'fa': 'نصب‌کننده تأیید شد: با SHA-256 منتشرشده و چکیدهٔ GitHub یکسان است.',
+    'ru': 'Установщик проверен: совпадает с опубликованным SHA-256 и дайджестом GitHub.',
+    'zh': '安装程序已校验：与发布的 SHA-256 和 GitHub 摘要一致。',
+    'tk': 'Gurnaýjy barlandy: çap edilen SHA-256 we GitHub-yň jemi bilen gabat gelýär.',
+  },
+  'opening': {
+    'en': 'Starting the installer… AETHONE closes so its files can be replaced.',
+    'fa': 'در حال اجرای نصب‌کننده… ایتن بسته می‌شود تا فایل‌هایش جایگزین شوند.',
+    'ru': 'Запускаем установщик… AETHONE закроется, чтобы его файлы можно было заменить.',
+    'zh': '正在启动安装程序… AETHONE 将关闭以便替换其文件。',
+    'tk': 'Gurnaýjy işledilýär… Faýllaryny çalyşmak üçin AETHONE ýapylýar.',
+  },
+  'opened': {
+    'en': 'The installer is running; confirm the Windows prompt (UAC) and follow it.',
+    'fa': 'نصب‌کننده اجرا شد؛ پیام ویندوز (UAC) را تأیید کنید و مراحل را ادامه دهید.',
+    'ru': 'Установщик запущен; подтвердите запрос Windows (UAC) и следуйте шагам.',
+    'zh': '安装程序正在运行；请确认 Windows 提示（UAC）并按步骤操作。',
+    'tk': 'Gurnaýjy işleýär; Windows-yň soragyny (UAC) tassyklaň we ädimlere eýeriň.',
+  },
+  'note': {
+    'en': 'The installer asks Windows for permission (UAC); AETHONE closes while it installs and can be started again from its last page. The installer is not code-signed: SmartScreen may warn — the checksum above is what vouches for it.',
+    'fa': 'نصب‌کننده از ویندوز اجازه می‌خواهد (UAC)؛ ایتن هنگام نصب بسته می‌شود و از صفحهٔ آخر نصب‌کننده دوباره باز می‌شود. نصب‌کننده امضای دیجیتال ندارد و ممکن است SmartScreen هشدار دهد — آنچه درستی آن را تضمین می‌کند checksum بالاست.',
+    'ru': 'Установщик запрашивает разрешение Windows (UAC); на время установки AETHONE закрывается и может быть снова запущен с последней страницы установщика. Установщик не подписан: SmartScreen может предупредить — его подлинность подтверждает контрольная сумма выше.',
+    'zh': '安装程序会向 Windows 请求权限（UAC）；安装期间 AETHONE 会关闭，可在安装程序最后一页重新启动。安装程序没有代码签名：SmartScreen 可能发出警告——上方的校验和才是它的可信依据。',
+    'tk': 'Gurnaýjy Windows-dan rugsat soraýar (UAC); gurnalýan wagty AETHONE ýapylýar we gurnaýjynyň soňky sahypasyndan täzeden açylyp bilner. Gurnaýjynyň kod goly ýok: SmartScreen duýduryp biler — onuň dogrulygyny ýokardaky barlag jemi kepillendirýär.',
+  },
+  'install': {
+    'en': 'Install update',
+    'fa': 'نصب به‌روزرسانی',
+    'ru': 'Установить обновление',
+    'zh': '安装更新',
+    'tk': 'Täzelenmäni gurna',
+  },
+  'errInstall': {
+    'en': 'The installer did not start (was the Windows permission prompt declined?). Try again.',
+    'fa': 'نصب‌کننده اجرا نشد (آیا پیام اجازهٔ ویندوز رد شد؟). دوباره امتحان کنید.',
+    'ru': 'Установщик не запустился (запрос разрешения Windows был отклонён?). Попробуйте ещё раз.',
+    'zh': '安装程序未能启动（是否拒绝了 Windows 权限提示？）。请重试。',
+    'tk': 'Gurnaýjy işe girmedi (Windows-yň rugsat soragy ret edildimi?). Gaýtadan synanyşyň.',
+  },
+  'errNoAsset': {
+    'en': 'This release has no Windows installer for this PC.',
+    'fa': 'این انتشار نصب‌کنندهٔ ویندوز مناسب این رایانه را ندارد.',
+    'ru': 'В этом выпуске нет установщика Windows для этого компьютера.',
+    'zh': '此版本没有适用于这台电脑的 Windows 安装程序。',
+    'tk': 'Bu çykarylyşda bu kompýuter üçin Windows gurnaýjysy ýok.',
+  },
+  'errNoChecksum': {
+    'en': 'This release publishes no checksum for the installer — for your safety it will not be run.',
+    'fa': 'این انتشار checksum نصب‌کننده را منتشر نکرده است — برای امنیت شما اجرا نمی‌شود.',
+    'ru': 'Для установщика в этом выпуске не опубликована контрольная сумма — ради вашей безопасности он не будет запущен.',
+    'zh': '此版本未发布安装程序的校验和——为了您的安全，不会运行它。',
+    'tk': 'Bu çykarylyş gurnaýjy üçin barlag jemini çap etmeýär — howpsuzlygyňyz üçin ol işledilmez.',
+  },
+  'errVersion': {
+    'en': 'This installer is not newer than the installed version.',
+    'fa': 'این نصب‌کننده از نسخهٔ نصب‌شده جدیدتر نیست.',
+    'ru': 'Этот установщик не новее установленной версии.',
+    'zh': '此安装程序并不比已安装的版本更新。',
+    'tk': 'Bu gurnaýjy gurnalan wersiýadan täze däl.',
+  },
+};

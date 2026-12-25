@@ -3,6 +3,7 @@
 /// docs/traffic-analytics.md §10 — Not Implemented).
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 class TrafficStrings {
@@ -58,7 +59,10 @@ class TrafficStrings {
   String get noDataBody => _g('noDataBody');
   String get unsupported => _g('unsupported');
   String get unattributed => _g('unattributed');
-  String get unattributedHint => _g('unattributedHint');
+  // S3.11 item 10 — Windows names the owning PROGRAM (from its own
+  // connection table / ETW), not Android: its own wording there
+  String get unattributedHint =>
+      _g(defaultTargetPlatform == TargetPlatform.windows ? 'unattributedHintWin' : 'unattributedHint');
   String get unmeasured => _g('unmeasured');
   String get unmeasuredHint => _g('unmeasuredHint');
   String get notMeasured => _g('notMeasured');
@@ -81,7 +85,9 @@ class TrafficStrings {
   String get clear => _g('clear');
   String get cleared => _g('cleared');
   String get appliesNextConnect => _g('appliesNextConnect');
-  String get android10 => _g('android10');
+  // S3.11 item 10 — Windows names programs, not Android versions
+  String get android10 =>
+      _g(defaultTargetPlatform == TargetPlatform.windows ? 'allUnattributedWin' : 'android10');
   String get loading => _g('loading');
   String get errorLoading => _g('errorLoading');
   String get otherApps => _g('otherApps');
@@ -132,6 +138,7 @@ class TrafficStrings {
       'unsupported': 'تحلیل ترافیک فقط در نسخه اندروید در دسترس است.',
       'unattributed': 'نامشخص',
       'unattributedHint': 'اتصال‌هایی که اندروید صاحبشان را مشخص نکرد.',
+      'unattributedHintWin': 'اتصال‌هایی که ویندوز برنامهٔ صاحبشان را مشخص نکرد.',
       'unmeasured': 'اندازه‌گیری‌نشده',
       'unmeasuredHint': 'بایت‌هایی که موتور جابه‌جا کرد اما شمارنده اتصال‌ها آن‌ها را ندید؛ مثل UDP و DNS یا قطع ناگهانی. این بایت‌ها در هیچ برنامه یا مسیری حساب نشده‌اند.',
       'notMeasured': 'اندازه‌گیری نشده',
@@ -155,6 +162,7 @@ class TrafficStrings {
       'cleared': 'تاریخچه پاک شد.',
       'appliesNextConnect': 'از اتصال بعدی اعمال می‌شود.',
       'android10': 'تفکیک برنامه‌ها به اندروید ۱۰ یا بالاتر نیاز دارد.',
+      'allUnattributedWin': 'ویندوز برنامهٔ صاحب هیچ‌یک از اتصال‌های این بازه را مشخص نکرد.',
       'loading': 'در حال خواندن…',
       'errorLoading': 'خواندن آمار ناموفق بود.',
       'otherApps': 'سایر',
@@ -204,6 +212,7 @@ class TrafficStrings {
       'unsupported': 'Traffic Analytics is available on Android only.',
       'unattributed': 'Unattributed',
       'unattributedHint': 'Flows whose owner Android could not name.',
+      'unattributedHintWin': 'Flows whose owning program Windows could not name.',
       'unmeasured': 'Unmeasured',
       'unmeasuredHint': 'Bytes the engine moved that no per-flow meter saw (UDP, DNS, a hard stop). Not counted under any app or route.',
       'notMeasured': 'not measured',
@@ -227,6 +236,7 @@ class TrafficStrings {
       'cleared': 'History cleared.',
       'appliesNextConnect': 'Applies from the next connection.',
       'android10': 'Per-app attribution needs Android 10 or newer.',
+      'allUnattributedWin': 'Windows could not name the owning program of any flow in this range.',
       'loading': 'Reading…',
       'errorLoading': 'Could not read the usage store.',
       'otherApps': 'Other',
