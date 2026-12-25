@@ -96,6 +96,14 @@ jobs:
           g++ $F sdm_insights_test.cpp ../sdm_insights.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s4 && /tmp/s4
           g++ $F sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s5 && /tmp/s5
           g++ $F owner_match_test.cpp ../owner_match.cpp -o /tmp/s6 && /tmp/s6
+          # S3.10 (item 5) — the app-icon PNG encoder + an independent decode
+          g++ $F icon_png_test.cpp ../icon_png.cpp -o /tmp/s7 && /tmp/s7
+          python3 -c "import zlib,struct;d=open('/tmp/icon_png_test.png','rb').read();i=8;z=b''
+          while i<len(d):
+              n=struct.unpack('>I',d[i:i+4])[0];t=d[i+4:i+8]
+              if t==b'IDAT': z+=d[i+8:i+8+n]
+              i+=12+n
+          r=zlib.decompress(z);assert len(r)==200*(200*4+1),len(r);print('icon png decodes:',len(r),'bytes')"
       - name: controller under ThreadSanitizer
         working-directory: desktop_shared/tests
         run: |

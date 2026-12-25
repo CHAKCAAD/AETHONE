@@ -37,12 +37,15 @@ class InstalledApp {
     required this.packageName,
     required this.label,
     this.isSystem = false,
+    this.isRunning = false,
+    this.isCustom = false,
   });
 
   factory InstalledApp.fromMap(Map<Object?, Object?> map) => InstalledApp(
         packageName: map['package'] as String? ?? '',
         label: map['label'] as String? ?? '',
         isSystem: map['system'] == true,
+        isRunning: map['running'] == true,
       );
 
   final String packageName;
@@ -50,4 +53,12 @@ class InstalledApp {
 
   /// Pre-installed (FLAG_SYSTEM) — informational only.
   final bool isSystem;
+
+  /// S3.10 (item 6) — running now (Windows: a live process of this
+  /// executable). Informational: the «Running» filter of the pickers.
+  final bool isRunning;
+
+  /// S3.10 (item 6) — added by the user through «Add app…» (a portable
+  /// or unusually installed program the scan does not list).
+  final bool isCustom;
 }

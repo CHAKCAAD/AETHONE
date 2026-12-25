@@ -13,9 +13,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_tunnel.dart';
 
@@ -27,7 +29,13 @@ abstract class AppCatalogChannel {
   Future<Map<String, Uint8List>> appIcons(List<String> packages, int sizePx);
 }
 
-class MethodChannelAppCatalog implements AppCatalogChannel {
+/// S3.10 (item 6) — a channel that can show the system «Open» dialog for a
+/// program (Windows). Null when cancelled.
+abstract class ExecutablePicker {
+  Future<InstalledApp?> pickExecutable();
+}
+
+class MethodChannelAppCatalog implements AppCatalogChannel, ExecutablePicker {
   MethodChannelAppCatalog([this._channel = const MethodChannel('aethone/engine')]);
 
   final MethodChannel _channel;
@@ -45,6 +53,25 @@ class MethodChannelAppCatalog implements AppCatalogChannel {
       return const [];
     } on MissingPluginException {
       return const [];
+    }
+  }
+
+  @override
+  Future<InstalledApp?> pickExecutable() async {
+    try {
+      final m = await _channel.invokeMethod<Map<Object?, Object?>>('pickExecutable');
+      if (m == null) return null;
+      final a = InstalledApp.fromMap(m);
+      if (a.packageName.isEmpty) return null;
+      return InstalledApp(
+        packageName: a.packageName,
+        label: a.label.isEmpty ? AppCatalog.fileLabel(a.packageName) : a.label,
+        isCustom: true,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
     }
   }
 
@@ -119,15 +146,108 @@ class AppCatalog {
 
   /// The launchable apps (cached after the first successful, non-empty
   /// answer; a failure or empty answer is retried on the next ask).
+  /// S3.10 (item 6): the user's own «Add app…» programs are merged in
+  /// (marked [InstalledApp.isCustom]; a scanned entry for the same path
+  /// wins, so nothing is listed twice).
   Future<List<InstalledApp>> apps() {
     final f = _apps ??= channel.installedApps();
-    return f.then((list) {
+    return f.then((list) async {
       if (list.isEmpty) _apps = null;
-      return list;
+      return mergeCustom(list, await customApps());
     }, onError: (Object e) {
       _apps = null;
       throw e;
     });
+  }
+
+  // ---- S3.10 (item 6) — «Add app…» ----------------------------------------
+
+  /// SharedPreferences key of the user's added programs (JSON list).
+  static const String customPrefsKey = 'custom_apps_v1';
+
+  /// True where a program can be picked from disk (Windows). Test seam:
+  /// [debugCanPick].
+  static bool get canPickExecutable =>
+      debugCanPick ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows);
+  @visibleForTesting
+  static bool? debugCanPick;
+
+  /// The display name of a path with no FileDescription: «Foo» of
+  /// `C:\Tools\Foo.exe`.
+  static String fileLabel(String path) {
+    final name = path.split(RegExp(r'[\\/]')).last;
+    return name.toLowerCase().endsWith('.exe') ? name.substring(0, name.length - 4) : name;
+  }
+
+  static String _key(String pkg) => pkg.toLowerCase().replaceAll('/', '\\');
+
+  /// [scanned] plus every [custom] program the scan did not list.
+  static List<InstalledApp> mergeCustom(List<InstalledApp> scanned, List<InstalledApp> custom) {
+    if (custom.isEmpty) return scanned;
+    final seen = {for (final a in scanned) _key(a.packageName)};
+    return [
+      ...scanned,
+      for (final c in custom)
+        if (seen.add(_key(c.packageName))) c,
+    ];
+  }
+
+  /// The user's added programs (persisted).
+  Future<List<InstalledApp>> customApps() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(customPrefsKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final list = jsonDecode(raw);
+      if (list is! List) return const [];
+      return [
+        for (final e in list)
+          if (e is Map && e['package'] is String && (e['package'] as String).isNotEmpty)
+            InstalledApp(
+              packageName: e['package'] as String,
+              label: (e['label'] as String?)?.isNotEmpty == true
+                  ? e['label'] as String
+                  : fileLabel(e['package'] as String),
+              isCustom: true,
+            ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _saveCustom(List<InstalledApp> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      customPrefsKey,
+      jsonEncode([
+        for (final a in list) {'package': a.packageName, 'label': a.label},
+      ]),
+    );
+  }
+
+  /// Adds [app] to the user's programs (a path already there is kept once).
+  Future<void> addCustom(InstalledApp app) async {
+    final list = [...await customApps()];
+    if (list.any((a) => _key(a.packageName) == _key(app.packageName))) return;
+    list.add(InstalledApp(packageName: app.packageName, label: app.label, isCustom: true));
+    await _saveCustom(list);
+  }
+
+  /// Removes an added program (a scanned app is never affected).
+  Future<void> removeCustom(String pkg) async {
+    final list = [...await customApps()]..removeWhere((a) => _key(a.packageName) == _key(pkg));
+    await _saveCustom(list);
+  }
+
+  /// «Add app…»: the picker, then the program is remembered. Null when
+  /// cancelled.
+  Future<InstalledApp?> pickAndAdd() async {
+    final ch = channel;
+    if (ch is! ExecutablePicker) return null;
+    final picked = await (ch as ExecutablePicker).pickExecutable();
+    if (picked == null) return null;
+    await addCustom(picked);
+    return InstalledApp(packageName: picked.packageName, label: picked.label, isCustom: true);
   }
 
   /// A cached icon synchronously (null when unknown or none).

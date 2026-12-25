@@ -41,6 +41,9 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/sdm_insights.cpp"
   "../../desktop_shared/sdm_controller.cpp"
   "../../desktop_shared/owner_match.cpp"
+  # S3.10 (items 5 + 6) — real app icons (PNG) + the «Add app…» picker
+  "../../desktop_shared/icon_png.cpp"
+  "../../desktop_shared/app_icon_windows.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -100,6 +103,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "version.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 # Phase 2 — the Traffic Analytics export «Save as» picker.
 target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
+# S3.10 (item 5) — SHDefExtractIconW / ExtractIconExW + GetDIBits (app icons).
+target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib" "gdi32.lib")
 # Kill Switch stage 2 (option D) — the dynamic WFP guard
 # (desktop_shared/windows_guard.cpp: FwpmEngineOpen0 … FwpmFilterAdd0).
 target_link_libraries(${BINARY_NAME} PRIVATE "fwpuclnt.lib")
