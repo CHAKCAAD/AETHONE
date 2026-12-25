@@ -309,7 +309,7 @@ struct Sample {
   double start = 0, conn = 0, cross = 0, hitEv = 0, hitSeen = 0, record = 0, planPoll = 0, planBuilt = 0,
          refusedAt = 0, refusedStart = 0, lastAllowed = 0, end = 0;
   bool d3Violation = false;  // a quota refusal answered before the blocking plan was built
-  double total = 0, usedAtBlock = 0, cap = 0, allowedAfterRefused = 0, frontRefused = 0;
+  double total = 0, usedAtBlock = 0, cap = 0, allowedAfterRefused = 0, frontRefused = 0, ownerUnknown = 0;
   bool exact = false;
   std::string quality;
   std::string endState;  // the rule's figure after the sample (diagnostics)
@@ -364,6 +364,7 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
   const Cw c0 = ReadCw();
   const std::string sq0 = SdmQuotaStateJson();
   const double fr0 = NumAfter(sq0, sq0.find("\"engine\":"), "frontRefused");
+  const double ou0 = NumAfter(sq0, sq0.find("\"engine\":"), "ownerUnknown");
   const std::string dir = AppDir(app);
   Proc probe = Spawn(exe, "probe " + std::to_string(g_front) + " 20 40000 \"" + dir + "\\probe.txt\"");
   Sleep(100);
@@ -434,6 +435,8 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
   s.qualityKept = s.exact ? s.quality == "exact" : s.quality == "at-least";
   const std::string sq1 = SdmQuotaStateJson();
   s.frontRefused = NumAfter(sq1, sq1.find("\"engine\":"), "frontRefused") - fr0;
+  // quota decisions whose owner lookup answered nothing (fail-open) during the sample
+  s.ownerUnknown = NumAfter(sq1, sq1.find("\"engine\":"), "ownerUnknown") - ou0;
   // a refusal counts only when the front's QUOTA hook refused (its counter)
   // after the plan blocked — a failed dial also answers 502
   // (one clock: both sides read GetSystemTimePreciseAsFileTime)
@@ -454,12 +457,12 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
       "connect_ms=%.1f cross_after_start_ms=%.1f | after_cross_ms: etw_event=%.1f consumer=%.1f record=%.1f "
       "plan_built=%.1f plan_seen=%.1f refused_answer=%.1f refused_attempt_start=%.1f last_allowed_start=%.1f "
       "allowed_after_refused_answer=%.0f d3_violation=%d "
-      "front_quota_refusals=%.0f | rule_after: %s\n",
+      "front_quota_refusals=%.0f owner_unknown=%.0f | rule_after: %s\n",
       sc.name, s.exact ? "+exact" : "+atleast", rep, app.c_str(), static_cast<long long>(sc.cap), s.ok, watched, s.preAllowed, s.blocked, s.refused,
       s.early, s.outBlocked, s.outRefusedAfter, s.quality.c_str(), s.usedAtBlock, s.total, s.conn - s.start,
       s.cross - s.start, rel(s.hitEv), rel(s.hitSeen), rel(s.record), rel(s.planBuilt), rel(s.planPoll),
       rel(s.refusedAt), rel(s.refusedStart), rel(s.lastAllowed), s.allowedAfterRefused, s.d3Violation, s.frontRefused,
-      s.endState.c_str());
+      s.ownerUnknown, s.endState.c_str());
   std::fflush(stdout);
   SdmRuleOpJson("delete", id, 0);
   SdmSetScopeJson({});
@@ -583,6 +586,10 @@ double StoreBytes(const std::string& exe) {
 int Child(const std::string& ready, const std::string& stopFile, const std::string& exe, const std::string& memFile) {
   SdmStart();
   Sleep(1500);
+  // the meter's attributed bytes (all apps) from here on: what ETW delivered
+  // and the meter charged, flushed or not (runner background traffic can
+  // only make it larger, so "metered" is an upper bound for the test app)
+  const double attributed0 = ReadCw().attributed;
   FILE* f = std::fopen(ready.c_str(), "w");
   if (f) std::fclose(f);
   for (int i = 0; i < 1200; ++i) {
@@ -594,7 +601,8 @@ int Child(const std::string& ready, const std::string& stopFile, const std::stri
     const double mem = StoreBytes(exe);
     const std::string tmp = memFile + ".tmp";
     if (FILE* m = std::fopen(tmp.c_str(), "w")) {
-      std::fprintf(m, "mem=%.0f at=%lld\n", mem, static_cast<long long>(Now()));
+      std::fprintf(m, "mem=%.0f metered=%.0f at=%lld\n", mem, ReadCw().attributed - attributed0,
+                   static_cast<long long>(Now()));
       std::fclose(m);
       MoveFileExA(tmp.c_str(), memFile.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
@@ -637,7 +645,9 @@ void Persistence(const std::string& self, const std::string& variant, const PreR
   Wait(dl, 120000);
   const double truth = KV(ReadFileStr(AppDir(app) + "\\dl.txt"), "total");
   Sleep(static_cast<DWORD>(waitAfterMs));
-  const double mem = KV(ReadFileStr(memF), "mem");  // the child's store just before the kill / stop
+  const std::string memS = ReadFileStr(memF);
+  const double mem = KV(memS, "mem");          // the child's store just before the kill / stop
+  const double metered = KV(memS, "metered");  // the child's meter (flushed or not), all apps
   if (variant == "stop") {
     FILE* f = std::fopen(stopF.c_str(), "w");
     if (f) std::fclose(f);
@@ -654,13 +664,21 @@ void Persistence(const std::string& self, const std::string& variant, const PreR
   const double ruleUsed = RuleUsed(id, &q);
   const double flushedUnsaved = mem > persisted ? mem - persisted : 0;
   const double notInStore = truth - std::max(mem, persisted);
-  char info[520];
+  // S3.9.1: not_in_store split by the child's meter: metered but not flushed
+  // (lost on a kill whatever the save interval) vs never received from ETW
+  // (or framing) — "metered" spans all apps, so metered_unflushed is an
+  // upper bound and never_received a lower bound
+  const double meteredUnflushed = metered > mem ? metered - mem : 0;
+  const double neverReceived = truth > metered ? truth - metered : 0;
+  char info[640];
   std::snprintf(info, sizeof(info),
-                "variant=%s child_up=%d wait_after_download_ms=%d truth_bytes=%.0f store_mem_before_end=%.0f "
-                "persisted=%.0f flushed_unsaved=%.0f not_in_store=%.0f lost_vs_truth_pct=%.1f rule_used_after=%.0f "
+                "variant=%s child_up=%d wait_after_download_ms=%d truth_bytes=%.0f metered_all_apps=%.0f "
+                "store_mem_before_end=%.0f persisted=%.0f flushed_unsaved=%.0f metered_unflushed=%.0f "
+                "never_received=%.0f not_in_store=%.0f lost_vs_truth_pct=%.1f rule_used_after=%.0f "
                 "rule_quality_after=%s",
-                variant.c_str(), up, waitAfterMs, truth, mem, persisted, flushedUnsaved, notInStore,
-                truth > 0 ? 100.0 * (truth - persisted) / truth : -1.0, ruleUsed, q.c_str());
+                variant.c_str(), up, waitAfterMs, truth, metered, mem, persisted, flushedUnsaved, meteredUnflushed,
+                neverReceived, notInStore, truth > 0 ? 100.0 * (truth - persisted) / truth : -1.0, ruleUsed,
+                q.c_str());
   // verdicts: a figure is never inflated past the truth (+5 % framing slack);
   // a figure that lost data is never shown as "exact"; the watched kill (saved
   // at least every 30 s; >= 45 s waited after the download) and the stop
@@ -668,12 +686,15 @@ void Persistence(const std::string& self, const std::string& variant, const PreR
   const bool inflated = persisted > truth * 1.05 + 65536 || ruleUsed > truth * 1.05 + 65536;
   const bool exactAfterLoss = persisted < std::max(mem, truth * 0.95) && q == "exact";
   // what each variant must show (a run that recorded nothing never passes):
-  //  kill-unflushed (killed before any flush): nothing persisted, nothing exact
-  //  kill-unwatched (a flush, no save yet):    the store HAD it (mem > 0)
+  //  kill-unflushed (killed before any flush): the meter HAD >= 90 % of the
+  //                 app's bytes, the store none of it, nothing persisted
+  //                 (the loss is real, measured, non-zero: metered_unflushed)
+  //  kill-unwatched (a flush, no save yet):    the store HAD it (mem > 0), nothing persisted
   //  kill-watched   (>= 45 s: flush + 30 s save): >= 90 % of mem persisted
   //  stop           (final flush + save):       >= 90 % of the app's bytes persisted
   bool shape = true;
-  if (variant == "kill-unwatched") shape = mem > 0;
+  if (variant == "kill-unflushed") shape = metered >= truth * 0.9 && mem <= 0 && persisted <= 0;
+  if (variant == "kill-unwatched") shape = mem > 0 && persisted < mem;
   if (variant == "kill-watched") shape = mem > 0 && persisted >= mem * 0.9;
   if (variant == "stop") shape = persisted >= truth * 0.9;
   const char* v = !up || truth <= 0 ? "BLOCKED" : (inflated || exactAfterLoss || !shape ? "FAILED" : "PASS");

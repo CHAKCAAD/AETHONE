@@ -929,9 +929,67 @@ void TestCapWatchFollowsCountedWindow() {
   CHECK(cp != std::string::npos && js.compare(js.find("\"quality\":", cp), 17, "\"quality\":\"exact\"") == 0);
 }
 
+// S3.9.1 (step 2): a CUSTOM window that starts MID-bucket. The store keeps
+// 15-minute buckets and leaves a window's leading part-bucket out (its base
+// is not read), so until the next boundary the rule has no figure (none):
+// it is not watched — the cap watch never counts bytes the rule does not
+// count, so no early flush is triggered by them (and nothing is refused,
+// D3). From the boundary on the figure is «at-least» (the part-bucket
+// stays out) and the headroom is cap - that figure: the bytes of the
+// part-bucket never shrink the headroom and never trigger a flush. Real store.
+void TestCapWatchCustomMidBucket() {
+  UsageStore st;
+  const NetTag tag = NetTag::Of(Wifi(false));
+  const int64_t day0 = LocalToUtc(kTz, 2026, 12, 23, 0, 0);
+  st.Cover(Source::kEtw, day0, kNow + kMinuteMs, true);
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.SetScope({kCurl}, kNow).empty());
+  Rule cu = Block("cust", kCurl, 10 * kMB);
+  cu.period = Period::kCustom;
+  cu.customFrom = kNow + 37 * kMinuteMs;  // mid-bucket: [kNow+30, kNow+45)
+  cu.customTo = kNow + 3 * kHourMs;
+  CHECK(c.UpsertRule(cu, kNow).empty());  // created well before its window
+  World w;
+  auto fn = [&](const Rule& rr, int64_t now) { return st.Query(rr, rr.Counted(periods::ForRule(rr, now, kTz)), now); };
+  auto run = [&](int64_t now) {
+    w.in.now = now;
+    w.in.health.coveredUntil = now;
+    c.PublishNet(w.in.net);
+    c.RunCycle(w.in, fn, kTz);
+  };
+  // before the window: not watched
+  run(kNow + 20 * kMinuteMs);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kCurl));
+  // inside the leading part-bucket, 12 MB recorded (over the cap!): the rule
+  // has no figure for it — not watched, not refused, at every pass
+  for (int m = 38; m <= 44; ++m) {
+    st.Add(Source::kEtw, kCurl, kNow + m * kMinuteMs, tag, 0, 2 * kMB);
+    st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + (m + 1) * kMinuteMs, true);
+    run(kNow + (m + 1) * kMinuteMs - 1);
+    CHECK(c.CapHeadroom().empty() && !c.Refuse(kCurl));
+  }
+  CHECK(c.StateJson().find("\"quality\":\"none\"") != std::string::npos);
+  // after the boundary: «at-least», headroom = cap - the counted figure only
+  st.Add(Source::kEtw, kCurl, kNow + 46 * kMinuteMs, tag, 0, 3 * kMB);
+  st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + 47 * kMinuteMs, true);
+  run(kNow + 47 * kMinuteMs);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kCurl) && h[kCurl] == 7 * kMB);
+  CHECK(!c.Refuse(kCurl));
+  CHECK(c.StateJson().find("\"quality\":\"at-least\"") != std::string::npos);  // never upgraded
+  // the counted figure reaches the cap: refused (D3: on the RECORDED figure)
+  st.Add(Source::kEtw, kCurl, kNow + 48 * kMinuteMs, tag, 0, 7 * kMB);
+  st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + 49 * kMinuteMs, true);
+  run(kNow + 49 * kMinuteMs);
+  CHECK(c.Refuse(kCurl) && c.CapHeadroom().empty());
+}
+
 int main() {
   TestCapHeadroom();
   TestCapWatchFollowsCountedWindow();
+  TestCapWatchCustomMidBucket();
   TestCapHeadroomRules();
   TestCapReachedAndDefaultOff();
   TestNotifyOnly();
