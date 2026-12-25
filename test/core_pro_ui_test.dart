@@ -208,12 +208,10 @@ void main() {
       expect(proChangedCount(proReset(c, kProSpecs)), 0);
       // The simple view is never touched by a Pro reset.
       final simple = CoreSettings()
-        ..fragmentPreset = FragmentPreset.balanced
         ..masqueSnis = ['grok.com']
         ..h2Transport = true
         ..pro.insecure = true;
       final back = proReset(simple, kProSpecs);
-      expect(back.fragmentPreset, FragmentPreset.balanced);
       expect(back.masqueSnis, ['grok.com']);
       expect(back.h2Transport, isTrue);
       expect(back.pro.insecure, isFalse);
@@ -594,7 +592,6 @@ void main() {
     for (final k in const [
       'nav-masque-sni',
       'toggle-h2-transport',
-      'pill-fragment-خاموش',
       'toggle-expert',
     ]) {
       expect(find.byKey(ValueKey(k), skipOffstage: false), findsOneWidget,

@@ -84,6 +84,21 @@ bool _has(List<String> a, String flag, [String? value]) {
   return false;
 }
 
+/// The 1.0.6 argument list minus the TLS fragment flags (S3.10 item 15).
+List<String> _withoutFragment(List<String> args) {
+  final out = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--fragment') continue;
+    if (a == '--fragment-size' || a == '--fragment-delay') {
+      i++; // its value
+      continue;
+    }
+    out.add(a);
+  }
+  return out;
+}
+
 CoreSettings _withPro(void Function(CoreProSettings p) f) {
   final c = CoreSettings();
   f(c.pro);
@@ -113,7 +128,12 @@ void main() {
           for (final ov in _overlays) {
             for (final country in [null, 'DE']) {
               final key = '${b.key}|${leg.name}|${ov?.name}|$country';
-              final want = (fixture[key] as List).cast<String>();
+              // S3.10 (item 15) — the one intended deviation from 1.0.6:
+              // TLS fragmentation is removed, so a blob that stored a
+              // preset no longer folds `--fragment*`.
+              final want = _withoutFragment(
+                (fixture[key] as List).cast<String>(),
+              );
               expect(_args(core, leg, ov, country), want, reason: key);
               expect(_args(resaved, leg, ov, country), want,
                   reason: 'resaved $key');

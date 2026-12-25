@@ -5,8 +5,9 @@
 /// کاربر عادی ساده باشه»):
 ///  * MAIN view — the MASQUE server name (SNI picker + health test, its own
 ///    sub-page), the scan (speed + reuse-last-result), the HTTP/2 transport
-///    switch (+ QUIC v2 on HTTP/3), the NAT64 exit (+ own prefixes) and the
-///    TLS fragment profiles (the Telegram row was removed 2026-12-21);
+///    switch (+ QUIC v2 on HTTP/3), the NAT64 exit (+ own prefixes)
+///    (the TLS fragment profiles were removed in S3.10; the Telegram row
+///    was removed 2026-12-21);
 ///  * PRO view (the expert toggle) — the Pro hub (core_pro_pages.dart):
 ///    every other option of the pinned core, by category, with search,
 ///    per-setting defaults / flags / scopes, resets and a command preview.
@@ -49,13 +50,6 @@ class CoreSettingsPage extends StatelessWidget {
       subtitle: strings.settingsCoreSub,
       children: () {
         final core = store.coreSettings;
-        final fragDesc = switch (core.fragmentPreset) {
-          FragmentPreset.off => strings.fragOffDesc,
-          FragmentPreset.standard => strings.fragStandardDesc,
-          FragmentPreset.balanced => strings.fragBalancedDesc,
-          FragmentPreset.aggressive => strings.fragAggressiveDesc,
-          FragmentPreset.custom => strings.fragCustomDesc,
-        };
         return [
           // ---- Section: MASQUE server name (v1.1 — the headline: the
           // core default www.cloudflare.com is blocked for masque-h2 on
@@ -240,60 +234,8 @@ class CoreSettingsPage extends StatelessWidget {
             ),
           ),
 
-          // ---- Section: TLS fragmentation (the Iran profiles) ----
-          SizedBox(height: 24 * s),
-          SubSectionHeading(icon: AppAssets.iconCrop1, title: strings.secFragment),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SettingPills<FragmentPreset>(
-                  keyId: 'fragment',
-                  options: [
-                    (FragmentPreset.off, strings.fragOff),
-                    (FragmentPreset.standard, strings.fragStandard),
-                    (FragmentPreset.balanced, strings.fragBalanced),
-                    (FragmentPreset.aggressive, strings.fragAggressive),
-                    (FragmentPreset.custom, strings.fragCustom),
-                  ],
-                  selected: core.fragmentPreset,
-                  onSelect: (v) =>
-                      store.updateCore((c) => c.fragmentPreset = v),
-                ),
-                const SubSectionDivider(),
-                SettingInfoText(fragDesc),
-                // Audit (Aether 2.5.0 fragment.rs / masque_h2.rs /
-                // account.rs): the fragmenter wraps the HTTP/2 TCP dial
-                // and the WARP API calls only — say so instead of
-                // implying it reaches HTTP/3.
-                if (core.fragmentPreset != FragmentPreset.off) ...[
-                  const SubSectionDivider(),
-                  SettingInfoText(strings.fragH3Note),
-                ],
-                if (core.fragmentPreset == FragmentPreset.custom) ...[
-                  const SubSectionDivider(),
-                  SettingField(
-                    keyId: 'frag-size',
-                    label: strings.fragSizeLabel,
-                    hint: strings.fragSizeHint,
-                    initial: core.fragmentSize,
-                    onChanged: (v) =>
-                        store.updateCore((c) => c.fragmentSize = v.trim()),
-                  ),
-                  const SubSectionDivider(),
-                  SettingField(
-                    keyId: 'frag-delay',
-                    label: strings.fragDelayLabel,
-                    hint: strings.fragDelayHint,
-                    initial: core.fragmentDelay,
-                    onChanged: (v) =>
-                        store.updateCore((c) => c.fragmentDelay = v.trim()),
-                  ),
-                ],
-              ],
-            ),
-          ),
+          // ---- TLS fragmentation: REMOVED (S3.10, item 15) — the option
+          // is gone from the app; the engine always runs it off. ----
 
           // ---- The expert toggle (persisted UI-only state).
           SizedBox(height: 24 * s),

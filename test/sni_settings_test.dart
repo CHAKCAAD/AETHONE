@@ -153,7 +153,8 @@ void main() {
         'noize': 'gfw',
         'tlsVerify': true,
       });
-      expect(m.fragmentPreset, FragmentPreset.aggressive);
+      // S3.10 (item 15): a stored fragment preset is dropped (always off).
+      expect(m.fragmentPreset, FragmentPreset.off);
       expect(m.noize, NoizeProfile.gfw);
       expect(m.tlsVerify, isTrue);
       expect(m.masqueSni, 'chatgpt.com');

@@ -144,12 +144,13 @@ void main() {
       expect(m.masqueSnis, ['grok.com']);
       expect(m.handshakeViaMode, HandshakeViaMode.off);
       expect(m.nat64Exit, Nat64Exit.auto);
-      // the TLS fragment preset survives the migration untouched
+      // S3.10 (item 15) — a stored TLS fragment preset is dropped: the
+      // option no longer exists and always reads off
       final f = CoreSettings.fromJson({
         'v': 2,
         'fragmentPreset': 'aggressive',
       });
-      expect(f.fragmentPreset, FragmentPreset.aggressive);
+      expect(f.fragmentPreset, FragmentPreset.off);
     });
 
     test('a v3 blob round-trips; garbage values fall back', () {
@@ -175,14 +176,24 @@ void main() {
     });
   });
 
-  group('TLS fragment (audit: real core flags)', () {
-    test('a preset passes --fragment with its shard size/delay', () {
+  group('TLS fragment — removed (S3.10, item 15)', () {
+    test('no preset ever reaches the core: no --fragment* flag', () {
       final c = CoreSettings()..fragmentPreset = FragmentPreset.aggressive;
+      expect(c.fragmentPreset, FragmentPreset.off);
       final a = build(core: c);
-      expect(a, contains('--fragment'));
-      expect(valueOf(a, '--fragment-size'), '1-3');
-      expect(valueOf(a, '--fragment-delay'), '1-3');
+      expect(a.any((x) => x.startsWith('--fragment')), isFalse);
       expect(build(core: CoreSettings()), isNot(contains('--fragment')));
+      // a stored «on» blob from an older build migrates to off
+      final old = CoreSettings.fromJson({
+        'v': 3,
+        'fragmentPreset': 'custom',
+        'fragmentSize': '20-40',
+        'fragmentDelay': '5',
+      });
+      expect(old.fragmentPreset, FragmentPreset.off);
+      expect(build(core: old).any((x) => x.startsWith('--fragment')), isFalse);
+      // and is written back as off
+      expect(old.toJson()['fragmentPreset'], 'off');
     });
   });
 }

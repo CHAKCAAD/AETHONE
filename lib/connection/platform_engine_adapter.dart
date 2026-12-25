@@ -500,14 +500,8 @@ class AetherArguments {
   ) {
     final a = <String>[];
 
-    // -- TLS ClientHello fragmentation (the owner's Iran headline; the
-    // core's own USAGE blesses it for this market: “as Iran's does”).
-    final frag = core.effectiveFragment;
-    if (core.fragmentPreset != FragmentPreset.off) {
-      a.add('--fragment');
-      if (frag.size.isNotEmpty) a.addAll(['--fragment-size', frag.size]);
-      if (frag.delay.isNotEmpty) a.addAll(['--fragment-delay', frag.delay]);
-    }
+    // -- TLS ClientHello fragmentation: REMOVED (S3.10, item 15) — the
+    // engine always receives fragmentation disabled (no `--fragment*`).
 
     // -- transport (#35-37, #40).
     // v4.37 — the MASQUE transport is EXPLICIT both ways. `--h2` alone left

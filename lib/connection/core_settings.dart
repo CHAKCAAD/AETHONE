@@ -267,7 +267,6 @@ enum RoutingArea { iran, turkmenistan, russia, china, none }
 /// (and keys missing from a blob) take these.
 class CoreSettings {
   CoreSettings({
-    this.fragmentPreset = FragmentPreset.off,
     this.fragmentSize = '40-100',
     this.fragmentDelay = '10-20',
     this.tlsVerify = false,
@@ -355,8 +354,18 @@ class CoreSettings {
   /// fresh object folds nothing.
   CoreProSettings pro;
 
-  // ---- TLS ClientHello fragmentation (the owner's headline section) ----
-  FragmentPreset fragmentPreset;
+  // ---- TLS ClientHello fragmentation — REMOVED (S3.10, item 15) ----
+  // The owner: «TLS Fragment … پیش‌فرض خاموش و کلاً از اپ حذف بشه». The
+  // option is gone from the UI and the engine: the preset is ALWAYS off,
+  // a stored «on» value from an older build is read as off (and written
+  // back as off on the next save), and neither the core's argument list
+  // (`--fragment*`) nor the SNI probe's environment
+  // (`AETHER_MASQUE_H2_FRAGMENT*`) ever carries it again. The getter
+  // stays so the older readers keep finding the key ('off').
+  FragmentPreset get fragmentPreset => FragmentPreset.off;
+
+  /// Ignored — the fragment option no longer exists (S3.10, item 15).
+  set fragmentPreset(FragmentPreset _) {}
 
   /// Custom-mode shard size, `n` or `a-b` bytes (cli.rs `--fragment-size`).
   String fragmentSize;
@@ -786,8 +795,8 @@ class CoreSettings {
       return null;
     }
 
-    s.fragmentPreset =
-        pickEnum(FragmentPreset.values, m['fragmentPreset']) ?? s.fragmentPreset;
+    // S3.10 (item 15) — migration: a stored fragment preset (any value,
+    // «on» included) is dropped; the setting is always off now.
     if (m['fragmentSize'] is String) s.fragmentSize = m['fragmentSize'];
     if (m['fragmentDelay'] is String) s.fragmentDelay = m['fragmentDelay'];
     // v1.1 — the retired fingerprint keys (tlsCustom, disableGrease,

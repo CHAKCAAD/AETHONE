@@ -184,36 +184,26 @@ void main() {
       expect(find.byKey(const ValueKey('nav-aether-telegram')), findsNothing);
     });
 
-    testWidgets('fragment presets commit; custom reveals its fields', (
+    testWidgets('S3.10 item 15: the TLS fragment section is gone', (
       tester,
     ) async {
       await _useReferenceSurface(tester);
       final store = makeStore();
       await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
       await tester.pumpAndSettle();
-
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('pill-fragment-متعادل')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pill-fragment-استاندارد')),
-          findsOneWidget);
-      expect(find.byKey(const ValueKey('pill-fragment-تهاجمی')),
-          findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('pill-fragment-متعادل')));
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.fragmentPreset, FragmentPreset.balanced);
-
-      await tester.tap(find.byKey(const ValueKey('pill-fragment-سفارشی')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('field-frag-size')), findsOneWidget);
-      await tester.enterText(
-        find.byKey(const ValueKey('field-frag-size')),
-        '25-60',
-      );
-      await tester.pumpAndSettle();
-      expect(store.coreSettings.fragmentSize, '25-60');
+      for (final k in const [
+        'pill-fragment-خاموش',
+        'pill-fragment-استاندارد',
+        'pill-fragment-متعادل',
+        'pill-fragment-تهاجمی',
+        'pill-fragment-سفارشی',
+        'field-frag-size',
+        'field-frag-delay',
+      ]) {
+        expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
+            reason: k);
+      }
+      expect(store.coreSettings.fragmentPreset, FragmentPreset.off);
     });
 
     // v1.1 (SNI round) — the simple view shows ONLY the few impactful
@@ -232,7 +222,6 @@ void main() {
         'pill-scan-reuse-استفاده از نتیجهٔ قبلی',
         'pill-scan-reuse-اسکن تازه',
         'toggle-h2-transport',
-        'pill-fragment-خاموش',
         'field-nat64-prefixes',
         'toggle-quic-v2', // 2026-12-21: main page, HTTP/3 (the test store)
         'toggle-expert',
@@ -769,23 +758,14 @@ void main() {
           reason: 'only --h3 + --noize + --masque-sni ride a fresh object');
     });
 
-    test('the balanced fragment profile folds size + delay', () {
-      final c = CoreSettings()..fragmentPreset = FragmentPreset.balanced;
-      final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
-      expect(args, containsAllInOrder(['--fragment']));
-      expect(
-        args,
-        containsAllInOrder(['--fragment-size', '40-100']),
-      );
-      expect(args, containsAllInOrder(['--fragment-delay', '10-20']));
-    });
-
-    test('the standard profile is the bare --fragment', () {
-      final c = CoreSettings()..fragmentPreset = FragmentPreset.standard;
-      final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
-      expect(args, contains('--fragment'));
-      expect(args.any((a) => a.startsWith('--fragment-size')), isFalse);
-      expect(args.any((a) => a.startsWith('--fragment-delay')), isFalse);
+    test('S3.10 item 15: no fragment preset ever folds a --fragment* flag',
+        () {
+      for (final p in FragmentPreset.values) {
+        final c = CoreSettings()..fragmentPreset = p;
+        final args = AetherArguments.coreArgs(c, ProtocolId.masque, null);
+        expect(args.any((a) => a.startsWith('--fragment')), isFalse,
+            reason: p.name);
+      }
     });
 
     test('v1.1: the retired fingerprint/perf/keepalive flags never ride',
@@ -914,7 +894,7 @@ void main() {
 
       final a = makeStore();
       a.updateCore((c) {
-        c.fragmentPreset = FragmentPreset.aggressive;
+        c.fragmentPreset = FragmentPreset.aggressive; // ignored (S3.10)
         c.masqueSni = 'grok.com';
         c.reuseLastScan = false;
         c.manualPeer = '162.159.198.2:443';
@@ -934,7 +914,8 @@ void main() {
 
       final b = makeStore();
       await persistence.restore(b);
-      expect(b.coreSettings.fragmentPreset, FragmentPreset.aggressive);
+      // S3.10 (item 15): the fragment option is gone — always off.
+      expect(b.coreSettings.fragmentPreset, FragmentPreset.off);
       expect(b.coreSettings.masqueSni, 'grok.com');
       expect(b.coreSettings.reuseLastScan, isFalse);
       expect(b.coreSettings.manualPeer, '162.159.198.2:443');
