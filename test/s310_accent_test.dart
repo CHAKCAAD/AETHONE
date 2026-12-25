@@ -1,7 +1,10 @@
-/// S3.10 (item 9) — the redesigned accent picker: light + dark render, the
-/// picked tile is announced as selected (not colour-only: it also carries a
-/// check badge), every tile is a ≥ 44 px target, no reset button, and no
-/// overflow at a 402 px phone or a 1280 px desktop window.
+/// S3.11 (item 2) — the accent picker, new concept «spotlight + tonal
+/// discs»: light + dark render, the spotlight shows the picked name (the
+/// largest type), «selected», the LTR HEX, the tonal scale and the live
+/// preview; the picked disc is announced as selected and is not
+/// colour-only (outer ring + check in its centre); every disc is a ≥ 44 px
+/// circle; keyboard focus + Enter picks; no reset button; no overflow at
+/// 360 / 402 / 1280 px in en / fa / ru / zh.
 library;
 
 import 'dart:async';
@@ -15,6 +18,7 @@ import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/features/settings/accent_picker.dart';
 import 'package:aethone/features/settings/subpage_frame.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -76,9 +80,8 @@ void main() {
 
   for (final dark in [true, false]) {
     final mode = dark ? 'dark' : 'light';
-    testWidgets('$mode: renders preview, 9 tiles, name + HEX; no reset', (
-      tester,
-    ) async {
+    testWidgets('$mode: spotlight (name, selected, HEX, scale, preview), '
+        '9 discs; no reset', (tester) async {
       AethThemeSync.palette = dark ? AethPal.night : AethPal.light;
       AethThemeSync.accent = AccentTones.blue;
       await _size(tester, 402, 874);
@@ -94,6 +97,20 @@ void main() {
       expect(find.text('Blue'), findsWidgets);
       expect(find.text('#2563EB'), findsOneWidget);
       expect(find.text('selected'), findsOneWidget);
+      expect(find.byKey(const ValueKey('accent-scale')), findsOneWidget);
+      // hierarchy: the picked name is the largest type on the card
+      final nameSize = tester
+          .widget<Text>(find.byKey(const ValueKey('accent-selected-label')))
+          .style!
+          .fontSize!;
+      for (final w in tester.widgetList<Text>(find.byType(Text))) {
+        expect(w.style?.fontSize ?? 0, lessThanOrEqualTo(nameSize));
+      }
+      // discs are circles
+      final b = tester.getSize(
+        find.byKey(const ValueKey('accent-swatch-teal')),
+      );
+      expect(b.width, b.height);
       expect(find.byKey(const ValueKey('accent-reset')), findsNothing);
       // the selection is not colour-only: one check badge, on Blue
       expect(find.byKey(const ValueKey('accent-check')), findsOneWidget);
@@ -157,7 +174,7 @@ void main() {
 
   for (final w in [402.0, 360.0, 1280.0]) {
     for (final loc in ['en', 'fa', 'ru', 'zh']) {
-      testWidgets('width $w / $loc: no overflow, every tile ≥ 44 px', (
+      testWidgets('width $w / $loc: no overflow, every disc ≥ 44 px', (
         tester,
       ) async {
         await _size(tester, w, w > 1000 ? 2400 : 874);
@@ -182,7 +199,47 @@ void main() {
     }
   }
 
-  testWidgets('Custom tile opens the sheet; Cancel leaves the accent alone', (
+  testWidgets('keyboard: Tab reaches a disc and Enter picks it', (
+    tester,
+  ) async {
+    await _size(tester, 402, 874);
+    final store = ConnectionStore(engine: _Engine());
+    await tester.pumpWidget(_booth(store));
+    await tester.pumpAndSettle();
+    // Tab twice: Blue, then Indigo
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(store.accent, const AethAccent.preset(AccentPreset.indigo));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('accent-swatch-indigo')),
+        matching: find.byKey(const ValueKey('accent-check')),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('fa (RTL): the first disc sits at the right edge', (
+    tester,
+  ) async {
+    await _size(tester, 402, 874);
+    final store = ConnectionStore(engine: _Engine());
+    await tester.pumpWidget(_booth(store, locale: 'fa'));
+    await tester.pumpAndSettle();
+    final blue = tester.getCenter(
+      find.byKey(const ValueKey('accent-swatch-blue')),
+    );
+    final indigo = tester.getCenter(
+      find.byKey(const ValueKey('accent-swatch-indigo')),
+    );
+    expect(blue.dx, greaterThan(indigo.dx));
+    expect(find.text('#2563EB'), findsOneWidget);
+  });
+
+  testWidgets('Custom disc opens the sheet; Cancel leaves the accent alone', (
     tester,
   ) async {
     await _size(tester, 402, 874);
