@@ -269,8 +269,41 @@ class AethSwitch extends StatefulWidget {
   final ValueChanged<bool>? onChanged;
   final String? semanticLabel;
 
+  /// The touch (phone) track — Android / iOS.
   static const double width = 54;
   static const double height = 32;
+
+  /// S3.10 (item 4) — the DESKTOP track (Windows / Linux / macOS): the
+  /// phone track read oversized next to the desktop rows («سوئیچ‌ها نسبت
+  /// به بقیهٔ المان‌ها خیلی بزرگ هستن»). A pointer needs no 48 dp finger
+  /// target, so the desktop switch is compact (40×24, the proportions of
+  /// the phone track) and FOLLOWS the page scale like every other control
+  /// of the row (icon chip, title), within [minScale]..[maxScale].
+  static const double desktopWidth = 40;
+  static const double desktopHeight = 24;
+  static const double minScale = 0.85;
+  static const double maxScale = 1.25;
+
+  /// The minimum hit box: 48 dp for touch, 32×40 for a pointer.
+  static const double touchTarget = 48;
+  static const Size pointerTarget = Size(40, 32);
+
+  /// True on a desktop target platform (the pointer metrics apply).
+  static bool desktopFor(BuildContext context) =>
+      switch (Theme.of(context).platform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS => true,
+        _ => false,
+      };
+
+  /// The track size this context draws (logical px).
+  static Size trackSizeFor(BuildContext context) {
+    if (!desktopFor(context)) return const Size(width, height);
+    final k = (MediaQuery.sizeOf(context).width / AethGeometry.refWidth)
+        .clamp(minScale, maxScale);
+    return Size(desktopWidth * k, desktopHeight * k);
+  }
 
   @override
   State<AethSwitch> createState() => _AethSwitchState();
@@ -278,9 +311,6 @@ class AethSwitch extends StatefulWidget {
 
 class _AethSwitchState extends State<AethSwitch> {
   bool _pressed = false;
-
-  static const double _pad = 4;
-  static const double _knob = AethSwitch.height - _pad * 2; // 24
 
   @override
   Widget build(BuildContext context) {
@@ -290,7 +320,14 @@ class _AethSwitchState extends State<AethSwitch> {
     final on = widget.value;
     final enabled = widget.onChanged != null;
     final light = AethThemeSync.light;
-    final knobW = _pressed ? _knob + 7 : _knob;
+    final desktop = AethSwitch.desktopFor(context);
+    final track = AethSwitch.trackSizeFor(context);
+    // the phone track: 4 px inset, a 24 px knob; the desktop one keeps the
+    // same proportions
+    final pad = track.height / 8;
+    final knob = track.height - pad * 2;
+    final mark = track.height * 9 / 32;
+    final knobW = _pressed ? knob + knob * 7 / 24 : knob;
     final trackOff = light
         ? Color.lerp(AethColors.sheetDescCard, AethColors.textSecondary, 0.10)!
         : AethColors.sheetDescCard;
@@ -317,8 +354,17 @@ class _AethSwitchState extends State<AethSwitch> {
               }
             : null,
         child: ConstrainedBox(
-          // ≥ 48 dp touch target around the 54×32 track.
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 56),
+          // ≥ 48 dp touch target around the 54×32 phone track; a pointer
+          // target around the compact desktop track.
+          constraints: desktop
+              ? BoxConstraints(
+                  minHeight: AethSwitch.pointerTarget.height,
+                  minWidth: AethSwitch.pointerTarget.width,
+                )
+              : const BoxConstraints(
+                  minHeight: AethSwitch.touchTarget,
+                  minWidth: 56,
+                ),
           child: Center(
             widthFactor: 1,
             child: Opacity(
@@ -327,18 +373,18 @@ class _AethSwitchState extends State<AethSwitch> {
                 key: const ValueKey('aeth-switch-track'),
                 duration: duration,
                 curve: curve,
-                width: AethSwitch.width,
-                height: AethSwitch.height,
+                width: track.width,
+                height: track.height,
                 decoration: BoxDecoration(
                   color: on ? trackOn : trackOff,
-                  borderRadius: BorderRadius.circular(AethSwitch.height / 2),
+                  borderRadius: BorderRadius.circular(track.height / 2),
                   border: Border.all(color: on ? trackOn : AethColors.hairline),
                 ),
                 child: Stack(
                   children: [
                     // OFF only: the «O» ring mark at the free end.
                     PositionedDirectional(
-                      end: 10,
+                      end: track.height * 10 / 32,
                       top: 0,
                       bottom: 0,
                       child: AnimatedOpacity(
@@ -349,8 +395,8 @@ class _AethSwitchState extends State<AethSwitch> {
                             key: on
                                 ? null
                                 : const ValueKey('aeth-switch-mark-off'),
-                            width: 9,
-                            height: 9,
+                            width: mark,
+                            height: mark,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               border: Border.all(
@@ -365,7 +411,7 @@ class _AethSwitchState extends State<AethSwitch> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.all(_pad - 1),
+                      padding: EdgeInsets.all(pad - 1),
                       child: AnimatedAlign(
                         duration: duration,
                         curve: curve,
@@ -377,11 +423,11 @@ class _AethSwitchState extends State<AethSwitch> {
                           duration: duration,
                           curve: curve,
                           width: knobW,
-                          height: _knob,
+                          height: knob,
                           decoration: BoxDecoration(
                             color: on ? white : knobOff,
                             // ONE shape in both states: the round knob.
-                            borderRadius: BorderRadius.circular(_knob / 2),
+                            borderRadius: BorderRadius.circular(knob / 2),
                             border: Border.all(
                               color: on
                                   ? AethColors.accentDeep.withValues(
@@ -403,7 +449,7 @@ class _AethSwitchState extends State<AethSwitch> {
                                 key: on
                                     ? const ValueKey('aeth-switch-mark-on')
                                     : null,
-                                size: 14,
+                                size: knob * 14 / 24,
                                 color: AethColors.accentConnected,
                               ),
                             ),
