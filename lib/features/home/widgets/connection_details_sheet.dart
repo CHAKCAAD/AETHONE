@@ -31,6 +31,7 @@ import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import '../../shared/protocol_glyph.dart';
 import 'look_three.dart' show look3ProtocolGlyphSize;
+import '../../../core/app_message.dart';
 
 /// The short summary of the outermost entry hop: `ip:port · sni`, or just
 /// `ip:port` without an SNI. Null without any entry hop.
@@ -44,21 +45,37 @@ String? connectionDetailsSummary(ConnectionDetails? details) {
 /// squat screens; the content scrolls inside.
 const double kConnectionDetailsPanelH = 600;
 
+/// Copies [text] and confirms with the app's top message. The message
+/// lives on the ROOT overlay, so it stays readable after the panel closes.
 Future<void> _copy(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));
   HapticFeedback.selectionClick();
   if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(AppStrings.of(context).cdCopied)));
+  AppMessage.show(
+    context,
+    AppStrings.of(context).cdCopied,
+    key: const ValueKey('connection-details-copied'),
+    tone: AppMessageTone.success,
+    duration: const Duration(seconds: 3),
+  );
 }
 
 /// The whole panel: the protocol sheet's surface + handle, then the
 /// header and [ConnectionDetailsSheet].
 class ConnectionDetailsPanel extends StatelessWidget {
-  const ConnectionDetailsPanel({super.key, required this.store});
+  const ConnectionDetailsPanel({
+    super.key,
+    required this.store,
+    this.onCopiedAll,
+  });
 
   final ConnectionStore store;
+
+  /// S3.10 (item 13) — called after «Copy details» copied the whole
+  /// report: the host closes the panel and the user is back on the home
+  /// screen (the confirmation stays on screen at the top). Single values
+  /// copied by a tap keep the panel open.
+  final VoidCallback? onCopiedAll;
 
   @override
   Widget build(BuildContext context) {
@@ -130,12 +147,12 @@ class ConnectionDetailsPanel extends StatelessWidget {
                   width: 52 * s,
                   height: 52 * s,
                   alignment: Alignment.center,
-                  // Owner 2026-12-21: fully round only under look 3.
+                  // S3.10 (item 12) — ONE shape under every home look: the
+                  // details sheet no longer follows look 3's rounder
+                  // vocabulary (it read as a different sheet there).
                   decoration: BoxDecoration(
                     color: AethColors.protoSheetChip,
-                    borderRadius: BorderRadius.circular(
-                      AethShape.tile(52 * s, 16 * s),
-                    ),
+                    borderRadius: BorderRadius.circular(16 * s),
                   ),
                   child: ProtocolGlyph(
                     id: protocol,
@@ -202,15 +219,16 @@ class ConnectionDetailsPanel extends StatelessWidget {
                     child: GestureDetector(
                       key: const ValueKey('connection-details-copy'),
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => _copy(context, d.toClipboardText()),
+                      onTap: () async {
+                        await _copy(context, d.toClipboardText());
+                        onCopiedAll?.call();
+                      },
                       child: Container(
                         height: 52 * s,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: AethColors.accentConnected,
-                          borderRadius: BorderRadius.circular(
-                            AethShape.field(52 * s, 16 * s),
-                          ),
+                          borderRadius: BorderRadius.circular(16 * s),
                         ),
                         child: Text(
                           strings.cdCopy,
@@ -334,7 +352,7 @@ class _Card extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
       decoration: BoxDecoration(
         color: AethColors.protoSheetChip,
-        borderRadius: BorderRadius.circular(AethShape.card(18 * s)),
+        borderRadius: BorderRadius.circular(18 * s),
       ),
       child: child,
     );
@@ -389,7 +407,7 @@ class _Tile extends StatelessWidget {
         padding: EdgeInsets.all(12 * s),
         decoration: BoxDecoration(
           color: AethColors.protoSheetChip,
-          borderRadius: BorderRadius.circular(AethShape.card(18 * s)),
+          borderRadius: BorderRadius.circular(18 * s),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

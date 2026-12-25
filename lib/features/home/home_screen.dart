@@ -93,6 +93,7 @@ import 'widgets/look_three.dart';
 import 'widgets/pattern_sides.dart';
 import 'widgets/proxy_address_chip.dart';
 import 'widgets/top_bar.dart';
+import '../../core/app_message.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -170,15 +171,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _showPendingNotice() {
     final strings = AppStrings.of(context);
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        key: const ValueKey('pending-session-change'),
-        content: Text(strings.connPendingNext),
-        action: SnackBarAction(
-          label: strings.connReconnectNow,
-          onPressed: () => unawaited(store.reconnectWithNewChoices()),
-        ),
-      ),
+    AppMessage.show(
+      context,
+      strings.connPendingNext,
+      key: const ValueKey('pending-session-change'),
+      actionLabel: strings.connReconnectNow,
+      onAction: () => unawaited(store.reconnectWithNewChoices()),
     );
   }
 

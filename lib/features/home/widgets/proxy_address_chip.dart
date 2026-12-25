@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
+import '../../../core/app_message.dart';
 
 class ProxyAddressChip extends StatelessWidget {
   const ProxyAddressChip({
@@ -32,19 +33,13 @@ class ProxyAddressChip extends StatelessWidget {
   static Future<void> copy(BuildContext context, String address) async {
     await Clipboard.setData(ClipboardData(text: address));
     if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          key: const ValueKey('proxy-address-copied'),
-          content: Text(
-            AppStrings.of(context).proxyAddressCopied(address),
-            style: const TextStyle(fontFamily: 'IRANYekanX'),
-          ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    AppMessage.show(
+      context,
+      AppStrings.of(context).proxyAddressCopied(address),
+      key: const ValueKey('proxy-address-copied'),
+      tone: AppMessageTone.success,
+      duration: const Duration(seconds: 3),
+    );
   }
 
   @override

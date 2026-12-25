@@ -346,6 +346,42 @@ void main() {
       },
     );
 
+    test(
+      'S3.10 item 1: hidden in the Windows SYSTEM PROXY mode, kept in plain '
+      'Proxy mode (and on non-Windows hosts the switch changes nothing)',
+      () async {
+        addTearDown(() => ConnectionStore.debugWindowsHost = null);
+        final engine = _Engine();
+        final store = ConnectionStore(engine: engine)
+          ..setConnectionMode(ConnectionMode.proxy);
+        engine.c.add(const EngineStateChanged(VpnState.starting));
+        engine.c.add(const EngineStateChanged(VpnState.connecting));
+        engine.c.add(const EngineStateChanged(VpnState.connected));
+        engine.c.add(
+          const EngineEndpointChanged(
+            ProxyEndpoint(
+              modeId: ProtocolId.auto,
+              host: '127.0.0.1',
+              port: 1819,
+              supportsUdp: true,
+              isReady: true,
+            ),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        ConnectionStore.debugWindowsHost = true;
+        store.coreSettings.systemProxy = false;
+        expect(store.systemProxyModeActive, isFalse);
+        expect(store.visibleProxyAddress, '127.0.0.1:1819');
+        store.coreSettings.systemProxy = true;
+        expect(store.systemProxyModeActive, isTrue);
+        expect(store.visibleProxyAddress, isNull);
+        ConnectionStore.debugWindowsHost = false;
+        expect(store.systemProxyModeActive, isFalse);
+        expect(store.visibleProxyAddress, '127.0.0.1:1819');
+      },
+    );
+
     test('the copy strings exist in all five languages', () {
       for (final lang in ['fa', 'en', 'ru', 'zh', 'tk']) {
         final s = AppStrings.forLocale(lang);
