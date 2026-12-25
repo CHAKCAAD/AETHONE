@@ -135,7 +135,7 @@ void main() {
       expect(c.manualPeer, isEmpty);
       expect(c.chromeFingerprint, isFalse);
       expect(c.toJson()['v'], 3);
-      expect(c.masqueSnis, ['chatgpt.com']);
+      expect(c.masqueSnis, defaultSniSelection()); // S3.11 item 3
     });
 
     test('a v1 blob with the old empty SNI takes the new default; the '

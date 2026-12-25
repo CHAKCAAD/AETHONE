@@ -101,13 +101,14 @@ Future<void> _tapCard(WidgetTester tester, String host) async {
 
 void main() {
   _sni22LocaleTests();
-  testWidgets('every available name is listed; the default is selected; '
-      'counter 1/6', (tester) async {
+  // S3.11 item 3 — a fresh install selects the first six presets.
+  testWidgets('every available name is listed; the default (first six) is '
+      'selected; counter 6/6', (tester) async {
     await _pump(tester, _Probe());
     for (final sni in kMasqueSniPresets) {
       expect(_k('sni-card-$sni'), findsOneWidget, reason: sni);
     }
-    expect(find.text(_fa.sni2Counter(1, 6)), findsOneWidget);
+    expect(find.text(_fa.sni2Counter(6, 6)), findsOneWidget);
     expect(tester.getSemantics(_k('sni-card-chatgpt.com')),
         isSemantics(isSelected: true, isButton: true));
     expect(_k('sni-custom-empty'), findsOneWidget);
@@ -116,7 +117,8 @@ void main() {
   testWidgets('a card tap toggles only that name; Test never selects',
       (tester) async {
     final probe = _Probe();
-    final store = await _pump(tester, probe);
+    // a one-name selection (the pre-S3.11 default) — toggle mechanics
+    final store = await _pump(tester, probe, core: CoreSettings(masqueSnis: [kDefaultMasqueSni]));
     await _tapCard(tester, 'grok.com');
     expect(selectedSnis(store.coreSettings), ['chatgpt.com', 'grok.com']);
     expect(find.text(_fa.sni2Counter(2, 6)), findsOneWidget);
@@ -260,14 +262,14 @@ void main() {
     await tester.tap(_k('sni-add-confirm'));
     await tester.pumpAndSettle();
     expect(store.coreSettings.customSnis.single.host, 'cdn.example.com');
-    expect(selectedSnis(store.coreSettings), ['chatgpt.com']);
+    expect(selectedSnis(store.coreSettings), defaultSniSelection());
     expect(_k('sni-card-cdn.example.com'), findsOneWidget);
     expect(_k('sni-custom-empty'), findsNothing);
   });
 
   testWidgets('edit clears the old result; delete of a selected custom name '
       'fixes the counter', (tester) async {
-    final core = CoreSettings();
+    final core = CoreSettings(masqueSnis: [kDefaultMasqueSni]); // one-name selection — counter mechanics
     addCustomSni(core, 'a.example.com');
     toggleSni(core, 'a.example.com');
     final probe = _Probe();
@@ -299,7 +301,7 @@ void main() {
     await tester.tap(_k('sni-delete-confirm'));
     await tester.pumpAndSettle();
     expect(store.coreSettings.customSnis, isEmpty);
-    expect(selectedSnis(store.coreSettings), ['chatgpt.com']);
+    expect(selectedSnis(store.coreSettings), [kDefaultMasqueSni]);
     expect(find.text(_fa.sni2Counter(1, 6)), findsOneWidget);
   });
 
@@ -364,7 +366,7 @@ void main() {
   });
 
   testWidgets('English, LTR, narrow phone: no overflow', (tester) async {
-    final core = CoreSettings();
+    final core = CoreSettings(masqueSnis: [kDefaultMasqueSni]); // one-name selection
     addCustomSni(core, 'a-very-long-subdomain-name-for-testing.cdn.some-long-example-domain.com');
     await _pump(tester, _Probe(), locale: 'en', width: 320, core: core);
     expect(find.text('1 / 6 selected'), findsOneWidget);

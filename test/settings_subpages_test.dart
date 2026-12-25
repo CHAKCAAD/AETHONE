@@ -33,6 +33,7 @@ import 'package:aethone/features/settings/security_page.dart';
 import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
 import 'package:aethone/features/settings/tor_page.dart';
+import 'package:aethone/l10n/app_strings.dart';
 
 Widget _booth(Widget child) => MaterialApp(
       locale: const Locale('fa'),
@@ -212,6 +213,11 @@ void main() {
         (tester) async {
       await _useReferenceSurface(tester);
       final store = makeStore();
+      // the user's explicit HTTP/3 choice (S3.11 made HTTP/2 the default):
+      // the QUIC v2 switch belongs to HTTP/3 only
+      store.coreSettings
+        ..h2Transport = false
+        ..h2Explicit = true;
       expect(store.coreSettings.expertRevealed, isFalse);
       await tester.pumpWidget(_booth(CoreSettingsPage(store: store)));
       await tester.pumpAndSettle();
@@ -254,8 +260,10 @@ void main() {
         expect(find.byKey(ValueKey(k), skipOffstage: false), findsNothing,
             reason: k);
       }
-      // The SNI row shows the app default.
-      expect(find.text('chatgpt.com'), findsOneWidget);
+      // The SNI row shows the app default (S3.11: the first six — the
+      // first name, then «+5»).
+      expect(find.text('chatgpt.com ${AppStrings.forLocale('fa').sniMore(5)}'),
+          findsOneWidget);
 
       // Scan reuse commits.
       final fresh = find.byKey(const ValueKey('pill-scan-reuse-اسکن تازه'));
@@ -741,21 +749,25 @@ void main() {
 
   group('AetherArguments.coreArgs — the CLI folding', () {
     test('a fresh CoreSettings carries EXACTLY the app defaults '
-        '(1.0.5: HTTP/3 masque + balanced noize)', () {
+        '(S3.11: HTTP/2 masque + first six SNIs + balanced noize)', () {
       final args = AetherArguments.coreArgs(
         CoreSettings(),
         ProtocolId.wireguard,
         null,
       );
-      // 1.0.5 — MASQUE defaults to HTTP/3 (explicit --h3, never --h2);
+      // S3.11 item 4 — MASQUE defaults to HTTP/2 (--h2, never --h3);
       // noize stays «متعادل» (v4.34); everything ELSE stays silent.
-      expect(args, isNot(contains('--h2')));
-      expect(args, contains('--h3'));
+      expect(args, contains('--h2'));
+      expect(args, isNot(contains('--h3')));
       expect(args, containsAllInOrder(['--noize', 'balanced']));
-      // v1.1 — the MASQUE SNI is always explicit (app default chatgpt.com).
-      expect(args, containsAllInOrder(['--masque-sni', 'chatgpt.com']));
+      // S3.11 item 3 — the MASQUE SNI is explicit: the first six presets.
+      expect(args, containsAllInOrder([
+        '--masque-sni',
+        kMasqueSniPresets.take(kMaxMasqueSnis).join(','),
+      ]));
+      expect(kMaxMasqueSnis, 6);
       expect(args.where((a) => a.startsWith('--')).length, 3,
-          reason: 'only --h3 + --noize + --masque-sni ride a fresh object');
+          reason: 'only --h2 + --noize + --masque-sni ride a fresh object');
     });
 
     test('S3.10 item 15: no fragment preset ever folds a --fragment* flag',

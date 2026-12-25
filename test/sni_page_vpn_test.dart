@@ -80,7 +80,11 @@ Future<(ConnectionStore, _Scripted)> _pump(
   tester.view.devicePixelRatio = 3.0;
   addTearDown(tester.view.reset);
   final e = engine ?? _Scripted();
-  final s = store ?? ConnectionStore(engine: e);
+  // a one-name selection (the pre-S3.11 default): these lifecycle tests
+  // drive exactly one gated probe
+  final s = store ??
+      (ConnectionStore(engine: e)
+        ..coreSettings = CoreSettings(masqueSnis: [kDefaultMasqueSni]));
   await tester.pumpWidget(
     _booth(
       SniSettingsPage(
