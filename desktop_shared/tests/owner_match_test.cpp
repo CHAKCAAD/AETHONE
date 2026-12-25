@@ -82,6 +82,15 @@ int main() {
   CHECK(UniqueOwner(ws, false, 6, mapped, 5000, 0, true) == 56);
   CHECK(CombineOwners(0, 7) == 7 && CombineOwners(7, 0) == 7 && CombineOwners(7, 7) == 7);
   CHECK(CombineOwners(7, 8) == 0);  // v4 row and mapped row disagree: unknown
+  // S3.9.1: a miss in a snapshot older than the question re-reads (the
+  // socket may postdate it); a snapshot read at / after the question does not
+  CHECK(StrictRereadOnMiss(1000, 1001));
+  CHECK(StrictRereadOnMiss(INT64_MIN / 2, 5));  // never read yet
+  CHECK(!StrictRereadOnMiss(1001, 1001));
+  CHECK(!StrictRereadOnMiss(1002, 1001));
+  // 10 us after the last read is still a re-read (the old 40 ms TTL answered
+  // "unknown" here, fail-open, for a socket opened after the read)
+  CHECK(StrictRereadOnMiss(1000, 1010));
   // bad input
   CHECK(UniqueOwner(s6, true, 5, kTun6, 40000, 443) == 0);
   CHECK(UniqueOwner(s6, true, 6, nullptr, 40000, 443) == 0);
