@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
 import '../../../connection/connection_state.dart';
+import '../../../connection/shadow/shadow_release.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
@@ -75,6 +76,10 @@ class ConnectionSettingsPage extends StatelessWidget {
         SizedBox(height: 24 * s),
         // Shadow Mode — background, read-only evaluation of the routes the
         // live session exposes (docs/shadow-mode.md). Observes; never acts.
+        // 2026-12: WITHDRAWN from the UI until its performance is improved
+        // (shadow_release.dart) — this row, the only way into the Shadow
+        // page, is built only with --dart-define=AETHONE_SHADOW_UI=true.
+        if (ShadowRelease.enabled) ...[
         SubSectionHeading(
           icon: AppAssets.iconScan1,
           title: strings.shadowTitle,
@@ -95,6 +100,7 @@ class ConnectionSettingsPage extends StatelessWidget {
           ),
         ),
         SizedBox(height: 24 * s),
+        ],
         // v1.1.0 (settings redesign) — the security page folds in here:
         // Kill Switch is a connection decision, one tap from the mode.
         SubSectionHeading(
