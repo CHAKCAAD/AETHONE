@@ -153,6 +153,8 @@ class AppCatalog {
     final f = _apps ??= channel.installedApps();
     return f.then((list) async {
       if (list.isEmpty) _apps = null;
+      // added programs exist only where they can be picked (Windows)
+      if (!canPickExecutable) return list;
       return mergeCustom(list, await customApps());
     }, onError: (Object e) {
       _apps = null;

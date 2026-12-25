@@ -44,6 +44,7 @@ void main() {
   });
 
   test('custom apps merge once (a scanned path wins) and persist', () async {
+    AppCatalog.debugCanPick = true;
     final ch = _Channel(const [
       InstalledApp(packageName: r'C:\Apps\Tool.exe', label: 'Tool', isRunning: true),
     ]);
