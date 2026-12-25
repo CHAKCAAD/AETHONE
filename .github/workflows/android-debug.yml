@@ -295,6 +295,13 @@ jobs:
             cp "$d/zeptun/libzeptun-jni.so"        "$JL/$abi/libzeptun-jni.so"
           done
 
+          # --- M3: the bundled Fox core (libfoxcore.so), sha256 + size pinned
+          #     in android/fox-core.lock; fail-closed (scripts/stage-fox-core.sh) ---
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh
+          for d in native-out/native-*; do
+            bash scripts/stage-fox-core.sh "${d##*/native-}"
+          done
+
           echo "staged jniLibs:"
           find "$JL" -type f -printf '%p  %s bytes\n' | sort
 
@@ -374,10 +381,17 @@ jobs:
             ABIS="arm64-v8a armeabi-v7a x86_64"
           fi
           for abi in $ABIS; do
-            for so in libaether.so liblyrebird.so libpsiphon.so libzeptun-jni.so; do
+            for so in libaether.so liblyrebird.so libpsiphon.so libzeptun-jni.so libfoxcore.so; do
               grep -q "lib/$abi/$so" apk-contents.txt \
                 || { echo "::error::lib/$abi/$so missing from the APK"; exit 1; }
             done
+            # M3: the packaged Fox core is byte-identical to the lock
+            want="$(awk -v a="$abi" '$1==a && NF==4 {print $2}' android/fox-core.lock)"
+            got="$(unzip -p "$APK" "lib/$abi/libfoxcore.so" | sha256sum | cut -c1-64)"
+            if [ -z "$want" ] || [ "$got" != "$want" ]; then
+              echo "::error::lib/$abi/libfoxcore.so sha256 $got != fox-core.lock ${want:-<none>}"; exit 1
+            fi
+            echo "fox core $abi: $got (= fox-core.lock)"
           done
 
           # 4) the retired Firefox engine must NOT ship anymore

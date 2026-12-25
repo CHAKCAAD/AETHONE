@@ -156,14 +156,15 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/aethone_home_widget_info"/>
         </receiver>
-        <!-- Fox provider (docs/fox-provider.md). Hosts a DOWNLOADED,
-             signature-verified Go core (libfoxcore.so) in its own process
-             ":fox" (same uid as the app — not a security boundary; the signed
-             manifest + load checks are). Not exported; bound only by this app
-             (FoxCoreClient); every request is uid-checked. Refuses every bind
-             unless FoxFeature.enabled() (runtime flag, default OFF; release
-             builds additionally need pinned production keys). AETHONE is not
-             distributed on Google Play, so there is no Play gate. -->
+        <!-- Fox provider (docs/fox-provider.md, M3). Hosts the BUNDLED Go
+             core (lib/<abi>/libfoxcore.so, covered by the APK signature) in
+             its own process ":fox" (same uid as the app — not a security
+             boundary; it keeps a second Go runtime out of the process that
+             runs libaether and isolates core crashes). Not exported; bound
+             only by this app (FoxCoreClient); every request is uid-checked.
+             Refuses every bind unless FoxFeature.enabled() (runtime flag,
+             default OFF; release builds additionally need
+             FoxBundledCore.RELEASE_READY, false while the core is the PoC). -->
         <service
             android:name=".fox.FoxCoreService"
             android:process=":fox"

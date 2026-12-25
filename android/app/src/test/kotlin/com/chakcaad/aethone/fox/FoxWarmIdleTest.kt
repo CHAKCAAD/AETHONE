@@ -56,9 +56,4 @@ class FoxWarmIdleTest {
         assertEquals(120_000L, FoxWarmIdle.TTL_MS)
         assertTrue(FoxWarmIdle.TTL_MS > FoxCoreClient.RETIRE_WAIT_MS)
     }
-
-    @Test fun debugPocBasePointsAtThePublishedRelease() {
-        assertEquals("https://github.com/CHAKCAAD/AETHONE-fox-core/releases/download/v0.1.0-poc.2", FoxDebugKeys.POC_BASE)
-        assertTrue(FoxDebugKeys.POC_BASE.startsWith("https://github.com/"))
-    }
 }

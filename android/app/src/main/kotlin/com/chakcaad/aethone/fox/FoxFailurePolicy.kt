@@ -1,104 +1,52 @@
 package com.chakcaad.aethone.fox
 
-/// What went wrong with a core (or around it). Pure JVM.
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+
+/// What went wrong with the bundled core (or around it). Pure JVM.
+///
+/// M3: the dynamic-core classes (INTEGRITY, SIGNATURE, ABI_MISMATCH,
+/// ELF_INVALID, OWNER_REVOKED) are gone with the download path: the bundled
+/// library is verified by the APK signature, there is no manifest to revoke
+/// and there is no other version to roll back to.
 enum class FoxFailure {
-    /// Bytes on disk / downloaded do not match the SIGNED sha256 + size.
-    INTEGRITY,
-    /// Manifest signature / key / schema failure (FoxVerifyException).
-    SIGNATURE,
-    /// Signed artifact is for another ABI than this device (ELF class/machine).
-    ABI_MISMATCH,
-    /// Signed artifact is structurally unacceptable (ELF header, PT_LOAD
-    /// alignment, TEXTREL, PT_INTERP …).
-    ELF_INVALID,
-    /// System.load()/JNI_OnLoad/api-version check failed (UnsatisfiedLinkError,
-    /// core_api/version mismatch) — deterministic for the same bytes.
+    /// System.loadLibrary/JNI_OnLoad/contract check failed (UnsatisfiedLinkError,
+    /// core_api/version mismatch, library missing) — deterministic for this APK.
     LOAD_FAILED,
     /// The :fox process died with a native crash (ApplicationExitInfo
     /// REASON_CRASH_NATIVE, or died during a request with no other cause).
     NATIVE_CRASH,
-    /// :fox was killed by the system or user (low memory, force-stop,
-    /// ANR, permission change …) — not the core's fault.
+    /// :fox was killed by the system or user (low memory, force-stop, ANR …):
+    /// not the core's fault.
     SYSTEM_KILL,
     /// The health check could not complete because the network timed out.
     NETWORK_TIMEOUT,
-    /// Mozilla control plane / account / quota problems (M2+): the core works.
+    /// Mozilla control plane / account / quota problems (future protocol): the core works.
     CONTROL_PLANE,
     AUTH,
     QUOTA,
-    /// The owner revoked this artifact in a VALID signed manifest
-    /// (`revoked_artifacts`). Never derived from unauthenticated input.
-    OWNER_REVOKED,
 }
 
-enum class FoxAction {
-    /// Never accept this SIGNED sha256 again. Only for verified, genuinely
-    /// permanent trust decisions (owner revocation inside a verified manifest).
-    REJECT_PERMANENT,
-    /// The LOCAL copy of a signed artifact no longer verifies (size/sha256/
-    /// path/read-only check failed on disk): retire only that copy (remove it
-    /// from active/previous/pending, restore the previous healthy core, delete
-    /// its files). Nothing is recorded against the signed hash, so the same
-    /// artifact can be downloaded and installed again from a valid manifest.
-    DISCARD_LOCAL_COPY,
-    /// Do not install; nothing is recorded (wrong ABI for this device;
-    /// bad manifest signature — its contents are untrusted, so nothing from
-    /// it may be persisted).
-    REFUSE_INSTALL,
-    /// Do not load this sha256 again on this app build (lifted by an app
-    /// update, which may change the loader/inspector, or a new artifact).
-    QUARANTINE,
-    /// Go back to the previous healthy core now, keep this one staged and
-    /// eligible for a later retry (no blacklist).
-    ROLLBACK_KEEP_ELIGIBLE,
-    /// The core is fine; change nothing.
-    KEEP_CORE,
-}
-
-/// Classified failure policy (replaces M1's "any health-check failure ⇒
-/// permanent sha256 blacklist").
-///
-/// Why integrity failures do NOT blacklist the SIGNED hash: a network
-/// attacker can corrupt a download at will; banning the signed sha256 would
-/// let them get a legitimate release banned. The corrupted bytes are deleted
-/// and never loaded; the signed version stays eligible for re-download.
-/// Only an owner revocation inside a verified manifest bans a signed sha256.
 object FoxFailurePolicy {
-    /// Deterministic load failures of the same bytes before quarantine.
-    const val LOAD_FAILURES_BEFORE_QUARANTINE = 2
-    /// Native crashes of the same version before it is quarantined.
-    const val CRASHES_BEFORE_QUARANTINE = 3
-
-    /// [loadFailures]/[crashes] are the counts recorded BEFORE this failure.
-    fun decide(f: FoxFailure, loadFailures: Int = 0, crashes: Int = 0): FoxAction = when (f) {
-        // Local corruption/tampering of a copy on disk: never bans the signed hash.
-        FoxFailure.INTEGRITY -> FoxAction.DISCARD_LOCAL_COPY
-        FoxFailure.OWNER_REVOKED -> FoxAction.REJECT_PERMANENT
-        FoxFailure.SIGNATURE -> FoxAction.REFUSE_INSTALL
-        FoxFailure.ABI_MISMATCH -> FoxAction.REFUSE_INSTALL
-        FoxFailure.ELF_INVALID -> FoxAction.QUARANTINE
-        FoxFailure.LOAD_FAILED ->
-            if (loadFailures + 1 >= LOAD_FAILURES_BEFORE_QUARANTINE) FoxAction.QUARANTINE else FoxAction.ROLLBACK_KEEP_ELIGIBLE
-        FoxFailure.NATIVE_CRASH ->
-            if (crashes + 1 >= CRASHES_BEFORE_QUARANTINE) FoxAction.QUARANTINE else FoxAction.KEEP_CORE
-        FoxFailure.SYSTEM_KILL -> FoxAction.KEEP_CORE
-        FoxFailure.NETWORK_TIMEOUT -> FoxAction.ROLLBACK_KEEP_ELIGIBLE
-        FoxFailure.CONTROL_PLANE, FoxFailure.AUTH, FoxFailure.QUOTA -> FoxAction.KEEP_CORE
-    }
+    /// Deterministic load failures of THIS app build before Fox is held off.
+    const val LOAD_FAILURES_BEFORE_HOLD = 2
+    /// Native crashes of THIS app build (without a healthy check between)
+    /// before Fox is held off.
+    const val CRASHES_BEFORE_HOLD = 3
 
     /// Error codes carried in :fox replies (FoxCoreService) — "<CODE>: detail".
-    const val E_INTEGRITY = "E_INTEGRITY"
-    /// The bytes match the signed sha256 but fail the ELF/ABI inspection at
-    /// load time (deterministic for those bytes on this app build).
-    const val E_ELF = "E_ELF"
     /// :fox refused a LOAD/START because the runtime flag is off.
     const val E_DISABLED = "E_DISABLED"
+    /// The library is not packaged in this build.
     const val E_NO_CORE = "E_NO_CORE"
     const val E_LOAD = "E_LOAD"
     const val E_API = "E_API"
     const val E_RESTART = "E_RESTART_REQUIRED"
     const val E_IPC = "E_IPC"
     const val E_NET_TIMEOUT = "E_NET_TIMEOUT"
+    /// The main process holds Fox off for this app build (crash loop guard).
+    const val E_HELD = "E_HELD"
 
     /// Maps a failed health-check step to a failure class.
     /// [serviceDied] = the :fox process died while the request was in flight;
@@ -110,13 +58,87 @@ object FoxFailurePolicy {
         }
         val e = error ?: return null
         return when {
-            e.startsWith(E_INTEGRITY) -> FoxFailure.INTEGRITY
-            e.startsWith(E_ELF) -> FoxFailure.ELF_INVALID
-            e.startsWith(E_LOAD) || e.startsWith(E_API) -> FoxFailure.LOAD_FAILED
+            e.startsWith(E_LOAD) || e.startsWith(E_API) || e.startsWith(E_NO_CORE) -> FoxFailure.LOAD_FAILED
             e.startsWith(E_NET_TIMEOUT) -> FoxFailure.NETWORK_TIMEOUT
             // timeouts of the IPC itself mean the core hung: treated like a crash
             e == "timeout" -> FoxFailure.NATIVE_CRASH
             else -> null // IPC/usage errors (not bound, busy, disabled, restart required) are not the core's fault
         }
+    }
+}
+
+/// Crash-loop guard for the bundled core (replaces the dynamic store's
+/// quarantine / rollback / bad list). Pure JVM; main process only (single
+/// writer); persisted in `noBackupFilesDir/fox/health.json`.
+///
+/// The record is keyed by [buildKey] (app versionCode + core version). A new
+/// APK — the only way the bundled core can change — starts with a clean
+/// record, so a fixed build is never held off by an older build's crashes.
+/// Within one build: [FoxFailurePolicy.LOAD_FAILURES_BEFORE_HOLD]
+/// deterministic load failures, or [FoxFailurePolicy.CRASHES_BEFORE_HOLD]
+/// native crashes without a healthy check in between, HOLD Fox (bind/load
+/// refused with E_HELD) until the app is updated or the hold is cleared on
+/// purpose ([clearHold], e.g. a future "retry" button). System kills, network
+/// and account problems never count.
+class FoxCoreHealth(private val file: File, private val buildKey: String) {
+    data class Record(val key: String, val loadFailures: Int = 0, val crashes: Int = 0, val held: Boolean = false, val healthyChecks: Int = 0)
+
+    @Synchronized fun record(): Record {
+        val r = read()
+        return if (r == null || r.key != buildKey) Record(buildKey) else r
+    }
+
+    fun held(): Boolean = record().held
+
+    @Synchronized fun markHealthy() {
+        val r = record()
+        write(r.copy(loadFailures = 0, crashes = 0, healthyChecks = r.healthyChecks + 1))
+    }
+
+    /// Records [f]; returns the record after it.
+    @Synchronized fun report(f: FoxFailure): Record {
+        val r = record()
+        val n = when (f) {
+            FoxFailure.LOAD_FAILED -> r.copy(loadFailures = r.loadFailures + 1)
+            FoxFailure.NATIVE_CRASH -> r.copy(crashes = r.crashes + 1)
+            else -> return r
+        }
+        val held = n.held || n.loadFailures >= FoxFailurePolicy.LOAD_FAILURES_BEFORE_HOLD || n.crashes >= FoxFailurePolicy.CRASHES_BEFORE_HOLD
+        val out = n.copy(held = held)
+        write(out)
+        return out
+    }
+
+    @Synchronized fun clearHold() = write(Record(buildKey))
+
+    private fun read(): Record? {
+        if (!file.isFile) return null
+        val m = try {
+            com.chakcaad.aethone.shield.MiniJson.parse(file.readText()) as? Map<*, *>
+        } catch (_: Exception) {
+            null
+        } ?: return null // unreadable ⇒ clean record (never blocks on a corrupt file)
+        fun i(k: String) = (m[k] as? Number)?.toInt() ?: 0
+        return Record(m["key"] as? String ?: return null, i("load_failures"), i("crashes"), m["held"] == true, i("healthy_checks"))
+    }
+
+    private fun write(r: Record) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        val text = com.chakcaad.aethone.shield.MiniJson.write(
+            linkedMapOf("key" to r.key, "load_failures" to r.loadFailures.toLong(), "crashes" to r.crashes.toLong(), "held" to r.held, "healthy_checks" to r.healthyChecks.toLong()),
+        )
+        try {
+            FileOutputStream(tmp).use { it.write(text.toByteArray()); it.flush(); it.fd.sync() }
+            if (!tmp.renameTo(file)) throw IOException("rename ${file.name}")
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
+        }
+    }
+
+    companion object {
+        const val FILE_NAME = "health.json"
+        fun buildKey(versionCode: Long, coreVersion: String) = "$versionCode/$coreVersion"
     }
 }

@@ -162,8 +162,8 @@ object FoxIpc {
     ///  * known request code only;
     ///  * START needs a bounded config that is a JSON object listening on
     ///    127.0.0.1 with non-empty credentials; nothing else carries data,
-    ///    and NO request may carry a file path (the service loads only what
-    ///    FoxCoreStore verifies).
+    ///    and NO request may carry a file path (the service loads only the
+    ///    bundled library, by name, from nativeLibraryDir).
     fun validate(what: Int, sendingUid: Int, myUid: Int, hasReplyTo: Boolean, dataKeys: Set<String>, config: String?): String? {
         if (sendingUid == -1 || sendingUid != myUid) return "caller uid refused"
         if (!hasReplyTo) return "no reply messenger"

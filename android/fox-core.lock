@@ -1,0 +1,18 @@
+# AETHONE — bundled Fox core (M3). ONE source of truth for the bytes that go
+# into lib/<abi>/libfoxcore.so. Read by scripts/stage-fox-core.sh (CI) and by
+# FoxBundledCoreTest. Change ONLY together with FoxBundledCore.EXPECTED_VERSION
+# and a device acceptance of the new core.
+#
+# Source: https://github.com/CHAKCAAD/AETHONE-fox-core @ a2be007b446997dbf1cf4416621a1c2f1e2969b1
+#         (GPL-3.0; corresponding source = the release's -source.tar.gz + that commit)
+# Release: v0.1.0-poc.2 (prerelease). These are the exact bytes the P1.5
+#          device acceptance loaded on the Redmi Note 13 4G (arm64 sha 81e0addc…).
+# Built with: NDK r26d (sysroot mode), 16 KB PT_LOAD alignment, elfcheck PASS.
+#
+# format: version=<core version>   then   <abi> <sha256> <size> <url>
+version=0.1.0-poc
+core_api=1
+source_commit=a2be007b446997dbf1cf4416621a1c2f1e2969b1
+arm64-v8a 81e0addc0783f3c3c11c53068dd7159d83d5301a335d83ed49889232d715e01f 3456376 https://github.com/CHAKCAAD/AETHONE-fox-core/releases/download/v0.1.0-poc.2/libfoxcore-0.1.0-poc-arm64-v8a.so
+armeabi-v7a 8b198ec6c51f7f734d13581e75ff812dd1b1450164423fa13ba48855f429960c 3376372 https://github.com/CHAKCAAD/AETHONE-fox-core/releases/download/v0.1.0-poc.2/libfoxcore-0.1.0-poc-armeabi-v7a.so
+x86_64 816ac29d35c15ca7edde315d1fa75385f0763087746a2d3e75ede2eeceba3cdb 3665304 https://github.com/CHAKCAAD/AETHONE-fox-core/releases/download/v0.1.0-poc.2/libfoxcore-0.1.0-poc-x86_64.so

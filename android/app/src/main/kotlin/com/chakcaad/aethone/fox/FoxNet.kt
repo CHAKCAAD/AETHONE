@@ -16,7 +16,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -51,9 +50,6 @@ data class FoxNetFacts(
     /// TCP 443 to the first resolved v4 / v6 address: "ok" or "<KIND>: msg".
     val tcp4: String? = null,
     val tcp6: String? = null,
-    /// Real FoxCoreDownloader fetch of the signed manifest: "ok <n> bytes" or "<KIND>: msg".
-    val https: String? = null,
-    val redirectHosts: List<String> = emptyList(),
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "default_network" to hasDefaultNetwork, "transports" to transports, "default_is_vpn" to defaultIsVpn,
@@ -61,7 +57,7 @@ data class FoxNetFacts(
         "uid_blocked" to uidBlocked, "legacy_blocked" to legacyBlocked, "restrict_background" to restrictBackground?.toLong(),
         "importance" to importance?.toLong(), "standby_bucket" to standbyBucket?.toLong(), "power_save" to powerSave,
         "device_idle" to deviceIdle, "proxy" to proxy, "dns" to dns, "dns_error" to dnsError,
-        "tcp4" to tcp4, "tcp6" to tcp6, "https" to https, "redirect_hosts" to redirectHosts,
+        "tcp4" to tcp4, "tcp6" to tcp6,
     )
 }
 
@@ -72,7 +68,6 @@ object FoxNetVerdict {
     const val OWN_VPN = "DEFAULT_IS_OWN_VPN"
     const val DNS = "DNS_FAILED"
     const val TCP = "TCP_FAILED"
-    const val HTTPS = "HTTPS_FAILED"
 
     private const val IMPORTANCE_FOREGROUND_SERVICE = 125
 
@@ -90,7 +85,6 @@ object FoxNetVerdict {
         f.defaultIsOwnVpn -> OWN_VPN
         f.dnsError != null || f.dns.isEmpty() -> DNS
         f.tcp4 != "ok" && f.tcp6 != "ok" -> TCP
-        f.https?.startsWith("ok") != true -> HTTPS
         else -> OK
     }
 
@@ -106,38 +100,20 @@ object FoxNetVerdict {
     }
 }
 
-/// P1.4 pre-request gate of [FoxCoreDownloader]: answers NO_NETWORK /
-/// UID_BLOCKED from system state, or null to go ahead. Pure decision in
-/// [judge]; Android facts from [android].
-fun interface FoxNetGate {
-    fun check(): FoxDownloadException?
-
-    companion object {
-        fun judge(hasDefaultNetwork: Boolean, uidBlocked: Boolean?, importance: Int?, standbyBucket: Int?): FoxDownloadException? {
-            val ctx = listOfNotNull(importance?.let { "importance=$it" }, standbyBucket?.let { "standby_bucket=$it" }).joinToString(" ")
-            return when {
-                uidBlocked == true -> FoxDownloadException(
-                    FoxDownloadException.Kind.UID_BLOCKED,
-                    "UID_BLOCKED: the system blocks this app's network ($ctx); run the download while the app is in the foreground or from a network job",
-                )
-                !hasDefaultNetwork -> FoxDownloadException(FoxDownloadException.Kind.NO_NETWORK, "NO_NETWORK: no default network for this app ($ctx)")
-                else -> null
-            }
-        }
-
-        fun android(ctx: Context): FoxNetGate = FoxNetGate {
-            val cm = ctx.getSystemService(ConnectivityManager::class.java)
-            val imp = runCatching { ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance }.getOrNull()
-            val bucket = if (Build.VERSION.SDK_INT >= 28) runCatching { ctx.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket }.getOrNull() else null
-            judge(cm?.activeNetwork != null, FoxNetDiag.blockedNow(cm), imp, bucket)
-        }
-    }
-}
-
-/// Android collector: runs in the app process (debug netdiag + downloader
-/// error reports). Blocking; never on the main thread.
+/// Android collector: runs in the app process (debug netdiag; M3: the core
+/// download it used to explain is gone, the network facts stay for the
+/// future protocol's diagnostics). Blocking; never on the main thread.
 object FoxNetDiag {
-    fun collect(ctx: Context, host: String = "github.com", httpsUrl: String? = null, timeoutMs: Int = 5_000): FoxNetFacts {
+    /// TCP connect failure class (was FoxDownloadException.ofConnect).
+    fun connectKind(e: IOException): String = when (e) {
+        is java.net.UnknownHostException -> "DNS"
+        is java.net.SocketTimeoutException -> "CONNECT_TIMEOUT"
+        is java.net.NoRouteToHostException -> "NETWORK"
+        is java.net.ConnectException -> if ((e.message ?: "").contains("refused", true)) "CONNECT_REFUSED" else "NETWORK"
+        else -> "NETWORK"
+    }
+
+    fun collect(ctx: Context, host: String = "github.com", timeoutMs: Int = 5_000): FoxNetFacts {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         val net: Network? = cm?.activeNetwork
         val caps = net?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
@@ -174,19 +150,8 @@ object FoxNetDiag {
                 Socket().use { s -> s.connect(InetSocketAddress(it, 443), timeoutMs) }
                 "ok"
             } catch (e: IOException) {
-                FoxDownloadException.ofConnect(e, URL("https://$host/")).let { x -> "${x.kind}: ${e.message}" }
+                "${connectKind(e)}: ${e.message}"
             }
-        }
-        var https: String? = null
-        var chain = emptyList<String>()
-        if (httpsUrl != null) {
-            val d = FoxCoreDownloader(maxAttempts = 1)
-            https = try {
-                "ok ${d.fetchSmall(httpsUrl, FoxManifestVerifier.MAX_MANIFEST_BYTES).size} bytes"
-            } catch (e: FoxDownloadException) {
-                "${e.kind}: ${e.message}"
-            }
-            chain = d.lastChain
         }
         return FoxNetFacts(
             hasDefaultNetwork = net != null,
@@ -207,8 +172,6 @@ object FoxNetDiag {
             dnsError = dnsError,
             tcp4 = tcp(dns.firstOrNull { it is Inet4Address }),
             tcp6 = tcp(dns.firstOrNull { it is Inet6Address }),
-            https = https,
-            redirectHosts = chain,
         )
     }
 

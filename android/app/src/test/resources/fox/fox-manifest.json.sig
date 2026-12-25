@@ -1,1 +1,0 @@
-{"alg":"ECDSA_P256_SHA256","key_id":"fox-71e4a0bd89bc0142","sig":"MEUCIQC7wZGeaeDmzpbN+oAusiFxKjoCHpIXtr4oBMKMwQQpaQIgTAr5b9p+Z+CAJnEwDm+BLAM53gcTw5Zspf7ii/6gLB0="}

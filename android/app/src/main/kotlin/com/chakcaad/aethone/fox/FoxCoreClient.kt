@@ -40,6 +40,13 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
 
     private val app = context.applicationContext
+
+    /// M3: the dynamic store's leftovers are migrated once per main process
+    /// before Fox is used (FoxLegacyMigration; history kept, binaries freed).
+    val migration: FoxLegacyMigration.Report? = FoxFeature.migrateLegacyOnce(app)
+
+    /// Crash-loop guard for this app build (replaces quarantine/rollback).
+    val health: FoxCoreHealth = FoxFeature.health(app)
     private val component = ComponentName(app.packageName, FoxCoreService::class.java.name)
     private val link = FoxLink()
     private val callLock = ReentrantLock(true)
@@ -301,11 +308,12 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         }
     }
 
-    /// P1.5: a :fox that is still warm from an earlier session may hold a
-    /// DIFFERENT core (a Go runtime cannot be unloaded) and then answers
-    /// E_RESTART_REQUIRED. Retire it and load once more in a fresh process —
-    /// exactly one restart, never a loop.
+    /// Loads the bundled core in :fox. E_RESTART_REQUIRED cannot normally
+    /// happen with a bundled core (an app update restarts every process); it
+    /// is still handled defensively: retire once and load in a fresh process —
+    /// exactly one restart, never a loop. Refused while [health] holds Fox off.
     fun load(): Reply {
+        if (health.held()) return Reply(false, null, "${FoxFailurePolicy.E_HELD}: Fox is held off for this app build after repeated core failures", -1)
         val r = call(FoxIpc.MSG_LOAD)
         if (r.ok || !FoxExitReason.needsRestart(r.error)) return r
         shutdown()
@@ -346,14 +354,14 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         return info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || info.reason == ApplicationExitInfo.REASON_CRASH
     }
 
-    /// Health check of the ACTIVE core in :fox: load (all load checks +
-    /// System.load + api/version match; a warm :fox holding another core is
-    /// restarted by [load]), start a listener on an ephemeral loopback port
-    /// with random credentials, confirm with status, stop. Success releases
-    /// the link and keeps the process warm; failure retires the process. Success marks the store healthy; a
-    /// failure is classified and handed to [FoxCoreStore.reportFailure]
-    /// (FoxFailurePolicy) — no blanket blacklist.
-    fun healthCheck(store: FoxCoreStore): Reply {
+    /// Health check of the BUNDLED core in :fox: load (System.loadLibrary +
+    /// core_api/version contract), start a listener on an ephemeral loopback
+    /// port with random credentials, confirm with status, stop. Success
+    /// releases the link and keeps the process warm for [FoxWarmIdle.TTL_MS];
+    /// failure retires the process. The result is recorded in [health]
+    /// (crash-loop guard); system kills and network problems never count.
+    fun healthCheck(): Reply {
+        if (health.held()) return Reply(false, null, "${FoxFailurePolicy.E_HELD}: Fox is held off for this app build after repeated core failures", -1)
         if (service != null) shutdown() // waits until that process is gone
         if (!bind()) return Reply(false, null, bindError(), -1)
         val steps = listOf(
@@ -382,10 +390,10 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
             warm.onGone()
         }
         if (last.ok) {
-            store.markHealthy()
+            runCatching { health.markHealthy() }
         } else {
             val failure = FoxFailurePolicy.classify(last.error, last.serviceDied, if (last.serviceDied) lastExitWasCrash() else null)
-            if (failure != null) store.reportFailure(failure)
+            if (failure != null) runCatching { health.report(failure) }
         }
         return last
     }

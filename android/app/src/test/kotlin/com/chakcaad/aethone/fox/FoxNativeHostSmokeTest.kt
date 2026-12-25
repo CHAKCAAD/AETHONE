@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 
 /// HOST smoke test of the real JNI shim + Go runtime of libfoxcore, built for
 /// the build machine (linux, `go build -tags foxjni -buildmode=c-shared`) and
-/// loaded into this JVM through [FoxNative.load] — the same Kotlin
+/// loaded into this JVM through [FoxNative.loadForHostTest] — the same Kotlin
 /// declarations the :fox process uses. It proves the JNI symbol names,
 /// string marshalling and the SOCKS listener; it does NOT prove Android
 /// (bionic, SELinux, app-data dlopen) — that is the device PoC.
@@ -30,7 +30,7 @@ class FoxNativeHostSmokeTest {
     @Test fun jniRoundTrip() {
         val lib = System.getProperty("fox.hostlib")
         assumeTrue("fox.hostlib not set", lib != null)
-        FoxNative.load(File(lib!!))
+        FoxNative.loadForHostTest(File(lib!!))
         assertEquals(1, FoxNative.nativeApiLevel())
         assertTrue(FoxNative.nativeVersion().isNotEmpty())
 

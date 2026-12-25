@@ -9,7 +9,6 @@ import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.URL
 
 /// Fox Milestone-1 proof-of-concept driver — DEBUG SOURCE SET ONLY.
 ///
@@ -22,16 +21,16 @@ import java.net.URL
 /// adb shell setprop debug.aethone.foxpoc 1
 /// adb shell am broadcast -a com.chakcaad.aethone.FOX_POC -n com.chakcaad.aethone.da/com.chakcaad.aethone.fox.FoxPocReceiver --es cmd <cmd> [extras]
 ///
-/// cmd: enable | disable | install [--es manifest_url U --es sig_url U] |
+/// cmd: enable | disable | core (bundled library: path, size, sha256, abi) |
+///      migrate (M3 legacy dynamic-store migration report) |
 ///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
-///      stop | shutdown | health | rollback | state | link | remove |
+///      stop | shutdown | health | state | link |
+///      concurrent [--ei n 8] (n parallel status calls on one started session) |
+///      clearhold (clear the crash-loop hold of this app build) |
 ///      [--es nonce N on any cmd: RESULT line carries n=N (P1.5 harness)] |
 ///      ping (receiver alive + pid/importance/standby bucket/uid_blocked, no side effects) |
 ///      bindinfo (component, manifest registration, caller state, :fox pids) |
-///      netdiag [--es manifest_url U] (this UID's network: DNS, TCP 443, real
-///        downloader HTTPS fetch + redirect chain, blocked/foreground state) |
-///      discard (retire the local active copy like an integrity failure:
-///        trust state kept, nothing rejected)
+///      netdiag [--es host H] (this UID's network: DNS, TCP 443, blocked/foreground state)
 /// Output: logcat tag AethoneFoxPoc, one line `RESULT <cmd> <json>` per command.
 class FoxPocReceiver : BroadcastReceiver() {
     companion object {
@@ -39,11 +38,6 @@ class FoxPocReceiver : BroadcastReceiver() {
         private const val TAG = "AethoneFoxPoc"
         @Volatile private var client: FoxCoreClient? = null
         @Volatile private var session: FoxSession? = null
-        private val NET_KINDS = setOf(
-            FoxDownloadException.Kind.DNS, FoxDownloadException.Kind.CONNECT_REFUSED,
-            FoxDownloadException.Kind.CONNECT_TIMEOUT, FoxDownloadException.Kind.NETWORK, FoxDownloadException.Kind.TLS,
-            FoxDownloadException.Kind.NO_NETWORK, FoxDownloadException.Kind.UID_BLOCKED,
-        )
 
         /// Process state the acceptance harness gates on (P1.4): importance
         /// 100 = foreground; standby bucket; this UID blocked from network.
@@ -107,49 +101,39 @@ class FoxPocReceiver : BroadcastReceiver() {
     private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to r.json, "error" to r.error)
 
     private fun run(app: Context, cmd: String, intent: Intent) {
-        val store = FoxFeature.store(app)
         when (cmd) {
             "ping" -> result(cmd, linkedMapOf<String, Any?>("ok" to true) + procState(app))
             // P1.4 (A10): exact component, manifest registration, caller state, :fox pids.
             "bindinfo" -> result(cmd, linkedMapOf<String, Any?>("ok" to true, "diag" to client(app).bindDiagnostics(), "last_bind" to client(app).lastBind?.toString()) + procState(app))
             "netdiag" -> {
-                val mUrl = intent.getStringExtra("manifest_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json"
-                val f = FoxNetDiag.collect(app, URL(mUrl).host, mUrl)
+                val f = FoxNetDiag.collect(app, intent.getStringExtra("host") ?: "github.com")
                 val v = FoxNetVerdict.of(f)
                 result(cmd, linkedMapOf<String, Any?>("ok" to (v == FoxNetVerdict.OK), "verdict" to v, "hints" to FoxNetVerdict.hints(f)) + f.toMap())
             }
-            "discard" -> result(cmd, mapOf("ok" to store.discardLocalCopy(), "active" to store.active()?.toMap(), "trust" to store.trustState().toString()))
             "enable" -> result(cmd, mapOf("ok" to FoxFeature.setEnabled(app, true), "enabled" to FoxFeature.enabled(app)))
             "disable" -> {
                 client?.let { runCatching { it.shutdown() } }
                 FoxFeature.setEnabled(app, false)
                 result(cmd, mapOf("ok" to true, "enabled" to FoxFeature.enabled(app)))
             }
-            "install" -> {
-                if (!FoxFeature.enabled(app)) return result(cmd, mapOf("ok" to false, "error" to "feature disabled"))
-                val mUrl = intent.getStringExtra("manifest_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json"
-                val sUrl = intent.getStringExtra("sig_url") ?: "${FoxDebugKeys.POC_BASE}/fox-manifest.json.sig"
-                val verifier = FoxManifestVerifier(FoxDebugKeys.TEST, FoxPinnedKeys.REVOKED, FoxPinnedKeys.SUPPORTED_CORE_API)
-                val pipeline = FoxCorePipeline(store, verifier, FoxCoreDownloader(netGate = FoxNetGate.android(app)))
-                val before = procState(app)
-                val device = FoxFeature.device(app)
-                val connected = session != null
-                val t0 = System.currentTimeMillis()
-                val out = try {
-                    pipeline.run(mUrl, sUrl, device, { connected })
-                } catch (e: FoxDownloadException) {
-                    // Distinct cause (DNS / refused / timeout / TLS / HTTP / policy /
-                    // hash) plus what this UID's network looks like right now.
-                    val f = if (e.kind in NET_KINDS) FoxNetDiag.collect(app, URL(mUrl).host) else null
-                    return result(cmd, linkedMapOf<String, Any?>(
-                        "ok" to false, "error" to "FoxDownloadException(${e.kind}): ${e.message}", "proc_before" to before,
-                        "net_verdict" to f?.let { FoxNetVerdict.of(it) }, "net_hints" to f?.let { FoxNetVerdict.hints(it) },
-                        "net" to f?.toMap(),
-                    ))
-                }
-                result(cmd, linkedMapOf("ok" to true, "outcome" to out.toString(), "ms" to (System.currentTimeMillis() - t0), "device" to device.toString(), "proc_before" to before))
+            // M3: the bundled library as this install sees it (read in the
+            // MAIN process; nothing is loaded here).
+            "core" -> result(cmd, coreInfo(app))
+            "migrate" -> {
+                val c = client(app) // runs the once-per-process migration
+                result(cmd, linkedMapOf("ok" to (c.migration != null), "report" to c.migration?.toMap(), "legacy" to legacyFiles(app)))
             }
-            "health" -> result(cmd, reply(client(app).healthCheck(store)) + ("store_active" to store.active()?.toMap()))
+            "health" -> {
+                val c = client(app)
+                val t0 = System.currentTimeMillis()
+                val r = c.healthCheck()
+                result(cmd, reply(r) + ("ms" to (System.currentTimeMillis() - t0)) + ("health" to healthMap(c)))
+            }
+            "clearhold" -> {
+                val c = client(app)
+                c.health.clearHold()
+                result(cmd, mapOf("ok" to true, "health" to healthMap(c)))
+            }
             "load" -> {
                 val c = client(app)
                 if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to c.bindError()))
@@ -165,6 +149,7 @@ class FoxPocReceiver : BroadcastReceiver() {
                 result(cmd, reply(r))
             }
             "status" -> result(cmd, reply(client(app).status()))
+            "concurrent" -> result(cmd, concurrent(app, intent.getIntExtra("n", 8).coerceIn(2, 32)))
             "stop" -> {
                 val r = client(app).stop()
                 session = null
@@ -195,35 +180,60 @@ class FoxPocReceiver : BroadcastReceiver() {
                     )
                 })
             }
-            "rollback" -> result(cmd, mapOf("ok" to true, "restored" to store.rollback()?.toMap(), "staged_again" to store.pending()?.toMap()))
-            // Device acceptance: drop every downloaded core but KEEP the trust
-            // state (max_serial floor, revoked keys, rejections). M2.0b: before,
-            // this deleted the whole store root and reset max_serial to 0.
-            "remove" -> {
-                client?.let { runCatching { it.shutdown() } }
-                session = null
-                val ok = runCatching { store.removeAllCores() }.isSuccess
+            "link" -> result(cmd, mapOf("state" to client(app).state().name, "connected" to client(app).isConnected()))
+            "state" -> {
+                val c = client(app)
                 result(
                     cmd,
                     linkedMapOf(
-                        "ok" to ok, "store_exists" to FoxFeature.storeRoot(app).exists(), "cores_present" to store.coresPresent(),
-                        "active" to store.active()?.toMap(), "trust" to store.trustState().toString(),
+                        "enabled" to FoxFeature.enabled(app), "debuggable" to FoxFeature.debuggable(app),
+                        "release_ready" to FoxBundledCore.RELEASE_READY, "core" to coreInfo(app),
+                        "health" to healthMap(c), "legacy" to legacyFiles(app), "link" to c.state().name,
                     ),
                 )
             }
-            "link" -> result(cmd, mapOf("state" to client(app).state().name, "connected" to client(app).isConnected()))
-            "state" -> result(
-                cmd,
-                linkedMapOf(
-                    "enabled" to FoxFeature.enabled(app), "active" to store.active()?.toMap(), "previous" to store.previous()?.toMap(),
-                    "pending" to store.pending()?.toMap(), "trust" to store.trustState().toString(),
-                    "active_verifies" to (store.activeForLoad() != null),
-                    "load_check" to store.verifyForLoad().toString(),
-                    "active_read_only" to store.active()?.let { !store.fileOf(it).canWrite() },
-                ),
-            )
             else -> result(cmd, mapOf("ok" to false, "error" to "unknown cmd"))
         }
+    }
+
+    private fun coreInfo(app: Context): Map<String, Any?> = when (val l = FoxBundledCore.locate(app.applicationInfo.nativeLibraryDir)) {
+        is FoxBundledCore.Located.Missing -> linkedMapOf("ok" to false, "error" to "${FoxFailurePolicy.E_NO_CORE}: ${l.detail}")
+        is FoxBundledCore.Located.Present -> linkedMapOf(
+            "ok" to true, "path" to l.file.absolutePath, "size" to l.file.length(),
+            "sha256" to runCatching { FoxBytes.hex(java.security.MessageDigest.getInstance("SHA-256").digest(l.file.readBytes())) }.getOrNull(),
+            "writable_by_app" to l.file.canWrite(), "abi" to (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+            "expected_version" to FoxBundledCore.EXPECTED_VERSION, "expected_api" to FoxBundledCore.EXPECTED_CORE_API.toLong(),
+        )
+    }
+
+    private fun healthMap(c: FoxCoreClient): Map<String, Any?> = c.health.record().let {
+        linkedMapOf("key" to it.key, "load_failures" to it.loadFailures.toLong(), "crashes" to it.crashes.toLong(), "held" to it.held, "healthy_checks" to it.healthyChecks.toLong())
+    }
+
+    /// The fox store dir as it is now (names + sizes, never contents).
+    private fun legacyFiles(app: Context): List<String> {
+        val root = FoxFeature.storeRoot(app)
+        return root.walkTopDown().filter { it != root }.map { "${it.relativeTo(root).path}${if (it.isDirectory) "/" else " ${it.length()}"}" }.toList()
+    }
+
+    /// [n] status calls from [n] threads at once on the CURRENT session:
+    /// FoxCoreClient serialises them (one in flight); every call must answer
+    /// OK from the SAME :fox pid (no second process, no lost reply).
+    private fun concurrent(app: Context, n: Int): Map<String, Any?> {
+        val c = client(app)
+        if (session == null) return mapOf("ok" to false, "error" to "no session; run start")
+        val replies = java.util.Collections.synchronizedList(ArrayList<FoxCoreClient.Reply>())
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val t0 = System.currentTimeMillis()
+        val threads = (1..n).map { Thread({ gate.await(); replies += c.status() }, "fox-conc-$it").apply { start() } }
+        gate.countDown()
+        threads.forEach { it.join(30_000) }
+        val pids = replies.map { it.pid }.toSet()
+        val ok = replies.size == n && replies.all { it.ok } && pids.size == 1
+        return linkedMapOf(
+            "ok" to ok, "n" to n.toLong(), "answered" to replies.size.toLong(), "ok_count" to replies.count { it.ok }.toLong(),
+            "pids" to pids.map { it.toLong() }, "errors" to replies.mapNotNull { it.error }.distinct(), "ms" to (System.currentTimeMillis() - t0),
+        )
     }
 
     private fun readN(ins: InputStream, n: Int): ByteArray {

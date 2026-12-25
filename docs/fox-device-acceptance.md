@@ -1,6 +1,10 @@
 # Fox — device acceptance matrix (Phase 1.1)
 
-Script: `scripts/device-test/fox-acceptance.sh` (`APK=<debug apk>`), after the
+> **M3 (2026-12-25):** the dynamic-core rows below are history. Bundled builds use
+> `scripts/device-test/fox-bundled-acceptance.sh` (rows B1–B14, see docs/fox-provider.md §M3);
+> `fox-acceptance.sh` / `fox-poc.sh` were removed with the download path.
+
+Script (dynamic era): `scripts/device-test/fox-acceptance.sh` (`APK=<debug apk>`), after the
 M1 proof points of `scripts/device-test/fox-poc.sh`. Every cell below is
 **NOT TESTED** — no device was available in the P1.1 sandbox. Fill each cell
 with PASS / FAIL / SKIP from the script log of that device.

@@ -14,19 +14,21 @@ import android.os.RemoteException
 import android.util.Log
 import java.security.SecureRandom
 
-/// Hosts the downloaded Fox core in the dedicated ":fox" process
-/// (AndroidManifest: android:process=":fox", exported=false).
+/// Hosts the BUNDLED Fox core (lib/<abi>/libfoxcore.so, M3) in the dedicated
+/// ":fox" process (AndroidManifest: android:process=":fox", exported=false).
 ///
-/// Why a separate process: a Go runtime cannot be unloaded, so replacing the
-/// core = kill this process; a core crash cannot take down the VPN service,
-/// zeptun or libaether in the main process; no second Go runtime shares a
-/// process with them.
+/// Why a separate process (kept in M3, see docs/fox-provider.md §M3):
+///  * libaether is a Go c-shared library loaded IN the main process; a second
+///    Go runtime (libfoxcore) in the same process is not a supported Go
+///    configuration (two runtimes, two signal handler sets);
+///  * a core crash or hang cannot take down the VPN service, zeptun or
+///    libaether;
+///  * a Go runtime cannot be unloaded: ending this process is the only way to
+///    give its memory back when Fox is idle (FoxWarmIdle).
 ///
-/// Same UID: ":fox" is a process of the same app, so it runs under AETHONE's
-/// uid, SELinux domain and private storage. It is NOT a security boundary
-/// against the core — a malicious core has the app's full privileges. The
-/// boundary is the signed manifest + the load checks of
-/// [FoxCoreStore.verifyForLoad] (hash re-check immediately before System.load).
+/// Same UID: ":fox" is a process of the same app (uid, SELinux domain,
+/// private storage). It is NOT a security boundary against the core; the
+/// boundary is the APK signature covering the bundled library.
 ///
 /// IPC: a bound [Messenger] whose Handler runs on ONE thread, so requests are
 /// executed strictly in order. Requests carry arg1 = request id, arg2 = link
@@ -168,8 +170,8 @@ class FoxCoreService : Service() {
                     out.putBoolean(KEY_OK, stopped)
                     if (!stopped) out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: listener still open; killing anyway")
                     reply(replyTo!!, msg, out)
-                    // The Go runtime cannot be unloaded: the process ends so the
-                    // next bind starts clean (and can load another version).
+                    // The Go runtime cannot be unloaded: the process ends so its
+                    // memory is returned; the next bind starts a clean process.
                     // P1.5: not on a timer racing the unbind — after onDestroy
                     // (see FoxRetire), with one bounded fallback.
                     if (retire.onShutdownRequested() == FoxRetire.Action.ARM_FALLBACK) {
@@ -179,8 +181,8 @@ class FoxCoreService : Service() {
                 }
             }
         } catch (t: UnsatisfiedLinkError) {
-            // The platform/linker refused the downloaded library (deterministic
-            // for these bytes: read-only rule, SELinux, missing symbol …).
+            // The platform/linker refused the bundled library (deterministic
+            // for this APK: wrong ABI packaged, missing symbol, SELinux …).
             fail(out, FoxFailurePolicy.E_LOAD, t)
         } catch (t: Throwable) {
             fail(out, null, t)
@@ -200,33 +202,25 @@ class FoxCoreService : Service() {
     private fun requireLoaded() = check(FoxNative.loadedPath != null) { "${FoxFailurePolicy.E_IPC}: core not loaded" }
 
     private fun load(out: Bundle) {
-        val store = FoxCoreStore(FoxFeature.storeRoot(this))
-        val loaded = FoxNative.loadedPath
-        // Every load check (path, symlink, read-only, size, SHA-256, ELF) runs
-        // here, immediately before System.load.
-        when (val chk = store.verifyForLoad()) {
-            is FoxCoreStore.LoadCheck.Refused -> throw IllegalStateException("${chk.code}: ${chk.detail}")
-            is FoxCoreStore.LoadCheck.Ok -> {
-                val (entry, file) = chk
-                if (loaded != null && loaded != file.absolutePath) {
-                    // A different core is already mapped: never replaced in-process.
-                    throw IllegalStateException("${FoxFailurePolicy.E_RESTART}: restart :fox to switch cores")
-                }
-                val fresh = loaded == null
-                FoxNative.load(file)
-                val version = FoxNative.nativeVersion()
-                val api = FoxNative.nativeApiLevel()
-                if (api != entry.coreApi) throw IllegalStateException("${FoxFailurePolicy.E_API}: core_api $api != manifest ${entry.coreApi}")
-                if (version != entry.version) throw IllegalStateException("${FoxFailurePolicy.E_API}: version $version != manifest ${entry.version}")
-                out.putBoolean(KEY_OK, true)
-                out.putString(
-                    KEY_JSON,
-                    com.chakcaad.aethone.shield.MiniJson.write(
-                        linkedMapOf("version" to version, "api" to api.toLong(), "serial" to entry.serial, "abi" to entry.abi, "sha256" to entry.sha256, "fresh_load" to fresh),
-                    ),
-                )
-            }
+        val file = when (val l = FoxBundledCore.locate(applicationInfo.nativeLibraryDir)) {
+            is FoxBundledCore.Located.Missing -> throw IllegalStateException("${FoxFailurePolicy.E_NO_CORE}: ${l.detail}")
+            is FoxBundledCore.Located.Present -> l.file
         }
+        val fresh = FoxNative.loadedPath == null
+        FoxNative.loadBundled(file)
+        val version = FoxNative.nativeVersion()
+        val api = FoxNative.nativeApiLevel()
+        FoxBundledCore.contractProblem(api, version)?.let { throw IllegalStateException(it) }
+        out.putBoolean(KEY_OK, true)
+        out.putString(
+            KEY_JSON,
+            com.chakcaad.aethone.shield.MiniJson.write(
+                linkedMapOf(
+                    "version" to version, "api" to api.toLong(), "bundled" to true, "path" to file.absolutePath,
+                    "abi" to (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""), "fresh_load" to fresh,
+                ),
+            ),
+        )
     }
 
     private fun json(out: Bundle, s: String) {

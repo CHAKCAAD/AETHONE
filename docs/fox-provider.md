@@ -537,3 +537,115 @@ them the per-runner AGP debug key is used as before. The build report records
 `debug_key` and `signer_sha256`. Never a release key; release signing is
 unchanged.
 
+
+## M3 — bundled core (2026-12-25, branch `fox-bundled-core`)
+
+Owner decision: Fox ships **inside the APK like the other engines**. No core
+download, no manifest, no runtime signature check, no on-device core store.
+This replaces §1 "Delivery" / "Trust" and the download half of §2.
+
+### What the bundled design is
+
+| Topic | M3 |
+|---|---|
+| Bytes | `lib/<abi>/libfoxcore.so` for arm64-v8a, armeabi-v7a, x86_64 — exactly the `v0.1.0-poc.2` release assets (source `AETHONE-fox-core@a2be007b`), sha256 + size pinned in `android/fox-core.lock` (arm64 `81e0addc…` = the bytes the P1.5 device run loaded). |
+| Build | `scripts/stage-fox-core.sh <abi>` (fail-closed: allow-listed URL, size, sha256; nothing unverified is left in jniLibs) after the four other cores in `android-debug.yml`; the APK gate checks `lib/<abi>/libfoxcore.so` is present and byte-identical to the lock. |
+| Install | `useLegacyPackaging = true` (unchanged): PackageManager extracts the library into the read-only `nativeLibraryDir` at install/update. First use needs no network. |
+| Integrity | APK signature (verified by the system at install/update) + build-time pin. The library is not writable by the app uid (acceptance B4 checks it on the device). No runtime re-hash: it would re-check what the system guarantees. |
+| Update | The core changes only with an app update (new lock + `FoxBundledCore.EXPECTED_VERSION`). An update replaces the library atomically and restarts every app process, so no in-process core switch exists any more. |
+| Loading | `System.loadLibrary("foxcore")` in `:fox`, then the contract check (`core_api == 1`, `version == EXPECTED_VERSION`). |
+| Release gate | `FoxBundledCore.RELEASE_READY = false`: a release build cannot turn Fox on because the bundled core is still the M1 PoC (authenticated loopback SOCKS5 only; it does **not** talk to Mozilla). Debug builds can. Flip only with a core that has the real protocol, its UI/engine wiring and device acceptance. |
+
+### Process architecture: kept, and why
+
+`:fox` stays a separate process, `FoxWarmIdle` keeps its 120 s bound:
+
+1. **Two Go runtimes.** `libaether` is a Go c-shared library loaded in the
+   main process; loading a second Go c-shared runtime (libfoxcore) into the
+   same process is not a supported Go configuration (each has its own
+   scheduler and installs its own signal handlers). In-process would be the
+   simpler design only if Fox were not Go.
+2. **Crash isolation.** A core crash or hang ends `:fox`, not the VPN service
+   or the other engines.
+3. **Memory.** A Go runtime cannot be unloaded; exiting `:fox` is the only way
+   to return its ~49–53 MB PSS (P1.5.1 measurement) when Fox is idle. That is
+   what the 120 s warm window bounds.
+
+What became simpler: no core switching inside a warm process (the
+E_RESTART_REQUIRED path is defensive only), no rollback/quarantine.
+
+### Removed with the dynamic path (reviewed, still in git history)
+
+`FoxCoreDownloader`, `FoxCorePipeline`, `FoxManifest`, `FoxManifestVerifier`,
+`FoxPinnedKeys`, `FoxCoreStore`, `FoxElf`, debug `FoxDebugKeys`, their tests
+and fixtures, and the debug receiver commands `install`, `rollback`, `remove`,
+`discard`. `scripts/device-test/fox-acceptance.sh` and `fox-poc.sh` (dynamic
+rows) are replaced by `fox-bundled-acceptance.sh`. The signing tooling stays in
+the core repo (`tools/foxsign`) for a possible future signed-update channel.
+Replacements:
+
+| Dynamic feature | Bundled replacement |
+|---|---|
+| manifest signature + pinned keys + revocation | APK signature + `fox-core.lock` pin + CI gate |
+| anti-downgrade `max_serial` | Android refuses a lower versionCode on `install -r` (without `-d`) |
+| quarantine / bad list / rollback | `FoxCoreHealth` crash-loop guard: 2 load failures or 3 native crashes (no healthy check between) **hold** Fox for this APK (`E_HELD`); a new APK starts clean; system kills / network / account never count |
+| hash + ELF re-check before load | system-extracted read-only library + contract check after load |
+| `netdiag` download fetch | `netdiag` keeps DNS / TCP / blocked-UID facts (no download) |
+
+### Migration of existing installs (`FoxLegacyMigration`)
+
+Only debug (DA) installs ever had a dynamic store (release pins were empty).
+On the first Fox use in the main process, `noBackupFilesDir/fox/`:
+
+* `state.json` (active/previous/pending, `max_serial`, `revoked_key_ids`,
+  `rejected`, `quarantine`, counters) is **moved byte for byte** to
+  `fox/legacy/dynamic-state.json` (atomic rename; a later second copy becomes
+  `dynamic-state.2.json`, never overwritten). It is kept as security history
+  and no longer consulted.
+* `cores/` (downloaded binaries, read-only dirs), `staging/` and
+  `state.json.tmp` are deleted, never following symlinks.
+* `noBackupFilesDir/fox_enabled.flag` and everything outside `fox/` are not
+  touched.
+* State is moved first, binaries deleted second: a crash between leaves only
+  unreferenced binaries for the next run. Idempotent.
+
+The M2.0b `removeAllCores` fix is superseded (there is no `remove` any more),
+so no command can reset the history.
+
+### Size
+
+| | Before | After |
+|---|---|---|
+| APK, per ABI (deflated, legacy packaging) | — | +1.35 MB arm64, +1.39 MB v7a, +1.47 MB x86_64 |
+| Universal debug APK | — | about +4.2 MB |
+| Installed (extracted lib) | 3.46 MB in `no_backup` after a download | 3.46 MB in `nativeLibraryDir` (arm64); the old copy is deleted by the migration |
+
+Figures computed from the pinned files (deflate level 6); the real APK delta is
+NOT measured until CI builds it.
+
+### Tests (M3)
+
+* JVM (`scripts/fox-jvm-tests.sh`): lock ↔ Kotlin expectations, locate,
+  contract, crash-loop guard, migration (real P1.5 layout, idempotence, crash
+  between steps, second history, symlinks), IPC/link/bind/warm-idle/retire
+  suites unchanged.
+* `scripts/stage-fox-core.sh` self-test (wrong bytes, wrong size, foreign URL,
+  unknown ABI, cache still hash-checked).
+* Device: `scripts/device-test/fox-bundled-acceptance.sh` rows B1–B14 (APK
+  pin, update install, nativeLibraryDir + read-only, migration, cold health,
+  warm reuse, 8 concurrent requests, kill -9 recovery, TTL retire, offline
+  first load (opt-in), other engines (NOT TESTED, needs a VPN session),
+  disabled → no load, warm PSS). **Not run on a device yet.**
+
+### Not covered / next
+
+* The core is still the PoC: no Mozilla protocol, so Fox is not usable by end
+  users yet. M4 = vendor the pinned Arman protocol into the core, then UI,
+  engine selection wiring (Dart `lib/`) and hybrid-routing integration.
+* `android-release-arm64.yml` does not stage the core yet: shipping the PoC in
+  release would add ~1.35 MB with no user-visible function. Add the same
+  stage step + gate together with M4. A release APK must then carry the GPL-3.0
+  notice and the corresponding-source offer of the core.
+* The core is not built from source in AETHONE CI (pinned release bytes
+  instead); its go.mod needs Go 1.27.2 while the native-cores job pins Go
+  1.26.3. A reproducible from-source job is a follow-up.
