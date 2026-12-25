@@ -70,6 +70,17 @@ Pass / fail
   downloads failing) is not a pass — fix the precondition and re-run.
 - Report the `STAT lat_*` / `seg_*` lines as the hardware latency
   distribution (n, mean, p95, min, max) next to the runner's — never merged.
+- S3.9.1 (from 8ccfe99 on): every `SAMPLE` line also carries
+  `allowed_after_refused_answer` (must be 0 — a refusal never flips back by
+  itself while the block holds) and `owner_unknown` (quota decisions whose
+  owner lookup found nothing: expected 0 for the test apps; a non-zero value
+  on hardware is a finding — note it, with the sample). The `E2E-persist-*`
+  lines carry `metered_all_apps`, `metered_unflushed` and `never_received`
+  next to `persisted`: copy them into H14 as they are (background traffic of
+  the PC inflates `metered_all_apps`; close other network apps).
+- CPU: the `STAT cost_*` lines are cycle-counted (`QueryProcessCycleTime`);
+  report `cpu_ms` per round (three rounds per case) into H15, never averaged
+  with the runner's.
 
 Cleanup: the harness removes `C:\sdm-e2e`, deletes its own
 `%APPDATA%\aethone\sdm_config.tsv` / `sdm_usage.tsv` and puts the user's
@@ -103,6 +114,9 @@ if `logman query -ets` still lists them.
 | H10 | CPU / RAM of AETHONE during H2 | | | | | |
 | H11 | S3.9.1 harness (§A2): SUMMARY failed= / samples | | | | | |
 | H12 | S3.9.1 latency cross → refused (n / mean / p95 / max) | | | | | |
+| H13 | S3.9.1 refusal holds under rapid reconnects (samples with allowed_after_refused_answer > 0; owner_unknown total) | 0 / 0 | | | | |
+| H14 | S3.9.1 persistence on kill / stop (truth, metered, mem, persisted, metered_unflushed, never_received per variant) | | | | | |
+| H15 | S3.9.1 CPU by cycles (cost_* cpu_ms ×3 per case) and peak working set | | | | | |
 
 Attach: screenshots of the usage page, `sdmQuotaState` JSON (engine block:
 `flushSeconds`, `watchedApps`, `tunRefused`, `ownerUnknown`), the curl outputs.
