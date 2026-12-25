@@ -32,7 +32,7 @@ abstract final class LanternPlatform {
   /// S3.10 (item 16) — Windows reads the owner pid of the client end from
   /// the kernel TCP table (ownprocess_windows.go, fail closed), and the
   /// runner passes the loopback upstream to lantern.exe (lantern_text
-  /// NormalizeUpstream: 127.0.0.1:<port> only). So Android AND Windows run
+  /// NormalizeUpstream: `127.0.0.1:<port>` only). So Android AND Windows run
   /// the hybrids; elsewhere they are refused honestly (platformLimit).
   static bool hybridSupportedOn({required bool android, required bool windows}) =>
       android || windows;

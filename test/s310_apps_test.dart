@@ -4,7 +4,6 @@
 /// pickers (Windows only), and the «Running» filter.
 library;
 
-import 'dart:typed_data';
 
 import 'package:aethone/analytics/traffic_client.dart';
 import 'package:aethone/connection/app_catalog.dart';

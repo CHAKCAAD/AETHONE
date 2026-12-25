@@ -17,6 +17,7 @@ import '../../core/app_assets.dart';
 import '../../core/app_theme.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
+import '../../l10n/s310_strings.dart';
 import '../home/widgets/hero_logo.dart' show ScanRings;
 import '../home/widgets/location_header.dart' show LocationHeader;
 import '../onboarding/login_steps.dart' show LoginFlagButton;
@@ -176,9 +177,8 @@ class SettingRowLayout extends StatelessWidget {
                 ),
                 if (description != null && description!.isNotEmpty) ...[
                   SizedBox(height: 2 * s),
-                  Text(
-                    description!,
-                    textAlign: TextAlign.start,
+                  CollapsibleDescription(
+                    text: description!,
                     style: settingsDescStyle(s),
                   ),
                 ],
@@ -191,6 +191,112 @@ class SettingRowLayout extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// S3.10 (item 7) — a settings description that never breaks the row: a
+/// short one shows whole; a long one ([collapseChars]+) shows its first
+/// line with a small «more» toggle that expands it in place (an animated
+/// reveal; instant under reduced motion). On desktop the collapsed line
+/// also shows the whole text in a hover tooltip. The Text keeps the WHOLE
+/// string (only its painting is clipped), so a screen reader always reads
+/// it all, and the toggle says what it does («Show / Hide description»).
+class CollapsibleDescription extends StatefulWidget {
+  const CollapsibleDescription({super.key, required this.text, required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  /// From this many characters on, the description starts collapsed.
+  static const int collapseChars = 72;
+
+  /// Test seam: forces every description open (or collapsible) regardless
+  /// of length.
+  @visibleForTesting
+  static bool? debugAlwaysExpanded;
+
+  static bool collapsible(String text) =>
+      !(debugAlwaysExpanded ?? false) && text.characters.length >= collapseChars;
+
+  @override
+  State<CollapsibleDescription> createState() => _CollapsibleDescriptionState();
+}
+
+class _CollapsibleDescriptionState extends State<CollapsibleDescription> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!CollapsibleDescription.collapsible(widget.text)) {
+      return Text(widget.text, textAlign: TextAlign.start, style: widget.style);
+    }
+    final t = S310Strings.of(context);
+    final desktop = AethSwitch.desktopFor(context);
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final ms = reduce ? 0 : MotionScope.of(context).recipe.controlMs;
+    final size = (widget.style.fontSize ?? 12) * 1.5;
+    final body = Text(
+      widget.text,
+      key: const ValueKey('collapsible-desc-text'),
+      textAlign: TextAlign.start,
+      style: widget.style,
+      maxLines: _open ? null : 1,
+      overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+    );
+    // reduced motion / motion off: no animated reveal at all (a zero
+    // AnimatedSize re-dirties itself during layout)
+    Widget text = ms <= 0
+        ? body
+        : AnimatedSize(
+            duration: Duration(milliseconds: ms),
+            curve: Curves.easeOutCubic,
+            alignment: AlignmentDirectional.topStart,
+            child: body,
+          );
+    if (desktop && !_open) {
+      text = Tooltip(
+        message: widget.text,
+        waitDuration: const Duration(milliseconds: 400),
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: text,
+      );
+    }
+    final label = _open ? t.hideDescription : t.showDescription;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: text),
+        Semantics(
+          button: true,
+          expanded: _open,
+          label: label,
+          onTap: () => setState(() => _open = !_open),
+          child: ExcludeSemantics(
+            child: Tooltip(
+              message: label,
+              child: InkResponse(
+                key: const ValueKey('collapsible-desc-toggle'),
+                onTap: () => setState(() => _open = !_open),
+                radius: size,
+                child: Padding(
+                  // a ≥ 32 px pointer / ≥ 40 px touch target around a small glyph
+                  padding: EdgeInsets.symmetric(horizontal: desktop ? 6 : 10, vertical: desktop ? 2 : 6),
+                  child: AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: Duration(milliseconds: ms <= 0 ? 1 : ms),
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: size,
+                      color: widget.style.color ?? AethColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
