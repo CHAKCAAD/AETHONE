@@ -354,6 +354,8 @@ void HandleMethodCall(
     o.location = ArgString(args, "location");
     o.routesFile = ArgString(args, "routesFile");
     o.socksAuthFile = ArgString(args, "socksAuthFile");
+    // S3.10 (item 16) — «Lantern over WARP» on Windows (was ignored).
+    o.upstreamSocks = ArgString(args, "upstream");
     SharedResult shared(std::move(result));
     RunOffPlatformThread([o, shared]() -> std::function<void()> {
       const std::string err = aethone::lantern::Start(o);

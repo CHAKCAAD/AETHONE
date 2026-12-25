@@ -353,12 +353,12 @@ void main() {
           reason: 'WOL: the default route enters Aether');
     });
 
-    test('hybrids: Android only; standalone Lantern keeps Android + '
-        'Windows', () {
+    test('hybrids (S3.10 item 16): Android AND Windows; standalone Lantern '
+        'keeps Android + Windows', () {
       expect(LanternPlatform.hybridSupportedOn(android: true, windows: false),
           isTrue);
       expect(LanternPlatform.hybridSupportedOn(android: false, windows: true),
-          isFalse);
+          isTrue);
       expect(LanternPlatform.hybridSupportedOn(android: false, windows: false),
           isFalse);
       expect(LanternPlatform.supportedOn(android: false, windows: true), isTrue);
@@ -381,6 +381,26 @@ void main() {
               'android/app/src/main/kotlin/com/chakcaad/aethone/AethoneVpnService.kt')
           .readAsStringSync();
       expect(svc, contains('LanternGate.forcesTcpOnly('));
+    });
+
+    test('S3.10 (item 16) — Windows passes the upstream (loopback only), '
+        'and the sidecar has a Windows own-process check', () {
+      final ch = File('windows/runner/engine_channel_windows.cpp')
+          .readAsStringSync();
+      expect(ch, contains('o.upstreamSocks = ArgString(args, "upstream")'));
+      final text = File('desktop_shared/lantern_text.cpp').readAsStringSync();
+      expect(text, contains('"--upstream-socks"'));
+      expect(text, contains('"127.0.0.1:"'));
+      final win = File(
+              'native/lanternbridge/cmd/lanternsidecar/ownprocess_windows.go')
+          .readAsStringSync();
+      expect(win, contains('//go:build windows'));
+      expect(win, contains('GetExtendedTcpTable'));
+      expect(win, contains('os.Getpid()'));
+      final other = File(
+              'native/lanternbridge/cmd/lanternsidecar/ownprocess_other.go')
+          .readAsStringSync();
+      expect(other, contains('!windows'));
     });
 
     test('both Lantern build scripts apply the chain patch after the '

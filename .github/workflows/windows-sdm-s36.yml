@@ -49,6 +49,8 @@ on:
       - "windows/**"
       - "desktop_shared/**"
       - "pubspec.yaml"
+      - "native/lanternbridge/**"
+      - "scripts/build_lantern_windows.sh"
       - "desktop_shared/sdm_*"
       - "desktop_shared/owner_match.*"
       - "desktop_shared/flow_owner_windows.*"
@@ -72,6 +74,7 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.47.9"
+  LANTERN_GO_VERSION: "1.26.10"   # native/lanternbridge go.mod
 
 jobs:
   host:
@@ -98,6 +101,8 @@ jobs:
           g++ $F owner_match_test.cpp ../owner_match.cpp -o /tmp/s6 && /tmp/s6
           # S3.10 (item 5) — the app-icon PNG encoder + an independent decode
           g++ $F icon_png_test.cpp ../icon_png.cpp -o /tmp/s7 && /tmp/s7
+          # S3.10 (item 16) — the lantern.exe argv (loopback upstream only)
+          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. lantern_text_test.cpp ../lantern_text.cpp -o /tmp/s8 && /tmp/s8
           python3 -c "import zlib,struct;d=open('/tmp/icon_png_test.png','rb').read();i=8;z=b''
           while i<len(d):
               n=struct.unpack('>I',d[i:i+4])[0];t=d[i+4:i+8]
@@ -307,3 +312,43 @@ jobs:
         with:
           name: sdm-s391-e2e-log
           path: sdm_e2e.log
+
+  # S3.10 (item 16) — the Lantern ⇄ WARP hybrids on Windows: the sidecar
+  # (patched Radiance, the installer's own script) — linux tests + windows
+  # vet + lantern.exe cross-build (ubuntu), and the sidecar tests NATIVELY on
+  # a Windows runner (the owner-pid own-process check + the chained relay).
+  lantern-sidecar:
+    name: Lantern sidecar — tests + windows/amd64 build (S3.10)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+      - name: build_lantern_windows.sh (go test linux, go vet windows, lantern.exe)
+        shell: bash
+        run: bash scripts/build_lantern_windows.sh --out out/lantern-windows
+
+  lantern-sidecar-windows:
+    name: Lantern sidecar tests on Windows (own-process check, S3.10)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+      - name: go test (patched Radiance, native windows)
+        shell: bash
+        env:
+          LANTERN_TEST_ONLY: "1"
+        run: bash scripts/build_lantern_windows.sh --out out/lantern-windows
