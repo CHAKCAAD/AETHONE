@@ -132,7 +132,7 @@ class RevokeNotice {
       '$title\n$body',
       key: const ValueKey('revoke-notice'),
       tone: AppMessageTone.warning,
-      duration: const Duration(seconds: 8),
+      duration: AppMessage.maxDuration, // S3.11 item 6: was 8 s
     );
   }
 

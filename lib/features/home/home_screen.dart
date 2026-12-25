@@ -611,25 +611,33 @@ class _HomeScreenState extends State<HomeScreen> {
                         // icons live in the bottom row's status disc.
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         failureCaption(context, s),
-                        // The status orb centres in the flex band (it is
-                        // NOT a button in look 3).
+                        // S3.11 item 7 — the orb and the proxy address
+                        // share the flex band: the orb centres in it and the
+                        // chip sits EXACTLY halfway between the orb's bottom
+                        // and the speed-test button's top (layout-driven,
+                        // [Look3OrbBandDelegate]); the orb rises only when
+                        // the gap is too small for the chip.
                         Expanded(
-                          child: Center(
-                            child: _lookThreeOrb(context, s, style),
+                          child: CustomMultiChildLayout(
+                            delegate: Look3OrbBandDelegate(
+                              speedTopInset: Look3OrbBandDelegate.speedTopInsetFor(s),
+                              minGap: 8 * s,
+                            ),
+                            children: [
+                              LayoutId(
+                                id: Look3OrbBandDelegate.orbId,
+                                child: _lookThreeOrb(context, s, style),
+                              ),
+                              LayoutId(
+                                id: Look3OrbBandDelegate.chipId,
+                                child: ProxyAddressChip(
+                                  address: store.visibleProxyAddress,
+                                  style: style,
+                                  padTop: false,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        // S3.10 item 10 — the proxy address rides UNDER the
-                        // orb, above the DOWN/UP row: at the top it sat on
-                        // the map's exit-city tag. Same chip, same copy
-                        // action; the flex band above gives way to it.
-                        ProxyAddressChip(
-                          address: store.visibleProxyAddress,
-                          style: style,
-                        ),
-                        SizedBox(
-                          height: store.visibleProxyAddress == null
-                              ? 0
-                              : 14 * s,
                         ),
                         _LookThreeLower(
                           store: store,
@@ -1104,6 +1112,64 @@ class _CenterConnectButton extends StatelessWidget {
 /// stats row, the flag wheel + country row (look 2's own [LocationHeader],
 /// its flags fully round under look 3) and the bottom row. The vertical
 /// rhythm and the bottom margin are look 2's.
+/// S3.11 item 7 — look 3's flex band: the status orb centred in it, the
+/// proxy address chip centred (both axes) in the gap between the orb's
+/// bottom and the speed-test button's top. The button sits in the stats row
+/// right below the band, vertically centred in it, so its top is
+/// [speedTopInset] below the band's bottom (negative = above it). Nothing
+/// here is a magic offset: every position comes from the measured children
+/// and the band's own height.
+class Look3OrbBandDelegate extends MultiChildLayoutDelegate {
+  Look3OrbBandDelegate({required this.speedTopInset, required this.minGap});
+
+  static const String orbId = 'orb';
+  static const String chipId = 'chip';
+
+  /// The speed button's top below the band's bottom: the stats row is
+  /// [AethGeometry.look3StatChip] tall and centres the button in it; a
+  /// button taller than the row is held to the row's height (its box then
+  /// starts at the row's top: inset 0).
+  static double speedTopInsetFor(double s) {
+    final d = (AethGeometry.look3StatChip - AethGeometry.speedGroupSize) * s / 2;
+    return d > 0 ? d : 0;
+  }
+
+  final double speedTopInset;
+
+  /// The least air above and below the chip.
+  final double minGap;
+
+  @override
+  void performLayout(Size size) {
+    final chip = hasChild(chipId)
+        ? layoutChild(chipId, BoxConstraints(minWidth: size.width, maxWidth: size.width, maxHeight: size.height))
+        : Size.zero;
+    final speedTop = size.height + speedTopInset;
+    // a short window: the orb gives way (a smaller circle, still square)
+    // so the chip keeps its air instead of sitting on the orb
+    final room = chip.height > 0 ? speedTop - chip.height - 2 * minGap : size.height;
+    final side = [size.width, size.height, room].reduce((a, b) => a < b ? a : b);
+    final orb = layoutChild(orbId, BoxConstraints.loose(Size.square(side < 0 ? 0 : side)));
+    var orbTop = (size.height - orb.height) / 2;
+    if (chip.height > 0) {
+      // the orb rises (never above the band) when the gap cannot hold the
+      // chip with [minGap] of air on each side
+      final need = chip.height + 2 * minGap;
+      final maxTop = speedTop - need - orb.height;
+      if (orbTop > maxTop) orbTop = maxTop < 0 ? 0 : maxTop;
+    }
+    positionChild(orbId, Offset((size.width - orb.width) / 2, orbTop));
+    if (hasChild(chipId)) {
+      final orbBottom = orbTop + orb.height;
+      final chipTop = orbBottom + (speedTop - orbBottom - chip.height) / 2;
+      positionChild(chipId, Offset(0, chipTop));
+    }
+  }
+
+  @override
+  bool shouldRelayout(Look3OrbBandDelegate old) => old.speedTopInset != speedTopInset || old.minGap != minGap;
+}
+
 class _LookThreeLower extends StatelessWidget {
   const _LookThreeLower({
     required this.store,

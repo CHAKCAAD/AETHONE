@@ -23,7 +23,12 @@ class ProxyAddressChip extends StatelessWidget {
     super.key,
     required this.address,
     required this.style,
+    this.padTop = true,
   });
+
+  /// S3.11 item 7 — false when a parent layout places the chip itself
+  /// (look 3 centres it in the orb → speed-button gap): no built-in gap.
+  final bool padTop;
 
   /// «127.0.0.1:port», or null = hidden (collapses with the style's tempo;
   /// an instant cut under animations-off).
@@ -49,7 +54,7 @@ class ProxyAddressChip extends StatelessWidget {
     final child = value == null
         ? const SizedBox(width: double.infinity)
         : Padding(
-            padding: EdgeInsets.only(top: 8 * s),
+            padding: EdgeInsets.only(top: padTop ? 8 * s : 0),
             child: Center(child: _chip(context, s, value)),
           );
     final duration = motionDuration(style, MotionDurations.quick);

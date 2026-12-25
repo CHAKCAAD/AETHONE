@@ -204,9 +204,11 @@ void main() {
       'look3-protocol',
     ];
     for (final look in HomeLook.values) {
-      for (final h in [700.0, 874.0, 1000.0]) {
-        testWidgets('${look.name} @402x${h.toInt()}', (t) async {
-          t.view.physicalSize = Size(402, h);
+      // S3.11 item 7: the Windows window too (runner main.cpp opens it at
+      // 420x820; the client area under the title bar, and a resized one)
+      for (final (w, h) in [(402.0, 700.0), (402.0, 874.0), (402.0, 1000.0), (420.0, 780.0), (520.0, 960.0)]) {
+        testWidgets('${look.name} @${w.toInt()}x${h.toInt()}', (t) async {
+          t.view.physicalSize = Size(w, h);
           t.view.devicePixelRatio = 1.0;
           addTearDown(t.view.reset);
           final engine = _Engine();
@@ -263,11 +265,19 @@ void main() {
           }
           expect(checked, greaterThan(0));
           if (look == HomeLook.psiphon) {
-            // under the orb, above the DOWN/UP row
-            expect(r.top,
-                greaterThanOrEqualTo(t.getRect(find.byKey(const ValueKey('look3-orb'))).bottom));
-            expect(r.bottom,
-                lessThanOrEqualTo(t.getRect(find.byKey(const ValueKey('look3-stat-down'))).top));
+            final orb = t.getRect(find.byKey(const ValueKey('look3-orb')));
+            final speed = t.getRect(find.byType(SpeedTestButton).first);
+            // under the orb, above the speed-test button
+            expect(r.top, greaterThanOrEqualTo(orb.bottom));
+            expect(r.bottom, lessThanOrEqualTo(speed.top));
+            // S3.11 item 7 — exactly halfway (±2 px) between the orb's
+            // bottom and the speed button's top, horizontally centred
+            final above = r.top - orb.bottom;
+            final below = speed.top - r.bottom;
+            expect((above - below).abs(), lessThanOrEqualTo(2),
+                reason: 'gap above $above vs below $below (h=$h)');
+            expect((r.center.dx - w / 2).abs(), lessThanOrEqualTo(2));
+            expect((r.center.dx - orb.center.dx).abs(), lessThanOrEqualTo(2));
           }
           expect(t.takeException(), isNull);
           await t.pumpWidget(const SizedBox());

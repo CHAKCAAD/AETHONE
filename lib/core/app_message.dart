@@ -10,9 +10,11 @@
 ///    hairline border, the card radius, the IRANYekanX type and a tone
 ///    disc (info / success = accent, warning, error = the semantic tones),
 ///    all read from the live palette, so day and night both read right;
-///  * AUTO-DISMISSES after [AppMessage.defaultDuration] (longer with an
-///    action, doubled under the platform's accessible navigation); the
-///    countdown pauses while a mouse hovers it;
+///  * AUTO-DISMISSES after [AppMessage.defaultDuration] (an action note
+///    gets [AppMessage.actionDuration]; accessible navigation doubles the
+///    time) — S3.11 item 6: NEVER longer than [AppMessage.maxDuration]
+///    (5 s), whatever a caller asks for; the countdown pauses while a
+///    mouse hovers it (the user is reading it — the only way it stays);
 ///  * dismissed at any time by its close button, a swipe sideways or a
 ///    flick up; a new message replaces the current one (never a queue of
 ///    stale notes);
@@ -38,8 +40,24 @@ abstract final class AppMessage {
   /// A plain note.
   static const Duration defaultDuration = Duration(seconds: 4);
 
-  /// A note that carries an action button (time to reach it).
-  static const Duration actionDuration = Duration(seconds: 7);
+  /// A note that carries an action button (time to reach it). S3.11
+  /// item 6: was 7 s, now the 5 s cap.
+  static const Duration actionDuration = Duration(seconds: 5);
+
+  /// S3.11 item 6 — the longest any message stays on screen by itself
+  /// (owner: «حداکثر ۵ ثانیه»). A longer request is cut to this; a shorter
+  /// one keeps its value.
+  static const Duration maxDuration = Duration(seconds: 5);
+
+  /// The time a message really stays: [requested] (or the default for its
+  /// kind), doubled under accessible navigation, never above [maxDuration].
+  static Duration effectiveDuration({Duration? requested, bool hasAction = false, bool accessible = false}) {
+    var d = requested ?? (hasAction ? actionDuration : defaultDuration);
+    if (accessible) d *= 2;
+    if (d > maxDuration) d = maxDuration;
+    if (d < Duration.zero) d = Duration.zero;
+    return d;
+  }
 
   /// The slide in / out.
   static const Duration transition = Duration(milliseconds: 220);
@@ -78,9 +96,7 @@ abstract final class AppMessage {
     if (overlay == null) return;
     _removeNow();
     final accessible = MediaQuery.maybeAccessibleNavigationOf(context) ?? false;
-    var shown = duration ??
-        (actionLabel != null ? actionDuration : defaultDuration);
-    if (accessible) shown *= 2;
+    final shown = effectiveDuration(requested: duration, hasAction: actionLabel != null, accessible: accessible);
     final cardKey = GlobalKey<_AppMessageCardState>();
     late final OverlayEntry entry;
     entry = OverlayEntry(

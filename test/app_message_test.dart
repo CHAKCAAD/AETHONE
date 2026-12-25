@@ -135,13 +135,15 @@ void main() {
     expect(find.text('Removed'), findsNothing);
   });
 
-  testWidgets('accessible navigation doubles the time on screen', (tester) async {
+  // S3.11 item 6: accessible navigation gives MORE time than the default,
+  // but never more than the 5 s cap (4 s -> 5 s, not 8 s)
+  testWidgets('accessible navigation lengthens the time on screen, up to the 5 s cap', (tester) async {
     await tester.pumpWidget(_app(accessible: true));
     AppMessage.show(_ctx(tester), 'Slow reader');
     await tester.pump();
-    await tester.pump(AppMessage.defaultDuration + const Duration(seconds: 1));
+    await tester.pump(AppMessage.defaultDuration + const Duration(milliseconds: 500));
     expect(find.text('Slow reader'), findsOneWidget);
-    await tester.pump(AppMessage.defaultDuration);
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
     expect(find.text('Slow reader'), findsNothing);
   });
@@ -199,4 +201,42 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  // ---- S3.11 item 6: no message stays longer than 5 s by itself ----
+  group('S3.11 item 6 — 5 s cap', () {
+    test('every kind of message is capped at 5 s; shorter ones keep their value', () {
+      expect(AppMessage.maxDuration, const Duration(seconds: 5));
+      expect(AppMessage.defaultDuration <= AppMessage.maxDuration, isTrue);
+      expect(AppMessage.actionDuration <= AppMessage.maxDuration, isTrue);
+      expect(AppMessage.effectiveDuration(), AppMessage.defaultDuration);
+      expect(AppMessage.effectiveDuration(hasAction: true), const Duration(seconds: 5));
+      expect(AppMessage.effectiveDuration(requested: const Duration(seconds: 8)), const Duration(seconds: 5));
+      expect(AppMessage.effectiveDuration(requested: const Duration(seconds: 3)), const Duration(seconds: 3));
+      // accessible navigation doubles, but never past the cap
+      expect(AppMessage.effectiveDuration(accessible: true), const Duration(seconds: 5));
+      expect(AppMessage.effectiveDuration(requested: const Duration(seconds: 2), accessible: true),
+          const Duration(seconds: 4));
+    });
+
+    testWidgets('a caller asking for 8 s is gone after 5 s', (tester) async {
+      await tester.pumpWidget(_app());
+      AppMessage.show(_ctx(tester), 'Long', duration: const Duration(seconds: 8));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Long'), findsOneWidget);
+      await _advance(tester, const Duration(seconds: 5) + AppMessage.transition * 2);
+      expect(find.text('Long'), findsNothing);
+      expect(AppMessage.isShowing, isFalse);
+    });
+
+    testWidgets('an action message is gone after 5 s too', (tester) async {
+      await tester.pumpWidget(_app());
+      AppMessage.show(_ctx(tester), 'Undo?', actionLabel: 'Undo', onAction: () {});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Undo?'), findsOneWidget);
+      await _advance(tester, const Duration(seconds: 5) + AppMessage.transition * 2);
+      expect(find.text('Undo?'), findsNothing);
+    });
+  });
 }
