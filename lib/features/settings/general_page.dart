@@ -24,6 +24,7 @@ import 'settings_controls.dart';
 import 'settings_screen.dart' show CoreLogPage;
 import 'subpage_frame.dart';
 import '../../core/motion.dart';
+import '../../core/app_message.dart';
 
 class GeneralSettingsPage extends StatefulWidget {
   const GeneralSettingsPage({super.key, required this.store});
@@ -68,10 +69,10 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${AppStrings.of(context).autoStartFailed}: $e'),
-          ),
+        AppMessage.show(
+          context,
+          '${AppStrings.of(context).autoStartFailed}: $e',
+          tone: AppMessageTone.error,
         );
       }
     }
@@ -262,17 +263,8 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Connection details — open the sheet by itself on every
-              // connect (the summary under the status pill always opens it).
-              SettingToggleRow(
-                keyId: 'connection-details-on-connect',
-                icon: AppAssets.iconInformationCircle,
-                title: strings.cdAutoShowTitle,
-                description: strings.cdAutoShowDesc,
-                value: widget.store.showConnectionDetailsOnConnect,
-                onChanged: widget.store.setShowConnectionDetailsOnConnect,
-              ),
-              const SubSectionDivider(),
+              // S3.10 (item 8) — «show connection details on connect» moved
+              // to Appearance & Language (the last section of that page).
               SettingNavRow(
                 keyId: 'core-log',
                 icon: AppAssets.iconInformationCircle,
