@@ -740,7 +740,257 @@ void TestReinitWhileHooksRun() {
 
 }  // namespace
 
+// S3.9 cap watch: the headroom handed to the measuring service is limit -
+// RECORDED use, only for what NearCap would concern (enforcement on, BLOCK,
+// in scope, measured, below the cap, not refused); it never refuses anything
+// by itself (D3) and empties when enforcement goes off
+void TestCapHeadroom() {
+  Controller c;
+  Init(c);
+  World w;
+  CHECK(c.UpsertRule(Block("tg", kTg, 100 * kMB), kNow - kHourMs).empty());
+  w.Set("tg", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty());  // enforcement off (default): nothing watched
+  c.SetSwitches(On(), kNow);
+  w.Run(c);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && h[kTg] == 70 * kMB);
+  CHECK(!c.Refuse(kTg));  // watching is not blocking (D3)
+  // the nearest of two caps of one app
+  CHECK(c.UpsertRule(Block("tg2", kTg, 40 * kMB, Net::kWifi), kNow).empty());
+  w.Set("tg2", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h[kTg] == 10 * kMB);
+  c.DeleteRule("tg2", kNow);
+  // unmeasured: not watched; at-least: watched only while D3 lets it block
+  w.Set("tg", 30 * kMB, Quality::kNone);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty());
+  w.Set("tg", 30 * kMB, Quality::kLowerBound);
+  w.Run(c);
+  CHECK(c.CapHeadroom().count(kTg));
+  EnforceSwitches noLb = On();
+  noLb.lowerBoundMayBlock = false;
+  c.SetSwitches(noLb, kNow);
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  c.SetSwitches(On(), kNow);
+  // out of scope: never refused, never watched
+  CHECK(c.UpsertRule(Block("st", kSteam, 100 * kMB), kNow).empty());
+  w.Set("st", 10 * kMB, Quality::kExact);
+  CHECK(c.SetScope({kTg}, kNow).empty());
+  w.Set("tg", 30 * kMB, Quality::kExact);
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && !h.count(kSteam));
+  // a rule for another network than the current one is not watched (its
+  // bytes are not counted here: watching would only bring flushes forward)
+  CHECK(c.UpsertRule(Block("eth", kTg, 40 * kMB, Net::kEthernet), kNow).empty());
+  w.Set("eth", 39 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 70 * kMB);
+  c.DeleteRule("eth", kNow);
+  // a NOTIFY rule is never watched
+  Rule n = Block("n", kTg, 50 * kMB, Net::kAny, Cost::kMetered);
+  n.action = Action::kNotify;
+  CHECK(c.UpsertRule(n, kNow).empty());
+  w.Set("n", 45 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 70 * kMB);
+  // reached: refused on the RECORDED figure, and no longer watched
+  w.Set("tg", 100 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.CapHeadroom().empty());
+  // enforcement off clears the watch at once (before the next pass)
+  w.Set("tg", 10 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.CapHeadroom().empty());
+  EnforceSwitches off;
+  c.SetSwitches(off, kNow);
+  CHECK(c.CapHeadroom().empty());
+}
+
+// S3.9.1: several rules of one app (period / network) — the watch takes the
+// NEAREST cap only to time the record; each rule keeps its own verdict
+// (the watch changes no rule's semantics); disabled / paused / deleted rules
+// leave the watch at the next pass; nothing is refused before a recorded
+// figure reaches a cap (D3)
+void TestCapHeadroomRules() {
+  Controller c;
+  Init(c);
+  World w;
+  c.SetSwitches(On(), kNow);
+  CHECK(c.SetScope({kTg}, kNow).empty());
+  Rule day = Block("day", kTg, 100 * kMB);
+  Rule month = Block("month", kTg, 1000 * kMB);
+  month.period = Period::kMonthly;
+  CHECK(c.UpsertRule(day, kNow).empty() && c.UpsertRule(month, kNow).empty());
+  w.Set("day", 30 * kMB, Quality::kExact);
+  w.Set("month", 960 * kMB, Quality::kExact);
+  w.Run(c);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h[kTg] == 40 * kMB);  // the monthly cap is nearer
+  CHECK(!c.Refuse(kTg));
+  // the monthly figure reaches its cap: refused by THAT rule, the daily one
+  // is still under its own cap (its verdict did not change)
+  w.Set("month", 1000 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.CapHeadroom().empty());
+  // disabling the reached rule: the daily one is watched again, not refused
+  CHECK(c.SetEnabled("month", false, kNow));
+  w.Run(c);
+  h = c.CapHeadroom();
+  CHECK(!c.Refuse(kTg) && h.size() == 1 && h[kTg] == 70 * kMB);
+  // paused: not watched, not refused; resumed: watched again
+  CHECK(c.Pause("day", kNow + kHourMs, kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  CHECK(c.Pause("day", 0, kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().count(kTg));
+  // a figure just under the cap (1 byte left): watched with 1 byte, not refused
+  w.Set("day", 100 * kMB - 1, Quality::kExact);
+  w.Run(c);
+  CHECK(c.CapHeadroom()[kTg] == 1 && !c.Refuse(kTg));
+  // at-least is never upgraded by the watch: still at-least in the state
+  w.Set("day", 100 * kMB, Quality::kLowerBound);
+  w.Run(c);
+  CHECK(c.Refuse(kTg) && c.StateJson().find("\"quality\":\"at-least\"") != std::string::npos);
+  // deleted: nothing left to watch or refuse
+  CHECK(c.DeleteRule("day", kNow) && c.DeleteRule("month", kNow));
+  w.Run(c);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+}
+
+// S3.9.1 (found on the Windows runner): a rule counts from its creation; the
+// 15-minute bucket it was created in is left out (its base is not read:
+// SetBase is not wired), so until the next bucket boundary the rule has NO
+// figure (none: never refused, never watched) and afterwards an «at-least»
+// one. A CUSTOM window ahead / a rule newer than the last flush reads «exact
+// 0» with no source: not watched either (the app's bytes then are not the
+// rule's — watching them only brought flushes forward, ≤ 1/s). Real store.
+void TestCapWatchFollowsCountedWindow() {
+  UsageStore st;
+  const NetTag tag = NetTag::Of(Wifi(false));
+  const int64_t day0 = LocalToUtc(kTz, 2026, 12, 23, 0, 0);
+  const int64_t created = kNow + 7 * kMinuteMs;  // mid-bucket (kNow is a boundary)
+  st.Add(Source::kEtw, kTg, kNow + 2 * kMinuteMs, tag, 0, 30 * kMB);  // before the rule: not its bytes
+  st.Cover(Source::kEtw, day0, kNow + 9 * kMinuteMs, true);
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.UpsertRule(Block("fresh", kTg, 10 * kMB), created).empty());
+  Rule cu = Block("cust", kCurl, 10 * kMB);
+  cu.period = Period::kCustom;
+  cu.customFrom = kNow + 30 * kMinuteMs;
+  cu.customTo = kNow + 3 * kHourMs;
+  CHECK(c.UpsertRule(cu, created).empty());
+  World w;
+  auto fn = [&](const Rule& rr, int64_t now) { return st.Query(rr, rr.Counted(periods::ForRule(rr, now, kTz)), now); };
+  auto run = [&](int64_t now) {
+    w.in.now = now;
+    w.in.health.coveredUntil = now;
+    c.PublishNet(w.in.net);
+    c.RunCycle(w.in, fn, kTz);
+  };
+  // the cycle right at creation: «exact 0», no source — not watched
+  run(created);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg) && !c.Refuse(kCurl));
+  // the creation bucket, recorded: no figure (none) — not refused (D3), not watched
+  st.Add(Source::kEtw, kTg, kNow + 8 * kMinuteMs, tag, 0, 5 * kMB);
+  run(kNow + 9 * kMinuteMs);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  CHECK(c.StateJson().find("\"quality\":\"none\"") != std::string::npos);
+  // next bucket: «at-least» from the boundary on (the creation bucket stays out)
+  st.Add(Source::kEtw, kTg, kNow + 20 * kMinuteMs, tag, 0, 4 * kMB);
+  st.Add(Source::kEtw, kCurl, kNow + 20 * kMinuteMs, tag, 0, 50 * kMB);  // before its window
+  st.Cover(Source::kEtw, kNow + 9 * kMinuteMs, kNow + 25 * kMinuteMs, true);
+  run(kNow + 25 * kMinuteMs);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && h[kTg] == 6 * kMB);  // 10 - 4: the 30 + 5 MB are not the rule's
+  CHECK(!c.Refuse(kTg) && !c.Refuse(kCurl));
+  // the CUSTOM window begins: exact, watched, its earlier bytes not counted
+  st.Add(Source::kEtw, kCurl, kNow + 31 * kMinuteMs, tag, 0, 3 * kMB);
+  st.Cover(Source::kEtw, kNow + 25 * kMinuteMs, kNow + 32 * kMinuteMs, true);
+  run(kNow + 32 * kMinuteMs);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 2 && h[kCurl] == 7 * kMB && h[kTg] == 6 * kMB);
+  // the recorded at-least figure reaches the cap: refused, still at-least
+  st.Add(Source::kEtw, kTg, kNow + 31 * kMinuteMs, tag, 0, 6 * kMB);
+  st.Cover(Source::kEtw, kNow + 32 * kMinuteMs, kNow + 33 * kMinuteMs, true);
+  run(kNow + 33 * kMinuteMs);
+  CHECK(c.Refuse(kTg) && !c.Refuse(kCurl));
+  const std::string js = c.StateJson();
+  const size_t fp = js.find("{\"id\":\"fresh\"");
+  CHECK(fp != std::string::npos && js.find("\"quality\":\"at-least\"", fp) < js.find("{\"id\":\"cust\""));
+  const size_t cp = js.find("{\"id\":\"cust\"");
+  CHECK(cp != std::string::npos && js.compare(js.find("\"quality\":", cp), 17, "\"quality\":\"exact\"") == 0);
+}
+
+// S3.9.1 (step 2): a CUSTOM window that starts MID-bucket. The store keeps
+// 15-minute buckets and leaves a window's leading part-bucket out (its base
+// is not read), so until the next boundary the rule has no figure (none):
+// it is not watched — the cap watch never counts bytes the rule does not
+// count, so no early flush is triggered by them (and nothing is refused,
+// D3). From the boundary on the figure is «at-least» (the part-bucket
+// stays out) and the headroom is cap - that figure: the bytes of the
+// part-bucket never shrink the headroom and never trigger a flush. Real store.
+void TestCapWatchCustomMidBucket() {
+  UsageStore st;
+  const NetTag tag = NetTag::Of(Wifi(false));
+  const int64_t day0 = LocalToUtc(kTz, 2026, 12, 23, 0, 0);
+  st.Cover(Source::kEtw, day0, kNow + kMinuteMs, true);
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.SetScope({kCurl}, kNow).empty());
+  Rule cu = Block("cust", kCurl, 10 * kMB);
+  cu.period = Period::kCustom;
+  cu.customFrom = kNow + 37 * kMinuteMs;  // mid-bucket: [kNow+30, kNow+45)
+  cu.customTo = kNow + 3 * kHourMs;
+  CHECK(c.UpsertRule(cu, kNow).empty());  // created well before its window
+  World w;
+  auto fn = [&](const Rule& rr, int64_t now) { return st.Query(rr, rr.Counted(periods::ForRule(rr, now, kTz)), now); };
+  auto run = [&](int64_t now) {
+    w.in.now = now;
+    w.in.health.coveredUntil = now;
+    c.PublishNet(w.in.net);
+    c.RunCycle(w.in, fn, kTz);
+  };
+  // before the window: not watched
+  run(kNow + 20 * kMinuteMs);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kCurl));
+  // inside the leading part-bucket, 12 MB recorded (over the cap!): the rule
+  // has no figure for it — not watched, not refused, at every pass
+  for (int m = 38; m <= 44; ++m) {
+    st.Add(Source::kEtw, kCurl, kNow + m * kMinuteMs, tag, 0, 2 * kMB);
+    st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + (m + 1) * kMinuteMs, true);
+    run(kNow + (m + 1) * kMinuteMs - 1);
+    CHECK(c.CapHeadroom().empty() && !c.Refuse(kCurl));
+  }
+  CHECK(c.StateJson().find("\"quality\":\"none\"") != std::string::npos);
+  // after the boundary: «at-least», headroom = cap - the counted figure only
+  st.Add(Source::kEtw, kCurl, kNow + 46 * kMinuteMs, tag, 0, 3 * kMB);
+  st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + 47 * kMinuteMs, true);
+  run(kNow + 47 * kMinuteMs);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kCurl) && h[kCurl] == 7 * kMB);
+  CHECK(!c.Refuse(kCurl));
+  CHECK(c.StateJson().find("\"quality\":\"at-least\"") != std::string::npos);  // never upgraded
+  // the counted figure reaches the cap: refused (D3: on the RECORDED figure)
+  st.Add(Source::kEtw, kCurl, kNow + 48 * kMinuteMs, tag, 0, 7 * kMB);
+  st.Cover(Source::kEtw, kNow + kMinuteMs, kNow + 49 * kMinuteMs, true);
+  run(kNow + 49 * kMinuteMs);
+  CHECK(c.Refuse(kCurl) && c.CapHeadroom().empty());
+}
+
 int main() {
+  TestCapHeadroom();
+  TestCapWatchFollowsCountedWindow();
+  TestCapWatchCustomMidBucket();
+  TestCapHeadroomRules();
   TestCapReachedAndDefaultOff();
   TestNotifyOnly();
   TestIndependentApps();

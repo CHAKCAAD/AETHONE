@@ -158,6 +158,13 @@ class Controller {
   static constexpr int kNearCapPercent = 80;
   static constexpr int64_t kNearCapLeadMs = 120000;
   static constexpr int64_t kNearCapSteps = 3;
+  // S3.9 cap watch: for every app the same rules as NearCap concern (enforcement on, an enabled BLOCK rule
+  // below its cap, measured exact — or at-least with D3 on —, in scope, not refused yet), the bytes left to
+  // its nearest cap as of the figures of the last pass (limit - recorded use, > 0). The engine hands it to
+  // the measuring service, which records (flushes) as soon as that many unrecorded bytes of the app were
+  // seen. Only WHEN figures are recorded changes: a block still needs the recorded figure to reach the cap
+  // (D3, nothing is blocked on a forecast). Empty when nothing is watched.
+  std::map<std::string, int64_t> CapHeadroom() const;
   std::shared_ptr<const Snapshot> Current() const;
 
   // ---- UI ----
@@ -188,6 +195,7 @@ class Controller {
   std::atomic<bool> nearCap_{false};
   // mu_ held: rule id -> (last measured figure, its last growth)
   std::map<std::string, std::pair<int64_t, int64_t>> lastUsed_;
+  std::map<std::string, int64_t> capHeadroom_;  // S3.9, mu_ held
   uint64_t lastFiguresSeq_ = 0;
   std::atomic<uint32_t> net_{0};
   mutable std::atomic<uint64_t> refuseHits_{0};

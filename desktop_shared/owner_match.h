@@ -39,6 +39,12 @@ uint32_t UniqueOwner(const std::vector<OwnerRow>& rows, bool tcp, int family, co
 void MappedV4(const uint8_t v4[4], uint8_t out[16]);
 // combines two strict answers: 0 when both answered differently
 uint32_t CombineOwners(uint32_t a, uint32_t b);
+// SDM S3.9.1: a strict lookup that found no owner in a cached table snapshot
+// re-reads the table when the snapshot's read began BEFORE the question was
+// asked (the socket asked about existed then, so an older snapshot may simply
+// predate it). A snapshot read at or after the question already holds every
+// socket that existed then: its miss is a true unknown (no re-read).
+bool StrictRereadOnMiss(int64_t snapshotReadStartUs, int64_t askedAtUs);
 
 }  // namespace winnet
 }  // namespace aethone

@@ -61,5 +61,9 @@ uint32_t CombineOwners(uint32_t a, uint32_t b) {
   return 0;
 }
 
+bool StrictRereadOnMiss(int64_t snapshotReadStartUs, int64_t askedAtUs) {
+  return snapshotReadStartUs < askedAtUs;
+}
+
 }  // namespace winnet
 }  // namespace aethone

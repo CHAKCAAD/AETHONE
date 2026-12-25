@@ -247,7 +247,8 @@ namespace {
 
 struct StrictTable {
   std::vector<OwnerRow> rows;
-  int64_t at = -1000000;
+  // steady clock, microseconds: when the read behind rows BEGAN
+  int64_t atUs = INT64_MIN / 2;
 };
 std::mutex g_strict_mutex;
 StrictTable g_strict[4];  // [tcp4, udp4, tcp6, udp6]
@@ -326,38 +327,68 @@ bool ReadStrict(bool tcp, int family, std::vector<OwnerRow>* out) {
   return false;
 }
 
+int64_t NowUs() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// askedAtUs == 0: the cheap pass — a miss re-reads the table only when the
+// snapshot is older than kTableTtlMs. askedAtUs != 0 (the time the caller's
+// question was asked, its socket already existed): a miss re-reads unless
+// the snapshot's read began at or after that moment (StrictRereadOnMiss).
+// Concurrent askers coalesce on the mutex: the first one re-reads, the
+// others find a snapshot newer than their question.
 uint32_t StrictPid(int family, bool tcp, const uint8_t* addr, uint16_t localPort, uint16_t remotePort,
-                   bool allowWildcard = true) {
+                   bool allowWildcard, int64_t askedAtUs) {
   if (family != 4 && family != 6) return 0;
   g_strict_lookups.fetch_add(1);
   StrictTable& t = g_strict[(tcp ? 0 : 1) + (family == 6 ? 2 : 0)];
   std::lock_guard<std::mutex> lock(g_strict_mutex);
-  const int64_t now = NowMs();
   for (int pass = 0; pass < 2; ++pass) {
     const uint32_t pid = UniqueOwner(t.rows, tcp, family, addr, localPort, remotePort, allowWildcard);
     if (pid != 0) {
       g_strict_hits.fetch_add(1);
       return pid;
     }
-    if (pass == 1 || now - t.at < kTableTtlMs) break;
-    t.at = now;
+    if (pass == 1) break;
+    const int64_t readStart = NowUs();
+    const bool reread = askedAtUs != 0 ? StrictRereadOnMiss(t.atUs, askedAtUs)
+                                       : readStart - t.atUs >= kTableTtlMs * 1000;
+    if (!reread) break;
+    t.atUs = readStart;
     if (!ReadStrict(tcp, family, &t.rows)) break;
   }
   return 0;
+}
+
+uint32_t StrictPidV4OrMapped(int family, bool tcp, const uint8_t* localAddr, uint16_t localPort,
+                             uint16_t remotePort, int64_t askedAtUs) {
+  uint32_t pid = StrictPid(family, tcp, localAddr, localPort, remotePort, true, askedAtUs);
+  if (family == 4 && localAddr != nullptr) {
+    // a dual-stack socket lists its IPv4 connection in the v6 table as
+    // ::ffff:a.b.c.d — exact mapped rows only; both answers must agree
+    uint8_t mapped[16];
+    MappedV4(localAddr, mapped);
+    pid = CombineOwners(pid, StrictPid(6, tcp, mapped, localPort, remotePort, false, askedAtUs));
+  }
+  return pid;
 }
 
 }  // namespace
 
 std::string FlowOwnerPathStrict(int family, bool tcp, const uint8_t* localAddr, uint16_t localPort,
                                 uint16_t remotePort) {
-  uint32_t pid = StrictPid(family, tcp, localAddr, localPort, remotePort);
-  if (family == 4 && localAddr != nullptr) {
-    // a dual-stack socket lists its IPv4 connection in the v6 table as
-    // ::ffff:a.b.c.d — exact mapped rows only; both answers must agree
-    uint8_t mapped[16];
-    MappedV4(localAddr, mapped);
-    pid = CombineOwners(pid, StrictPid(6, tcp, mapped, localPort, remotePort, false));
-  }
+  // SDM S3.9.1: the question is about a socket that exists NOW (the front
+  // accepted it, the TUN saw its packet). The cheap pass answers from the
+  // cached tables; when it finds no owner, the tables are read again unless
+  // a read already began after this moment — a socket opened within
+  // kTableTtlMs of the last read was otherwise "unknown" (fail-open) and an
+  // app connecting every ~20 ms got about every other request past a quota.
+  // A true unknown stays unknown (fail-open), only now from a fresh table.
+  const int64_t askedAt = NowUs();
+  uint32_t pid = StrictPidV4OrMapped(family, tcp, localAddr, localPort, remotePort, 0);
+  if (pid == 0) pid = StrictPidV4OrMapped(family, tcp, localAddr, localPort, remotePort, askedAt);
   if (pid == 0 || pid == GetCurrentProcessId()) return "";
   return ProcessPath(pid);
 }

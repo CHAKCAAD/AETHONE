@@ -101,6 +101,7 @@ void Controller::Init(const std::string& configPath, const std::set<std::string>
   // previous session's plan: nothing is refused until the first new cycle
   anyRefuse_.store(false, std::memory_order_release);
   nearCap_.store(false, std::memory_order_release);
+  capHeadroom_.clear();
   lastUsed_.clear();
   lastFiguresSeq_ = 0;
   std::atomic_store(&snap_, std::shared_ptr<const Snapshot>());
@@ -122,6 +123,7 @@ void Controller::Republish() {
   if (!sw.enforce || !anyBlock) {
     anyRefuse_.store(false, std::memory_order_release);
     nearCap_.store(false, std::memory_order_release);
+    capHeadroom_.clear();
   }
 }
 
@@ -351,6 +353,7 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   // measured growth instead of reading "no growth".
   const bool fresh = in.figuresSeq == 0 || in.figuresSeq != lastFiguresSeq_;
   bool nearCap = false;
+  std::map<std::string, int64_t> headroom;  // S3.9 cap watch
   if (sw.enforce) {
     std::map<std::string, const Rule*> byId;
     for (const Rule& r : rules) byId[r.id] = &r;
@@ -358,6 +361,13 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
       const auto it = byId.find(x.ruleId);
       if (it == byId.end() || !it->second->enabled || it->second->action != Action::kBlock) continue;
       if (x.quality == Quality::kNone || x.effLimit <= 0) continue;
+      // S3.9.1: only a figure the store really recorded for this rule's
+      // counted window. Before the window starts (a CUSTOM window ahead, a
+      // rule created after the last flush) the figure is «exact 0» with no
+      // source: the app's bytes then are not the rule's, and watching them
+      // would only bring flushes forward again and again (≤ 1/s). The watch
+      // never changes what a rule counts — it only times the record.
+      if (x.source == "none") continue;
       // only a rule still below its cap: a released / paused / expired /
       // over-but-not-refusable one gains nothing from faster measuring
       if (x.state != State::kOk && x.state != State::kWarn && x.state != State::kNear) continue;
@@ -370,8 +380,21 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
       const int64_t grew = GrowthLocked(x, fresh);
       const bool fast = grew > 0 && x.used + grew * kNearCapSteps >= x.effLimit;
       if (pct || soon || fast) nearCap = true;
+      // S3.9: bytes left to this cap, as recorded (an at-least figure only while it may block — D3)
+      // and only on a network the rule counts now (bytes it does not count
+      // would bring flushes forward for nothing)
+      if ((x.quality == Quality::kExact || sw.lowerBoundMayBlock) &&
+          NetMatches(it->second->net, it->second->cost, in.net) == Match::kYes) {
+        const int64_t left = x.effLimit - x.used;
+        if (left > 0) {
+          auto h = headroom.find(x.app);
+          if (h == headroom.end()) headroom.emplace(x.app, left);
+          else if (left < h->second) h->second = left;
+        }
+      }
     }
   }
+  capHeadroom_.swap(headroom);
   // remember each rule's figure for the next pass (rules gone are dropped)
   if (fresh) {
     std::map<std::string, std::pair<int64_t, int64_t>> seen;
@@ -388,6 +411,11 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   Republish();
   cycles_.fetch_add(1);
   return out;
+}
+
+std::map<std::string, int64_t> Controller::CapHeadroom() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return capHeadroom_;
 }
 
 int64_t Controller::GrowthLocked(const Status& x, bool fresh) const {
