@@ -152,7 +152,7 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
         status = t.updNotUpgradeable;
         statusIsError = true;
       case UpdatePhase.error when !installBlockShown:
-        status = updateFailureText(t, c.failure ?? UpdateFailure.network);
+        status = _failText(t, c.failure ?? UpdateFailure.network);
         statusIsError = true;
       case UpdatePhase.idle:
         status = null;
@@ -265,7 +265,7 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
                 SizedBox(height: 8 * s),
                 ..._installBlock(t, s),
                 SizedBox(height: 12 * s),
-                SettingInfoText(t.updInstallNote),
+                SettingInfoText(_w('note', t.updInstallNote)),
                 SizedBox(height: 8 * s),
                 SettingInfoText(t.updOldKeyNote),
               ],
@@ -321,12 +321,53 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
   static String _abiOf(String apkName) {
     final m = RegExp(r'-(arm64-v8a|armeabi-v7a|x86_64|x86|universal)\.apk$')
         .firstMatch(apkName);
-    return m?.group(1) ?? '—';
+    // S3.11 item 5 — the Windows installer's architecture
+    final w = RegExp(r'-windows-(x64|arm64)-setup\.exe$').firstMatch(apkName);
+    return m?.group(1) ?? (w == null ? '—' : 'Windows ${w.group(1)}');
   }
+
+  /// S3.11 items 5 + 10 — the Windows wording of the failures that speak
+  /// of the Android installer / an APK.
+  String _failText(AppStrings t, UpdateFailure f) => switch (f) {
+        UpdateFailure.installFailed when _win => _w('errInstall', ''),
+        UpdateFailure.noApkForDevice when _win => _w('errNoAsset', ''),
+        UpdateFailure.unreadableApk when _win => _w('errNoAsset', ''),
+        _ => updateFailureText(t, f),
+      };
+
+  /// S3.11 item 5 — this host updates through the Windows installer.
+  bool get _win => c.installed?.supportedAbis.any(isWindowsAbi) ?? false;
+
+  /// The Windows wording of the steps (the shared strings speak of the
+  /// Android installer and APK signatures).
+  String _w(String key, String fallback) {
+    if (!_win) return fallback;
+    final fa = Localizations.maybeLocaleOf(context)?.languageCode == 'fa';
+    final v = _winStrings[key]!;
+    return fa ? v.$2 : v.$1;
+  }
+
+  static const _winStrings = <String, (String, String)>{
+    'verifying': ('Checking the installer against the published SHA-256 and GitHub\'s digest…',
+        'در حال تطبیق نصب‌کننده با SHA-256 منتشرشده و چکیدهٔ GitHub…'),
+    'verified': ('Installer verified: it matches the published SHA-256 and GitHub\'s digest.',
+        'نصب‌کننده تأیید شد: با SHA-256 منتشرشده و چکیدهٔ GitHub یکسان است.'),
+    'opening': ('Starting the installer… AETHONE closes so its files can be replaced.',
+        'در حال اجرای نصب‌کننده… ایتن بسته می‌شود تا فایل‌هایش جایگزین شوند.'),
+    'opened': ('The installer is running; confirm the Windows prompt (UAC) and follow it.',
+        'نصب‌کننده اجرا شد؛ پیام ویندوز (UAC) را تأیید کنید و مراحل را ادامه دهید.'),
+    'note': ('The installer asks Windows for permission (UAC); AETHONE closes while it installs and can be started again from its last page. The installer is not code-signed: SmartScreen may warn — the checksum above is what vouches for it.',
+        'نصب‌کننده از ویندوز اجازه می‌خواهد (UAC)؛ ایتن هنگام نصب بسته می‌شود و از صفحهٔ آخر نصب‌کننده دوباره باز می‌شود. نصب‌کننده امضای دیجیتال ندارد و ممکن است SmartScreen هشدار دهد — آنچه درستی آن را تضمین می‌کند checksum بالاست.'),
+    'install': ('Install update', 'نصب به‌روزرسانی'),
+    'errInstall': ('The installer did not start (was the Windows permission prompt declined?). Try again.',
+        'نصب‌کننده اجرا نشد (آیا پیام اجازهٔ ویندوز رد شد؟). دوباره امتحان کنید.'),
+    'errNoAsset': ('This release has no Windows installer for this PC.',
+        'این انتشار نصب‌کنندهٔ ویندوز مناسب این رایانه را ندارد.'),
+  };
 
   List<Widget> _installBlock(AppStrings t, double s) {
     final failureText =
-        c.failure == null ? null : updateFailureText(t, c.failure!);
+        c.failure == null ? null : _failText(t, c.failure!);
     switch (c.phase) {
       case UpdatePhase.downloading:
         final pct = ((c.progress ?? 0) * 100).floor().clamp(0, 100);
@@ -349,7 +390,7 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
         return [
           const _ProgressBar(value: 1),
           SizedBox(height: 8 * s),
-          _StatusText(text: t.updVerifying, error: false),
+          _StatusText(text: _w('verifying', t.updVerifying), error: false),
         ];
       case UpdatePhase.ready:
       case UpdatePhase.installing:
@@ -357,18 +398,18 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
         return [
           _StatusText(
             key: const ValueKey('upd-verified'),
-            text: t.updVerified,
+            text: _w('verified', t.updVerified),
             error: false,
           ),
           if (c.phase == UpdatePhase.installing) ...[
             SizedBox(height: 8 * s),
-            _StatusText(text: t.updOpeningInstaller, error: false),
+            _StatusText(text: _w('opening', t.updOpeningInstaller), error: false),
           ],
           if (c.phase == UpdatePhase.ready && c.installerOpened) ...[
             SizedBox(height: 8 * s),
             _StatusText(
               key: const ValueKey('upd-installer-opened'),
-              text: t.updInstallerOpened,
+              text: _w('opened', t.updInstallerOpened),
               error: false,
             ),
           ],

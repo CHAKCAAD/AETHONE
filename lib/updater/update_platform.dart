@@ -3,11 +3,13 @@
 /// reports the app_meta version and never installs anything.
 library;
 
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/services.dart' show MethodChannel;
 
 import '../core/app_meta.dart';
+import 'sha256_dart.dart';
 
 class InstalledAppInfo {
   const InstalledAppInfo({
@@ -89,7 +91,10 @@ abstract class UpdaterPlatform {
   static UpdaterPlatform get instance =>
       _instance ??= Platform.isAndroid
           ? MethodChannelUpdaterPlatform()
-          : const DesktopUpdaterPlatform();
+          // S3.11 item 5 — Windows downloads and installs in-app too
+          : Platform.isWindows
+              ? WindowsUpdaterPlatform()
+              : const DesktopUpdaterPlatform();
   static set instance(UpdaterPlatform p) => _instance = p;
 }
 
@@ -208,4 +213,128 @@ class DesktopUpdaterPlatform implements UpdaterPlatform {
     required int minVersionCode,
     required int expectedSize,
   }) async => 'unsupported';
+}
+
+/// Starts a program detached (tests replace it). Returns the process id.
+typedef UpdaterProcessStarter = Future<int> Function(String exe, List<String> args);
+
+Future<int> _startDetached(String exe, List<String> args) async {
+  final p = await Process.start(exe, args, mode: ProcessStartMode.detached, runInShell: false);
+  return p.pid;
+}
+
+/// S3.11 item 5 — the Windows updater platform.
+///
+///  * the host is reported as `windows-x64` / `windows-arm64` in
+///    [InstalledAppInfo.supportedAbis] (selectWindowsAsset picks
+///    `aethone-<ver>-windows-<arch>-setup.exe`);
+///  * downloads live in %LOCALAPPDATA%\AETHONE\updates (the user's own,
+///    non-roaming, writable without elevation);
+///  * the installer is NOT code-signed (SmartScreen may warn): its
+///    integrity rests on the release's SHA256SUMS file AND GitHub's own
+///    asset digest, both checked before and again right before launch;
+///  * [launchInstaller] re-checks (inside the updates folder, the exact
+///    installer name, size, SHA-256) and starts the Inno Setup installer
+///    detached, interactive: `/SP-` (no «This will install…» prompt),
+///    `/CLOSEAPPLICATIONS` (Restart Manager closes anything still holding
+///    the files), `/NORESTART`. The installer elevates itself (UAC,
+///    PrivilegesRequired=admin); the app then quits so no file is locked,
+///    and the installer's last page offers to start AETHONE again.
+class WindowsUpdaterPlatform implements UpdaterPlatform {
+  WindowsUpdaterPlatform({
+    String? updatesDir,
+    String? arch,
+    UpdaterProcessStarter? start,
+    Future<String> Function(String path)? hash,
+  })  : _dir = updatesDir,
+        _arch = arch,  // ignore: prefer_initializing_formals
+        _start = start ?? _startDetached,
+        _hash = hash ?? sha256OfFile;
+
+  final String? _dir;
+  final String? _arch;
+  final UpdaterProcessStarter _start;
+  final Future<String> Function(String path) _hash;
+
+  /// The arguments the installer is started with (interactive; see above).
+  static const List<String> installerArgs = ['/SP-', '/CLOSEAPPLICATIONS', '/NORESTART'];
+
+  /// The installer name a launch accepts (nothing else is ever executed).
+  static final RegExp installerName = RegExp(r'^aethone-\d+\.\d+\.\d+-windows-(x64|arm64)-setup\.exe$');
+
+  static String hostArch() => Abi.current() == Abi.windowsArm64 ? 'arm64' : 'x64';
+
+  static String defaultUpdatesDir() {
+    final base = Platform.environment['LOCALAPPDATA'];
+    if (base != null && base.isNotEmpty) return '$base\\AETHONE\\updates';
+    return '${Directory.systemTemp.path}${Platform.pathSeparator}aethone-updates';
+  }
+
+  String get updatesDir => _dir ?? defaultUpdatesDir();
+
+  @override
+  bool get supportsInstall => true;
+
+  @override
+  Future<InstalledAppInfo> installedInfo() async {
+    final arch = _arch ?? hostArch();
+    return InstalledAppInfo(
+      packageName: 'com.chakcaad.aethone',
+      versionName: appVersion,
+      versionCode: appBuildNumber,
+      // arm64 first, x64 as the fallback Windows on ARM can run
+      supportedAbis: arch == 'arm64' ? const ['windows-arm64', 'windows-x64'] : const ['windows-x64'],
+      signers: const [],
+      updatesDir: updatesDir,
+    );
+  }
+
+  @override
+  Future<String> sha256File(String path) => _hash(path);
+
+  @override
+  Future<ApkArchiveInfo?> inspectApk(String path) async => null;
+
+  @override
+  Future<bool> canRequestInstalls() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => false;
+
+  @override
+  Future<int?> freeSpace(String dir) async => null;
+
+  @override
+  Future<String> launchInstaller(
+    String path, {
+    required String sha256,
+    required int minVersionCode,
+    required int expectedSize,
+  }) async {
+    final f = File(path);
+    final name = f.uri.pathSegments.isEmpty ? '' : f.uri.pathSegments.last;
+    if (!installerName.hasMatch(name)) return 'name';
+    String norm(String p) => p.replaceAll('/', '\\').toLowerCase();
+    final dir = norm(Directory(updatesDir).absolute.path);
+    final abs = norm(f.absolute.path);
+    if (!abs.startsWith(dir.endsWith('\\') ? dir : '$dir\\')) return 'location';
+    if (FileSystemEntity.isLinkSync(path)) return 'location';
+    if (!await f.exists()) return 'missing';
+    if (await f.length() != expectedSize) return 'size';
+    final got = (await _hash(path)).toLowerCase();
+    if (got.isEmpty || got != sha256.toLowerCase()) {
+      try {
+        await f.delete();
+      } on FileSystemException {
+        // best effort
+      }
+      return 'checksum';
+    }
+    try {
+      await _start(f.absolute.path, installerArgs);
+    } on ProcessException catch (e) {
+      return 'start:${e.errorCode}';
+    }
+    return 'started';
+  }
 }

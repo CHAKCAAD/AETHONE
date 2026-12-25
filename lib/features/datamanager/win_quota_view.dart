@@ -18,6 +18,7 @@ import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
+import '../../datamanager/sdm_win_input.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import '../settings/add_app_button.dart';
@@ -48,52 +49,120 @@ class _S {
     // S3.6: what the engine really does, never the switch alone
     'enfIdle': ['Enforcement on — no Block limit to enforce', 'اعمال روشن — سهمیهٔ مسدودکننده‌ای نیست'],
     // S3.8 selective enforcement
-    'enfNoScope': ['Enforcement on — no app is allowed to be blocked yet (choose it on its Block limit)',
-      'اعمال روشن — هنوز اجازهٔ مسدودسازی هیچ برنامه‌ای داده نشده (روی سهمیهٔ مسدودکنندهٔ آن انتخاب کنید)'],
+    'enfNoScope': [
+      'Enforcement on — no app is allowed to be blocked yet (choose it on its Block limit)',
+      'اعمال روشن — هنوز اجازهٔ مسدودسازی هیچ برنامه‌ای داده نشده (روی سهمیهٔ مسدودکنندهٔ آن انتخاب کنید)',
+    ],
     'scopeTile': ['Allow AETHONE to block this app', 'اجازهٔ مسدودسازی این برنامه'],
-    'scopeOn': ['When this limit is reached, new connections of this app are refused (if blocking is on below).',
-      'با رسیدن به این سقف، اتصال‌های جدید این برنامه رد می‌شوند (اگر مسدودسازی در پایین روشن باشد).'],
-    'scopeOff': ['Off: this limit only warns. No app is ever blocked unless you allow it here.',
-      'خاموش: این سهمیه فقط هشدار می‌دهد. هیچ برنامه‌ای بدون اجازهٔ شما در اینجا مسدود نمی‌شود.'],
+    'scopeOn': [
+      'When this limit is reached, new connections of this app are refused (if blocking is on below).',
+      'با رسیدن به این سقف، اتصال‌های جدید این برنامه رد می‌شوند (اگر مسدودسازی در پایین روشن باشد).',
+    ],
+    'scopeOff': [
+      'Off: this limit only warns. No app is ever blocked unless you allow it here.',
+      'خاموش: این سهمیه فقط هشدار می‌دهد. هیچ برنامه‌ای بدون اجازهٔ شما در اینجا مسدود نمی‌شود.',
+    ],
     'edit': ['Edit', 'ویرایش'],
     'editLimit': ['Edit limit', 'ویرایش سهمیه'],
-    'editResets': ['Changing the period or network starts counting again from now.',
-      'تغییر دوره یا شبکه، شمارش را از همین لحظه از نو شروع می‌کند.'],
-    'blockNeeds': ['A Block limit blocks only when blocking is on (below) AND you allow it for this app on its card.',
-      'سهمیهٔ مسدودکننده فقط وقتی مسدود می‌کند که مسدودسازی (پایین) روشن باشد و روی کارت همین برنامه اجازه داده باشید.'],
-    'badApp': ['Enter the full path of the program, e.g. C:\\Program Files\\App\\app.exe',
-      'مسیر کامل برنامه را وارد کنید، مثلاً C:\\Program Files\\App\\app.exe'],
+    'editResets': [
+      'Changing the period or network starts counting again from now.',
+      'تغییر دوره یا شبکه، شمارش را از همین لحظه از نو شروع می‌کند.',
+    ],
+    'blockNeeds': [
+      'A Block limit blocks only when blocking is on (below) AND you allow it for this app on its card.',
+      'سهمیهٔ مسدودکننده فقط وقتی مسدود می‌کند که مسدودسازی (پایین) روشن باشد و روی کارت همین برنامه اجازه داده باشید.',
+    ],
+    'badApp': [
+      'Enter the full path of the program, e.g. C:\\Program Files\\App\\app.exe',
+      'مسیر کامل برنامه را وارد کنید، مثلاً C:\\Program Files\\App\\app.exe',
+    ],
     'badLimit': ['Enter a limit greater than zero.', 'سقفی بزرگ‌تر از صفر وارد کنید.'],
+    // S3.11 item 1 — the Android-style editor and list
+    'badBig': ['That limit is too large (at most 1 PB).', 'این سقف خیلی بزرگ است (حداکثر ۱ پتابایت).'],
+    'howMuch': ['How much', 'چه مقدار'],
+    'appLimits': ['App limits', 'سهمیهٔ برنامه‌ها'],
+    'appLimitsDesc': [
+      'Each limit counts one program, per period and network.',
+      'هر سهمیه مصرف یک برنامه را در یک دوره و شبکه می‌شمارد.',
+    ],
+    'notifyDesc': [
+      'Shows a message when the app reaches 80% and 100% of its limit (a Windows notification while AETHONE is in the tray).',
+      'وقتی برنامه به ۸۰٪ و ۱۰۰٪ سقف برسد پیام نشان داده می‌شود (وقتی ایتن در سینی است، اعلان ویندوز).',
+    ],
+    'program': ['Program', 'برنامه'],
+    'reached': ['reached', 'رسید به'],
+    'errreserved-app': ['That is not a program AETHONE can count.', 'این برنامه‌ای نیست که ایتن بتواند بشمارد.'],
+    'errlimit': ['Enter a limit greater than zero.', 'سقفی بزرگ‌تر از صفر وارد کنید.'],
+    'errperiod': ['That period is not supported.', 'این دوره پشتیبانی نمی‌شود.'],
     'releasedUntil': ['Released until', 'آزاد تا'],
     'endRelease': ['End release', 'پایان آزادسازی'],
-    'qualityHelp': ['«at least» = AETHONE missed part of the traffic (for example while it was closed): the real use may be higher, never lower. A limit is never blocked on a guess.',
-      '«دست‌کم» یعنی بخشی از ترافیک دیده نشده (مثلاً وقتی ایتن بسته بوده): مصرف واقعی ممکن است بیشتر باشد، نه کمتر. هیچ سهمیه‌ای بر اساس حدس مسدود نمی‌شود.'],
-    'gapHelp': ['Measuring is interrupted right now (AETHONE was closed, the network changed or the measuring service stopped). Limits only warn until it is back; a block already verified may be kept.',
-      'اندازه‌گیری الان قطع است (ایتن بسته بوده، شبکه عوض شده یا سرویس اندازه‌گیری متوقف شده). تا برگشتن آن سهمیه‌ها فقط هشدار می‌دهند؛ Block تأییدشدهٔ قبلی ممکن است حفظ شود.'],
+    'qualityHelp': [
+      '«at least» = AETHONE missed part of the traffic (for example while it was closed): the real use may be higher, never lower. A limit is never blocked on a guess.',
+      '«دست‌کم» یعنی بخشی از ترافیک دیده نشده (مثلاً وقتی ایتن بسته بوده): مصرف واقعی ممکن است بیشتر باشد، نه کمتر. هیچ سهمیه‌ای بر اساس حدس مسدود نمی‌شود.',
+    ],
+    'gapHelp': [
+      'Measuring is interrupted right now (AETHONE was closed, the network changed or the measuring service stopped). Limits only warn until it is back; a block already verified may be kept.',
+      'اندازه‌گیری الان قطع است (ایتن بسته بوده، شبکه عوض شده یا سرویس اندازه‌گیری متوقف شده). تا برگشتن آن سهمیه‌ها فقط هشدار می‌دهند؛ Block تأییدشدهٔ قبلی ممکن است حفظ شود.',
+    ],
     'errapp': ['That is not a full program path.', 'این مسیر کامل یک برنامه نیست.'],
-    'errd5-not-approved': ['Not available: IPv6 per-app decisions are not approved yet.', 'در دسترس نیست: تصمیم IPv6 به تفکیک برنامه هنوز تأیید نشده.'],
-    'errd6-not-approved': ['Not available: ending open connections is not approved yet.', 'در دسترس نیست: قطع اتصال‌های باز هنوز تأیید نشده.'],
+    'errd5-not-approved': [
+      'Not available: IPv6 per-app decisions are not approved yet.',
+      'در دسترس نیست: تصمیم IPv6 به تفکیک برنامه هنوز تأیید نشده.',
+    ],
+    'errd6-not-approved': [
+      'Not available: ending open connections is not approved yet.',
+      'در دسترس نیست: قطع اتصال‌های باز هنوز تأیید نشده.',
+    ],
     'enfVpnOff': ['Enforcement on — not active: VPN off', 'اعمال روشن — غیرفعال: VPN خاموش است'],
-    'enfReconnect': ['Enforcement on — not active yet: reconnect the VPN', 'اعمال روشن — هنوز فعال نیست: VPN را دوباره وصل کنید'],
-    'enfTun': ['Enforcing (TUN): new connections of an allowed app over its limit are refused; open ones continue',
-      'در حال اعمال (TUN): اتصال‌های جدید برنامهٔ مجاز عبورکرده از سقف رد می‌شوند؛ اتصال‌های باز ادامه می‌یابند'],
-    'enfProxy': ['Enforcing (System Proxy): only apps that use the system proxy; open requests continue',
-      'در حال اعمال (System Proxy): فقط برنامه‌های پیرو پراکسی سیستم؛ درخواست‌های باز ادامه می‌یابند'],
-    'ownerUnknown': ['connections with an unknown owner were let through (never blocked)',
-      'اتصال با مالک نامعلوم عبور داده شد (هرگز مسدود نمی‌شود)'],
-    'delay': ['A limit is checked on measured figures, usually within a second or two of an allowed app reaching it (later while measuring is disrupted). The app can still go somewhat past its limit, and connections already open keep running — one long download can go well past it. It is never blocked on a guess.',
-      'سهمیه با ارقام اندازه‌گیری‌شده بررسی می‌شود؛ معمولاً یکی دو ثانیه پس از رسیدن برنامهٔ مجاز به سقف (و دیرتر وقتی اندازه‌گیری مختل است). برنامه هنوز ممکن است کمی از سقف بگذرد و اتصال‌های باز ادامه می‌یابند — یک دانلود طولانی ممکن است خیلی بیشتر بگذرد. هیچ‌وقت بر اساس حدس مسدود نمی‌شود.'],
-    'notValidated': ['Not available yet — awaiting validation on real Windows', 'هنوز در دسترس نیست — در انتظار آزمون روی ویندوز واقعی'],
+    'enfReconnect': [
+      'Enforcement on — not active yet: reconnect the VPN',
+      'اعمال روشن — هنوز فعال نیست: VPN را دوباره وصل کنید',
+    ],
+    'enfTun': [
+      'Enforcing (TUN): new connections of an allowed app over its limit are refused; open ones continue',
+      'در حال اعمال (TUN): اتصال‌های جدید برنامهٔ مجاز عبورکرده از سقف رد می‌شوند؛ اتصال‌های باز ادامه می‌یابند',
+    ],
+    'enfProxy': [
+      'Enforcing (System Proxy): only apps that use the system proxy; open requests continue',
+      'در حال اعمال (System Proxy): فقط برنامه‌های پیرو پراکسی سیستم؛ درخواست‌های باز ادامه می‌یابند',
+    ],
+    'ownerUnknown': [
+      'connections with an unknown owner were let through (never blocked)',
+      'اتصال با مالک نامعلوم عبور داده شد (هرگز مسدود نمی‌شود)',
+    ],
+    'delay': [
+      'A limit is checked on measured figures, usually within a second or two of an allowed app reaching it (later while measuring is disrupted). The app can still go somewhat past its limit, and connections already open keep running — one long download can go well past it. It is never blocked on a guess.',
+      'سهمیه با ارقام اندازه‌گیری‌شده بررسی می‌شود؛ معمولاً یکی دو ثانیه پس از رسیدن برنامهٔ مجاز به سقف (و دیرتر وقتی اندازه‌گیری مختل است). برنامه هنوز ممکن است کمی از سقف بگذرد و اتصال‌های باز ادامه می‌یابند — یک دانلود طولانی ممکن است خیلی بیشتر بگذرد. هیچ‌وقت بر اساس حدس مسدود نمی‌شود.',
+    ],
+    'notValidated': [
+      'Not available yet — awaiting validation on real Windows',
+      'هنوز در دسترس نیست — در انتظار آزمون روی ویندوز واقعی',
+    ],
     'loadFailed': ['Could not read the quota state from the engine', 'خواندن وضعیت سهمیه از موتور ممکن نشد'],
     'retry': ['Retry', 'تلاش دوباره'],
-    'errnot-running': ['The measuring service is not running — nothing was changed.', 'سرویس اندازه‌گیری اجرا نمی‌شود — چیزی تغییر نکرد.'],
-    'errprotected-app': ['This app is protected (AETHONE or a Windows component) and cannot be blocked.', 'این برنامه محافظت‌شده است (ایتن یا جزء ویندوز) و مسدود نمی‌شود.'],
-    'errduplicate-scope': ['A limit for this app, period and network already exists.', 'برای این برنامه، دوره و شبکه قبلاً سهمیه تعریف شده است.'],
-    'errno-such-rule': ['That limit no longer exists — the list was refreshed.', 'این سهمیه دیگر وجود ندارد — فهرست به‌روز شد.'],
+    'errnot-running': [
+      'The measuring service is not running — nothing was changed.',
+      'سرویس اندازه‌گیری اجرا نمی‌شود — چیزی تغییر نکرد.',
+    ],
+    'errprotected-app': [
+      'This app is protected (AETHONE or a Windows component) and cannot be blocked.',
+      'این برنامه محافظت‌شده است (ایتن یا جزء ویندوز) و مسدود نمی‌شود.',
+    ],
+    'errduplicate-scope': [
+      'A limit for this app, period and network already exists.',
+      'برای این برنامه، دوره و شبکه قبلاً سهمیه تعریف شده است.',
+    ],
+    'errno-such-rule': [
+      'That limit no longer exists — the list was refreshed.',
+      'این سهمیه دیگر وجود ندارد — فهرست به‌روز شد.',
+    ],
     'errgrant-refused': ['The release could not be granted.', 'آزادسازی پذیرفته نشد.'],
     'errchannel': ['The engine did not answer — nothing was changed.', 'موتور پاسخ نداد — چیزی تغییر نکرد.'],
     'errno-handler': ['This build has no quota support in its engine.', 'موتور این نسخه از سهمیه پشتیبانی نمی‌کند.'],
-    'errbad-answer': ['The engine gave an unreadable answer — nothing is shown as done.', 'پاسخ موتور خوانا نبود — چیزی انجام‌شده نمایش داده نمی‌شود.'],
+    'errbad-answer': [
+      'The engine gave an unreadable answer — nothing is shown as done.',
+      'پاسخ موتور خوانا نبود — چیزی انجام‌شده نمایش داده نمی‌شود.',
+    ],
     'errother': ['The change was not applied', 'تغییر اعمال نشد'],
     'dataok': ['Measuring: complete', 'اندازه‌گیری: کامل'],
     'datalower-bound': ['Measuring: partial — figures are «at least»', 'اندازه‌گیری: ناقص — ارقام «دست‌کم» هستند'],
@@ -106,8 +175,10 @@ class _S {
     'v6no': ['IPv6 connections are never blocked (partial)', 'اتصال‌های IPv6 هرگز مسدود نمی‌شوند (ناقص)'],
     'flowsyes': ['Open connections are ended', 'اتصال‌های باز قطع می‌شوند'],
     'flowsno': ['New connections only', 'فقط اتصال‌های جدید'],
-    'lost': ['The quota settings file was unreadable and was set aside; limits start empty.',
-      'فایل تنظیمات سهمیه خوانا نبود و کنار گذاشته شد؛ سهمیه‌ها از نو شروع می‌شوند.'],
+    'lost': [
+      'The quota settings file was unreadable and was set aside; limits start empty.',
+      'فایل تنظیمات سهمیه خوانا نبود و کنار گذاشته شد؛ سهمیه‌ها از نو شروع می‌شوند.',
+    ],
     'usage': ['Usage', 'مصرف'],
     'day': ['Today', 'امروز'],
     'week': ['Week', 'هفته'],
@@ -115,11 +186,16 @@ class _S {
     'notMeasured': ['Not measured', 'اندازه‌گیری نشده'],
     'atLeast': ['at least', 'دست‌کم'],
     'projection': ['At this pace by period end', 'با این روند تا پایان دوره'],
-    'unattributed': ['Some bytes have no known app — shown apart, never charged to an app.',
-      'بخشی از ترافیک برنامهٔ مشخصی ندارد — جدا نمایش داده می‌شود و به هیچ برنامه‌ای نسبت داده نمی‌شود.'],
+    'unattributed': [
+      'Some bytes have no known app — shown apart, never charged to an app.',
+      'بخشی از ترافیک برنامهٔ مشخصی ندارد — جدا نمایش داده می‌شود و به هیچ برنامه‌ای نسبت داده نمی‌شود.',
+    ],
     'limits': ['Limits', 'سهمیه‌ها'],
     'addLimit': ['Add a limit', 'افزودن سهمیه'],
-    'noLimits': ['No limits yet. Pick an app above or add one.', 'هنوز سهمیه‌ای نیست. یک برنامه را از بالا انتخاب کنید.'],
+    'noLimits': [
+      'No limits yet. Pick an app above or add one.',
+      'هنوز سهمیه‌ای نیست. یک برنامه را از بالا انتخاب کنید.',
+    ],
     'of': ['of', 'از'],
     'p15': ['+15 min', '۱۵ دقیقه'],
     'p1h': ['+1 h', '۱ ساعت'],
@@ -129,8 +205,10 @@ class _S {
     'enable': ['Enable', 'فعال'],
     'delete': ['Delete', 'حذف'],
     'advanced': ['Enforcement (advanced)', 'اعمال محدودیت (پیشرفته)'],
-    'advDesc': ['Off by default. Blocks only an app you allowed on its Block limit, only its new connections, only while AETHONE is connected. Turning it on is not the same as enforcing: the status above says what really runs.',
-      'به‌طور پیش‌فرض خاموش. فقط برنامه‌ای که روی سهمیهٔ مسدودکننده‌اش اجازه داده‌اید، فقط اتصال‌های جدید و فقط وقتی ایتن وصل است. روشن بودن کلید یعنی اعمال واقعی نیست: نوار وضعیت بالا می‌گوید واقعاً چه اجرا می‌شود.'],
+    'advDesc': [
+      'Off by default. Blocks only an app you allowed on its Block limit, only its new connections, only while AETHONE is connected. Turning it on is not the same as enforcing: the status above says what really runs.',
+      'به‌طور پیش‌فرض خاموش. فقط برنامه‌ای که روی سهمیهٔ مسدودکننده‌اش اجازه داده‌اید، فقط اتصال‌های جدید و فقط وقتی ایتن وصل است. روشن بودن کلید یعنی اعمال واقعی نیست: نوار وضعیت بالا می‌گوید واقعاً چه اجرا می‌شود.',
+    ],
     'swEnforce': ['Block apps over their limit', 'مسدودسازی برنامه پس از سهمیه'],
     'swAtLeast': ['Block on an «at least» figure that reached the limit', 'Block با رقم «دست‌کم» که به سقف رسیده'],
     'swHold': ['Keep a verified block while measuring is interrupted', 'حفظ Block تأییدشده هنگام قطع اندازه‌گیری'],
@@ -213,12 +291,18 @@ class _S {
   static const _r = <String, List<String>>{
     'verified-exact': ['over the limit (exact)', 'عبور از سقف (دقیق)'],
     'verified-at-least': ['over the limit (at least)', 'عبور از سقف (حداقلی)'],
-    'held-verdict': ['verified earlier; kept while measuring is weak', 'قبلاً تأیید شده؛ هنگام ضعف اندازه‌گیری حفظ شده'],
+    'held-verdict': [
+      'verified earlier; kept while measuring is weak',
+      'قبلاً تأیید شده؛ هنگام ضعف اندازه‌گیری حفظ شده',
+    ],
     'unmeasured-warn-only': ['not measured — warns only, never blocks', 'اندازه‌گیری نشده — فقط هشدار'],
     'lower-bound-not-allowed': ['«at least» may not block (setting)', '«دست‌کم» اجازهٔ Block ندارد'],
     'vpn-off': ['VPN off — cannot block', 'VPN خاموش — Block ممکن نیست'],
     'no-route-callback': ['reconnect to apply (TUN hook not installed)', 'برای اعمال دوباره وصل شوید'],
-    'proxy-unaware': ['this app ignores the System Proxy — TUN mode covers it', 'این برنامه System Proxy را دور می‌زند — حالت TUN'],
+    'proxy-unaware': [
+      'this app ignores the System Proxy — TUN mode covers it',
+      'این برنامه System Proxy را دور می‌زند — حالت TUN',
+    ],
     'ipv6-unowned': ['IPv6 connections not decided', 'اتصال‌های IPv6 تصمیم‌گیری نمی‌شوند'],
     'own-app': ['AETHONE itself — never blocked', 'خود ایتن — هرگز'],
     'critical-app': ['Windows component — never blocked', 'جزء ویندوز — هرگز'],
@@ -227,7 +311,10 @@ class _S {
     'network-unknown': ['network unknown — not blocked', 'شبکه نامشخص — Block نه'],
     'enforcement-off': ['would block — enforcement is off', 'مسدود می‌شد — اعمال خاموش است'],
     'store-degraded': ['history lost — no new block', 'تاریخچه از دست رفته'],
-    'not-in-scope': ['blocking is not allowed for this app (your choice) — warns only', 'مسدودسازی این برنامه مجاز نیست (انتخاب شما) — فقط هشدار'],
+    'not-in-scope': [
+      'blocking is not allowed for this app (your choice) — warns only',
+      'مسدودسازی این برنامه مجاز نیست (انتخاب شما) — فقط هشدار',
+    ],
     'reserved-app': ['no known app — never blocked', 'برنامهٔ نامشخص — هرگز'],
   };
 
@@ -246,7 +333,9 @@ String _bytes(num b) {
     v /= 1024;
     i++;
   }
-  return '${v >= 100 || i == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} ${u[i]}';
+  // S3.11 item 1 — an LTR isolate: «100 MB» stays one token inside a
+  // Persian (RTL) line instead of reading «MB 100»
+  return '\u2066${v >= 100 || i == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} ${u[i]}\u2069';
 }
 
 String _label(String app) {
@@ -342,7 +431,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       unawaited(_load());
     } on SdmChannelError catch (e) {
       if (mounted) _say(_S.of(context).err(e));
-      unawaited(_load());  // show the engine's real state again
+      unawaited(_load()); // show the engine's real state again
     } catch (e) {
       debugPrint('WinQuota: change failed: $e');
       if (mounted) _say(_S.of(context).err(SdmChannelError('bad-answer', '$e')));
@@ -359,17 +448,32 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     if (!_c.supported) return const SizedBox.shrink();
     if (st == null && _loadError != null) {
       return SubSectionCard(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s.g('loadFailed'), style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          Text(s.err(SdmChannelError(_loadError!)), style: TextStyle(color: AethColors.textSecondary)),
-          const SizedBox(height: 8),
-          TextButton(onPressed: () => unawaited(_load()), child: Text(s.g('retry'))),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              s.g('loadFailed'),
+              style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Text(s.err(SdmChannelError(_loadError!)), style: TextStyle(color: AethColors.textSecondary)),
+            const SizedBox(height: 8),
+            TextButton(onPressed: () => unawaited(_load()), child: Text(s.g('retry'))),
+          ],
+        ),
       );
     }
-    if (st == null) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-    if (!st.ready) return SubSectionCard(child: Text(s.g('notRunning'), style: TextStyle(color: AethColors.textSecondary)));
+    if (st == null) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (!st.ready) {
+      return SubSectionCard(
+        child: Text(s.g('notRunning'), style: TextStyle(color: AethColors.textSecondary)),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -379,7 +483,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         const SubSectionGap.headingToCard(),
         _usage(s),
         const SubSectionGap.cardToHeading(),
-        SubSectionHeading(icon: AppAssets.iconShield1, title: s.g('limits')),
+        SubSectionHeading(icon: AppAssets.iconShield1, title: s.g('appLimits'), subtitle: s.g('appLimitsDesc')),
         const SubSectionGap.headingToCard(),
         ..._limits(s, st),
         const SubSectionGap.cardToHeading(),
@@ -396,43 +500,38 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     );
   }
 
-  Widget _pill(String text, Color c) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: c.withValues(alpha: 0.45)),
-        ),
-        child: Text(text, style: TextStyle(color: c, fontSize: 12.5, fontWeight: FontWeight.w600)),
-      );
-
   // S3.10 (item 3) — one quiet status line per fact (a coloured dot + the
   // words), the enforcement first and larger: the settings-card language
   // instead of a wall of pills. Same facts, same wording, same colours.
   Widget _dotLine(String text, Color c, {bool strong = false, Key? key}) => Padding(
-        key: key,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: EdgeInsets.only(top: strong ? 6 : 5),
-            child: Container(
-              width: strong ? 9 : 7,
-              height: strong ? 9 : 7,
-              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+    key: key,
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: strong ? 6 : 5),
+          child: Container(
+            width: strong ? 9 : 7,
+            height: strong ? 9 : 7,
+            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: strong ? AethColors.textPrimary : AethColors.textSecondary,
+              fontSize: strong ? 14 : 12.5,
+              fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
+              height: 1.45,
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(text,
-                style: TextStyle(
-                  color: strong ? AethColors.textPrimary : AethColors.textSecondary,
-                  fontSize: strong ? 14 : 12.5,
-                  fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-                  height: 1.45,
-                )),
-          ),
-        ]),
-      );
+        ),
+      ],
+    ),
+  );
 
   Widget _statusStrip(_S s, SdmQuotaState st) {
     final ok = AethColors.accent;
@@ -442,30 +541,45 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(s.g('status'),
-              style: TextStyle(color: AethColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(
+            s.g('status'),
+            style: TextStyle(color: AethColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 6),
           _dotLine(enf.$1, enf.$2, strong: true, key: const ValueKey('win-quota-enforcement')),
           Divider(height: 18, color: AethColors.hairline),
           _dotLine(s.g('data$data'), data == 'ok' ? ok : (data == 'lower-bound' ? _amber : _red)),
           _dotLine(s.g('path${st.path}'), st.path == 'off' ? _amber : ok),
           if (st.path == 'tun') ...[
-            _dotLine(st.coverage['ipv6'] == true ? s.g('v6yes') : s.g('v6no'), st.coverage['ipv6'] == true ? ok : _amber),
-            _dotLine(st.coverage['openFlows'] == true ? s.g('flowsyes') : s.g('flowsno'),
-                st.coverage['openFlows'] == true ? ok : AethColors.textSecondary),
+            _dotLine(
+              st.coverage['ipv6'] == true ? s.g('v6yes') : s.g('v6no'),
+              st.coverage['ipv6'] == true ? ok : _amber,
+            ),
+            _dotLine(
+              st.coverage['openFlows'] == true ? s.g('flowsyes') : s.g('flowsno'),
+              st.coverage['openFlows'] == true ? ok : AethColors.textSecondary,
+            ),
           ],
           if (data == 'gap' || data == 'lower-bound') ...[
             const SizedBox(height: 6),
-            Text(s.g(data == 'gap' ? 'gapHelp' : 'qualityHelp'),
-                style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+            Text(
+              s.g(data == 'gap' ? 'gapHelp' : 'qualityHelp'),
+              style: TextStyle(color: AethColors.textSecondary, fontSize: 12),
+            ),
           ],
           if (st.enforce && st.ownerUnknown > 0) ...[
             const SizedBox(height: 6),
-            Text('${st.ownerUnknown} ${s.g('ownerUnknown')}', style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
+            Text(
+              '${st.ownerUnknown} ${s.g('ownerUnknown')}',
+              style: TextStyle(color: AethColors.textSecondary, fontSize: 12),
+            ),
           ],
           if (_loadError != null) ...[
             const SizedBox(height: 6),
-            Text('${s.g('loadFailed')}: ${s.err(SdmChannelError(_loadError!))}', style: const TextStyle(color: _amber, fontSize: 12)),
+            Text(
+              '${s.g('loadFailed')}: ${s.err(SdmChannelError(_loadError!))}',
+              style: const TextStyle(color: _amber, fontSize: 12),
+            ),
           ],
           if (st.configLost.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -523,19 +637,29 @@ class _WinQuotaViewState extends State<WinQuotaView> {
             },
           ),
           const SizedBox(height: 14),
-          Text(_fig(s, total), style: TextStyle(color: AethColors.textPrimary, fontSize: 26, fontWeight: FontWeight.w800)),
+          Text(
+            _fig(s, total),
+            style: TextStyle(color: AethColors.textPrimary, fontSize: 26, fontWeight: FontWeight.w800),
+          ),
           const SizedBox(height: 6),
           Text(
             [
               for (final k in const ['wifi', 'ethernet', 'cellular'])
                 if ((o[k] as Map?)?['total'] != null && ((o[k] as Map)['total'] as num) > 0)
-                  '${k == 'wifi' ? 'Wi-Fi' : k == 'ethernet' ? 'Ethernet' : 'Mobile'} · ${_fig(s, (o[k] as Map).cast<String, dynamic>())}',
+                  '${k == 'wifi'
+                      ? 'Wi-Fi'
+                      : k == 'ethernet'
+                      ? 'Ethernet'
+                      : 'Mobile'} · ${_fig(s, (o[k] as Map).cast<String, dynamic>())}',
             ].join('   '),
             style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5),
           ),
           if (proj != null && total?['quality'] != 'none') ...[
             const SizedBox(height: 8),
-            Text('${s.g('projection')}: ${_bytes(proj['end'] as num)}', style: TextStyle(color: AethColors.textSecondary)),
+            Text(
+              '${s.g('projection')}: ${_bytes(proj['end'] as num)}',
+              style: TextStyle(color: AethColors.textSecondary),
+            ),
           ],
           if (o['hasUnattributed'] == true) ...[
             const SizedBox(height: 8),
@@ -554,72 +678,123 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final v = (u?['total'] as num?)?.toDouble() ?? 0;
     final reserved = app.startsWith('~');
     return InkWell(
-      onTap: reserved ? null : () => unawaited(_editRule(s, app: app)),
+      // S3.11 item 1 — an app that already has a limit opens THAT limit
+      // (it used to open a blank «Add» form, which the engine then refused
+      // as a duplicate of the existing daily / any-network limit)
+      onTap: reserved
+          ? null
+          : () => unawaited(_editRule(s, app: app, rule: sdmRuleForApp(_st?.rules ?? const [], app))),
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          // S3.10 (item 5) — the program's real icon
-          AppIconBox(app: app, size: 26),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 4,
-            child: Text(reserved ? app.substring(1) : _label(app),
-                overflow: TextOverflow.ellipsis, style: TextStyle(color: AethColors.textPrimary)),
-          ),
-          Expanded(
-            flex: 5,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: top <= 0 ? 0 : (v / top).clamp(0.0, 1.0),
-                minHeight: 6,
-                backgroundColor: AethColors.textSecondary.withValues(alpha: 0.12),
-                color: reserved ? AethColors.textSecondary : AethColors.accent,
+        child: Row(
+          children: [
+            // S3.10 (item 5) — the program's real icon
+            AppIconBox(app: app, size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 4,
+              child: Text(
+                reserved ? app.substring(1) : _label(app),
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AethColors.textPrimary),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(width: 120, child: Text(_fig(s, u), textAlign: TextAlign.end, style: TextStyle(color: AethColors.textSecondary))),
-        ]),
+            Expanded(
+              flex: 5,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: top <= 0 ? 0 : (v / top).clamp(0.0, 1.0),
+                  minHeight: 6,
+                  backgroundColor: AethColors.textSecondary.withValues(alpha: 0.12),
+                  color: reserved ? AethColors.textSecondary : AethColors.accent,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 120,
+              child: Text(
+                _fig(s, u),
+                textAlign: TextAlign.end,
+                style: TextStyle(color: AethColors.textSecondary),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
+  // S3.11 item 1 — the limits in the ANDROID language: ONE card titled
+  // «App limits», one row per limit (icon, name, state chip, «period ·
+  // action · network · used of limit», the bar), the details that matter
+  // under its row (reasons, releases, the per-app block permission) and the
+  // row's own actions; «Add a limit» closes the card. Desktop: the actions
+  // are plain buttons (mouse + keyboard focus), the rows keep 44 px targets,
+  // and a wide window caps the card's reading width.
   List<Widget> _limits(_S s, SdmQuotaState st) {
     final out = <Widget>[];
-    if (st.rules.isEmpty) {
-      out.add(SubSectionCard(child: Text(s.g('noLimits'), style: TextStyle(color: AethColors.textSecondary))));
-    }
+    final rows = <Widget>[];
     for (final r in st.rules) {
-      out.add(_ruleCard(s, st, r));
-      out.add(const SizedBox(height: 10));
+      if (rows.isNotEmpty) rows.add(Divider(height: 20, color: AethColors.hairline));
+      rows.add(_ruleRow(s, st, r));
     }
-    if (st.rules.any((r) => r['action'] == 'BLOCK')) {
-      out.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(s.g('delay'), style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
-      ));
-    }
-    out.add(Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: OutlinedButton.icon(
-        key: const ValueKey('win-quota-add'),
-        onPressed: _busy ? null : () => unawaited(_editRule(s)),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(44, 40),
-          foregroundColor: AethColors.accentInk,
-          side: BorderSide(color: AethColors.accentBorder),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    out.add(
+      SubSectionCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (st.rules.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: [
+                    Icon(Icons.data_usage_rounded, size: 28, color: AethColors.textSecondary.withValues(alpha: 0.5)),
+                    const SizedBox(height: 8),
+                    Text(
+                      s.g('noLimits'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              )
+            else
+              ...rows,
+            if (st.rules.any((r) => r['action'] == 'BLOCK'))
+              Padding(padding: const EdgeInsets.only(top: 10), child: _note(s.g('delay'))),
+            const SizedBox(height: 12),
+            SettingActionButton(
+              key: const ValueKey('win-quota-add'),
+              label: s.g('addLimit'),
+              onTap: () {
+                if (!_busy) unawaited(_editRule(s));
+              },
+            ),
+          ],
         ),
-        icon: const Icon(Icons.add_rounded, size: 18),
-        label: Text(s.g('addLimit'), style: const TextStyle(fontWeight: FontWeight.w700)),
       ),
-    ));
+    );
     return out;
   }
 
-  Widget _ruleCard(_S s, SdmQuotaState st, Map<String, dynamic> r) {
+  Widget _note(String text, {IconData icon = Icons.info_outline_rounded, Color? color}) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Icon(icon, size: 14, color: color ?? AethColors.textSecondary),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(text, style: TextStyle(color: color ?? AethColors.textSecondary, fontSize: 12, height: 1.5)),
+      ),
+    ],
+  );
+
+  Widget _ruleRow(_S s, SdmQuotaState st, Map<String, dynamic> r) {
     final id = r['id'] as String? ?? '';
     final app = r['app'] as String? ?? '';
     final status = (r['status'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
@@ -630,120 +805,195 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final state = status['state'] as String? ?? '';
     final blocked = plan?['block'] == true;
     final would = plan?['wouldBlock'] == true && !blocked;
-    final color = blocked ? _red : (state == 'NEAR' || state == 'WARN' || would) ? _amber : AethColors.accent;
+    final enabled = r['enabled'] == true;
+    final pctRaw = (q == 'none' || lim <= 0) ? null : used / lim * 100;
+    final color = !enabled
+        ? AethColors.textSecondary
+        : blocked || (pctRaw != null && pctRaw >= 100)
+        ? _red
+        : (state == 'NEAR' || state == 'WARN' || would || (pctRaw != null && pctRaw >= 75))
+        ? _amber
+        : AethColors.accent;
     final fig = q == 'none' ? s.g('notMeasured') : '${q == 'at-least' ? '${s.g('atLeast')} ' : ''}${_bytes(used)}';
     final reasons = [for (final x in (plan?['reasons'] as List? ?? const [])) s.reason(x as String)];
-    final enabled = r['enabled'] == true;
     final isBlock = r['action'] == 'BLOCK';
     final verifiedAt = (plan?['verifiedAt'] as num?)?.toInt() ?? 0;
     final releasedUntil = (status['releasedUntil'] as num?)?.toInt() ?? 0;
-    final ruleGrants = [for (final g in st.grants) if (g['rule'] == id) g];
+    final ruleGrants = [
+      for (final g in st.grants)
+        if (g['rule'] == id) g,
+    ];
     final allowed = st.inScope(app);
-    // S3.8: the state in plain words (an unknown future state stays as sent)
     final stateText = blocked ? s.g('stBLOCKED') : (would ? s.g('stWOULD') : s.gOr('st$state', state));
-    final scopeText = '${s.gOr('p${r['period']}', '${r['period']}')} · ${isBlock ? s.g('block') : s.g('notify')}'
+    final scopeText =
+        '${s.gOr('p${r['period']}', '${r['period']}')} · ${isBlock ? s.g('block') : s.g('notify')}'
         '${r['net'] != 'ANY' ? ' · ${s.gOr('n${r['net']}', '${r['net']}')}' : ''}'
         '${r['cost'] != 'ANY' ? ' · ${s.gOr('c${r['cost']}', '${r['cost']}')}' : ''}';
-    final pct = (q == 'none' || lim <= 0) ? null : (used / lim * 100).clamp(0, 999).round();
-    Widget act(String label, VoidCallback? on, {Color? color, Key? key}) => TextButton(
-          key: key,
-          onPressed: on,
-          style: TextButton.styleFrom(
-            minimumSize: const Size(44, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: color ?? AethColors.accentInk,
-          ),
-          child: Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-        );
+    final pct = pctRaw?.clamp(0, 999).round();
+    Widget act(String label, VoidCallback? on, {Color? color, Key? key, IconData? icon}) => TextButton.icon(
+      key: key,
+      onPressed: on,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        foregroundColor: color ?? AethColors.accentInk,
+      ),
+      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 16),
+      label: Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+    );
     final sub = TextStyle(color: AethColors.textSecondary, fontSize: 12, height: 1.45);
-    // S3.10 (item 3) — one card per limit, in the settings language: the
-    // app (icon + name, its period/action/network in one quiet line) and
-    // its state; the bar with «used of limit»; the reasons; the per-app
-    // block permission as the app's own switch row; then the actions.
-    return SubSectionCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            AppIconBox(app: app, size: 34),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_label(app),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 14.5)),
-                const SizedBox(height: 2),
-                Text(scopeText, overflow: TextOverflow.ellipsis, style: sub),
-              ]),
+    return Column(
+      key: ValueKey('win-quota-rule-$id'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // the row itself opens the editor (mouse, keyboard: Enter / Space)
+        InkWell(
+          onTap: _busy ? null : () => unawaited(_editRule(s, rule: r)),
+          borderRadius: BorderRadius.circular(10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              children: [
+                AppIconBox(app: app, size: 34),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _label(app),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AethColors.textPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(child: _stateChip(stateText, color)),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(scopeText, maxLines: 1, overflow: TextOverflow.ellipsis, style: sub),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            _pill(stateText, color),
-          ]),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(5),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          value: pct == null ? s.g('notMeasured') : '$pct%',
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: (q == 'none' || lim <= 0) ? 0 : (used / lim).clamp(0.0, 1.0),
-              minHeight: 8,
+              value: pctRaw == null ? 0 : (pctRaw / 100).clamp(0.0, 1.0),
+              minHeight: 6,
               backgroundColor: AethColors.textSecondary.withValues(alpha: 0.12),
               color: color,
             ),
           ),
-          const SizedBox(height: 6),
-          Row(children: [
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
             Expanded(
-              child: Text('$fig ${s.g('of')} ${_bytes(lim)}',
-                  style: TextStyle(color: AethColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              child: Text(
+                '$fig ${s.g('of')} ${_bytes(lim)}',
+                style: TextStyle(color: AethColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
             ),
             if (pct != null) Text('$pct%', textDirection: TextDirection.ltr, style: sub),
-          ]),
-          if (verifiedAt > 0) Text('✓ ${_when(verifiedAt)} · ${plan?['verifiedQuality'] ?? ''}', style: sub),
-          if ((status['depletionAt'] as num? ?? 0) > 0 && !blocked)
-            Text('→ ${_when((status['depletionAt'] as num).toInt())}', style: sub),
-          for (final x in reasons) Text('• $x', style: sub),
-          if (releasedUntil > 0) Text('${s.g('releasedUntil')} ${_when(releasedUntil)}', style: sub),
-          // S3.8 selective enforcement: the user's explicit, per-app choice
-          if (isBlock) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              decoration: BoxDecoration(
-                color: AethColors.sheetDescCard,
-                borderRadius: BorderRadius.circular(12),
+          ],
+        ),
+        if (verifiedAt > 0) Text('✓ ${_when(verifiedAt)} · ${plan?['verifiedQuality'] ?? ''}', style: sub),
+        if ((status['depletionAt'] as num? ?? 0) > 0 && !blocked)
+          Text('→ ${_when((status['depletionAt'] as num).toInt())}', style: sub),
+        for (final x in reasons) Text('• $x', style: sub),
+        if (releasedUntil > 0) Text('${s.g('releasedUntil')} ${_when(releasedUntil)}', style: sub),
+        // S3.8 selective enforcement: the user's explicit, per-app choice
+        if (isBlock) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+            decoration: BoxDecoration(color: AethColors.sheetDescCard, borderRadius: BorderRadius.circular(12)),
+            child: _switchRow(
+              key: ValueKey('scope-$id'),
+              title: s.g('scopeTile'),
+              subtitle: s.g(allowed ? 'scopeOn' : 'scopeOff'),
+              value: allowed,
+              onChanged: _busy ? null : (v) => unawaited(_setAllowed(st, app, v)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 2,
+          runSpacing: 0,
+          children: [
+            if (blocked || would) ...[
+              act(s.g('p15'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-15m')))),
+              act(s.g('p1h'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-1h')))),
+              act(s.g('pday'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-day')))),
+              act(
+                s.g('p500'),
+                _busy ? null : () => unawaited(_run(() => _c.grant(id, 'extra', bytes: 500 * 1024 * 1024))),
               ),
-              child: _switchRow(
-                key: ValueKey('scope-$id'),
-                title: s.g('scopeTile'),
-                subtitle: s.g(allowed ? 'scopeOn' : 'scopeOff'),
-                value: allowed,
-                onChanged: _busy ? null : (v) => unawaited(_setAllowed(st, app, v)),
+            ],
+            for (final g in ruleGrants)
+              act(
+                s.g('endRelease'),
+                _busy ? null : () => unawaited(_run(() => _c.cancelGrant((g['id'] as num).toInt()))),
               ),
+            act(s.g('edit'), _busy ? null : () => unawaited(_editRule(s, rule: r)), icon: Icons.edit_outlined),
+            act(
+              enabled ? s.g('disable') : s.g('enable'),
+              _busy ? null : () => unawaited(_run(() => _c.setEnabled(id, !enabled))),
+              color: AethColors.textSecondary,
+              icon: enabled ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded,
+            ),
+            act(
+              s.g('delete'),
+              _busy ? null : () => unawaited(_run(() => _c.deleteRule(id))),
+              color: _red,
+              icon: Icons.delete_outline_rounded,
             ),
           ],
-          if (blocked || would || ruleGrants.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 4, runSpacing: 2, children: [
-              if (blocked || would) ...[
-                act(s.g('p15'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-15m')))),
-                act(s.g('p1h'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-1h')))),
-                act(s.g('pday'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'release-day')))),
-                act(s.g('p500'), _busy ? null : () => unawaited(_run(() => _c.grant(id, 'extra', bytes: 500 * 1024 * 1024)))),
-              ],
-              for (final g in ruleGrants)
-                act(s.g('endRelease'), _busy ? null : () => unawaited(_run(() => _c.cancelGrant((g['id'] as num).toInt())))),
-            ]),
-          ],
-          Divider(height: 18, color: AethColors.hairline),
-          Wrap(spacing: 4, runSpacing: 2, children: [
-            act(s.g('edit'), _busy ? null : () => unawaited(_editRule(s, rule: r))),
-            act(enabled ? s.g('disable') : s.g('enable'), _busy ? null : () => unawaited(_run(() => _c.setEnabled(id, !enabled))),
-                color: AethColors.textSecondary),
-            act(s.g('delete'), _busy ? null : () => unawaited(_run(() => _c.deleteRule(id))), color: _red),
-          ]),
-        ],
-      ),
+        ),
+      ],
     );
   }
+
+  // a state chip: dot + words (the state is never colour-only)
+  Widget _stateChip(String text, Color c) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: AethColors.textPrimary, fontSize: 11, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    ),
+  );
 
   // S3.10 (items 3 + 4) — a switch row in the settings language: the title
   // (and its explanation) with the app's own AethSwitch; the whole row is
@@ -754,70 +1004,80 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     String? subtitle,
     required bool value,
     required ValueChanged<bool>? onChanged,
-  }) =>
-      MergeSemantics(
-        child: InkWell(
-          onTap: onChanged == null ? null : () => onChanged(!value),
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title,
-                      style: TextStyle(
-                        color: onChanged == null ? AethColors.textSecondary : AethColors.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      )),
+  }) => MergeSemantics(
+    child: InkWell(
+      onTap: onChanged == null ? null : () => onChanged(!value),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: onChanged == null ? AethColors.textSecondary : AethColors.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
                     Text(subtitle, style: TextStyle(color: AethColors.textSecondary, fontSize: 12, height: 1.45)),
                   ],
-                ]),
+                ],
               ),
-              const SizedBox(width: 10),
-              AethSwitch(key: key, value: value, onChanged: onChanged),
-            ]),
-          ),
+            ),
+            const SizedBox(width: 10),
+            AethSwitch(key: key, value: value, onChanged: onChanged),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   Widget _switches(_S s, SdmQuotaState st) {
     final w = st.switches;
     bool b(String k, bool d) => w[k] is bool ? w[k] as bool : d;
     // only the switch the user moved is sent; the engine keeps the others
-    Future<void> apply({bool? enforce, bool? atLeast, bool? hold, bool? v6, bool? flows}) => _run(() => _c.setSwitches(
-          enforce: enforce,
-          atLeastMayBlock: atLeast,
-          holdVerified: hold,
-          ipv6Owner: v6,
-          endOpenFlows: flows,
-        ));
+    Future<void> apply({bool? enforce, bool? atLeast, bool? hold, bool? v6, bool? flows}) => _run(
+      () => _c.setSwitches(
+        enforce: enforce,
+        atLeastMayBlock: atLeast,
+        holdVerified: hold,
+        ipv6Owner: v6,
+        endOpenFlows: flows,
+      ),
+    );
     // D5 / D6 stay off until validated on real Windows: they can be turned
     // OFF here (if a config file has them on) but not on
     Widget tile(String k, bool v, ValueChanged<bool> on, {bool lockedOn = false}) => _switchRow(
-          key: ValueKey('sw-$k'),
-          title: s.g(k),
-          subtitle: lockedOn && !v ? s.g('notValidated') : null,
-          value: v,
-          onChanged: _busy || (lockedOn && !v) ? null : on,
-        );
+      key: ValueKey('sw-$k'),
+      title: s.g(k),
+      subtitle: lockedOn && !v ? s.g('notValidated') : null,
+      value: v,
+      onChanged: _busy || (lockedOn && !v) ? null : on,
+    );
     Widget gap() => Divider(height: 8, color: AethColors.hairline);
     return SubSectionCard(
       child: Material(
         type: MaterialType.transparency,
-        child: Column(children: [
-          tile('swEnforce', b('enforce', false), (v) => unawaited(apply(enforce: v))),
-          gap(),
-          tile('swAtLeast', b('atLeastMayBlock', true), (v) => unawaited(apply(atLeast: v))),
-          gap(),
-          tile('swHold', b('holdVerified', true), (v) => unawaited(apply(hold: v))),
-          gap(),
-          tile('swV6', b('ipv6Owner', false), (v) => unawaited(apply(v6: v)), lockedOn: true),
-          gap(),
-          tile('swFlows', b('endOpenFlows', false), (v) => unawaited(apply(flows: v)), lockedOn: true),
-        ]),
+        child: Column(
+          children: [
+            tile('swEnforce', b('enforce', false), (v) => unawaited(apply(enforce: v))),
+            gap(),
+            tile('swAtLeast', b('atLeastMayBlock', true), (v) => unawaited(apply(atLeast: v))),
+            gap(),
+            tile('swHold', b('holdVerified', true), (v) => unawaited(apply(hold: v))),
+            gap(),
+            tile('swV6', b('ipv6Owner', false), (v) => unawaited(apply(v6: v)), lockedOn: true),
+            gap(),
+            tile('swFlows', b('endOpenFlows', false), (v) => unawaited(apply(flows: v)), lockedOn: true),
+          ],
+        ),
       ),
     );
   }
@@ -835,35 +1095,41 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   }
 
   Widget _history() => SubSectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final e in _hist)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SizedBox(
-                    width: 118,
-                    child: Text(_when((e['at'] as num?)?.toInt() ?? 0),
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(color: AethColors.textSecondary, fontSize: 11.5)),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final e in _hist)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 118,
+                  child: Text(
+                    _when((e['at'] as num?)?.toInt() ?? 0),
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(color: AethColors.textSecondary, fontSize: 11.5),
                   ),
-                  Expanded(
-                    child: Text(
-                      '${_S.of(context).gOr('h${e['kind']}', '${e['kind']}')}  ${(e['app'] as String? ?? '').isEmpty ? '' : _label(e['app'] as String)}  ${e['detail'] ?? ''}',
-                      style: TextStyle(color: AethColors.textPrimary, fontSize: 12.5),
-                    ),
+                ),
+                Expanded(
+                  child: Text(
+                    '${_S.of(context).gOr('h${e['kind']}', '${e['kind']}')}  ${(e['app'] as String? ?? '').isEmpty ? '' : _label(e['app'] as String)}  ${e['detail'] ?? ''}',
+                    style: TextStyle(color: AethColors.textPrimary, fontSize: 12.5),
                   ),
-                ]),
-              ),
-          ],
-        ),
-      );
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
 
   // S3.8: add a limit, or edit [rule] in place (same id; its thresholds,
-  // enabled state and period anchors are kept). The dialog owns its text
-  // controllers (S3.8 fix: they were disposed while the closing dialog
-  // still built its TextFields — «used after being disposed»).
+  // enabled state and period anchors are kept). S3.11 item 1: the entry is
+  // checked by the shared rules (sdm_win_input.dart) — a quoted / UNC /
+  // forward-slash path, Persian digits and «٫» are accepted the way the
+  // engine accepts them; an untouched amount keeps the exact saved bytes.
   Future<void> _editRule(_S s, {String app = '', Map<String, dynamic>? rule}) async {
     final editing = rule != null;
     final v = await showDialog<_LimitInput>(
@@ -871,44 +1137,59 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       builder: (ctx) => _LimitDialog(s: s, app: app, rule: rule),
     );
     if (v == null || !mounted) return;
-    // a bad entry says why instead of silently doing nothing
-    if (v.path.isEmpty || !RegExp(r'^[A-Za-z]:\\').hasMatch(v.path)) {
-      _say(s.g('badApp'));
+    final err = v.problem;
+    if (err != null) {
+      _say(s.g(err));
       return;
     }
-    final n = v.amount;
-    if (n == null || !n.isFinite || n <= 0) {
-      _say(s.g('badLimit'));
-      return;
-    }
-    final bytes = (n * (v.unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)).round();
-    await _run(() => _c.upsertRule(
-          id: editing ? rule['id'] as String : 'w${DateTime.now().millisecondsSinceEpoch}',
-          app: v.path,
-          limitBytes: bytes,
-          period: v.period,
-          net: v.net,
-          cost: v.cost,
-          action: v.action,
-          enabled: editing ? rule['enabled'] == true : true,
-          thresholds: editing
-              ? [for (final t in (rule['thresholds'] as List? ?? const [80, 100])) if (t is num) t.toInt()]
-              : const [80, 100],
-          startDay: (rule?['startDay'] as num?)?.toInt(),
-          weekStart: (rule?['weekStart'] as num?)?.toInt(),
-          customFrom: (rule?['customFrom'] as num?)?.toInt(),
-          customTo: (rule?['customTo'] as num?)?.toInt(),
-        ));
+    await _run(
+      () => _c.upsertRule(
+        id: editing ? rule['id'] as String : 'w${DateTime.now().millisecondsSinceEpoch}',
+        app: v.path!,
+        limitBytes: v.bytes!,
+        period: v.period,
+        net: v.net,
+        cost: v.cost,
+        action: v.action,
+        enabled: editing ? rule['enabled'] == true : true,
+        thresholds: editing
+            ? [
+                for (final t in (rule['thresholds'] as List? ?? const [80, 100]))
+                  if (t is num) t.toInt(),
+              ]
+            : const [80, 100],
+        startDay: (rule?['startDay'] as num?)?.toInt(),
+        weekStart: (rule?['weekStart'] as num?)?.toInt(),
+        customFrom: (rule?['customFrom'] as num?)?.toInt(),
+        customTo: (rule?['customTo'] as num?)?.toInt(),
+      ),
+    );
   }
 }
 
-/// what the limit dialog returns (raw; validated by the caller)
+/// what the limit dialog returns: the checked values, or [problem] (the
+/// string key of why it cannot be saved)
 class _LimitInput {
-  const _LimitInput(this.path, this.amount, this.unit, this.period, this.net, this.cost, this.action);
-  final String path, unit, period, net, cost, action;
-  final double? amount;
+  const _LimitInput({
+    this.path,
+    this.bytes,
+    required this.period,
+    required this.net,
+    required this.cost,
+    required this.action,
+    this.problem,
+  });
+  final String? path;
+  final int? bytes;
+  final String period, net, cost, action;
+  final String? problem;
 }
 
+/// S3.11 item 1 — the editor in the Android sheet's language, laid out for
+/// a desktop: the program (pick from the list, or type / paste a path),
+/// «How much» (number + MB/GB + one-click sizes), the period, the network,
+/// metered, and what happens when the limit is reached (with what it
+/// means). Enter saves from any field; Esc / Cancel closes.
 class _LimitDialog extends StatefulWidget {
   const _LimitDialog({required this.s, required this.app, this.rule});
   final _S s;
@@ -923,18 +1204,28 @@ class _LimitDialogState extends State<_LimitDialog> {
   late final TextEditingController _app;
   late final TextEditingController _lim;
   late String _unit, _period, _net, _cost, _action;
+  late final String _limText0;
+  late final String _unit0;
+  int _limit0 = 0;
 
-  static String _num(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  static String _num(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
+
+  static const _presets = [20, 50, 100, 200, 500, 1024]; // MB, like Android
 
   @override
   void initState() {
     super.initState();
     final r = widget.rule;
-    final limit0 = (r?['limit'] as num?)?.toInt() ?? 0;
-    final gb0 = limit0 > 0 && limit0 % (1024 * 1024 * 1024) == 0;
+    _limit0 = (r?['limit'] as num?)?.toInt() ?? 0;
+    final gb0 = _limit0 >= 1024 * 1024 * 1024 && _limit0 % (1024 * 1024 * 1024) == 0;
     _unit = r != null && !gb0 ? 'MB' : 'GB';
     _app = TextEditingController(text: r != null ? r['app'] as String? ?? '' : widget.app);
-    _lim = TextEditingController(text: r != null ? _num(limit0 / (_unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)) : '1');
+    _lim = TextEditingController(
+      text: r != null ? _num(_limit0 / (_unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)) : '1',
+    );
+    _limText0 = _lim.text;
+    _unit0 = _unit;
     _period = r?['period'] as String? ?? 'DAILY';
     _net = r?['net'] as String? ?? 'ANY';
     _cost = r?['cost'] as String? ?? 'ANY';
@@ -948,6 +1239,32 @@ class _LimitDialogState extends State<_LimitDialog> {
     super.dispose();
   }
 
+  _LimitInput _result() {
+    final path = sdmNormalizeAppPath(_app.text);
+    // an amount the user did not touch keeps the exact saved bytes (the
+    // field shows a rounded figure; saving it used to change the limit)
+    final untouched = widget.rule != null && _lim.text == _limText0 && _unit == _unit0 && _limit0 > 0;
+    final bytes = untouched ? _limit0 : sdmLimitBytes(_lim.text, _unit);
+    String? problem;
+    if (path == null) {
+      problem = 'badApp';
+    } else if (bytes == null) {
+      final n = double.tryParse(sdmNormalizeNumber(_lim.text));
+      problem = n != null && n > 0 && n.isFinite ? 'badBig' : 'badLimit';
+    }
+    return _LimitInput(
+      path: path,
+      bytes: bytes,
+      period: _period,
+      net: _net,
+      cost: _cost,
+      action: _action,
+      problem: problem,
+    );
+  }
+
+  void _save() => Navigator.of(context).pop(_result());
+
   @override
   Widget build(BuildContext context) {
     final s = widget.s;
@@ -958,99 +1275,222 @@ class _LimitDialogState extends State<_LimitDialog> {
       for (final p in settable) (p, s.g('p$p')),
       if (!settable.contains(_period)) (_period, s.gOr('p$_period', _period)),
     ];
-    Widget dd(String label, String value, List<(String, String)> opts, ValueChanged<String> on) => Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Row(children: [
-            Expanded(child: Text(label)),
-            DropdownButton<String>(
-              value: value,
-              items: [for (final o in opts) DropdownMenuItem<String>(value: o.$1, child: Text(o.$2))],
-              onChanged: (v) {
-                if (v != null) setState(() => on(v));
-              },
-            ),
-          ]),
-        );
-    return AlertDialog(
-      title: Text(s.g(editing ? 'editLimit' : 'addLimit')),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: _app, readOnly: editing, decoration: InputDecoration(labelText: s.g('app'))),
-            // S3.10 (items 3 + 6) — pick the program from the list (with
-            // «Add app…» for one the scan does not know) instead of typing
-            // its path; the field stays for a path typed by hand.
-            if (!editing)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  key: const ValueKey('win-quota-choose-app'),
-                  onPressed: () async {
-                    final picked = await showDialog<InstalledApp>(
-                      context: context,
-                      builder: (_) => _AppChooser(s: s),
-                    );
-                    if (picked != null && mounted) setState(() => _app.text = picked.packageName);
-                  },
-                  icon: const Icon(Icons.apps_rounded, size: 18),
-                  label: Text(s.g('chooseApp')),
+    Widget caption(String t) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 6),
+      child: Text(
+        t,
+        style: TextStyle(color: AethColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+    );
+    InputDecoration deco(String? hint) => InputDecoration(
+      isDense: true,
+      hintText: hint,
+      filled: true,
+      fillColor: AethColors.sheetDescCard,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+    );
+    final appLabel = _app.text.trim().isEmpty ? null : _label(sdmNormalizeAppPath(_app.text) ?? _app.text.trim());
+    return Dialog(
+      backgroundColor: AethColors.bgScreen,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          // the fields scroll; Cancel / Save stay pinned at the bottom (a
+          // short window never hides them)
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        s.g(editing ? 'editLimit' : 'addLimit'),
+                        style: TextStyle(color: AethColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
+                      caption(s.g('program')),
+                      Row(
+                        children: [
+                          AppIconBox(app: sdmNormalizeAppPath(_app.text) ?? '', size: 30),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _app,
+                              readOnly: editing,
+                              textDirection: TextDirection.ltr,
+                              onChanged: (_) => setState(() {}),
+                              onSubmitted: (_) => _save(),
+                              decoration: deco(s.g('app')),
+                              style: TextStyle(color: AethColors.textPrimary, fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (appLabel != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 40, top: 4),
+                          child: Text(
+                            appLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AethColors.textSecondary, fontSize: 12),
+                          ),
+                        ),
+                      // S3.10 (items 3 + 6) — pick the program from the list (with
+                      // «Add app…» for one the scan does not know)
+                      if (!editing)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            key: const ValueKey('win-quota-choose-app'),
+                            style: TextButton.styleFrom(minimumSize: const Size(44, 40)),
+                            onPressed: () async {
+                              final picked = await showDialog<InstalledApp>(
+                                context: context,
+                                builder: (_) => _AppChooser(s: s),
+                              );
+                              if (picked != null && mounted) setState(() => _app.text = picked.packageName);
+                            },
+                            icon: const Icon(Icons.apps_rounded, size: 18),
+                            label: Text(s.g('chooseApp')),
+                          ),
+                        ),
+                      caption(s.g('howMuch')),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const ValueKey('win-quota-amount'),
+                              controller: _lim,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              textDirection: TextDirection.ltr,
+                              onSubmitted: (_) => _save(),
+                              onChanged: (_) => setState(() {}),
+                              decoration: deco(s.g('limit')),
+                              style: TextStyle(
+                                color: AethColors.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 132,
+                            child: SettingPills<String>(
+                              keyId: 'wq-unit',
+                              options: const [('MB', 'MB'), ('GB', 'GB')],
+                              selected: _unit,
+                              onSelect: (u) => setState(() => _unit = u),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final mb in _presets)
+                            ActionChip(
+                              key: ValueKey('wq-preset-$mb'),
+                              label: Text(
+                                mb >= 1024 ? '\u20661 GB\u2069' : '\u2066$mb MB\u2069',
+                                style: TextStyle(
+                                  color: AethColors.accentInk,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              backgroundColor: AethColors.accentContainer,
+                              side: BorderSide(color: AethColors.accentBorder),
+                              onPressed: () => setState(() {
+                                _unit = mb >= 1024 ? 'GB' : 'MB';
+                                _lim.text = mb >= 1024 ? '1' : '$mb';
+                              }),
+                            ),
+                        ],
+                      ),
+                      caption(s.g('period')),
+                      SettingPills<String>(
+                        keyId: 'wq-period',
+                        options: periods,
+                        selected: _period,
+                        onSelect: (v) => setState(() => _period = v),
+                      ),
+                      caption(s.g('network')),
+                      SettingPills<String>(
+                        keyId: 'wq-net',
+                        options: [
+                          for (final n in const ['ANY', 'WIFI', 'ETHERNET', 'CELLULAR']) (n, s.g('n$n')),
+                        ],
+                        selected: _net,
+                        onSelect: (v) => setState(() => _net = v),
+                      ),
+                      caption(s.g('cost')),
+                      SettingPills<String>(
+                        keyId: 'wq-cost',
+                        options: [
+                          for (final c in const ['ANY', 'METERED', 'UNMETERED']) (c, s.g('c$c')),
+                        ],
+                        selected: _cost,
+                        onSelect: (v) => setState(() => _cost = v),
+                      ),
+                      caption(s.g('action')),
+                      SettingPills<String>(
+                        keyId: 'wq-action',
+                        options: [('NOTIFY', s.g('notify')), ('BLOCK', s.g('block'))],
+                        selected: _action,
+                        onSelect: (v) => setState(() => _action = v),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        s.g(_action == 'BLOCK' ? 'blockNeeds' : 'notifyDesc'),
+                        style: TextStyle(color: AethColors.textSecondary, fontSize: 12, height: 1.5),
+                      ),
+                      if (editing)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            s.g('editResets'),
+                            style: TextStyle(color: AethColors.textSecondary, fontSize: 12, height: 1.5),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _lim,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: s.g('limit')),
-                ),
-              ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _unit,
-                items: const [
-                  DropdownMenuItem(value: 'MB', child: Text('MB')),
-                  DropdownMenuItem(value: 'GB', child: Text('GB')),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(s.g('cancel')),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const ValueKey('win-quota-save'),
+                      style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
+                      onPressed: _save,
+                      child: Text(s.g('save')),
+                    ),
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _unit = v);
-                },
               ),
-            ]),
-            dd(s.g('period'), _period, periods, (v) => _period = v),
-            dd(s.g('network'), _net, [for (final n in const ['ANY', 'WIFI', 'ETHERNET', 'CELLULAR']) (n, s.g('n$n'))],
-                (v) => _net = v),
-            dd(s.g('cost'), _cost, [for (final c in const ['ANY', 'METERED', 'UNMETERED']) (c, s.g('c$c'))],
-                (v) => _cost = v),
-            dd(s.g('action'), _action, [('NOTIFY', s.g('notify')), ('BLOCK', s.g('block'))], (v) => _action = v),
-            if (_action == 'BLOCK')
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(s.g('blockNeeds'), style: const TextStyle(fontSize: 12)),
-              ),
-            if (editing)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(s.g('editResets'), style: const TextStyle(fontSize: 12)),
-              ),
-          ]),
+            ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(s.g('cancel'))),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_LimitInput(
-            _app.text.trim(),
-            double.tryParse(_lim.text.trim().replaceAll(',', '.')),
-            _unit,
-            _period,
-            _net,
-            _cost,
-            _action,
-          )),
-          child: Text(s.g('save')),
-        ),
-      ],
     );
   }
 }
@@ -1073,11 +1513,14 @@ class _AppChooserState extends State<_AppChooser> {
   @override
   void initState() {
     super.initState();
-    AppCatalog.instance.apps().then((a) {
-      if (mounted) setState(() => _apps = a);
-    }, onError: (Object _) {
-      if (mounted) setState(() => _apps = const []);
-    });
+    AppCatalog.instance.apps().then(
+      (a) {
+        if (mounted) setState(() => _apps = a);
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _apps = const []);
+      },
+    );
   }
 
   @override
@@ -1093,41 +1536,49 @@ class _AppChooserState extends State<_AppChooser> {
       content: SizedBox(
         width: 440,
         height: 420,
-        child: Column(children: [
-          TextField(
-            key: const ValueKey('win-quota-app-search'),
-            autofocus: true,
-            onChanged: (v) => setState(() => _q = v),
-            decoration: InputDecoration(prefixIcon: const Icon(Icons.search_rounded), hintText: s.g('searchApps')),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: AddAppButton(onAdded: (a) => Navigator.of(context).pop(a)),
-          ),
-          const SizedBox(height: 4),
-          Expanded(
-            child: _apps == null
-                ? const Center(child: CircularProgressIndicator())
-                : rows.isEmpty
-                    ? Center(child: Text(s.g('noApps'), style: TextStyle(color: AethColors.textSecondary)))
-                    : ListView.builder(
-                        itemCount: rows.length,
-                        itemBuilder: (_, i) {
-                          final a = rows[i];
-                          return ListTile(
-                            key: ValueKey('win-quota-app-${a.packageName}'),
-                            dense: true,
-                            leading: AppIconImage(packageName: a.packageName, label: a.label, size: 28),
-                            title: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(a.packageName,
-                                maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: TextDirection.ltr),
-                            onTap: () => Navigator.of(context).pop(a),
-                          );
-                        },
-                      ),
-          ),
-        ]),
+        child: Column(
+          children: [
+            TextField(
+              key: const ValueKey('win-quota-app-search'),
+              autofocus: true,
+              onChanged: (v) => setState(() => _q = v),
+              decoration: InputDecoration(prefixIcon: const Icon(Icons.search_rounded), hintText: s.g('searchApps')),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: AddAppButton(onAdded: (a) => Navigator.of(context).pop(a)),
+            ),
+            const SizedBox(height: 4),
+            Expanded(
+              child: _apps == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : rows.isEmpty
+                  ? Center(
+                      child: Text(s.g('noApps'), style: TextStyle(color: AethColors.textSecondary)),
+                    )
+                  : ListView.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (_, i) {
+                        final a = rows[i];
+                        return ListTile(
+                          key: ValueKey('win-quota-app-${a.packageName}'),
+                          dense: true,
+                          leading: AppIconImage(packageName: a.packageName, label: a.label, size: 28),
+                          title: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            a.packageName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.ltr,
+                          ),
+                          onTap: () => Navigator.of(context).pop(a),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(s.g('cancel')))],
     );

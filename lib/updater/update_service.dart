@@ -304,7 +304,10 @@ class UpdateService {
     bool fromCache,
     bool noStable,
   ) {
-    final pinned = !_platform.supportsInstall || installedSignerIsPinned(info);
+    // S3.11 item 5 — a Windows host has no APK signer to pin: its
+    // installer's integrity rests on SHA256SUMS + GitHub's digest instead
+    final windows = info.supportedAbis.any(isWindowsAbi);
+    final pinned = !_platform.supportsInstall || windows || installedSignerIsPinned(info);
     if (release == null || !release.isStable) {
       // /latest never returns drafts/prereleases; guard anyway.
       return UpdateCheckResult(
@@ -319,9 +322,11 @@ class UpdateService {
       );
     }
     final available = isNewerVersion(release.version!, installed);
-    final apk = _platform.supportsInstall
-        ? selectApkAsset(release, info.supportedAbis)
-        : null;
+    final apk = !_platform.supportsInstall
+        ? null
+        : windows
+            ? selectWindowsAsset(release, info.supportedAbis)
+            : selectApkAsset(release, info.supportedAbis);
     return UpdateCheckResult(
       installed: info,
       installedVersion: installed,
@@ -533,7 +538,8 @@ class UpdateService {
     if (asset.size <= 0 || asset.size > maxApkBytes) {
       throw UpdateException(UpdateFailure.sizeMismatch, '${asset.size}');
     }
-    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\-]*\.apk$').hasMatch(asset.name)) {
+    // S3.11 item 5 — an APK, or the Windows installer (.exe)
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\-]*\.(apk|exe)$').hasMatch(asset.name)) {
       throw const UpdateException(UpdateFailure.github, 'bad asset name');
     }
     final uri = Uri.tryParse(asset.downloadUrl);
@@ -820,6 +826,31 @@ class UpdateService {
       throw UpdateException(f, d);
     }
 
+    // S3.11 item 5 — the Windows installer: size, the published SHA-256,
+    // GitHub's digest and the version in its name. There is no package
+    // signature to read (the installer is not code-signed).
+    if (installed.supportedAbis.any(isWindowsAbi)) {
+      final len = await apk.length();
+      if (len != asset.size) await fail(UpdateFailure.sizeMismatch, '$len');
+      final actual = (await _platform.sha256File(apk.path)).toLowerCase();
+      if (actual.isEmpty || actual != expectedSha256.toLowerCase()) {
+        await fail(UpdateFailure.checksumMismatch);
+      }
+      if (asset.githubSha256 != null && asset.githubSha256 != actual) {
+        await fail(UpdateFailure.githubDigestMismatch);
+      }
+      final m = RegExp(r'^aethone-(\d+\.\d+\.\d+)-windows-').firstMatch(asset.name);
+      if (m == null) await fail(UpdateFailure.unreadableApk, asset.name);
+      if (expectedVersionName != null && m.group(1) != expectedVersionName) {
+        await fail(UpdateFailure.versionNameMismatch, '${m.group(1)} != $expectedVersionName');
+      }
+      final v = SemVer.tryParse(m.group(1)!);
+      final mine = SemVer.tryParse(installed.versionName);
+      if (v == null || mine == null || !isNewerVersion(v, SemVer(mine.major, mine.minor, mine.patch))) {
+        await fail(UpdateFailure.versionNotHigher, '${m.group(1)} <= ${installed.versionName}');
+      }
+      return;
+    }
     if (!installedSignerIsPinned(installed)) {
       await fail(UpdateFailure.installedSignerNotPinned);
     }

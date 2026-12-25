@@ -82,6 +82,12 @@ class TrayController {
   // r31 — the Dart-driven look (labels, palette, direction, tooltip).
   void Configure(const TrayLook& look);
 
+  // S3.11 item 1 — a quota alert as a notification-area balloon. Shown only
+  // while the tray icon exists (the window hidden to the tray); false = no
+  // icon (the in-app message covers the visible window) or the shell
+  // refused it. Never adds an icon by itself.
+  bool ShowBalloon(const std::wstring& title, const std::wstring& body);
+
   // r31 — show + focus the main window (the single-instance hand-off and
   // the tray's own Show entry).
   void ShowMain() { RestoreMain(); }

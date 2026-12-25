@@ -651,6 +651,14 @@ void HandleMethodCall(
     result->Success();
     return;
   }
+  // S3.11 item 1 — a quota alert balloon while the window sits in the tray
+  // (answers false when there is no tray icon: nothing is shown natively).
+  if (name == "window.notify") {
+    const bool shown = aethone::TrayController::Instance()->ShowBalloon(
+        Widen(ArgString(args, "title")), Widen(ArgString(args, "body")));
+    result->Success(flutter::EncodableValue(shown));
+    return;
+  }
   if (name == "window.quit") {
     // The real quit: tray icon away + DestroyWindow → the message loop
     // ends → the process exits (the kill-on-close job object reaps every
