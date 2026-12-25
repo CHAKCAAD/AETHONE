@@ -1,16 +1,22 @@
-/// Settings → Appearance → Accent color (blue-identity redesign).
+/// Settings → Appearance → Accent color (S3.10 item 9 redesign).
 ///
 /// A GRAPHICAL picker, no dropdown:
-///  * a live preview strip (connect orb, switch, segmented chip, progress
+///  * a «Preview» stage: a live strip (connect orb, switch, chip, progress
 ///    track) painted from the LIVE palette, so it cross-fades with the
-///    rest of the app the moment a swatch is tapped;
-///  * the eight preset swatches + a custom swatch in a grid — each swatch
-///    shows its tonal family (light → primary → deep sweep), the selected
-///    one gets a ring + check, presses squish (motion-recipe timed);
-///  * the selected name + HEX;
-///  * a custom color sheet: hue + lightness sliders and a validated HEX
-///    field with a live swatch;
-///  * «Reset to default» (Blue) whenever the pick is not the default.
+///    rest of the app the moment a colour is picked;
+///  * a 3 × 3 palette of tiles — the eight presets + «Custom». Each tile
+///    is a rounded card (the settings radii) with a tonal drop
+///    (light → primary → deep) and the colour's name; the picked tile is
+///    tinted with its own colour, outlined, and carries a check badge, so
+///    the choice never rests on colour alone. Every tile is ≥ 44 px tall,
+///    keyboard-focusable, and announced as a selectable button in one
+///    exclusive group; presses squish on the motion recipe's timing;
+///  * a summary line: the picked colour's name, the word «selected» and
+///    its HEX as an LTR chip;
+///  * a custom colour sheet: hue + lightness sliders and a validated HEX
+///    field with a live swatch.
+/// There is no «Reset to default»: the owner removed it in round 27 —
+/// picking Blue again is the way back.
 library;
 
 import 'package:flutter/material.dart';
@@ -21,6 +27,7 @@ import '../../core/accent.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
+import '../../l10n/s310_strings.dart';
 
 /// The localized name of a preset.
 String accentPresetName(AppStrings t, AccentPreset p) => switch (p) {
@@ -34,6 +41,23 @@ String accentPresetName(AppStrings t, AccentPreset p) => switch (p) {
   AccentPreset.rose => t.accentRose,
 };
 
+/// The smallest tap target a palette tile may have (WCAG / Material).
+const double kAccentMinTarget = 44;
+
+/// The rainbow ring of the «Custom» tile before a custom colour exists.
+const SweepGradient _rainbow = SweepGradient(
+  colors: [
+    Color(0xFFEF4444),
+    Color(0xFFF59E0B),
+    Color(0xFF22C55E),
+    Color(0xFF06B6D4),
+    Color(0xFF3B82F6),
+    Color(0xFF8B5CF6),
+    Color(0xFFEC4899),
+    Color(0xFFEF4444),
+  ],
+);
+
 class AccentPicker extends StatelessWidget {
   const AccentPicker({super.key, required this.store});
 
@@ -42,27 +66,42 @@ class AccentPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppStrings.of(context);
+    final x = S310Strings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final accent = store.accent;
     final tones = accent.tones;
     final name = accent.isCustom
         ? t.accentCustom
         : accentPresetName(t, accent.preset!);
+    final caption = TextStyle(
+      fontFamily: 'IRANYekanX',
+      fontSize: 11 * s,
+      fontWeight: FontWeight.w600,
+      color: AethColors.textSecondary,
+    );
     return Directionality(
       textDirection: appContentDirection(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Padding(
+            padding: EdgeInsetsDirectional.only(start: 2 * s, bottom: 6 * s),
+            child: Text(
+              x.accentPreview,
+              key: const ValueKey('accent-preview-caption'),
+              style: caption,
+            ),
+          ),
           const AccentLivePreview(key: ValueKey('accent-preview')),
           SizedBox(height: 14 * s),
           LayoutBuilder(
             builder: (context, c) {
-              const perRow = 5;
-              final gap = 10 * s;
+              const perRow = 3;
+              final gap = 8 * s;
               final cell = (c.maxWidth - gap * (perRow - 1)) / perRow;
               return Wrap(
                 spacing: gap,
-                runSpacing: 12 * s,
+                runSpacing: gap,
                 children: [
                   for (final p in AccentPreset.values)
                     SizedBox(
@@ -89,47 +128,92 @@ class AccentPicker extends StatelessWidget {
               );
             },
           ),
-          SizedBox(height: 14 * s),
-          Row(
-            children: [
-              Container(
-                width: 12 * s,
-                height: 12 * s,
-                decoration: BoxDecoration(
-                  color: tones.primary,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              SizedBox(width: 8 * s),
-              Flexible(
-                child: Text(
-                  name,
-                  key: const ValueKey('accent-selected-label'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'IRANYekanX',
-                    fontSize: 12 * s,
-                    fontWeight: FontWeight.w700,
-                    color: AethColors.textPrimary,
+          SizedBox(height: 12 * s),
+          // The summary: name · selected ············ HEX
+          Container(
+            key: const ValueKey('accent-summary'),
+            padding: EdgeInsets.symmetric(horizontal: 12 * s, vertical: 8 * s),
+            decoration: BoxDecoration(
+              color: AethColors.sheetDescCard,
+              borderRadius: BorderRadius.circular(14 * s),
+              border: Border.all(color: AethColors.hairline),
+            ),
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: Duration(
+                    milliseconds: MotionScope.of(context).recipe.controlMs,
+                  ),
+                  width: 14 * s,
+                  height: 14 * s,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [tones.light, tones.primary, tones.deep],
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(width: 8 * s),
-              // The HEX is always an LTR run, even inside RTL rows.
-              Text(
-                AethAccent.hexOf(tones.primary),
-                key: const ValueKey('accent-selected-hex'),
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontSize: 12 * s,
-                  fontWeight: FontWeight.w500,
-                  color: AethColors.textSecondary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                SizedBox(width: 8 * s),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          key: const ValueKey('accent-selected-label'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'IRANYekanX',
+                            fontSize: 12.5 * s,
+                            fontWeight: FontWeight.w700,
+                            color: AethColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: 6 * s),
+                      Flexible(
+                        child: Text(
+                          x.accentSelected,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: caption.copyWith(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                SizedBox(width: 8 * s),
+                // The HEX is always an LTR run, even inside RTL rows.
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 8 * s,
+                    vertical: 3 * s,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tones.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8 * s),
+                    border: Border.all(
+                      color: tones.primary.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    AethAccent.hexOf(tones.primary),
+                    key: const ValueKey('accent-selected-hex'),
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontFamily: 'IRANYekanX',
+                      fontSize: 11.5 * s,
+                      fontWeight: FontWeight.w600,
+                      color: AethColors.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -153,9 +237,10 @@ class AccentPicker extends StatelessWidget {
   }
 }
 
-/// One swatch: a tonal disc (light → primary → deep), a selection ring
-/// with a gap, a check glyph, the name under it. [tones] null = the
-/// «custom» swatch's hue wheel.
+/// One palette tile: a rounded card with a tonal drop (light → primary →
+/// deep) and the name; when picked, the card is tinted with its own
+/// colour, outlined, and shows a check badge. [tones] null = the
+/// «custom» tile's rainbow drop with a «+».
 class AccentSwatch extends StatefulWidget {
   const AccentSwatch({
     super.key,
@@ -177,126 +262,127 @@ class AccentSwatch extends StatefulWidget {
 class _AccentSwatchState extends State<AccentSwatch> {
   bool _pressed = false;
 
+  void _activate() {
+    AethHaptics.tap();
+    widget.onTap();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final recipe = MotionScope.of(context).recipe;
     final d = Duration(milliseconds: recipe.controlMs);
     final tones = widget.tones;
-    final disc = 40 * s;
-    final ringColor = tones?.primary ?? AethColors.accentInk;
+    final sel = widget.selected;
+    final ink = tones?.primary ?? AethColors.accentInk;
+    final radius = BorderRadius.circular(14 * s);
+    final drop = 24 * s;
+    final height = (46 * s).clamp(kAccentMinTarget, double.infinity);
     return Semantics(
       button: true,
-      selected: widget.selected,
+      selected: sel,
       inMutuallyExclusiveGroup: true,
       label: widget.label,
+      onTap: _activate,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTap: () {
-          AethHaptics.tap();
-          widget.onTap();
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedScale(
+      child: AnimatedScale(
+        duration: d,
+        curve: recipe.controlCurve,
+        scale: _pressed ? 0.95 : 1,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: _activate,
+            onHighlightChanged: (v) => setState(() => _pressed = v),
+            child: AnimatedContainer(
               duration: d,
-              curve: recipe.controlCurve,
-              scale: _pressed ? 0.9 : 1,
-              child: AnimatedContainer(
-                duration: d,
-                curve: ClampedCurve(recipe.controlCurve),
-                width: disc + 10 * s,
-                height: disc + 10 * s,
-                padding: EdgeInsets.all(3 * s),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: widget.selected
-                        ? ringColor
-                        : ringColor.withValues(alpha: 0),
-                    width: 2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: widget.selected
-                          ? ringColor.withValues(alpha: 0.35)
-                          : ringColor.withValues(alpha: 0),
-                      blurRadius: 12,
-                    ),
-                  ],
+              curve: ClampedCurve(recipe.controlCurve),
+              height: height,
+              padding: EdgeInsetsDirectional.only(start: 8 * s, end: 6 * s),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                color: sel
+                    ? ink.withValues(alpha: 0.14)
+                    : AethColors.sheetDescCard,
+                border: Border.all(
+                  color: sel ? ink : AethColors.hairline,
+                  width: sel ? 1.5 : 1,
                 ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: tones == null
-                        ? const SweepGradient(
-                            colors: [
-                              Color(0xFFEF4444),
-                              Color(0xFFF59E0B),
-                              Color(0xFF22C55E),
-                              Color(0xFF06B6D4),
-                              Color(0xFF3B82F6),
-                              Color(0xFF8B5CF6),
-                              Color(0xFFEC4899),
-                              Color(0xFFEF4444),
-                            ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: drop,
+                    height: drop,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: tones == null
+                          ? _rainbow
+                          : LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [tones.light, tones.primary, tones.deep],
+                              stops: const [0, 0.55, 1],
+                            ),
+                      boxShadow: sel
+                          ? [
+                              BoxShadow(
+                                color: ink.withValues(alpha: 0.35),
+                                blurRadius: 8,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: tones == null
+                        ? Icon(
+                            Icons.add_rounded,
+                            size: 16 * s,
+                            color: Colors.white,
                           )
-                        : LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [tones.light, tones.primary, tones.deep],
-                            stops: const [0, 0.55, 1],
-                          ),
+                        : null,
                   ),
-                  child: Center(
-                    child: AnimatedSwitcher(
-                      duration: d,
-                      transitionBuilder: (c, a) =>
-                          ScaleTransition(scale: a, child: c),
-                      child: widget.selected
-                          ? Icon(
-                              Icons.check_rounded,
-                              key: const ValueKey('on'),
-                              size: 20 * s,
-                              color: tones?.onAccent ?? Colors.white,
-                            )
-                          : (tones == null
-                                ? Icon(
-                                    Icons.add_rounded,
-                                    key: const ValueKey('add'),
-                                    size: 20 * s,
-                                    color: Colors.white,
-                                  )
-                                : const SizedBox.shrink(key: ValueKey('off'))),
+                  SizedBox(width: 7 * s),
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'IRANYekanX',
+                        fontSize: 11.5 * s,
+                        fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                        color: sel
+                            ? AethColors.textPrimary
+                            : AethColors.textSecondary,
+                      ),
                     ),
                   ),
-                ),
+                  AnimatedSwitcher(
+                    duration: d,
+                    transitionBuilder: (c, a) =>
+                        ScaleTransition(scale: a, child: c),
+                    child: sel
+                        ? Container(
+                            key: const ValueKey('accent-check'),
+                            width: 18 * s,
+                            height: 18 * s,
+                            decoration: BoxDecoration(
+                              color: ink,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 13 * s,
+                              color: tones?.onAccent ?? Colors.white,
+                            ),
+                          )
+                        : const SizedBox(key: ValueKey('off'), width: 0),
+                  ),
+                ],
               ),
             ),
-            SizedBox(height: 5 * s),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                widget.label,
-                maxLines: 1,
-                style: TextStyle(
-                  fontFamily: 'IRANYekanX',
-                  fontSize: 10.5 * s,
-                  fontWeight: widget.selected
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                  color: widget.selected
-                      ? AethColors.textPrimary
-                      : AethColors.textSecondary,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
