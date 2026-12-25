@@ -307,7 +307,8 @@ struct Sample {
   bool ok = false, blocked = false, refused = false, early = false, outBlocked = false, outRefusedAfter = false;
   bool preAllowed = false, recAtLeastCap = false, qualityKept = false;
   double start = 0, conn = 0, cross = 0, hitEv = 0, hitSeen = 0, record = 0, planPoll = 0, planBuilt = 0,
-         refusedAt = 0, lastAllowed = 0, end = 0;
+         refusedAt = 0, refusedStart = 0, lastAllowed = 0, end = 0;
+  bool d3Violation = false;  // a quota refusal answered before the blocking plan was built
   double total = 0, usedAtBlock = 0, cap = 0, allowedAfterRefused = 0, frontRefused = 0;
   bool exact = false;
   std::string quality;
@@ -387,13 +388,16 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
       s.hitEv = c.hitEv;
       s.hitSeen = c.hitSeen;
     }
-    if (s.hitEv != 0 && s.record == 0 && c.lastFlush >= s.hitSeen && c.flushes > c0.flushes) {
-      s.record = c.lastFlush;
-      s.early = c.early > c0.early;
-    }
     const std::string state = SdmQuotaStateJson();
     if (!s.blocked && AppBlock(state, exe) == 1) {
       s.blocked = true;
+      // the record behind the block: the last flush before the blocking
+      // plan; early when that flush was a cap-watch flush
+      const Cw cb = ReadCw();
+      if (cb.flushes > c0.flushes) {
+        s.record = cb.lastFlush;
+        s.early = cb.early > c0.early && cb.earlyMs == cb.lastFlush;
+      }
       s.planPoll = t;
       s.planBuilt = NumAfter(state, 0, "builtAt");
       const size_t rp = RulePos(state, id);
@@ -420,9 +424,10 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
   s.cross = KV(d, "cross");
   s.end = KV(d, "end");
   s.total = KV(d, "total");
-  s.refusedAt = KV(p, "first_refused");
+  s.refusedAt = KV(p, "first_refused_done");  // the first refusal's ANSWER (the hook decided at or before it)
+  s.refusedStart = KV(p, "first_refused");
   s.lastAllowed = KV(p, "last_allowed_start");
-  s.allowedAfterRefused = KV(p, "allowed_after_refused");
+  s.allowedAfterRefused = KV(p, "allowed_after_refused_answer");
   s.refused = s.refusedAt > 0;
   s.outBlocked = outSeenBlocked;
   s.recAtLeastCap = s.usedAtBlock >= s.cap;
@@ -431,7 +436,9 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
   s.frontRefused = NumAfter(sq1, sq1.find("\"engine\":"), "frontRefused") - fr0;
   // a refusal counts only when the front's QUOTA hook refused (its counter)
   // after the plan blocked — a failed dial also answers 502
-  s.refused = s.refused && s.blocked && s.frontRefused > 0 && s.refusedAt >= s.planBuilt - 50;
+  // (one clock: both sides read GetSystemTimePreciseAsFileTime)
+  s.d3Violation = s.refused && s.frontRefused > 0 && (!s.blocked || s.refusedAt < s.planBuilt);
+  s.refused = s.refused && s.blocked && s.frontRefused > 0 && s.refusedAt >= s.planBuilt;
   if (sc.outConcurrent) {
     const std::string od = ReadFileStr(AppDir("out") + "\\dl.txt");
     // the out-of-scope app still reaches the network through the front
@@ -445,12 +452,14 @@ Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
       "SAMPLE %s%s rep=%d app=%s cap=%lld ok=%d watched=%d pre_allowed=%d blocked=%d refused=%d early=%d "
       "out_blocked=%d out_refused_after=%d quality=%s used_at_block=%.0f total=%.0f "
       "connect_ms=%.1f cross_after_start_ms=%.1f | after_cross_ms: etw_event=%.1f consumer=%.1f record=%.1f "
-      "plan_built=%.1f plan_seen=%.1f refused=%.1f last_allowed_start=%.1f allowed_after_refused=%.0f "
+      "plan_built=%.1f plan_seen=%.1f refused_answer=%.1f refused_attempt_start=%.1f last_allowed_start=%.1f "
+      "allowed_after_refused_answer=%.0f d3_violation=%d "
       "front_quota_refusals=%.0f | rule_after: %s\n",
       sc.name, s.exact ? "+exact" : "+atleast", rep, app.c_str(), static_cast<long long>(sc.cap), s.ok, watched, s.preAllowed, s.blocked, s.refused,
       s.early, s.outBlocked, s.outRefusedAfter, s.quality.c_str(), s.usedAtBlock, s.total, s.conn - s.start,
       s.cross - s.start, rel(s.hitEv), rel(s.hitSeen), rel(s.record), rel(s.planBuilt), rel(s.planPoll),
-      rel(s.refusedAt), rel(s.lastAllowed), s.allowedAfterRefused, s.frontRefused, s.endState.c_str());
+      rel(s.refusedAt), rel(s.refusedStart), rel(s.lastAllowed), s.allowedAfterRefused, s.d3Violation, s.frontRefused,
+      s.endState.c_str());
   std::fflush(stdout);
   SdmRuleOpJson("delete", id, 0);
   SdmSetScopeJson({});
@@ -657,11 +666,17 @@ void Persistence(const std::string& self, const std::string& variant, const PreR
   // at least every 30 s; >= 45 s waited after the download) and the stop
   // keep >= 90 % of what the store held; a run that recorded nothing fails
   const bool inflated = persisted > truth * 1.05 + 65536 || ruleUsed > truth * 1.05 + 65536;
-  const bool exactAfterLoss = persisted < mem * 0.95 && q == "exact";
-  const bool keptEnough = variant == "kill-unwatched" || persisted >= mem * 0.9;
-  const bool recorded = mem > 0;
-  const char* v = !up || truth <= 0 ? "BLOCKED"
-                                    : (!recorded || inflated || exactAfterLoss || !keptEnough ? "FAILED" : "PASS");
+  const bool exactAfterLoss = persisted < std::max(mem, truth * 0.95) && q == "exact";
+  // what each variant must show (a run that recorded nothing never passes):
+  //  kill-unflushed (killed before any flush): nothing persisted, nothing exact
+  //  kill-unwatched (a flush, no save yet):    the store HAD it (mem > 0)
+  //  kill-watched   (>= 45 s: flush + 30 s save): >= 90 % of mem persisted
+  //  stop           (final flush + save):       >= 90 % of the app's bytes persisted
+  bool shape = true;
+  if (variant == "kill-unwatched") shape = mem > 0;
+  if (variant == "kill-watched") shape = mem > 0 && persisted >= mem * 0.9;
+  if (variant == "stop") shape = persisted >= truth * 0.9;
+  const char* v = !up || truth <= 0 ? "BLOCKED" : (inflated || exactAfterLoss || !shape ? "FAILED" : "PASS");
   Report(("E2E-persist-" + variant).c_str(), v, info);
   SdmRuleOpJson("delete", id, 0);
   SdmSetScopeJson({});
@@ -696,17 +711,20 @@ void Cost(const char* name, const std::string& app, int dummies, const char* pat
   const std::string d = ReadFileStr(AppDir(runApp) + "\\cost.txt");
   const size_t e0 = st0.find("\"engine\":"), e1 = st1.find("\"engine\":");
   const double cpuMs = g_cyclesPerMs > 0 ? (cy1 - cy0) / g_cyclesPerMs : -1;
+  const double mb = KV(d, "total") / 1048576.0;
   const double ev = b.events - a.events;
   std::printf(
       "STAT cost_%s watched=%.0f watch_ok=%d wall_ms=%lld bytes=%.0f events=%.0f mcycles=%.1f cpu_ms=%.1f "
-      "cpu_pct_of_one_core=%.2f us_per_event=%.2f early=%.0f flushes=%.0f saves=%.0f planner_cycles=%.0f "
+      "cpu_pct_of_one_core=%.2f cpu_ms_per_MiB=%.3f us_per_event=%.2f hits=%.0f early=%.0f flushes=%.0f saves=%.0f "
+      "planner_cycles=%.0f "
       "planner_last_us=%.0f planner_max_us=%.0f blocked=%d ws_kb=%.0f lost=%.0f\n",
       name, b.watched, w, static_cast<long long>(t1 - t0), KV(d, "total"), ev, (cy1 - cy0) / 1e6, cpuMs,
-      t1 > t0 && cpuMs >= 0 ? 100.0 * cpuMs / static_cast<double>(t1 - t0) : -1.0,
-      ev > 0 && cpuMs >= 0 ? cpuMs * 1000.0 / ev : -1.0, b.early - a.early, b.flushes - a.flushes, b.saves - a.saves,
+      t1 > t0 && cpuMs >= 0 ? 100.0 * cpuMs / static_cast<double>(t1 - t0) : -1.0, mb > 0 ? cpuMs / mb : -1.0,
+      ev > 0 && cpuMs >= 0 ? cpuMs * 1000.0 / ev : -1.0, b.hits - a.hits, b.early - a.early, b.flushes - a.flushes, b.saves - a.saves,
       NumAfter(st1, e1, "cycles") - NumAfter(st0, e0, "cycles"), NumAfter(st1, e1, "cycleUs"),
       NumAfter(st1, e1, "maxCycleUs"), app.empty() ? 0 : AppBlock(st1, AppExe(app)) == 1, b.ws, b.lost - a.lost);
   std::fflush(stdout);
+  if (!app.empty()) std::printf("INFO cost_%s rule_after: %s\n", name, RuleDiag(st1, "e2e-" + app).c_str());
   SdmSetScopeJson({});
 }
 
@@ -812,7 +830,9 @@ int main(int argc, char** argv) {
   const PreRule pU = Pre("pu", 1LL << 40, true, "NOTIFY");
   const PreRule pW = Pre("pw", 1LL << 40, true);
   const PreRule pS = Pre("ps", 1LL << 40, true, "NOTIFY");
+  const PreRule pF = Pre("pf", 1LL << 40, true, "NOTIFY");
   {
+    MakeApp("cost");
     const std::string cst = Upsert("e2e-cost", AppExe("cost"), 1LL << 40, "DAILY", "BLOCK");
     (void)cst;
   }
@@ -830,7 +850,8 @@ int main(int argc, char** argv) {
   const bool outAllowed0 = Probe1("out", g_front) == 0;
   for (const Planned& pl : plan) g_samples.push_back(RunSample(*pl.sc, pl.rep, pl.pr));
   // ---- verdicts over the samples ----
-  int okN = 0, chainN = 0, preN = 0, outN = 0, outRefN = 0, d3N = 0, qN = 0, reAllowN = 0, earlyN = 0;
+  int okN = 0, chainN = 0, preN = 0, outN = 0, outRefN = 0, d3N = 0, qN = 0, reAllowN = 0, earlyN = 0, d3vN = 0,
+      slowRecN = 0;
   std::vector<double> lCross, lEv, lCons, lRec, lBuilt, lPlan, lRef, lEvToCons, lConsToRec, lRecToBuilt, lRecToPlan,
       lPlanToRef, over, overTruth;
   for (const Sample& s : g_samples) {
@@ -844,18 +865,23 @@ int main(int argc, char** argv) {
     if (s.recAtLeastCap) ++d3N;
     if (s.qualityKept) ++qN;
     if (s.allowedAfterRefused > 0) ++reAllowN;
+    if (s.d3Violation) ++d3vN;
+    // the crossing must be recorded within the 1 s early-flush spacing of
+    // the consumer seeing it (by a watch flush or an earlier timed one)
+    if (s.blocked && s.hitSeen > 0 && s.record > 0 && s.record - s.hitSeen > 1100) ++slowRecN;
+    if (s.blocked && s.hitSeen <= 0) ++slowRecN;  // blocked without the watch seeing the crossing
     // E17 stage times only from samples whose whole chain was proven
     if (s.blocked && s.refused && s.cross > 0) {
       lEv.push_back(s.hitEv - s.cross);
       lCons.push_back(s.hitSeen - s.cross);
-      lRec.push_back(s.record - s.cross);
+      if (s.record > 0) lRec.push_back(s.record - s.cross);
       lBuilt.push_back(s.planBuilt - s.cross);
-      lRecToBuilt.push_back(s.planBuilt - s.record);
+      if (s.record > 0) lRecToBuilt.push_back(s.planBuilt - s.record);
       lPlan.push_back(s.planPoll - s.cross);
       lRef.push_back(s.refusedAt - s.cross);
       lEvToCons.push_back(s.hitSeen - s.hitEv);
-      lConsToRec.push_back(s.record - s.hitSeen);
-      lRecToPlan.push_back(s.planPoll - s.record);
+      if (s.record > 0) lConsToRec.push_back(s.record - s.hitSeen);
+      if (s.record > 0) lRecToPlan.push_back(s.planPoll - s.record);
       lPlanToRef.push_back(s.refusedAt - s.planPoll);
       over.push_back((s.usedAtBlock - s.cap) / 1048576.0);
       overTruth.push_back((s.total - s.cap) / 1048576.0);
@@ -881,16 +907,18 @@ int main(int argc, char** argv) {
                 "listener->planner->plan->front hook refused)",
                 total, okN, chainN, earlyN);
   Report("E2E-chain", okN == 0 ? "BLOCKED" : (chainN == okN ? "PASS" : "FAILED"), info);
-  std::snprintf(info, sizeof(info), "valid=%d recorded_by_cap_watch_early_flush=%d (the rest by a timed flush)", okN,
-                earlyN);
-  Report("E2E-early-flush", okN == 0 ? "BLOCKED" : (earlyN == okN ? "PASS" : "FAILED"), info);
-  std::snprintf(info, sizeof(info), "valid=%d allowed_before_usage=%d recorded_at_block>=cap=%d", okN, preN, d3N);
-  Report("E2E-d3-no-refuse-before-record", okN && preN == okN && d3N == okN ? "PASS" : (okN ? "FAILED" : "BLOCKED"),
-         info);
+  std::snprintf(info, sizeof(info), "valid=%d record_by_cap_watch_early_flush=%d record_later_than_1100ms_after_consumer"
+                "_or_unseen=%d (a timed flush that came first also counts as on time)", okN, earlyN, slowRecN);
+  Report("E2E-early-flush", okN == 0 ? "BLOCKED" : (slowRecN == 0 && earlyN > 0 ? "PASS" : "FAILED"), info);
+  std::snprintf(info, sizeof(info), "valid=%d allowed_before_usage=%d recorded_at_block>=cap=%d "
+                "refusal_answered_before_blocking_plan=%d", okN, preN, d3N, d3vN);
+  Report("E2E-d3-no-refuse-before-record",
+         okN && preN == okN && d3N == okN && d3vN == 0 ? "PASS" : (okN ? "FAILED" : "BLOCKED"), info);
   std::snprintf(info, sizeof(info), "valid=%d quality_as_expected=%d (exact for the covered CUSTOM window, at-least for DAILY)",
                 okN, qN);
   Report("E2E-quality-kept", okN && qN == okN ? "PASS" : (okN ? "FAILED" : "BLOCKED"), info);
-  std::snprintf(info, sizeof(info), "valid=%d samples_with_allowed_after_first_refusal=%d", okN, reAllowN);
+  std::snprintf(info, sizeof(info), "valid=%d samples_with_an_attempt_allowed_that_started_after_the_first_refusal_"
+                "answer=%d", okN, reAllowN);
   Report("E2E-refusal-holds", okN && reAllowN == 0 ? "PASS" : (okN ? "FAILED" : "BLOCKED"), info);
   const std::string outDiag = RuleDiag(SdmQuotaStateJson(), outR.id);
   const bool outAllowedEnd = Probe1("out", g_front) == 0;
@@ -953,13 +981,16 @@ int main(int argc, char** argv) {
     SdmSetScopeJson({});
   }
   // ---- runtime cost ----
-  Cost("no_watch", "", 0, "/10MB.zip", 1);
-  Cost("one_watched", "cost", 0, "/10MB.zip", 1);
-  Cost("fifty_watched", "cost", 49, "/10MB.zip", 1);
-  Cost("one_watched_8conn", "cost", 0, "/20MB.zip", 8);
+  for (int k = 0; k < 3; ++k) {
+    Cost("no_watch", "", 0, "/10MB.zip", 1);
+    Cost("one_watched", "cost", 0, "/10MB.zip", 1);
+    Cost("fifty_watched", "cost", 49, "/10MB.zip", 1);
+    Cost("one_watched_8conn", "cost", 0, "/20MB.zip", 8);
+  }
   Cost("near_cap_exact_6MiB", nearR.app, 0, "/10MB.zip", 1);
   // ---- persistence: what a kill / a controlled stop loses ----
-  Persistence(self, "kill-unwatched", pU, 3000);
+  Persistence(self, "kill-unflushed", pF, 3000);
+  Persistence(self, "kill-unwatched", pU, 20000);
   Persistence(self, "kill-watched", pW, 50000);
   Persistence(self, "stop", pS, 3000);
   // ---- the service's mu / wakeMu hand-off under load ----

@@ -229,7 +229,7 @@ int Probe(int argc, char** argv) {
     }
   }
   for (auto& t : th) t.join();
-  double firstRef = 0, lastAllowedStart = 0;
+  double firstRef = 0, firstRefDone = 0, lastAllowedStart = 0;
   int allowed = 0, refused = 0, unreachable = 0;
   for (int k = 0; k < n.load(); ++k) {
     const Att& a = atts[static_cast<size_t>(k)];
@@ -238,23 +238,30 @@ int Probe(int argc, char** argv) {
     } else if (a.r == 0) {
       ++refused;
       if (firstRef == 0 || a.start < firstRef) firstRef = a.start;
+      if (firstRefDone == 0 || a.done < firstRefDone) firstRefDone = a.done;
     } else {
       ++unreachable;
     }
   }
   // allowed attempts that STARTED after the first refused one (must be 0
   // while the block holds: a refusal never flips back by itself)
-  int allowedAfter = 0;
+  // Attempts run concurrently and a slow one can be answered long after it
+  // started, so start order is not the front's decision order. The sound
+  // check: an attempt that STARTED after the first refusal was ANSWERED
+  // (allowed_after_refused_answer) must never be allowed.
+  int allowedAfter = 0, allowedAfterAnswer = 0;
   for (int k = 0; k < n.load(); ++k) {
     const Att& a = atts[static_cast<size_t>(k)];
     if (firstRef > 0 && a.r == 1 && a.start > firstRef) ++allowedAfter;
+    if (firstRefDone > 0 && a.r == 1 && a.start > firstRefDone) ++allowedAfterAnswer;
     if (a.r == 1 && (firstRef == 0 || a.start < firstRef)) lastAllowedStart = std::max(lastAllowedStart, a.start);
   }
   FILE* f = std::fopen(argv[5], "w");
   if (f == nullptr) return 65;
   std::fprintf(f, "attempts=%d allowed=%d refused=%d unreachable=%d first_refused=%.1f last_allowed_start=%.1f "
-               "allowed_after_refused=%d start=%.1f pid=%lu\n",
-               n.load(), allowed, refused, unreachable, firstRef, lastAllowedStart, allowedAfter, t0,
+               "allowed_after_refused=%d first_refused_done=%.1f allowed_after_refused_answer=%d start=%.1f pid=%lu\n",
+               n.load(), allowed, refused, unreachable, firstRef, lastAllowedStart, allowedAfter, firstRefDone,
+               allowedAfterAnswer, t0,
                GetCurrentProcessId());
   std::fclose(f);
   return 0;
