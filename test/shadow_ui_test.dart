@@ -102,14 +102,19 @@ void main() {
     expect(AppStrings.forLocale('fa').shadowTitle, 'حالت سایه');
   });
 
-  testWidgets('connection page carries the Shadow entry row', (tester) async {
+  // 2026-12: Shadow is withdrawn from the default build (shadow_release
+  // .dart) — the row exists only with --dart-define=AETHONE_SHADOW_UI=true.
+  // shadow_withdrawn_test.dart asserts its absence in every locale.
+  testWidgets('connection page carries the Shadow entry row only when the '
+      'build re-enables Shadow', (tester) async {
     tester.view.physicalSize = const Size(402 * 3, 2400 * 3);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
     final store = ConnectionStore(engine: EngineNotWiredAdapter());
     await tester.pumpWidget(booth(ConnectionSettingsPage(store: store)));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('nav-shadow-mode')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-shadow-mode')),
+        ShadowRelease.enabled ? findsOneWidget : findsNothing);
   });
 
   testWidgets('off: only the toggle, the status and the privacy promise',
