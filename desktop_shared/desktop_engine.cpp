@@ -4339,6 +4339,26 @@ std::string SdmJs(const std::string& s) {
 }  // namespace
 #endif
 
+ProxyCounters ReadProxyCounters() {
+  ProxyCounters out;
+#ifdef _WIN32
+  if (winnet::ProxyFrontPort() > 0) {
+    out.front = true;
+    winnet::ProxyFrontCounters(&out.frontUp, &out.frontDown);
+  }
+  std::lock_guard<std::mutex> lock(g_sdm_mutex);
+  if (g_sdm) {
+    const sdm::win::ServiceStats s = g_sdm->Stats();
+    if (s.etwRunning) {
+      out.meter = true;
+      out.overheadUp = static_cast<int64_t>(s.meter.overheadUp);
+      out.overheadDown = static_cast<int64_t>(s.meter.overheadDown);
+    }
+  }
+#endif
+  return out;
+}
+
 std::string SdmStatusJson() {
 #ifdef _WIN32
   std::lock_guard<std::mutex> lock(g_sdm_mutex);

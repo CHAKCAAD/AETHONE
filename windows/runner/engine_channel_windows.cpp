@@ -532,6 +532,21 @@ void HandleMethodCall(
     result->Success();
     return;
   }
+  // S3.10 (item 2) — the home counters of the proxy modes (no TUN): the
+  // System Proxy front's session bytes and the measured overhead of
+  // AETHONE's own processes (plain Proxy; the Dart side keeps a baseline).
+  if (name == "proxyCounters") {
+    const aethone::ProxyCounters c = aethone::ReadProxyCounters();
+    flutter::EncodableMap out;
+    SetBool(out, "front", c.front);
+    SetInt(out, "frontUp", c.frontUp);
+    SetInt(out, "frontDown", c.frontDown);
+    SetBool(out, "meter", c.meter);
+    SetInt(out, "overheadUp", c.overheadUp);
+    SetInt(out, "overheadDown", c.overheadDown);
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
   if (name == "zeptunCounters") {
     const aethone::TunnelCounters c = aethone::ReadTunnelCounters();
     flutter::EncodableMap out;

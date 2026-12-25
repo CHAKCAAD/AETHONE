@@ -2789,6 +2789,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     final tunnel = config.connectionMode == ConnectionMode.tunnel;
     final lantern = leg == ProtocolId.lantern;
     _activeMode = config.connectionMode;
+    _proxyOverheadBase = null;
     _lanternHybridSession = lanternHybrid;
     _activePort = mode.socksEndpoint.port + portOffset;
     _activeModeId = modeId;
@@ -4655,6 +4656,15 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         // The service may be mid-stop; stats are best-effort, the health
         // probe below is the authority.
       }
+    } else if (_windowsRouting) {
+      // S3.10 (item 2) — the proxy modes (no TUN) on Windows: the zeptun
+      // counters do not exist there, so the home counters read the
+      // MEASURED proxy figures instead (never an estimate; none -> 0).
+      final c = await _readProxyCounters();
+      if (c != null) {
+        rxBytes = c.up;
+        txBytes = c.down;
+      }
     }
     final downBytes = (txBytes ?? 0) < 0 ? 0 : txBytes ?? 0;
     final upBytes = (rxBytes ?? 0) < 0 ? 0 : rxBytes ?? 0;
@@ -5167,6 +5177,67 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         'appTunnelMode': config.appTunnelMode.name,
         'appTunnelApps': config.appTunnelApps.toList(growable: false),
       };
+
+  /// S3.10 (item 2) — the per-session baseline of the cumulative overhead
+  /// counters (plain Proxy mode); null until this session's first read.
+  ({int up, int down})? _proxyOverheadBase;
+
+  /// S3.10 (item 2) — the home counters of the Windows proxy modes.
+  ///  * System Proxy: the routing FRONT's own session bytes (every proxied
+  ///    app's traffic passes through it — the exact figure).
+  ///  * plain Proxy: apps dial the core directly, so the only measurable
+  ///    figure is the core's own non-local traffic as the SDM meter sees it
+  ///    (ETW; it includes the protocol overhead), relative to the first read
+  ///    of this session.
+  /// Null when neither source exists (the counters stay 0, never invented).
+  Future<({int up, int down})?> _readProxyCounters() async {
+    final Map<Object?, Object?> c;
+    try {
+      c = await _channel.invokeMethod<Map<Object?, Object?>>(
+            'proxyCounters',
+          ) ??
+          const {};
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+    return proxyCountersFrom(
+      c,
+      systemProxy: _systemProxyActive,
+      base: _proxyOverheadBase,
+      onBase: (b) => _proxyOverheadBase = b,
+    );
+  }
+
+  /// The pure mapping of a `proxyCounters` answer (see [_readProxyCounters]).
+  @visibleForTesting
+  static ({int up, int down})? proxyCountersFrom(
+    Map<Object?, Object?> c, {
+    required bool systemProxy,
+    required ({int up, int down})? base,
+    required void Function(({int up, int down}) base) onBase,
+  }) {
+    int n(String k) {
+      final v = (c[k] as num?)?.toInt() ?? 0;
+      return v < 0 ? 0 : v;
+    }
+
+    if (systemProxy && c['front'] == true) {
+      return (up: n('frontUp'), down: n('frontDown'));
+    }
+    if (!systemProxy && c['meter'] == true) {
+      final now = (up: n('overheadUp'), down: n('overheadDown'));
+      final b = base;
+      if (b == null || now.up < b.up || now.down < b.down) {
+        // the first read of the session (or the meter restarted)
+        onBase(now);
+        return (up: 0, down: 0);
+      }
+      return (up: now.up - b.up, down: now.down - b.down);
+    }
+    return null;
+  }
 
   /// Null on success, else the honest reason.
   Future<String?> _enableWindowsSystemProxy(
@@ -6493,6 +6564,7 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
   Future<void> _resumeSession(int gen, int port, ConnectionMode mode) async {
     _activePort = port;
     _activeMode = mode;
+    _proxyOverheadBase = null;
     // Security Phase 1.2 × IAPE — the adopted tunnel is the user's earlier
     // intent: a revoke of it must end it (it carries no Dart-side stamp).
     if (mode == ConnectionMode.tunnel) _intent = _VpnIntent()..adopted = true;
