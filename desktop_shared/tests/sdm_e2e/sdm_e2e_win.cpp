@@ -181,13 +181,29 @@ bool QuotaRefused(const std::string& app, int port) {
   return rc == 3 && FrontQuotaRefusals() > a;
 }
 
-double CpuSec() {
-  FILETIME c, e, k, u;
-  GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
-  auto sec = [](const FILETIME& t) {
-    return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 1e7;
-  };
-  return sec(k) + sec(u);
+// CPU of this process by cycle count (QueryProcessCycleTime: exact, unlike
+// GetProcessTimes' ~15.6 ms tick); converted to ms with the cycle rate a
+// busy spin of this thread measured (g_cyclesPerMs)
+double g_cyclesPerMs = 0;
+double Cycles() {
+  ULONG64 c = 0;
+  QueryProcessCycleTime(GetCurrentProcess(), &c);
+  return static_cast<double>(c);
+}
+void CalibrateCycles() {
+  ULONG64 a = 0, b = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &a);
+  LARGE_INTEGER f, t0, t1;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&t0);
+  volatile double x = 1;
+  do {
+    for (int i = 0; i < 10000; ++i) x = std::sqrt(x + 1.0);
+    QueryPerformanceCounter(&t1);
+  } while (t1.QuadPart - t0.QuadPart < f.QuadPart / 4);
+  QueryThreadCycleTime(GetCurrentThread(), &b);
+  const double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
+  g_cyclesPerMs = ms > 0 ? static_cast<double>(b - a) / ms : 0;
 }
 size_t PeakWsKB() {
   PROCESS_MEMORY_COUNTERS pmc{};
@@ -196,7 +212,35 @@ size_t PeakWsKB() {
 }
 
 std::string Upsert(const std::string& id, const std::string& app, int64_t limit, const std::string& period,
-                   const std::string& action, int64_t from = 0, int64_t to = 0) {
+                   const std::string& action, int64_t from = 0, int64_t to = 0);
+// S3.9.1: a rule counts from its creation and the 15-min bucket it was
+// created in is left out (SetBase is not wired in production): until the
+// next bucket boundary it has NO figure. So every rule of the test is created
+// BEFORE a bucket boundary g_B and the samples run after it: DAILY rules then
+// read «at-least» (the creation bucket is left out), CUSTOM windows from g_B
+// read «exact» (created before their window: nothing left out).
+int64_t g_B = 0;
+struct PreRule {
+  std::string id, app, exe;
+  bool exact = false;
+};
+PreRule Pre(const std::string& app, int64_t cap, bool exact, const std::string& action = "BLOCK") {
+  PreRule p;
+  MakeApp(app);
+  p.app = app;
+  p.exe = AppExe(app);
+  p.id = "e2e-" + app;
+  p.exact = exact;
+  const std::string st = exact ? Upsert(p.id, p.exe, cap, "CUSTOM", action, g_B, g_B + 4 * 3600 * 1000LL)
+                               : Upsert(p.id, p.exe, cap, "DAILY", action);
+  if (st.find("\"error\"") != std::string::npos) {
+    Report("E2E-setup", "FAILED", "upsert " + p.id + " " + st.substr(0, 120));
+    p.id.clear();
+  }
+  return p;
+}
+std::string Upsert(const std::string& id, const std::string& app, int64_t limit, const std::string& period,
+                   const std::string& action, int64_t from, int64_t to) {
   SdmRuleInput r;
   r.id = id;
   r.app = app;
@@ -267,38 +311,42 @@ struct Sample {
   double total = 0, usedAtBlock = 0, cap = 0, allowedAfterRefused = 0, frontRefused = 0;
   bool exact = false;
   std::string quality;
+  std::string endState;  // the rule's figure after the sample (diagnostics)
 };
 std::vector<Sample> g_samples;
 int g_appSeq = 0;
 int g_front = 0;
 
-// exactFrom 0: a DAILY rule (the day began before the engine started: a
-// coverage gap, so the figure is «at-least» — it blocks with D3's default);
-// else a CUSTOM window from exactFrom (a 15-min bucket boundary after the
-// engine started: every bucket covered, so the figure is «exact»)
-Sample RunSample(const Scenario& sc, int rep, int64_t exactFrom) {
+// one E17 sample on a rule created before g_B (DAILY: «at-least»; CUSTOM
+// from g_B: «exact»); the rule enters the enforcement scope only now
+std::string RuleDiag(const std::string& state, const std::string& id) {
+  const size_t rp = RulePos(state, id);
+  if (rp == std::string::npos) return "absent";
+  const size_t sp = state.find("\"status\":", rp);
+  const size_t next = state.find("{\"id\":", rp + 1);
+  if (sp == std::string::npos || (next != std::string::npos && sp > next)) return "no-status";
+  char b[256];
+  std::snprintf(b, sizeof(b), "used=%.0f quality=%s source=%s", NumAfter(state, sp, "used"),
+                StrAfter(state, sp, "quality").c_str(), StrAfter(state, sp, "source").c_str());
+  const size_t r0 = state.find("\"qualityReasons\":[", sp);
+  const size_t r1 = r0 == std::string::npos ? r0 : state.find(']', r0);
+  return std::string(b) + " reasons=" + (r1 == std::string::npos ? "" : state.substr(r0 + 18, r1 - r0 - 18));
+}
+Sample RunSample(const Scenario& sc, int rep, const PreRule& pr) {
   Sample s;
   s.scen = sc.name;
   s.cap = static_cast<double>(sc.cap);
-  const std::string app = "in" + std::to_string(++g_appSeq);
-  if (!MakeApp(app)) return s;
-  const std::string exe = AppExe(app);
-  const std::string id = "e2e-" + app;
-  const int64_t now = Now();
-  (void)now;
-  s.exact = exactFrom > 0;
-  std::string st = exactFrom == 0 ? Upsert(id, exe, sc.cap, "DAILY", "BLOCK")
-                                  : Upsert(id, exe, sc.cap, "CUSTOM", "BLOCK", exactFrom, exactFrom + 3 * 3600 * 1000LL);
-  if (st.find("\"error\"") != std::string::npos) {
-    Report("E2E-setup", "FAILED", "upsert " + st.substr(0, 120));
-    return s;
-  }
-  st = SdmSetScopeJson({exe});
+  if (pr.id.empty()) return s;
+  const std::string app = pr.app;
+  const std::string exe = pr.exe;
+  const std::string id = pr.id;
+  s.exact = pr.exact;
+  std::string st = SdmSetScopeJson({exe});
   if (st.find("\"error\"") != std::string::npos) {
     Report("E2E-setup", "FAILED", "scope " + st.substr(0, 120));
     return s;
   }
-  const bool watched = WaitWatched(1, 4000);
+  const bool watched = WaitWatched(1, 20000);
   // D3: nothing is refused before a recorded figure reaches the cap
   s.preAllowed = Probe1(app, g_front) == 0 && AppBlock(SdmQuotaStateJson(), exe) != 1;
   std::vector<std::thread> load;
@@ -390,6 +438,7 @@ Sample RunSample(const Scenario& sc, int rep, int64_t exactFrom) {
     s.outRefusedAfter = Probe1("out", g_front) != 0;
     if (KV(od, "ok") != 1) s.ok = false;
   }
+  s.endState = RuleDiag(SdmQuotaStateJson(), id);
   const double z = s.cross;
   auto rel = [z](double v) { return v > 0 && z > 0 ? v - z : -1.0; };
   std::printf(
@@ -397,11 +446,11 @@ Sample RunSample(const Scenario& sc, int rep, int64_t exactFrom) {
       "out_blocked=%d out_refused_after=%d quality=%s used_at_block=%.0f total=%.0f "
       "connect_ms=%.1f cross_after_start_ms=%.1f | after_cross_ms: etw_event=%.1f consumer=%.1f record=%.1f "
       "plan_built=%.1f plan_seen=%.1f refused=%.1f last_allowed_start=%.1f allowed_after_refused=%.0f "
-      "front_quota_refusals=%.0f\n",
+      "front_quota_refusals=%.0f | rule_after: %s\n",
       sc.name, s.exact ? "+exact" : "+atleast", rep, app.c_str(), static_cast<long long>(sc.cap), s.ok, watched, s.preAllowed, s.blocked, s.refused,
       s.early, s.outBlocked, s.outRefusedAfter, s.quality.c_str(), s.usedAtBlock, s.total, s.conn - s.start,
       s.cross - s.start, rel(s.hitEv), rel(s.hitSeen), rel(s.record), rel(s.planBuilt), rel(s.planPoll),
-      rel(s.refusedAt), rel(s.lastAllowed), s.allowedAfterRefused, s.frontRefused);
+      rel(s.refusedAt), rel(s.lastAllowed), s.allowedAfterRefused, s.frontRefused, s.endState.c_str());
   std::fflush(stdout);
   SdmRuleOpJson("delete", id, 0);
   SdmSetScopeJson({});
@@ -511,7 +560,18 @@ void StressService() {
 }
 
 // ---- crash / stop persistence (a child process runs the engine) ----
-int Child(const std::string& ready, const std::string& stopFile) {
+// what the usage STORE holds for an app today (the store's own figure, not a
+// rule's): -1 when it has no figure
+double StoreBytes(const std::string& exe) {
+  const std::string ov = SdmOverviewJson("day", 7, 1);
+  const std::string l = Lower(ov);
+  const size_t p = l.find("{\"app\":\"" + JsonEsc(Lower(exe)) + "\"");
+  if (p == std::string::npos) return 0;  // nothing recorded for the app
+  const size_t u = ov.find("\"usage\":", p);
+  if (StrAfter(ov, u, "quality") == "none") return -1;
+  return NumAfter(ov, u, "total");
+}
+int Child(const std::string& ready, const std::string& stopFile, const std::string& exe, const std::string& memFile) {
   SdmStart();
   Sleep(1500);
   FILE* f = std::fopen(ready.c_str(), "w");
@@ -521,6 +581,14 @@ int Child(const std::string& ready, const std::string& stopFile) {
       SdmStop();  // controlled stop: final flush + save
       return 0;
     }
+    // what this engine's store holds in memory (flushed, maybe not saved)
+    const double mem = StoreBytes(exe);
+    const std::string tmp = memFile + ".tmp";
+    if (FILE* m = std::fopen(tmp.c_str(), "w")) {
+      std::fprintf(m, "mem=%.0f at=%lld\n", mem, static_cast<long long>(Now()));
+      std::fclose(m);
+      MoveFileExA(tmp.c_str(), memFile.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
     Sleep(100);
   }
   return 0;
@@ -529,31 +597,38 @@ int Child(const std::string& ready, const std::string& stopFile) {
 double RuleUsed(const std::string& id, std::string* quality) {
   const std::string st = SdmQuotaStateJson();
   const size_t rp = RulePos(st, id);
-  if (quality) *quality = StrAfter(st, rp, "quality");
-  return NumAfter(st, rp, "used");
+  const size_t sp = rp == std::string::npos ? rp : st.find("\"status\":", rp);
+  if (quality) *quality = StrAfter(st, sp, "quality");
+  return NumAfter(st, sp, "used");
 }
 
-// variant: "kill-unwatched" (no cap watched: save every 300 s), "kill-watched"
-// (a BLOCK rule in scope far from its cap: save every 30 s), "stop" (SdmStop)
-void Persistence(const std::string& self, const std::string& variant, int waitAfterMs) {
-  const std::string app = "p" + std::to_string(++g_appSeq);
-  MakeApp(app);
-  const std::string exe = AppExe(app);
-  const std::string id = "e2e-" + app;
-  const int64_t now = Now();
+// variant: "kill-unwatched" (no cap watched: saved every 300 s), "kill-watched"
+// (a BLOCK rule in scope far from its cap: saved at least every 30 s),
+// "stop" (SdmStop: final flush + save). The figures are split into:
+//   persisted      — in the store file the next start loads,
+//   flushed_unsaved — in the killed engine's store (memory) but not on disk,
+//   not_in_store    — the app's own count minus what the store held at the
+//                     end: bytes metered but not yet flushed + bytes ETW
+//                     never delivered + the HTTP/TCP framing difference
+//                     (not separable here; the "stop" variant, which flushes
+//                     everything, shows the last two alone).
+// A test with nothing recorded (mem <= 0) is FAILED, never a PASS on zeros.
+void Persistence(const std::string& self, const std::string& variant, const PreRule& pr, int waitAfterMs) {
+  const std::string app = pr.app;
+  const std::string exe = pr.exe;
+  const std::string id = pr.id;
   const bool watched = variant == "kill-watched";
-  (void)now;
-  Upsert(id, exe, 1LL << 40, "DAILY", watched ? "BLOCK" : "NOTIFY");
   SdmSetScopeJson(watched ? std::vector<std::string>{exe} : std::vector<std::string>{});
   SdmStop();
-  const std::string ready = AppDir(app) + "\\ready", stopF = AppDir(app) + "\\stop";
-  Proc child = Spawn(self, "child \"" + ready + "\" \"" + stopF + "\"");
+  const std::string ready = AppDir(app) + "\\ready", stopF = AppDir(app) + "\\stop", memF = AppDir(app) + "\\mem.txt";
+  Proc child = Spawn(self, "child \"" + ready + "\" \"" + stopF + "\" \"" + exe + "\" \"" + memF + "\"");
   for (int i = 0; i < 150 && GetFileAttributesA(ready.c_str()) == INVALID_FILE_ATTRIBUTES; ++i) Sleep(100);
   const bool up = GetFileAttributesA(ready.c_str()) != INVALID_FILE_ATTRIBUTES;
   Proc dl = Spawn(exe, std::string("dl ") + kHost + " /5MB.zip 0 0 1 0 0 0 \"" + AppDir(app) + "\\dl.txt\"");
   Wait(dl, 120000);
   const double truth = KV(ReadFileStr(AppDir(app) + "\\dl.txt"), "total");
   Sleep(static_cast<DWORD>(waitAfterMs));
+  const double mem = KV(ReadFileStr(memF), "mem");  // the child's store just before the kill / stop
   if (variant == "stop") {
     FILE* f = std::fopen(stopF.c_str(), "w");
     if (f) std::fclose(f);
@@ -565,64 +640,73 @@ void Persistence(const std::string& self, const std::string& variant, int waitAf
   SdmStart();
   Sleep(500);
   SdmSetSwitchesJson(-1, -1, -1, -1, -1);  // a forced planner pass on the loaded store
+  const double persisted = std::max(0.0, StoreBytes(exe));
   std::string q;
-  const double persisted = RuleUsed(id, &q);
-  char info[300];
+  const double ruleUsed = RuleUsed(id, &q);
+  const double flushedUnsaved = mem > persisted ? mem - persisted : 0;
+  const double notInStore = truth - std::max(mem, persisted);
+  char info[520];
   std::snprintf(info, sizeof(info),
-                "variant=%s child_up=%d wait_after_download_ms=%d truth_bytes=%.0f persisted_bytes=%.0f lost_bytes=%.0f "
-                "lost_pct=%.1f quality_after=%s",
-                variant.c_str(), up, waitAfterMs, truth, persisted, truth - persisted,
-                truth > 0 ? 100.0 * (truth - persisted) / truth : -1.0, q.c_str());
-  // the verdicts: a figure is never inflated past the truth (+5 % TCP/HTTP
-  // slack), a killed engine's figure is never shown as "exact"
-  const bool inflated = persisted > truth * 1.05 + 65536;
-  const bool exactAfterLoss = variant != "stop" && persisted < truth * 0.95 && q == "exact";
-  const char* v = !up || truth <= 0 ? "BLOCKED" : (inflated || exactAfterLoss ? "FAILED" : "PASS");
+                "variant=%s child_up=%d wait_after_download_ms=%d truth_bytes=%.0f store_mem_before_end=%.0f "
+                "persisted=%.0f flushed_unsaved=%.0f not_in_store=%.0f lost_vs_truth_pct=%.1f rule_used_after=%.0f "
+                "rule_quality_after=%s",
+                variant.c_str(), up, waitAfterMs, truth, mem, persisted, flushedUnsaved, notInStore,
+                truth > 0 ? 100.0 * (truth - persisted) / truth : -1.0, ruleUsed, q.c_str());
+  // verdicts: a figure is never inflated past the truth (+5 % framing slack);
+  // a figure that lost data is never shown as "exact"; the watched kill (saved
+  // at least every 30 s; >= 45 s waited after the download) and the stop
+  // keep >= 90 % of what the store held; a run that recorded nothing fails
+  const bool inflated = persisted > truth * 1.05 + 65536 || ruleUsed > truth * 1.05 + 65536;
+  const bool exactAfterLoss = persisted < mem * 0.95 && q == "exact";
+  const bool keptEnough = variant == "kill-unwatched" || persisted >= mem * 0.9;
+  const bool recorded = mem > 0;
+  const char* v = !up || truth <= 0 ? "BLOCKED"
+                                    : (!recorded || inflated || exactAfterLoss || !keptEnough ? "FAILED" : "PASS");
   Report(("E2E-persist-" + variant).c_str(), v, info);
   SdmRuleOpJson("delete", id, 0);
   SdmSetScopeJson({});
 }
 
 // ---- runtime cost of the measuring side (no polling during the run) ----
+// The rules (cost-app / cost-near / 49 dummies) are created before g_B; a
+// case only sets the scope. CPU is this process (engine + an idle harness
+// waiting on the download) by cycle count; wall-clock windows of one 10 MB
+// (or 8 x 20 MB) download.
 void Cost(const char* name, const std::string& app, int dummies, const char* path, int conns) {
   std::vector<std::string> scope;
-  for (int i = 0; i < dummies; ++i) {
-    const std::string dexe = kBase + "\\dummy\\d" + std::to_string(i) + ".exe";
-    Upsert("cost-d" + std::to_string(i), dexe, 1LL << 40, "DAILY", "BLOCK");
-    scope.push_back(dexe);
-  }
-  if (!app.empty()) {
-    Upsert("cost-app", AppExe(app), 1LL << 40, "DAILY", "BLOCK");
-    scope.push_back(AppExe(app));
-  }
+  for (int i = 0; i < dummies; ++i) scope.push_back(AppExe("dummy" + std::to_string(i)));
+  if (!app.empty()) scope.push_back(AppExe(app));
   SdmSetScopeJson(scope);
-  WaitWatched(static_cast<double>(scope.size()), 4000);
+  const bool w = WaitWatched(static_cast<double>(scope.size()), 20000);
   const std::string st0 = SdmQuotaStateJson();
   const Cw a = ReadCw();
-  const double cpu0 = CpuSec();
+  const double cy0 = Cycles();
   const int64_t t0 = Now();
+  const std::string runApp = app.empty() ? "cost" : app;
   char args[300];
   std::snprintf(args, sizeof(args), "dl %s %s 0 0 %d 0 0 0 \"%s\\cost.txt\"", kHost, path, conns,
-                AppDir("cost").c_str());
-  Proc dl = Spawn(AppExe("cost"), args);
+                AppDir(runApp).c_str());
+  Proc dl = Spawn(AppExe(runApp), args);
   Wait(dl, 120000);
   Sleep(1500);
-  const double cpu1 = CpuSec();
+  const double cy1 = Cycles();
   const int64_t t1 = Now();
   const Cw b = ReadCw();
   const std::string st1 = SdmQuotaStateJson();
-  const std::string d = ReadFileStr(AppDir("cost") + "\\cost.txt");
+  const std::string d = ReadFileStr(AppDir(runApp) + "\\cost.txt");
   const size_t e0 = st0.find("\"engine\":"), e1 = st1.find("\"engine\":");
+  const double cpuMs = g_cyclesPerMs > 0 ? (cy1 - cy0) / g_cyclesPerMs : -1;
+  const double ev = b.events - a.events;
   std::printf(
-      "STAT cost_%s watched=%.0f wall_ms=%lld bytes=%.0f events=%.0f cpu_ms=%.1f us_per_event=%.2f early=%.0f "
-      "flushes=%.0f saves=%.0f planner_cycles=%.0f planner_last_us=%.0f planner_max_us=%.0f ws_kb=%.0f lost=%.0f\n",
-      name, b.watched, static_cast<long long>(t1 - t0), KV(d, "total"), b.events - a.events, (cpu1 - cpu0) * 1000.0,
-      b.events > a.events ? (cpu1 - cpu0) * 1e6 / (b.events - a.events) : -1.0, b.early - a.early,
-      b.flushes - a.flushes, b.saves - a.saves, NumAfter(st1, e1, "cycles") - NumAfter(st0, e0, "cycles"),
-      NumAfter(st1, e1, "cycleUs"), NumAfter(st1, e1, "maxCycleUs"), b.ws, b.lost - a.lost);
+      "STAT cost_%s watched=%.0f watch_ok=%d wall_ms=%lld bytes=%.0f events=%.0f mcycles=%.1f cpu_ms=%.1f "
+      "cpu_pct_of_one_core=%.2f us_per_event=%.2f early=%.0f flushes=%.0f saves=%.0f planner_cycles=%.0f "
+      "planner_last_us=%.0f planner_max_us=%.0f blocked=%d ws_kb=%.0f lost=%.0f\n",
+      name, b.watched, w, static_cast<long long>(t1 - t0), KV(d, "total"), ev, (cy1 - cy0) / 1e6, cpuMs,
+      t1 > t0 && cpuMs >= 0 ? 100.0 * cpuMs / static_cast<double>(t1 - t0) : -1.0,
+      ev > 0 && cpuMs >= 0 ? cpuMs * 1000.0 / ev : -1.0, b.early - a.early, b.flushes - a.flushes, b.saves - a.saves,
+      NumAfter(st1, e1, "cycles") - NumAfter(st0, e0, "cycles"), NumAfter(st1, e1, "cycleUs"),
+      NumAfter(st1, e1, "maxCycleUs"), app.empty() ? 0 : AppBlock(st1, AppExe(app)) == 1, b.ws, b.lost - a.lost);
   std::fflush(stdout);
-  for (int i = 0; i < dummies; ++i) SdmRuleOpJson("delete", "cost-d" + std::to_string(i), 0);
-  if (!app.empty()) SdmRuleOpJson("delete", "cost-app", 0);
   SdmSetScopeJson({});
 }
 
@@ -645,7 +729,7 @@ void RemoveTree(const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc >= 4 && std::strcmp(argv[1], "child") == 0) return Child(argv[2], argv[3]);
+  if (argc >= 6 && std::strcmp(argv[1], "child") == 0) return Child(argv[2], argv[3], argv[4], argv[5]);
   if (argc < 2) {
     std::printf("usage: sdm_e2e_win <tgen.exe> [samplesPerScenario]\n");
     return 64;
@@ -658,6 +742,7 @@ int main(int argc, char** argv) {
   GetModuleFileNameA(nullptr, self, MAX_PATH);
   WSADATA w;
   WSAStartup(MAKEWORD(2, 2), &w);
+  CalibrateCycles();
 
   // ---- isolation: the user's SDM files are moved aside, put back at the end ----
   const std::string files = Paths().filesDir;
@@ -671,7 +756,6 @@ int main(int argc, char** argv) {
   MakeApp("cost");
   std::printf("INFO harness=%s tgen=%s filesDir=%s reps=%d\n", self, g_tgen.c_str(), files.c_str(), reps);
 
-  const int64_t engineStart = Now();
   SdmStart();
   Sleep(2000);
   const Cw c0 = ReadCw();
@@ -694,15 +778,6 @@ int main(int argc, char** argv) {
              ? "PASS"
              : "FAILED",
          "d5=" + d5.substr(0, 40) + " d6=" + d6.substr(0, 40));
-  // out-of-scope app: a BLOCK rule with a tiny cap, but NOT in scope
-  {
-    const int64_t now = Now();
-    (void)now;
-    Upsert("e2e-out", AppExe("out"), 512 * 1024, "DAILY", "BLOCK");
-  }
-  const bool outAllowed0 = Probe1("out", g_front) == 0;
-  Report("E2E-front-reachable", outAllowed0 ? "PASS" : "BLOCKED", "out-of-scope CONNECT through the front answered 200");
-
   const int64_t M = 1024 * 1024;
   const Scenario scen[] = {
       // name, cap, file, rateKBps, conns, stopAfter, burstOn, burstOff, cpuLoad, outConcurrent
@@ -713,25 +788,51 @@ int main(int argc, char** argv) {
       {"burst", 2 * M, "/10MB.zip", 2048, 1, 6 * M, 300, 700, false, false},
       {"cpu_load", 2 * M, "/10MB.zip", 0, 1, 0, 0, 0, true, false},
   };
-  // phase A: DAILY rules («at-least»: the day began before the engine)
-  for (const Scenario& sc : scen) {
+  // ---- every rule of the test, created BEFORE the bucket boundary g_B ----
+  const int64_t kBucket = 15 * 60000LL;
+  g_B = (Now() / kBucket + 1) * kBucket;
+  if (g_B - Now() < 30000) g_B += kBucket;  // room to create the rules first
+  const PreRule outR = Pre("out", 512 * 1024, false);  // out of scope: a tiny cap, never in scope
+  struct Planned {
+    const Scenario* sc;
+    int rep;
+    PreRule pr;
+  };
+  std::vector<Planned> plan;
+  for (const Scenario& sc : scen) {  // phase A: DAILY («at-least»)
     const int n = std::strcmp(sc.name, "slow_2mbit") == 0 ? 2 : reps;
-    for (int r = 1; r <= n; ++r) g_samples.push_back(RunSample(sc, r, 0));
+    for (int r = 1; r <= n; ++r) plan.push_back({&sc, r, Pre("in" + std::to_string(++g_appSeq), sc.cap, false)});
   }
-  // phase B: «exact» — a CUSTOM window from the first 15-min bucket boundary
-  // after the engine started (every bucket of the window covered by ETW)
+  for (int r = 1; r <= reps; ++r)  // phase B: CUSTOM from g_B («exact»)
+    plan.push_back({&scen[0], r, Pre("in" + std::to_string(++g_appSeq), scen[0].cap, true)});
+  for (int r = 1; r <= 2; ++r)
+    plan.push_back({&scen[1], r, Pre("in" + std::to_string(++g_appSeq), scen[1].cap, true)});
+  const PreRule tR = Pre("t1", 1LL << 40, false);
+  const PreRule rR = Pre("r1", 1 * M, false);
+  const PreRule pU = Pre("pu", 1LL << 40, true, "NOTIFY");
+  const PreRule pW = Pre("pw", 1LL << 40, true);
+  const PreRule pS = Pre("ps", 1LL << 40, true, "NOTIFY");
   {
-    const int64_t b1 = (engineStart / (15 * 60000LL) + 1) * (15 * 60000LL);
-    std::printf("INFO exact phase: window from %lld, waiting %lld ms\n", static_cast<long long>(b1),
-                static_cast<long long>(std::max<int64_t>(0, b1 + 3000 - Now())));
-    std::fflush(stdout);
-    while (Now() < b1 + 3000) Sleep(500);
-    for (int r = 1; r <= reps; ++r) g_samples.push_back(RunSample(scen[0], r, b1));
-    for (int r = 1; r <= 2; ++r) g_samples.push_back(RunSample(scen[1], r, b1));
+    const std::string cst = Upsert("e2e-cost", AppExe("cost"), 1LL << 40, "DAILY", "BLOCK");
+    (void)cst;
   }
+  const PreRule nearR = Pre("costn", 6 * M, true);  // near-cap cost case: crossed by a 10 MB download
+  for (int i = 0; i < 49; ++i) (void)Pre("dummy" + std::to_string(i), 1LL << 40, false);
+  // first planner pass after g_B needs a flush covering the new bucket (15 s cadence)
+  std::printf("INFO rules created; bucket boundary g_B=%lld, waiting %lld ms (+20 s for the first flush after it)\n",
+              static_cast<long long>(g_B), static_cast<long long>(std::max<int64_t>(0, g_B - Now())));
+  std::fflush(stdout);
+  {
+    const bool outAllowedPre = Probe1("out", g_front) == 0;
+    Report("E2E-front-reachable", outAllowedPre ? "PASS" : "BLOCKED", "out-of-scope CONNECT through the front answered 200");
+  }
+  while (Now() < g_B + 20000) Sleep(500);
+  const bool outAllowed0 = Probe1("out", g_front) == 0;
+  for (const Planned& pl : plan) g_samples.push_back(RunSample(*pl.sc, pl.rep, pl.pr));
   // ---- verdicts over the samples ----
   int okN = 0, chainN = 0, preN = 0, outN = 0, outRefN = 0, d3N = 0, qN = 0, reAllowN = 0, earlyN = 0;
-  std::vector<double> lCross, lEv, lCons, lRec, lPlan, lRef, lEvToCons, lConsToRec, lRecToPlan, lPlanToRef, over;
+  std::vector<double> lCross, lEv, lCons, lRec, lBuilt, lPlan, lRef, lEvToCons, lConsToRec, lRecToBuilt, lRecToPlan,
+      lPlanToRef, over, overTruth;
   for (const Sample& s : g_samples) {
     if (!s.ok) continue;
     ++okN;
@@ -743,10 +844,13 @@ int main(int argc, char** argv) {
     if (s.recAtLeastCap) ++d3N;
     if (s.qualityKept) ++qN;
     if (s.allowedAfterRefused > 0) ++reAllowN;
-    if (s.cross > 0 && s.refusedAt > 0) {
+    // E17 stage times only from samples whose whole chain was proven
+    if (s.blocked && s.refused && s.cross > 0) {
       lEv.push_back(s.hitEv - s.cross);
       lCons.push_back(s.hitSeen - s.cross);
       lRec.push_back(s.record - s.cross);
+      lBuilt.push_back(s.planBuilt - s.cross);
+      lRecToBuilt.push_back(s.planBuilt - s.record);
       lPlan.push_back(s.planPoll - s.cross);
       lRef.push_back(s.refusedAt - s.cross);
       lEvToCons.push_back(s.hitSeen - s.hitEv);
@@ -754,18 +858,22 @@ int main(int argc, char** argv) {
       lRecToPlan.push_back(s.planPoll - s.record);
       lPlanToRef.push_back(s.refusedAt - s.planPoll);
       over.push_back((s.usedAtBlock - s.cap) / 1048576.0);
+      overTruth.push_back((s.total - s.cap) / 1048576.0);
     }
   }
   Stat("lat_cross_to_etw_event_ms", lEv);
   Stat("lat_cross_to_consumer_ms", lCons);
   Stat("lat_cross_to_record_ms", lRec);
+  Stat("lat_cross_to_plan_built_ms", lBuilt);
   Stat("lat_cross_to_plan_seen_ms", lPlan);
   Stat("lat_cross_to_refused_ms", lRef);
   Stat("seg_etw_event_to_consumer_ms", lEvToCons);
   Stat("seg_consumer_to_record_ms", lConsToRec);
+  Stat("seg_record_to_plan_built_ms", lRecToBuilt);
   Stat("seg_record_to_plan_seen_ms", lRecToPlan);
   Stat("seg_plan_seen_to_refused_ms", lPlanToRef);
   Stat("recorded_overshoot_at_block_MiB", over);
+  Stat("app_total_minus_cap_MiB", overTruth);
   const int total = static_cast<int>(g_samples.size());
   char info[400];
   std::snprintf(info, sizeof(info),
@@ -784,27 +892,24 @@ int main(int argc, char** argv) {
   Report("E2E-quality-kept", okN && qN == okN ? "PASS" : (okN ? "FAILED" : "BLOCKED"), info);
   std::snprintf(info, sizeof(info), "valid=%d samples_with_allowed_after_first_refusal=%d", okN, reAllowN);
   Report("E2E-refusal-holds", okN && reAllowN == 0 ? "PASS" : (okN ? "FAILED" : "BLOCKED"), info);
+  const std::string outDiag = RuleDiag(SdmQuotaStateJson(), outR.id);
+  const bool outAllowedEnd = Probe1("out", g_front) == 0;
   std::snprintf(info, sizeof(info), "out-of-scope app (BLOCK rule, 0.5 MiB cap, not in scope): plan_block=%d "
-                "refused_after=%d over the samples it ran in", outN, outRefN);
-  Report("E2E-out-of-scope-unaffected", outN == 0 && outRefN == 0 && outAllowed0 ? "PASS" : "FAILED", info);
+                "refused_after=%d allowed_at_end=%d its_rule: %s", outN, outRefN, outAllowedEnd, outDiag.c_str());
+  Report("E2E-out-of-scope-unaffected", outN == 0 && outRefN == 0 && outAllowed0 && outAllowedEnd ? "PASS" : "FAILED", info);
 
   // ---- enforcement toggle / rule disable / pause while watched ----
   {
-    const std::string app = "t" + std::to_string(++g_appSeq);
-    MakeApp(app);
-    const std::string exe = AppExe(app);
-    const int64_t now = Now();
-    (void)now;
-    Upsert("e2e-t", exe, 1LL << 40, "DAILY", "BLOCK");
+    const std::string exe = tR.exe;
     SdmSetScopeJson({exe});
-    const bool w1 = WaitWatched(1, 3000);
-    SdmRuleOpJson("enable", "e2e-t", 0);
+    const bool w1 = WaitWatched(1, 20000);
+    SdmRuleOpJson("enable", tR.id, 0);
     const bool w0 = WaitWatched(0, 3000);
-    SdmRuleOpJson("enable", "e2e-t", 1);
+    SdmRuleOpJson("enable", tR.id, 1);
     const bool w2 = WaitWatched(1, 3000);
-    SdmRuleOpJson("pause", "e2e-t", Now() + 600000);
+    SdmRuleOpJson("pause", tR.id, Now() + 600000);
     const bool w3 = WaitWatched(0, 3000);
-    SdmRuleOpJson("pause", "e2e-t", 0);
+    SdmRuleOpJson("pause", tR.id, 0);
     const bool w4 = WaitWatched(1, 3000);
     SdmSetSwitchesJson(0, -1, -1, -1, -1);
     const bool w5 = WaitWatched(0, 3000);
@@ -812,21 +917,17 @@ int main(int argc, char** argv) {
     const bool w6 = WaitWatched(1, 3000);
     SdmSetScopeJson({});
     const bool w7 = WaitWatched(0, 3000);
-    SdmRuleOpJson("delete", "e2e-t", 0);
+    SdmRuleOpJson("delete", tR.id, 0);
     std::snprintf(info, sizeof(info), "watched=%d disable->0=%d enable->1=%d pause->0=%d resume->1=%d enforce_off->0=%d "
                   "enforce_on->1=%d scope_empty->0=%d", w1, w0, w2, w3, w4, w5, w6, w7);
     Report("E2E-watch-follows-config", w1 && w0 && w2 && w3 && w4 && w5 && w6 && w7 ? "PASS" : "FAILED", info);
   }
   // ---- a block survives enforcement off/on and a controlled engine restart ----
   {
-    const std::string app = "r" + std::to_string(++g_appSeq);
-    MakeApp(app);
-    const std::string exe = AppExe(app);
-    const int64_t now = Now();
-    (void)now;
-    Upsert("e2e-r", exe, 1 * M, "DAILY", "BLOCK");
+    const std::string app = rR.app;
+    const std::string exe = rR.exe;
     SdmSetScopeJson({exe});
-    WaitWatched(1, 3000);
+    WaitWatched(1, 20000);
     Proc dl = Spawn(exe, std::string("dl ") + kHost + " /5MB.zip 0 0 1 0 0 0 \"" + AppDir(app) + "\\dl.txt\"");
     Wait(dl, 120000);
     bool blocked = false;
@@ -843,12 +944,12 @@ int main(int argc, char** argv) {
     SdmStart();  // the first plan is built synchronously from the persisted store
     const bool ref3 = QuotaRefused(app, g_front);
     std::string q;
-    const double used = RuleUsed("e2e-r", &q);
+    const double used = RuleUsed(rR.id, &q);
     std::snprintf(info, sizeof(info), "blocked=%d refused=%d enforce_off_allowed=%d enforce_on_refused=%d "
                   "after_restart_refused=%d used_after_restart=%.0f quality=%s", blocked, ref1, offAllowed, ref2, ref3,
                   used, q.c_str());
     Report("E2E-toggle-restart", blocked && ref1 && offAllowed && ref2 && ref3 && used >= M ? "PASS" : "FAILED", info);
-    SdmRuleOpJson("delete", "e2e-r", 0);
+    SdmRuleOpJson("delete", rR.id, 0);
     SdmSetScopeJson({});
   }
   // ---- runtime cost ----
@@ -856,10 +957,11 @@ int main(int argc, char** argv) {
   Cost("one_watched", "cost", 0, "/10MB.zip", 1);
   Cost("fifty_watched", "cost", 49, "/10MB.zip", 1);
   Cost("one_watched_8conn", "cost", 0, "/20MB.zip", 8);
+  Cost("near_cap_exact_6MiB", nearR.app, 0, "/10MB.zip", 1);
   // ---- persistence: what a kill / a controlled stop loses ----
-  Persistence(self, "kill-unwatched", 3000);
-  Persistence(self, "kill-watched", 33000);
-  Persistence(self, "stop", 3000);
+  Persistence(self, "kill-unwatched", pU, 3000);
+  Persistence(self, "kill-watched", pW, 50000);
+  Persistence(self, "stop", pS, 3000);
   // ---- the service's mu / wakeMu hand-off under load ----
   SdmStop();
   StressService();
@@ -867,6 +969,9 @@ int main(int argc, char** argv) {
   // ---- cleanup: nothing of the test is left behind ----
   SdmStart();
   SdmRuleOpJson("delete", "e2e-out", 0);
+  SdmRuleOpJson("delete", "e2e-cost", 0);
+  SdmRuleOpJson("delete", nearR.id, 0);
+  for (int i = 0; i < 49; ++i) SdmRuleOpJson("delete", "e2e-dummy" + std::to_string(i), 0);
   SdmSetScopeJson({});
   SdmSetSwitchesJson(0, -1, -1, 0, 0);
   SdmStop();

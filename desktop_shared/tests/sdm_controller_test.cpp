@@ -864,8 +864,74 @@ void TestCapHeadroomRules() {
   CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
 }
 
+// S3.9.1 (found on the Windows runner): a rule counts from its creation; the
+// 15-minute bucket it was created in is left out (its base is not read:
+// SetBase is not wired), so until the next bucket boundary the rule has NO
+// figure (none: never refused, never watched) and afterwards an «at-least»
+// one. A CUSTOM window ahead / a rule newer than the last flush reads «exact
+// 0» with no source: not watched either (the app's bytes then are not the
+// rule's — watching them only brought flushes forward, ≤ 1/s). Real store.
+void TestCapWatchFollowsCountedWindow() {
+  UsageStore st;
+  const NetTag tag = NetTag::Of(Wifi(false));
+  const int64_t day0 = LocalToUtc(kTz, 2026, 12, 23, 0, 0);
+  const int64_t created = kNow + 7 * kMinuteMs;  // mid-bucket (kNow is a boundary)
+  st.Add(Source::kEtw, kTg, kNow + 2 * kMinuteMs, tag, 0, 30 * kMB);  // before the rule: not its bytes
+  st.Cover(Source::kEtw, day0, kNow + 9 * kMinuteMs, true);
+  Controller c;
+  Init(c);
+  c.SetSwitches(On(), kNow);
+  CHECK(c.UpsertRule(Block("fresh", kTg, 10 * kMB), created).empty());
+  Rule cu = Block("cust", kCurl, 10 * kMB);
+  cu.period = Period::kCustom;
+  cu.customFrom = kNow + 30 * kMinuteMs;
+  cu.customTo = kNow + 3 * kHourMs;
+  CHECK(c.UpsertRule(cu, created).empty());
+  World w;
+  auto fn = [&](const Rule& rr, int64_t now) { return st.Query(rr, rr.Counted(periods::ForRule(rr, now, kTz)), now); };
+  auto run = [&](int64_t now) {
+    w.in.now = now;
+    w.in.health.coveredUntil = now;
+    c.PublishNet(w.in.net);
+    c.RunCycle(w.in, fn, kTz);
+  };
+  // the cycle right at creation: «exact 0», no source — not watched
+  run(created);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg) && !c.Refuse(kCurl));
+  // the creation bucket, recorded: no figure (none) — not refused (D3), not watched
+  st.Add(Source::kEtw, kTg, kNow + 8 * kMinuteMs, tag, 0, 5 * kMB);
+  run(kNow + 9 * kMinuteMs);
+  CHECK(c.CapHeadroom().empty() && !c.Refuse(kTg));
+  CHECK(c.StateJson().find("\"quality\":\"none\"") != std::string::npos);
+  // next bucket: «at-least» from the boundary on (the creation bucket stays out)
+  st.Add(Source::kEtw, kTg, kNow + 20 * kMinuteMs, tag, 0, 4 * kMB);
+  st.Add(Source::kEtw, kCurl, kNow + 20 * kMinuteMs, tag, 0, 50 * kMB);  // before its window
+  st.Cover(Source::kEtw, kNow + 9 * kMinuteMs, kNow + 25 * kMinuteMs, true);
+  run(kNow + 25 * kMinuteMs);
+  auto h = c.CapHeadroom();
+  CHECK(h.size() == 1 && h.count(kTg) && h[kTg] == 6 * kMB);  // 10 - 4: the 30 + 5 MB are not the rule's
+  CHECK(!c.Refuse(kTg) && !c.Refuse(kCurl));
+  // the CUSTOM window begins: exact, watched, its earlier bytes not counted
+  st.Add(Source::kEtw, kCurl, kNow + 31 * kMinuteMs, tag, 0, 3 * kMB);
+  st.Cover(Source::kEtw, kNow + 25 * kMinuteMs, kNow + 32 * kMinuteMs, true);
+  run(kNow + 32 * kMinuteMs);
+  h = c.CapHeadroom();
+  CHECK(h.size() == 2 && h[kCurl] == 7 * kMB && h[kTg] == 6 * kMB);
+  // the recorded at-least figure reaches the cap: refused, still at-least
+  st.Add(Source::kEtw, kTg, kNow + 31 * kMinuteMs, tag, 0, 6 * kMB);
+  st.Cover(Source::kEtw, kNow + 32 * kMinuteMs, kNow + 33 * kMinuteMs, true);
+  run(kNow + 33 * kMinuteMs);
+  CHECK(c.Refuse(kTg) && !c.Refuse(kCurl));
+  const std::string js = c.StateJson();
+  const size_t fp = js.find("{\"id\":\"fresh\"");
+  CHECK(fp != std::string::npos && js.find("\"quality\":\"at-least\"", fp) < js.find("{\"id\":\"cust\""));
+  const size_t cp = js.find("{\"id\":\"cust\"");
+  CHECK(cp != std::string::npos && js.compare(js.find("\"quality\":", cp), 17, "\"quality\":\"exact\"") == 0);
+}
+
 int main() {
   TestCapHeadroom();
+  TestCapWatchFollowsCountedWindow();
   TestCapHeadroomRules();
   TestCapReachedAndDefaultOff();
   TestNotifyOnly();

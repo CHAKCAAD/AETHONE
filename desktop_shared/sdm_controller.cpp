@@ -361,6 +361,13 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
       const auto it = byId.find(x.ruleId);
       if (it == byId.end() || !it->second->enabled || it->second->action != Action::kBlock) continue;
       if (x.quality == Quality::kNone || x.effLimit <= 0) continue;
+      // S3.9.1: only a figure the store really recorded for this rule's
+      // counted window. Before the window starts (a CUSTOM window ahead, a
+      // rule created after the last flush) the figure is «exact 0» with no
+      // source: the app's bytes then are not the rule's, and watching them
+      // would only bring flushes forward again and again (≤ 1/s). The watch
+      // never changes what a rule counts — it only times the record.
+      if (x.source == "none") continue;
       // only a rule still below its cap: a released / paused / expired /
       // over-but-not-refusable one gains nothing from faster measuring
       if (x.state != State::kOk && x.state != State::kWarn && x.state != State::kNear) continue;

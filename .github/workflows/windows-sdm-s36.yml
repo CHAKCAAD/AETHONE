@@ -264,7 +264,8 @@ jobs:
   e2e:
     name: S3.9.1 end-to-end quota chain (ETW -> CapWatch -> flush -> planner -> front refuse), real Windows runner
     runs-on: windows-latest
-    timeout-minutes: 55
+    # up to 15 min waiting for the bucket boundary the rules must precede (S3.9.1)
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: build harness (production engine sources, runner flags) + traffic generator
