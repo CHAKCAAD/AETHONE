@@ -2,14 +2,45 @@
 // wheel). Host widget tests; device behaviour is NOT TESTED here.
 library;
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:aethone/app.dart';
+import 'package:aethone/connection/connection_details.dart';
 import 'package:aethone/connection/connection_state.dart';
+import 'package:aethone/connection/connection_store.dart';
+import 'package:aethone/connection/engine.dart';
+import 'package:aethone/core/app_assets.dart' show ProtocolId;
 import 'package:aethone/core/motion.dart';
+import 'package:aethone/features/home/home_screen.dart';
+import 'package:aethone/features/home/map/ip_location_provider.dart';
+import 'package:aethone/features/home/map/world_map_data.dart';
+import 'package:aethone/features/home/widgets/glow_pill.dart'
+    show SpeedTestButton;
 import 'package:aethone/features/home/widgets/look_three.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _Engine extends EngineAdapter {
+  final StreamController<EngineEvent> c =
+      StreamController<EngineEvent>.broadcast();
+  @override
+  Stream<EngineEvent> get events => c.stream;
+  @override
+  Future<void> connect() async {}
+  @override
+  Future<void> disconnect() async {}
+  @override
+  void bind(EngineConfigSource config) {}
+}
+
+class _Loc extends IpLocationProvider {
+  @override
+  Future<IpGeoFix?> lookup() async => IpGeoFix(35.70, 51.40);
+}
 
 Widget _booth(Widget child) => MaterialApp(
       locale: const Locale('en'),
@@ -158,5 +189,91 @@ void main() {
       await t.pumpAndSettle();
       expect(c.connect, 1);
     });
+  });
+
+  group('item 10 — the proxy address never overlaps (every look, sizes)', () {
+    final map = WorldMapData.parse(
+      ByteData.sublistView(File('assets/map/world_50m.bin').readAsBytesSync()),
+    );
+    const others = [
+      'home-map-city',
+      'look3-orb',
+      'look3-stat-down',
+      'look3-stat-up',
+      'look3-slide',
+      'look3-protocol',
+    ];
+    for (final look in HomeLook.values) {
+      for (final h in [700.0, 874.0, 1000.0]) {
+        testWidgets('${look.name} @402x${h.toInt()}', (t) async {
+          t.view.physicalSize = Size(402, h);
+          t.view.devicePixelRatio = 1.0;
+          addTearDown(t.view.reset);
+          final engine = _Engine();
+          final store = ConnectionStore(engine: engine)
+            ..homeLook = look
+            ..animationsEnabled = false
+            ..setConnectionMode(ConnectionMode.proxy);
+          await t.pumpWidget(MaterialApp(
+            locale: const Locale('fa'),
+            supportedLocales: AethoneApp.supportedLocales,
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: HomeScreen(
+                store: store, mapData: map, locationProvider: _Loc()),
+          ));
+          await t.pump(const Duration(milliseconds: 500));
+          unawaited(store.connect());
+          engine.c.add(const EngineStateChanged(VpnState.connecting));
+          engine.c.add(const EngineEndpointChanged(ProxyEndpoint(
+              modeId: ProtocolId.auto,
+              host: '127.0.0.1',
+              port: 1819,
+              supportsUdp: false,
+              isReady: true)));
+          engine.c.add(
+              EngineExitLocationResolved(ExitLocation.fromCloudflareColo('FRA')!));
+          engine.c.add(const EngineStateChanged(VpnState.connected));
+          for (var i = 0; i < 8; i++) {
+            await t.pump(const Duration(milliseconds: 250));
+          }
+          final chip = find.byKey(const ValueKey('proxy-address-chip'));
+          expect(chip, findsOneWidget);
+          final r = t.getRect(chip);
+          // inside the screen
+          expect(r.top, greaterThanOrEqualTo(0));
+          expect(r.bottom, lessThanOrEqualTo(h));
+          var checked = 0;
+          for (final k in others) {
+            for (final e in find.byKey(ValueKey(k)).evaluate()) {
+              final o = t.getRect(find.byWidget(e.widget).first);
+              checked++;
+              expect(r.overlaps(o), isFalse,
+                  reason: 'chip $r overlaps $k $o (${look.name}, h=$h)');
+            }
+          }
+          for (final e in find.byType(SpeedTestButton).evaluate()) {
+            final o = t.getRect(find.byWidget(e.widget).first);
+            checked++;
+            expect(r.overlaps(o), isFalse,
+                reason: 'chip $r overlaps speed button $o');
+          }
+          expect(checked, greaterThan(0));
+          if (look == HomeLook.psiphon) {
+            // under the orb, above the DOWN/UP row
+            expect(r.top,
+                greaterThanOrEqualTo(t.getRect(find.byKey(const ValueKey('look3-orb'))).bottom));
+            expect(r.bottom,
+                lessThanOrEqualTo(t.getRect(find.byKey(const ValueKey('look3-stat-down'))).top));
+          }
+          expect(t.takeException(), isNull);
+          await t.pumpWidget(const SizedBox());
+          await t.pump(const Duration(seconds: 1));
+        });
+      }
+    }
   });
 }

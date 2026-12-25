@@ -599,16 +599,25 @@ class _HomeScreenState extends State<HomeScreen> {
                         // icons live in the bottom row's status disc.
                         SizedBox(height: AethGeometry.gapTopbarToPill * s),
                         failureCaption(context, s),
-                        ProxyAddressChip(
-                          address: store.visibleProxyAddress,
-                          style: style,
-                        ),
                         // The status orb centres in the flex band (it is
                         // NOT a button in look 3).
                         Expanded(
                           child: Center(
                             child: _lookThreeOrb(context, s, style),
                           ),
+                        ),
+                        // S3.10 item 10 — the proxy address rides UNDER the
+                        // orb, above the DOWN/UP row: at the top it sat on
+                        // the map's exit-city tag. Same chip, same copy
+                        // action; the flex band above gives way to it.
+                        ProxyAddressChip(
+                          address: store.visibleProxyAddress,
+                          style: style,
+                        ),
+                        SizedBox(
+                          height: store.visibleProxyAddress == null
+                              ? 0
+                              : 14 * s,
                         ),
                         _LookThreeLower(
                           store: store,
