@@ -155,7 +155,9 @@ class CoreSettingsPage extends StatelessWidget {
                   description: strings.h2TransportDesc,
                   value: core.h2Transport,
                   onChanged: (v) =>
-                      store.updateCore((c) => c.h2Transport = v),
+                      store.updateCore((c) => c
+                        ..h2Transport = v
+                        ..h2Explicit = true),
                 ),
                 // 2026-12-21 (owner): QUIC v2 negotiation lives HERE only
                 // (removed from the Pro «MASQUE transport» page). HTTP/3

@@ -321,6 +321,7 @@ SniToggleResult toggleSniFifo(CoreSettings c, String host) {
   final current = selectedSnis(c);
   final order = c.sniSelectionOrder;
   if (current.contains(name)) {
+    c.sniExplicit = true; // S3.11 item 3
     c.masqueSnis = [for (final n in current) if (n != name) n];
     c.masqueSniOrder = [for (final n in order) if (n != name) n];
     return const SniToggleResult(SniToggleOutcome.deselected);
@@ -333,6 +334,7 @@ SniToggleResult toggleSniFifo(CoreSettings c, String host) {
     core = [for (final n in core) if (n != evicted) n];
     picks = picks.sublist(1);
   }
+  c.sniExplicit = true; // S3.11 item 3
   c.masqueSnis = [...core, name];
   c.masqueSniOrder = [...picks, name];
   return SniToggleResult(
@@ -368,6 +370,7 @@ bool applyTopSnis(CoreSettings c, List<String> ranked) {
     if (names.length == kMaxMasqueSnis) break;
   }
   if (names.isEmpty) return false;
+  c.sniExplicit = true; // S3.11 item 3
   c.masqueSnis = names;
   c.masqueSniOrder = names.reversed.toList();
   return true;
@@ -403,6 +406,7 @@ SniInputResult editCustomSni(CoreSettings c, String id, String raw) {
   next[idx] = next[idx].copyWith(host: r.host);
   c.customSnis = next;
   final order = c.sniSelectionOrder;
+  c.sniExplicit = true; // S3.11 item 3
   c.masqueSnis = [
     for (final n in selectedSnis(c)) n == old ? r.host! : n,
   ];
@@ -419,6 +423,7 @@ String? deleteCustomSni(CoreSettings c, String id) {
   final host = c.customSnis[idx].host;
   c.customSnis = [...c.customSnis]..removeAt(idx);
   c.masqueSniOrder = [for (final n in c.sniSelectionOrder) if (n != host) n];
+  c.sniExplicit = true; // S3.11 item 3
   c.masqueSnis = [for (final n in selectedSnis(c)) if (n != host) n];
   return host;
 }

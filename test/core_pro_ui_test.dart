@@ -229,6 +229,10 @@ void main() {
       var ctx = ProContext.of(store);
       expect(ctx.active(ProScope.gool), isTrue);
       expect(ctx.active(ProScope.goolClassic), isFalse);
+      // S3.11 item 4 — HTTP/2 is the default; HTTP/3 is the user's switch
+      expect(ctx.active(ProScope.h2), isTrue);
+      store.updateCore((c) => c.h2Transport = false);
+      ctx = ProContext.of(store);
       expect(ctx.active(ProScope.h3), isTrue);
       store.updateCore((c) => c.h2Transport = true);
       ctx = ProContext.of(store);
@@ -414,7 +418,9 @@ void main() {
       testWidgets('controls commit, validate, show scope notes and reset',
           (t) async {
         await _surface(t, height: 4200);
-        final store = _store(); // MASQUE over HTTP/3
+        // MASQUE over HTTP/3 (the user's choice: S3.11 made HTTP/2 the
+        // default, and the opener is an HTTP/3 flag)
+        final store = _store()..updateCore((c) => c.h2Transport = false);
         final s = AppStrings.forLocale(locale);
 
         // Network: the HTTP proxy toggle + an invalid endpoint error.

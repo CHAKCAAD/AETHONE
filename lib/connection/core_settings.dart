@@ -42,6 +42,22 @@ const String kCoreDefaultMasqueSni = 'www.cloudflare.com';
 /// that carries masque-h2 on the networks that block the core default).
 const String kDefaultMasqueSni = 'chatgpt.com';
 
+/// S3.11 item 3 — kill switch (`--dart-define=AETHONE_SNI_FIRST6=false`):
+/// the default SELECTION is the first [kMaxMasqueSnis] presets (more names
+/// to try = a better first connection). Off = the pre-S3.11 single name.
+const bool kSniFirstSixDefault =
+    bool.fromEnvironment('AETHONE_SNI_FIRST6', defaultValue: true);
+
+/// S3.11 item 4 — kill switch (`--dart-define=AETHONE_H2_DEFAULT=false`):
+/// MASQUE over HTTP/2 is ON by default. Off = the 1.0.5 default (H3/QUIC).
+const bool kH2TransportDefault =
+    bool.fromEnvironment('AETHONE_H2_DEFAULT', defaultValue: true);
+
+/// The selection a fresh install (or a user who never touched it) gets.
+List<String> defaultSniSelection() => kSniFirstSixDefault
+    ? kMasqueSniPresets.take(kMaxMasqueSnis).toList()
+    : <String>[kDefaultMasqueSni];
+
 /// v1.1 — the SNI picker's preset list (owner's list, de-duplicated, the
 /// app default first and the core default last).
 const List<String> kMasqueSniPresets = [
@@ -288,7 +304,11 @@ class CoreSettings {
     // v4.34 — MASQUE's default transport is HTTP/2 over TCP (owner
     // round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»); H3/QUIC is
     // now the OPT-IN. Existing installs keep their persisted pick.
-    this.h2Transport = false,
+    // S3.11 item 4 — HTTP/2 is the default again (kill switch
+    // [kH2TransportDefault]); an explicit user pick ([h2Explicit]) is kept.
+    bool? h2Transport,
+    this.h2Explicit = false,
+    this.sniExplicit = false,
     this.quicV2 = true,
     // v2.1.0 — the custom-resolver field is RETIRED (the owner's
     // decree: DNS is gone from the app entirely). The core's own
@@ -341,7 +361,8 @@ class CoreSettings {
     this.handshakeViaCountry = kDefaultHandshakeCountry,
     this.handshakeViaProxy = '',
     this.nat64Exit = Nat64Exit.auto,
-  })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
+  })  : masqueSnis = masqueSnis ?? defaultSniSelection(),
+        h2Transport = h2Transport ?? kH2TransportDefault,
         customSnis = customSnis ?? <CustomSni>[],
         masqueSniOrder = masqueSniOrder ?? <String>[],
         legModeExplicit = legModeExplicit ?? <String>{},
@@ -482,6 +503,17 @@ class CoreSettings {
 
   // ---- transport ----
   bool h2Transport; // true ⇒ `--h2` (HTTP/2 over TCP); false = H3/QUIC
+
+  /// S3.11 item 4 — true once the USER moved the HTTP/2 switch. Only then
+  /// is a saved [h2Transport] restored as saved; otherwise the current
+  /// default applies (same rule as [legModeExplicit]).
+  bool h2Explicit;
+
+  /// S3.11 item 3 — true once the USER changed the SNI selection (pick,
+  /// unpick, «Select top 6», rename / delete of a selected name). Without
+  /// it a saved selection equal to the old one-name default migrates to
+  /// [defaultSniSelection].
+  bool sniExplicit;
   bool quicV2; // false ⇒ `--no-quic-v2`
 
   // ---- engine-wide ----
@@ -731,6 +763,13 @@ class CoreSettings {
         // Kept for a downgrade to a pre-2.5.0 build (it reads this key).
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
+        // S3.11 items 3 + 4 — explicit-choice markers (older builds ignore)
+        // A value that differs from the current default was chosen (by
+        // the user, or migrated from a choice): it is written as explicit,
+        // so a reload never swaps it for the default (round-trip stable).
+        'h2Explicit': h2Explicit || h2Transport != kH2TransportDefault,
+        'sniExplicit': sniExplicit ||
+            !_sameList(sniSelectionOrder, defaultSniSelection()),
         'quicV2': quicV2,
         'noize': noize.name,
         'logLevel': logLevel.name,
@@ -879,7 +918,33 @@ class CoreSettings {
           if (e is String && isValidSni(e)) normalizeSni(e),
     ];
     s.masqueSniOrder = s.sniSelectionOrder;
-    if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
+    // S3.11 item 4 — a saved transport is restored only when the user
+    // chose it (h2Explicit) or the new default is switched off; a blob
+    // from before the marker (the user never moved it, as far as the app
+    // can tell) takes the current default.
+    s.h2Explicit = m['h2Explicit'] == true;
+    if (m['h2Transport'] is bool && (s.h2Explicit || !kH2TransportDefault)) {
+      s.h2Transport = m['h2Transport'];
+    }
+    // S3.11 item 3 — SNI selection migration: a blob without the marker
+    // whose selection is still the old one-name default ([chatgpt.com], or
+    // nothing saved at all) takes [defaultSniSelection]; any other
+    // selection (the user's own picks, or an explicitly emptied list) is
+    // the user's choice: kept, and marked explicit from now on.
+    s.sniExplicit = m['sniExplicit'] == true;
+    if (!s.sniExplicit && kSniFirstSixDefault) {
+      final sel = s.sniSelectionOrder;
+      final untouched = sel.length == 1 && sel.single == kDefaultMasqueSni;
+      final emptiedByUser = managerBlob && rawList is List && rawList.isEmpty;
+      if (untouched) {
+        s.masqueSnis = defaultSniSelection();
+        s.masqueSniOrder = s.sniSelectionOrder;
+      } else if (_sameList(sel, defaultSniSelection())) {
+        // already the current default: keeps following it (unmarked)
+      } else if (sel.isNotEmpty || emptiedByUser) {
+        s.sniExplicit = true;
+      }
+    }
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
     // v2.1.0 — the retired custom-resolver key ('dns') is deliberately
     // ignored: a legacy blob carrying a poisoned resolver must NOT keep
@@ -984,3 +1049,7 @@ class CoreSettings {
   @override
   int get hashCode => encode().hashCode;
 }
+
+/// S3.11 items 3 + 4 — order-insensitive equality of two SNI selections.
+bool _sameList(List<String> a, List<String> b) =>
+    a.length == b.length && a.toSet().containsAll(b);
