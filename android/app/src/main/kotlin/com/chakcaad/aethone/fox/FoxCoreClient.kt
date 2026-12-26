@@ -88,6 +88,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     private val death = IBinder.DeathRecipient { onDied() }
 
     private fun onDied() {
+        activeSession = null
         service = null
         binder = null
         link.onDisconnected()
@@ -239,6 +240,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
 
     fun unbind() {
+        activeSession = null
         binder?.let { b -> runCatching { b.unlinkToDeath(death, 0) } }
         foxBinder.release()
         service = null
@@ -320,8 +322,55 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         if (!bind()) return Reply(false, null, bindError(), -1)
         return call(FoxIpc.MSG_LOAD)
     }
-    fun start(session: FoxSession) = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) })
-    fun stop() = call(FoxIpc.MSG_STOP)
+    /// M3.2: the ONE session this client owns: set only after a START whose
+    /// reply passed the port contract, cleared on stop/shutdown/unbind/death.
+    /// Callers dial [FoxSession.endpointPort] of this value, never a port
+    /// they asked for.
+    @Volatile var activeSession: FoxSession? = null
+        private set
+
+    /// M3.2 start contract (replaces "caller must LOAD first"):
+    ///  1. bind if needed;
+    ///  2. LOAD unless the link already loaded the core in THIS :fox instance
+    ///     (a fresh process — system kill of an empty process, TTL retire,
+    ///     crash — always reloads; LOAD is idempotent and cheap when loaded);
+    ///  3. START, then resolve the port the core REALLY bound
+    ///     ([FoxIpc.boundPort]); a contract violation stops the listener;
+    ///  4. if :fox died during 2–3, exactly ONE fresh attempt (never a loop).
+    fun start(session: FoxSession): Reply {
+        var r = startOnce(session)
+        if (!r.ok && r.serviceDied) {
+            if (link.needsRestart()) restart()
+            r = startOnce(session)
+        }
+        return r
+    }
+
+    private fun startOnce(session: FoxSession): Reply {
+        if (!bind()) return Reply(false, null, bindError(), -1)
+        if (link.state == FoxLink.State.BOUND) {
+            val l = load()
+            if (!l.ok) return l
+        }
+        val r = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) })
+        if (!r.ok) return r
+        return when (val b = FoxIpc.boundPort(session.port, r.json)) {
+            is FoxIpc.Bound.Port -> {
+                activeSession = session.bound(b.port)
+                r
+            }
+            is FoxIpc.Bound.Invalid -> {
+                runCatching { call(FoxIpc.MSG_STOP) }
+                activeSession = null
+                r.copy(ok = false, error = b.reason)
+            }
+        }
+    }
+
+    fun stop(): Reply {
+        activeSession = null
+        return call(FoxIpc.MSG_STOP)
+    }
     fun status() = call(FoxIpc.MSG_STATUS)
     fun ping() = call(FoxIpc.MSG_PING)
 
@@ -362,11 +411,18 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     /// (crash-loop guard); system kills and network problems never count.
     fun healthCheck(): Reply {
         if (health.held()) return Reply(false, null, "${FoxFailurePolicy.E_HELD}: Fox is held off for this app build after repeated core failures", -1)
+        // M3.2: never tear down a session that is in use to run a check:
+        // a RUNNING link is checked by STATUS only (no load/start/stop/retire).
+        if (activeSession != null && (link.state == FoxLink.State.LOADED || link.state == FoxLink.State.RUNNING)) {
+            val st = status()
+            return if (st.ok && FoxIpc.statusListening(st.json)) st
+            else st.copy(ok = false, error = st.error ?: "${FoxFailurePolicy.E_LOAD}: listener not up")
+        }
         if (service != null) shutdown() // waits until that process is gone
         if (!bind()) return Reply(false, null, bindError(), -1)
         val steps = listOf(
             { load() },
-            { start(FoxSession.create(port = 0)) },
+            { start(FoxSession.create(port = 0)) }, // M3.2: bound port resolved from the reply
             { status().let { if (it.ok && !FoxIpc.statusListening(it.json)) it.copy(ok = false, error = "${FoxFailurePolicy.E_LOAD}: listener not up") else it } },
             { stop() },
         )

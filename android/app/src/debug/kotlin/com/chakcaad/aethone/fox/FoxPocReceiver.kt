@@ -37,7 +37,6 @@ class FoxPocReceiver : BroadcastReceiver() {
         const val ACTION = "com.chakcaad.aethone.FOX_POC"
         private const val TAG = "AethoneFoxPoc"
         @Volatile private var client: FoxCoreClient? = null
-        @Volatile private var session: FoxSession? = null
 
         /// Process state the acceptance harness gates on (P1.4): importance
         /// 100 = foreground; standby bucket; this UID blocked from network.
@@ -98,6 +97,15 @@ class FoxPocReceiver : BroadcastReceiver() {
 
     private fun client(app: Context): FoxCoreClient = client ?: FoxCoreClient(app).also { client = it }
 
+    /// M3.2: the receiver keeps NO session of its own; the client owns the
+    /// one started session (with the port the core really bound) and drops
+    /// it when :fox dies, stops or retires.
+    private val session: FoxSession? get() = client?.activeSession
+
+    private fun sessionMap(): Map<String, Any?> = session.let { s ->
+        linkedMapOf("session_port" to s?.boundPort?.toLong(), "session_requested_port" to s?.port?.toLong())
+    }
+
     private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to r.json, "error" to r.error)
 
     private fun run(app: Context, cmd: String, intent: Intent) {
@@ -143,27 +151,25 @@ class FoxPocReceiver : BroadcastReceiver() {
             "start" -> {
                 val c = client(app)
                 if (!c.bind()) return result(cmd, mapOf("ok" to false, "error" to c.bindError()))
-                val s = FoxSession.create(intent.getIntExtra("port", FoxSession.FOX_SOCKS_PORT))
-                val r = c.start(s)
-                if (r.ok) session = s
-                result(cmd, reply(r))
+                // M3.2: start binds, loads when this :fox has not loaded the
+                // core yet (fresh process), starts, and resolves the bound
+                // port (port 0 = ephemeral) — no separate "load" needed.
+                val r = c.start(FoxSession.create(intent.getIntExtra("port", FoxSession.FOX_SOCKS_PORT)))
+                result(cmd, reply(r) + sessionMap() + ("link" to c.state().name))
             }
-            "status" -> result(cmd, reply(client(app).status()))
+            "status" -> result(cmd, reply(client(app).status()) + sessionMap())
             "concurrent" -> result(cmd, concurrent(app, intent.getIntExtra("n", 8).coerceIn(2, 32)))
             "stop" -> {
-                val r = client(app).stop()
-                session = null
-                result(cmd, reply(r))
+                result(cmd, reply(client(app).stop()))
             }
             "shutdown" -> {
                 val c = client(app)
                 val r = c.shutdown()
-                session = null
                 // P1.5: did the retired :fox really exit (bounded wait)?
                 result(cmd, reply(r) + ("retired_gone" to c.lastRetireGone))
             }
             "probe" -> {
-                val s = session ?: return result(cmd, mapOf("ok" to false, "error" to "no session; run start"))
+                val s = session ?: return result(cmd, mapOf("ok" to false, "error" to "no session (never started, stopped, or :fox ended); run start", "link" to client(app).state().name))
                 val host = intent.getStringExtra("host") ?: "example.com"
                 val dport = intent.getIntExtra("dport", 80)
                 result(cmd, try {
@@ -252,7 +258,7 @@ class FoxPocReceiver : BroadcastReceiver() {
     /// (3) authenticated CONNECT + HTTP/1.0 GET must return a status line.
     private fun probe(s: FoxSession, host: String, dport: Int): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>()
-        fun sock() = Socket().apply { soTimeout = 10_000; connect(InetSocketAddress("127.0.0.1", s.port), 3_000) }
+        fun sock() = Socket().apply { soTimeout = 10_000; connect(InetSocketAddress("127.0.0.1", s.endpointPort()), 3_000) }
         fun auth(k: Socket) {
             k.getOutputStream().write(byteArrayOf(5, 1, 2))
             val m = readN(k.getInputStream(), 2)
@@ -282,6 +288,7 @@ class FoxPocReceiver : BroadcastReceiver() {
                 out["http_status_line"] = k.getInputStream().bufferedReader().readLine()
             }
         }
+        out["port"] = s.endpointPort().toLong()
         out["ok"] = out["noauth_refused"] == true && out["udp_rep"] == 7L && (out["http_status_line"] as? String)?.startsWith("HTTP/") == true
         return out
     }

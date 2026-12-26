@@ -7,7 +7,16 @@ import java.security.SecureRandom
 /// random values per session (never persisted, never logged; [toString] is
 /// redacted). Port 1823 is the Fox slot next to Aether/Tor/Psiphon/Lantern
 /// (1819–1822, shield/SocksAuth.kt). Pure JVM.
-class FoxSession private constructor(val port: Int, val username: String, val password: String) {
+///
+/// M3.2 port contract: [port] is what was REQUESTED (0 = let the kernel
+/// choose). [boundPort] is what the core actually bound, known only after a
+/// successful start ([bound]); clients dial [endpointPort] and never [port].
+class FoxSession private constructor(
+    val port: Int,
+    val username: String,
+    val password: String,
+    val boundPort: Int? = null,
+) {
     companion object {
         const val FOX_SOCKS_PORT = 1823
         private val rnd = SecureRandom()
@@ -24,6 +33,17 @@ class FoxSession private constructor(val port: Int, val username: String, val pa
         }
     }
 
+    /// The same credentials with the port the core really bound.
+    fun bound(actual: Int): FoxSession {
+        require(actual in 1..65535) { "bound port $actual" }
+        require(port == 0 || port == actual) { "core bound $actual, requested $port" }
+        return FoxSession(port, username, password, actual)
+    }
+
+    /// The port to dial. Fails loudly for a session that never started, so a
+    /// probe can never connect to "127.0.0.1:0".
+    fun endpointPort(): Int = boundPort ?: error("${FoxFailurePolicy.E_IPC}: session not started (no bound port)")
+
     /// The JSON config for FoxNative.nativeStart (core_api 1). No UDP switch
     /// exists: v1 is TCP-only and the core rejects UDP ASSOCIATE.
     fun configJson(): String = MiniJson.write(
@@ -35,5 +55,5 @@ class FoxSession private constructor(val port: Int, val username: String, val pa
         ),
     )
 
-    override fun toString() = "FoxSession(127.0.0.1:$port, credentials=<redacted>)"
+    override fun toString() = "FoxSession(127.0.0.1:${boundPort ?: port}${if (boundPort == null) " requested" else ""}, credentials=<redacted>)"
 }

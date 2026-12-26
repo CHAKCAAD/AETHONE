@@ -33,7 +33,7 @@ else
   EVDIR="fox-bundled-evidence-${SERIAL}-${TS}"; mkdir -p "$EVDIR"
 fi
 declare -A RES LBL
-ORDER=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14)
+ORDER=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14 B15 B16)
 say() { echo "$*" | tee -a "$LOG" >&2; }
 # mark <id> <label> <verdict>; verdict starts with PASS | FAIL | BLOCKED | NOT TESTED | SKIP.
 mark() { RES["$1"]="$3"; LBL["$1"]="$2"; say "==> $1 $2: $3"; }
@@ -431,6 +431,28 @@ else
   [ -n "$PSS" ] && mark B14 "warm :fox memory (dumpsys meminfo)" "PASS (measured PSS ${PSS} KB, informational; battery/CPU NOT measured)" \
     || mark B14 "warm :fox memory (dumpsys meminfo)" "BLOCKED (no meminfo for $PKG:fox)"
 fi
+
+# B16 (M3.2) START on a FRESH :fox needs no separate load: the client loads
+# in that instance first (device B12 saw "E_IPC: core not loaded" after the
+# system killed an empty :fox). Runs after B10, when no :fox is alive.
+p="$(foxpid)"
+r="$(cmd start --ei port 0)"; q="$(jint pid "$r")"; sp="$(jint session_port "$r")"
+if oktop "$r" && isnum "$q" && [ "$q" != "$p" ] && isnum "$sp" && [ "$sp" -gt 0 ]; then
+  mark B16 "start on a fresh :fox (implicit load)" "PASS (new pid $q$([ -n "$p" ] && echo ", previous $p"), bound port $sp)"
+elif [ -z "$r" ]; then mark B16 "start on a fresh :fox (implicit load)" "BLOCKED (no reply)"
+else evidence "B16 fresh start"; mark B16 "start on a fresh :fox (implicit load)" "FAIL $r"; fi
+
+# B15 (M3.2) dynamic port: the session dials the port the core REALLY bound
+# (device B12: listener 127.0.0.1:41853, probe dialled :0). Needs network for
+# the HTTP step; a network problem is BLOCKED, never FAIL.
+if passed B16; then
+  r="$(cmd probe)"; pp="$(jint port "$r")"
+  if oktop "$r" && [ "$pp" = "$sp" ]; then mark B15 "dynamic port (port 0) -> probe on the bound port" "PASS (bound $sp, probe $pp)"
+  elif grep -q 'LOOPBACK_REFUSED' <<<"$r"; then evidence "B15 port"; mark B15 "dynamic port (port 0) -> probe on the bound port" "FAIL $r"
+  elif [ -z "$r" ]; then mark B15 "dynamic port (port 0) -> probe on the bound port" "BLOCKED (no reply)"
+  else mark B15 "dynamic port (port 0) -> probe on the bound port" "BLOCKED (probe not ok, likely network): $r"; fi
+  cmd stop >/dev/null
+else mark B15 "dynamic port (port 0) -> probe on the bound port" "BLOCKED (B16 not PASS)"; fi
 
 # B11 first load with NO network (the core needs none now). Opt-in: toggles airplane mode.
 if [ "${OFFLINE:-}" = 1 ]; then

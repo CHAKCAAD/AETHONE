@@ -44,6 +44,8 @@ object FoxFailurePolicy {
     const val E_API = "E_API"
     const val E_RESTART = "E_RESTART_REQUIRED"
     const val E_IPC = "E_IPC"
+    /// M3.2: the core's START reply broke the port contract (FoxIpc.boundPort).
+    const val E_START = "E_START"
     const val E_NET_TIMEOUT = "E_NET_TIMEOUT"
     /// The main process holds Fox off for this app build (crash loop guard).
     const val E_HELD = "E_HELD"
@@ -58,7 +60,7 @@ object FoxFailurePolicy {
         }
         val e = error ?: return null
         return when {
-            e.startsWith(E_LOAD) || e.startsWith(E_API) || e.startsWith(E_NO_CORE) -> FoxFailure.LOAD_FAILED
+            e.startsWith(E_LOAD) || e.startsWith(E_API) || e.startsWith(E_NO_CORE) || e.startsWith(E_START) -> FoxFailure.LOAD_FAILED
             e.startsWith(E_NET_TIMEOUT) -> FoxFailure.NETWORK_TIMEOUT
             // timeouts of the IPC itself mean the core hung: treated like a crash
             e == "timeout" -> FoxFailure.NATIVE_CRASH

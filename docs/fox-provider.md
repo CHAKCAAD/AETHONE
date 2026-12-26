@@ -649,3 +649,48 @@ NOT measured until CI builds it.
 * The core is not built from source in AETHONE CI (pinned release bytes
   instead); its go.mod needs Go 1.27.2 while the native-cores job pins Go
   1.26.3. A reproducible from-source job is a follow-up.
+
+## M3.2 — lifecycle and port contract (from the first device run of M3.1)
+
+Device: Redmi Note 13 4G (23124RA7EO), Android 15 / SDK 35, arm64-v8a,
+`com.chakcaad.aethone.dam` 1.0.6-dam (8), APK sha256 `6eff9c18…f36ef`,
+libfoxcore `81e0addc…e01f`. Automated B1–B11, B13, B14: PASS (13), B12 NOT
+TESTED in the script, then run by hand. B5 passed with an empty legacy store
+(`legacy: []`), so migration of REAL dynamic-store data is still unproven.
+B14 PSS 48,901 KB; CPU and battery not measured.
+
+Three findings from the manual B12 run, and the fixes:
+
+1. **Dynamic port.** `start --ei port 0` bound `127.0.0.1:41853`, the probe
+   dialled `127.0.0.1:0` (LOOPBACK_REFUSED): the session kept the REQUESTED
+   port. The core already reports the real address in `listen`; Kotlin ignored
+   it. Fix: `FoxIpc.boundPort(requested, startReply)` is the contract
+   (loopback only, 1..65535, an explicit port must be honoured exactly, 0 takes
+   the kernel's port, anything else is `E_START`, which stops the listener and
+   counts as a deterministic load failure). `FoxSession.bound()` carries the
+   real port; `endpointPort()` refuses to dial an unstarted session.
+2. **Empty :fox killed by the system.** After a healthy check the warm :fox
+   (unbound, no client) was killed ~5 s later: exit reason 13 OTHER, "too many
+   empty state=empty", PSS 0 — the platform's empty-process limit, not a core
+   crash. The warm TTL is therefore an UPPER bound only; Android may reclaim
+   earlier. No keep-alive service was added: while a session is in use the
+   main process holds a BIND_AUTO_CREATE binding (and the VPN service makes the
+   main process foreground), which is what keeps :fox alive; an idle :fox
+   costs nothing to lose.
+3. **Load/Start contract.** On the new process START answered `E_IPC: core not
+   loaded`. Fix: `FoxLink` refuses START/STOP/STATUS in BOUND (a fresh
+   instance) locally; `FoxCoreClient.start()` binds, loads when this :fox
+   instance has not loaded the core (idempotent `fresh_load:false` otherwise),
+   starts, resolves the bound port, and on a :fox death during that sequence
+   makes exactly one fresh attempt.
+
+Also: the client is now the single owner of the active session
+(`activeSession`, cleared on stop/shutdown/unbind/binder death); the debug
+receiver keeps no session of its own. `healthCheck()` on a client with a live
+session checks STATUS only instead of shutting the session down (audit
+warning "healthCheck on running service").
+
+Tests: JVM `FoxPortContractTest` (8 new; suite 86/86). Device rows B15
+(dynamic port → probe on the bound port) and B16 (START on a fresh :fox with
+no explicit load) added to `fox-bundled-acceptance.sh`; **not run on a device
+yet**.

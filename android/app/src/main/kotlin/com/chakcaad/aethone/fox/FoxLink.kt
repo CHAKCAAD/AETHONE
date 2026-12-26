@@ -78,7 +78,12 @@ class FoxLink {
     @Synchronized fun begin(what: Int): Outstanding? {
         if (outstanding != null) return null
         val allowed = when (state) {
-            State.BOUND, State.LOADED, State.RUNNING -> true
+            // M3.2: START/STOP/STATUS need a core loaded IN THIS :fox
+            // instance. A fresh process (system kill, TTL retire, crash) is
+            // BOUND again after onConnected, so a START there is refused
+            // locally instead of failing with "core not loaded" in :fox.
+            State.BOUND -> what == FoxIpc.MSG_LOAD || what == FoxIpc.MSG_PING || what == FoxIpc.MSG_SHUTDOWN
+            State.LOADED, State.RUNNING -> true
             else -> false
         }
         if (!allowed) return null
@@ -185,6 +190,33 @@ object FoxIpc {
             if (m.keys.any { it !in setOf("listen_host", "listen_port", "socks_username", "socks_password") }) return "unknown config key"
         }
         return null
+    }
+
+    /// M3.2 port contract (core_api 1, internal/host): a successful START
+    /// reply names the address the core REALLY bound in "listen". That port
+    /// is the only one a client may dial:
+    ///  * listen must be 127.0.0.1:N with N in 1..65535;
+    ///  * an explicit request (1..65535) must be honoured exactly;
+    ///  * a request for 0 (ephemeral) takes whatever N the kernel chose.
+    /// Returns N, or an "E_START: ..." reason (the caller stops the listener).
+    sealed class Bound {
+        data class Port(val port: Int) : Bound()
+        data class Invalid(val reason: String) : Bound()
+    }
+
+    fun boundPort(requested: Int, startJson: String?): Bound {
+        val m = try {
+            startJson?.let { MiniJson.parse(it, 4) as? Map<*, *> }
+        } catch (_: Exception) {
+            null
+        } ?: return Bound.Invalid("E_START: start reply is not a JSON object")
+        if (m["ok"] != true) return Bound.Invalid("E_START: core refused start")
+        val listen = m["listen"] as? String ?: return Bound.Invalid("E_START: start reply has no listen address")
+        if (!listen.startsWith("127.0.0.1:")) return Bound.Invalid("E_START: listener not on loopback")
+        val n = listen.substringAfter("127.0.0.1:").toIntOrNull() ?: return Bound.Invalid("E_START: bad listen port")
+        if (n !in 1..65535) return Bound.Invalid("E_START: bad listen port $n")
+        if (requested != 0 && n != requested) return Bound.Invalid("E_START: core bound $n, requested $requested")
+        return Bound.Port(n)
     }
 
     /// core status JSON (core_api 1, internal/host): {"ok":true,"state":"running","listen":"127.0.0.1:N",...}
