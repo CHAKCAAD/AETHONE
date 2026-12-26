@@ -39,6 +39,8 @@ on:
       - "desktop_shared/usage_store.*"
       - "desktop_shared/tests/sdm_*"
       - "desktop_shared/tests/owner_match_test.cpp"
+      - "desktop_shared/telegram_proxy_*"
+      - "desktop_shared/tests/telegram_proxy_*"
       - "windows/runner/engine_channel_windows.cpp"
       - "lib/datamanager/sdm_win_client.dart"
       - "lib/features/datamanager/win_quota_view.dart"
@@ -76,6 +78,7 @@ jobs:
           g++ $F sdm_insights_test.cpp ../sdm_insights.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s4 && /tmp/s4
           g++ $F sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s5 && /tmp/s5
           g++ $F owner_match_test.cpp ../owner_match.cpp -o /tmp/s6 && /tmp/s6
+          g++ $F telegram_proxy_text_test.cpp ../telegram_proxy_text.cpp ../lantern_text.cpp -o /tmp/s7 && /tmp/s7
       - name: controller under ThreadSanitizer
         working-directory: desktop_shared/tests
         run: |
@@ -113,7 +116,8 @@ jobs:
           cl %CF% /c desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp || exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ /c desktop_shared\flow_owner_windows.cpp desktop_shared\windows_net.cpp desktop_shared\desktop_engine.cpp || exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foout\ desktop_shared\tests\sdm_owner_bench_win.cpp desktop_shared\flow_owner_windows.cpp desktop_shared\owner_match.cpp ws2_32.lib iphlpapi.lib psapi.lib version.lib shell32.lib ole32.lib user32.lib advapi32.lib /Feout\ownerbench.exe || exit /b 1
-          for %%t in (c1 c2 c3 c4 c5 c6 c7 c8) do out\%%t.exe || exit /b 1
+          cl %CF% desktop_shared\tests\telegram_proxy_text_test.cpp desktop_shared\telegram_proxy_text.cpp desktop_shared\lantern_text.cpp /Feout\c9.exe || exit /b 1
+          for %%t in (c1 c2 c3 c4 c5 c6 c7 c8 c9) do out\%%t.exe || exit /b 1
       - name: heavy-load bench (300 apps / 123,840 buckets / 100 BLOCK rules) — Windows runner
         shell: cmd
         run: out\bench.exe

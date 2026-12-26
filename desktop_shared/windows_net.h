@@ -104,6 +104,10 @@ void SetRelayOwnProcessOnly(bool on);
 // Kill Switch stage 2 — the Wintun adapter's LUID (the fixed kTunGuid),
 // 0 when the adapter is not present.
 uint64_t TunAdapterLuid();
+// TGP — the interface index of the best physical IPv4 default route (never
+// the Wintun adapter), 0 when none: the Telegram Proxy's IP_UNICAST_IF pin
+// (sent to the sidecar as "IFINDEX <n>"; the bypass relay uses the same).
+uint32_t PhysicalIfIndexV4();
 int BypassRelayStart(std::string* err);
 void BypassRelayStop();
 int BypassRelayPort();

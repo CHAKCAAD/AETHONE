@@ -37,6 +37,7 @@
 #include "desktop_shared/windows_env.h"
 #include "desktop_shared/windows_net_watch.h"
 #include "desktop_shared/lantern_windows.h"
+#include "desktop_shared/telegram_proxy_windows.h"
 #include "engine_channel_windows.h"
 #include "tray_icon_windows.h"
 
@@ -410,6 +411,93 @@ void HandleMethodCall(
             }
           };
         });
+    return;
+  }
+  // ---- Telegram Proxy (TGP; notes/tgproxy-contract.md "Native API") ----
+  // A separate subsystem: every call runs off the platform thread (they
+  // read / write <filesDir>\tgproxy\config.tsv); the spawn / stop itself
+  // runs on the native supervisor thread. Each change answers the status map.
+  if (name == "tgProxyStatus" || name == "tgProxySetEnabled" || name == "tgProxyRestart" ||
+      name == "tgProxyConfig") {
+    SharedResult shared(std::move(result));
+    const std::string method = name;
+    const bool enabled = ArgBool(args, "enabled", false);
+    const bool hasEnabled = ArgValue(args, "enabled") != nullptr;
+    // port: absent = keep (-1), 0 = auto, 1..65535 fixed
+    const int port = ArgValue(args, "port") != nullptr ? ArgInt(args, "port", -2) : -1;
+    const bool regenerate = ArgBool(args, "regenerateSecret", false);
+    RunOffPlatformThread([shared, method, enabled, hasEnabled, port, regenerate]() -> std::function<void()> {
+      std::string json, err;
+      if (method == "tgProxySetEnabled") {
+        if (!hasEnabled) {
+          err = "enabled (bool) is required";
+          json = aethone::tgproxy::StatusJson();
+        } else {
+          json = aethone::tgproxy::SetEnabled(enabled);
+        }
+      } else if (method == "tgProxyRestart") {
+        json = aethone::tgproxy::Restart();
+      } else if (method == "tgProxyConfig") {
+        json = aethone::tgproxy::Configure(port, regenerate, &err);
+      } else {
+        json = aethone::tgproxy::StatusJson();
+      }
+      return [shared, json, err]() {
+        flutter::EncodableMap m = JsonMap(json);
+        if (!err.empty()) SetStr(m, "error", err);
+        shared->Success(flutter::EncodableValue(m));
+      };
+    });
+    return;
+  }
+  if (name == "tgProxySecret") {
+    // only on an explicit copy / link request; never logged
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      const std::string secret = aethone::tgproxy::Secret();
+      return [shared, secret]() {
+        flutter::EncodableMap m;
+        SetStr(m, "secret", secret);
+        shared->Success(flutter::EncodableValue(m));
+      };
+    });
+    return;
+  }
+  if (name == "tgProxyOpenTelegram") {
+    SharedResult shared(std::move(result));
+    RunOffPlatformThread([shared]() -> std::function<void()> {
+      const std::string err = aethone::tgproxy::OpenTelegram();
+      return [shared, err]() {
+        flutter::EncodableMap m;
+        SetBool(m, "ok", err.empty());
+        if (!err.empty()) SetStr(m, "error", err);
+        shared->Success(flutter::EncodableValue(m));
+      };
+    });
+    return;
+  }
+  if (name == "tgProxyReadLog") {
+    SharedResult shared(std::move(result));
+    const int maxLines = ArgInt(args, "maxLines", 200);
+    RunOffPlatformThread([shared, maxLines]() -> std::function<void()> {
+      const std::vector<std::string> lines =
+          aethone::tgproxy::ReadLog(static_cast<size_t>(maxLines > 0 ? maxLines : 0));
+      return [shared, lines]() {
+        flutter::EncodableList list;
+        for (const std::string& l : lines) list.push_back(flutter::EncodableValue(l));
+        flutter::EncodableMap m;
+        m[flutter::EncodableValue("lines")] = flutter::EncodableValue(list);
+        shared->Success(flutter::EncodableValue(m));
+      };
+    });
+    return;
+  }
+  if (name == "sdmTgProxyAppId") {
+    // the proxy's SDM identity (normalized image path) for sdmUpsertRule /
+    // sdmGrant / sdmSetScope; resolved natively, never from Dart
+    flutter::EncodableMap m;
+    SetStr(m, "appId", aethone::tgproxy::AppId());
+    result->Success(flutter::EncodableValue(m));
     return;
   }
   if (name == "prepareVpn") {
@@ -1008,9 +1096,22 @@ void RegisterEngineChannel(FlutterDesktopPluginRegistrarRef registrar) {
   // (onNetworkEvent: change / present / captive / validated / transport).
   std::string watch_err;
   const HWND target = g_dispatch_window;
+  // TGP — onTgProxyState: the supervisor's status map on every visible change
+  aethone::SetTgProxyStateSink([target](const std::string& json) {
+    if (target == nullptr) return;
+    auto* task = new std::function<void()>([json]() {
+      if (g_channel == nullptr) return;
+      g_channel->InvokeMethod("onTgProxyState", std::make_unique<flutter::EncodableValue>(JsonMap(json)));
+    });
+    if (!PostMessageW(target, kRunOnPlatformThread, 0, reinterpret_cast<LPARAM>(task))) {
+      delete task;
+    }
+  });
   if (!aethone::winnetwatch::Start(
           aethone::Paths().filesDir,
           [target](const std::string& json) {
+            // TGP: re-pin the Telegram Proxy to the new physical interface
+            aethone::TgProxyNetworkChanged();
             if (target == nullptr) return;
             auto* task = new std::function<void()>([json]() {
               if (g_channel == nullptr) return;
@@ -1043,6 +1144,7 @@ bool NotifyWindowCloseRequested() {
 
 void UnregisterEngineChannel() {
   // The channel lives with the process; only the emitting pointer is nulled.
+  aethone::SetTgProxyStateSink(nullptr);
   aethone::winnetwatch::Stop();
   g_channel = nullptr;
 }

@@ -738,6 +738,144 @@ void TestReinitWhileHooksRun() {
   CHECK(c.Refuse(kTg));
 }
 
+// ---- TGP: the Telegram Proxy sidecar (sdm_policy kSidecar) --------------------
+const std::string kTgp = "c:\\program files\\aethone\\tgproxy\\aethone-tgproxy.exe";
+
+// refused with the VPN OFF (no TUN, no front, no hook), only that app, and only
+// with D1 + scope; the TUN hook answers for it too (normal refuse set)
+void TestSidecarVpnOff() {
+  Controller c;
+  Init(c);
+  c.SetSidecars({"C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe", "", "~unattributed"});
+  CHECK(c.Sidecars().size() == 1 && c.Sidecars().count(kTgp));
+  World w;
+  w.in.path = Path::kOff;
+  w.in.tunCallbackInstalled = false;
+  CHECK(c.UpsertRule(Block("p", kTgp, 50 * kMB), kNow - kHourMs).empty());
+  CHECK(c.UpsertRule(Block("tg", kTg, 50 * kMB), kNow - kHourMs).empty());
+  w.Set("p", 60 * kMB, Quality::kExact);
+  w.Set("tg", 60 * kMB, Quality::kExact);
+  w.Run(c);
+  CHECK(!c.SidecarRefused(kTgp));  // D1 off (default)
+  c.SetSwitches(On(), kNow);
+  w.Run(c);
+  CHECK(!c.SidecarRefused(kTgp));  // not in scope
+  CHECK(c.SetScope({kTg, kCurl, kSteam, kTgp}, kNow).empty());  // the proxy is never "protected-app"
+  w.Run(c);
+  CHECK(c.SidecarRefused(kTgp));
+  CHECK(!c.SidecarRefused(kTg));     // not a sidecar: the supervisor question is no
+  CHECK(!c.Refuse(kTg));             // vpn-off for an ordinary app: unchanged
+  CHECK(c.Refuse(kTgp));             // the TUN hook would REJECT its flows too
+  auto s = c.Current();
+  CHECK(s && s->plan.apps.at(kTgp).mechanism == Mechanism::kSidecar && s->sidecarApps.count(kTgp));
+  CHECK(c.StateJson().find("\"sidecar-stop\"") != std::string::npos);
+  // a grant releases it
+  CHECK(c.AddGrant("p", "release-1h", 0, kNow, kTz) > 0);
+  w.Run(c);
+  CHECK(!c.SidecarRefused(kTgp));
+  // the sidecar set dropped: back to the path-dependent answer (vpn-off)
+  c.SetSidecars({});
+  CHECK(c.CancelGrant(1, kNow));
+  w.Run(c);
+  CHECK(!c.SidecarRefused(kTgp) && !c.Refuse(kTgp));
+}
+
+// a block survives an app restart: verdict + scope + switches persisted, the
+// supervisor's first question after Init + one cycle is already "refused"
+void TestSidecarThroughRestart() {
+  const std::string path = TempPath("sdm_controller_test_tgp.tsv");
+  std::remove(path.c_str());
+  {
+    Controller c;
+    Init(c, path);
+    c.SetSidecars({kTgp});
+    c.SetSwitches(On(), kNow);
+    CHECK(c.SetScope({kTgp}, kNow).empty());
+    CHECK(c.UpsertRule(Block("p", kTgp, 50 * kMB), kNow - kHourMs).empty());
+    World w;
+    w.in.path = Path::kOff;
+    w.in.tunCallbackInstalled = false;
+    w.Set("p", 70 * kMB, Quality::kExact);
+    w.Run(c);
+    CHECK(c.SidecarRefused(kTgp));
+    std::string err;
+    CHECK(c.Save(&err) && err.empty());
+  }
+  // the file a new build wrote is an ordinary version-1 file with only the
+  // line types an older build reads (no schema change, no version bump)
+  std::string text;
+  if (FILE* f = std::fopen(path.c_str(), "rb")) {
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    std::fclose(f);
+  }
+  CHECK(text.rfind("AETHONE-SDM-CONFIG\t1\n", 0) == 0);
+  {
+    size_t at = 0;
+    bool onlyKnown = true;
+    while (at < text.size()) {
+      const size_t nl = text.find('\n', at);
+      const std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+      at = nl == std::string::npos ? text.size() : nl + 1;
+      if (line.empty() || line.rfind("AETHONE-SDM-CONFIG\t", 0) == 0 || line.rfind("END\t", 0) == 0) continue;
+      const std::string t = line.substr(0, line.find('\t'));
+      if (!(t == "S" || t == "P" || t == "N" || t == "R" || t == "G" || t == "M" || t == "V" || t == "X" ||
+            t == "E" || t == "H"))
+        onlyKnown = false;
+    }
+    CHECK(onlyKnown);
+    CHECK(text.find("aethone-tgproxy.exe") != std::string::npos);
+    CHECK(text.find("telegram-proxy") == std::string::npos);  // the kind tag is never persisted
+  }
+  ConfigStore old;
+  bool newer = false;
+  CHECK(old.Deserialize(text, &newer) && !newer);
+  CHECK(old.rules().size() == 1 && old.unloadedCount() == 0 && old.scope().count(kTgp));
+  Controller r;
+  Init(r, path);
+  (void)r.SetScope({kTg, kCurl, kSteam, kTgp}, kNow);
+  CHECK(!r.SidecarRefused(kTgp));  // nothing published before the first cycle
+  r.SetSidecars({kTgp});
+  World w;
+  w.in.path = Path::kOff;
+  w.in.tunCallbackInstalled = false;
+  w.in.health.etwRunning = false;
+  w.in.health.coveredUntil = 0;  // just started: the held verdict decides
+  w.Set("p", 0, Quality::kNone);
+  w.Run(r, kNow + 5 * kMinuteMs);
+  CHECK(r.SidecarRefused(kTgp));
+  std::remove(path.c_str());
+}
+
+// the supervisor asks while cycles publish: never another app, no torn state
+void TestSidecarConcurrent() {
+  Controller c;
+  Init(c);
+  c.SetSidecars({kTgp});
+  c.SetSwitches(On(), kNow);
+  CHECK(c.SetScope({kTg, kTgp}, kNow).empty());
+  CHECK(c.UpsertRule(Block("p", kTgp, 50 * kMB), kNow).empty());
+  World w;
+  w.in.path = Path::kOff;
+  std::atomic<bool> stop{false};
+  std::atomic<int> wrong{0};
+  std::thread sup([&] {
+    while (!stop.load()) {
+      if (c.SidecarRefused(kTg) || c.SidecarRefused("") || c.SidecarRefused(kSelf)) wrong.fetch_add(1);
+      (void)c.SidecarRefused(kTgp);
+    }
+  });
+  for (int i = 0; i < 200; ++i) {
+    w.Set("p", (i % 2) ? 60 * kMB : 10 * kMB, Quality::kExact);
+    w.Run(c, kNow + i * 1000);
+    if (i % 40 == 0) c.SetSidecars({kTgp});
+  }
+  stop.store(true);
+  sup.join();
+  CHECK(wrong.load() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -764,6 +902,9 @@ int main() {
   TestScopePersisted();
   TestUnapprovedSwitchesCleared();
   TestReinitWhileHooksRun();
+  TestSidecarVpnOff();
+  TestSidecarThroughRestart();
+  TestSidecarConcurrent();
   std::printf("sdm_controller_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

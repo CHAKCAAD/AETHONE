@@ -1405,6 +1405,8 @@ int BypassRelayPort() {
   return g_relay_port;
 }
 
+uint32_t PhysicalIfIndexV4() { return static_cast<uint32_t>(BestPhysicalIndex(AF_INET)); }
+
 uint64_t TunAdapterLuid() {
   NET_LUID luid{};
   if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) return 0;
