@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -409,6 +410,18 @@ struct ProtectionInfo {
 };
 ProtectionInfo ReadProtection();
 
+// ---- Telegram Proxy (TGP; desktop_shared/telegram_proxy_windows.h) --------
+// A separate subsystem (not a VPN protocol): call once after SdmStart. Wires
+// the SDM verdict (sdm::Controller::SidecarRefused), the Kill Switch own-image
+// permit and the forced-direct route for the proxy image, then loads the
+// config and auto-starts the proxy when it is enabled and not quota-blocked.
+// No-ops off Windows.
+void TgProxyStartup();
+// The onTgProxyState sink (status JSON; called from the supervisor thread).
+void SetTgProxyStateSink(std::function<void(const std::string&)> sink);
+// A settled physical-network change (the net watcher): re-pin at once.
+void TgProxyNetworkChanged();
+
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,
 // on Windows, the PAC server and the bypass relay. Called on quit, on
@@ -436,7 +449,7 @@ void StopBypassRelay();
 // to delete its driver. Returns the process exit code.
 int RunUninstallCleanup();
 // r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
-// lantern.exe; Tor over WARP, tor.exe) processes running OUR bundled
+// lantern.exe; Tor over WARP, tor.exe; TGP, tgproxy\aethone-tgproxy.exe) processes running OUR bundled
 // binaries (orphans of an earlier session). Returns how many.
 int ReapChildCores();
 #endif

@@ -67,6 +67,8 @@ extern char** environ;
 #include "traffic_ledger.h"      // Windows parity phase 2 — Traffic Analytics
 #include "guard_lifecycle.h"     // Kill Switch stage 2 — the pure lifecycle
 #include "windows_guard.h"       // Kill Switch option D — the dynamic WFP guard
+#include "telegram_proxy_text.h"     // TGP — the sidecar's pure half (kind tag)
+#include "telegram_proxy_windows.h"  // TGP — the Telegram Proxy sidecar + supervisor
 #endif
 
 namespace aethone {
@@ -1955,6 +1957,7 @@ namespace {
 
 std::mutex g_guard_mutex;
 guardlife::Lifecycle g_guard_life;
+std::atomic<bool> g_tgp_enabled{false};  // TGP: the subsystem is enabled
 std::vector<std::string> g_guard_cores;
 bool g_guard_cores_declared = false;
 bool g_kill_switch_stored = false;
@@ -1974,6 +1977,10 @@ guardlife::ConfigResult GuardConfigLocked() {
   in.bundled["lyrebird"] = {p.lyrebirdBin, FileExistsUtf8(p.lyrebirdBin)};
   in.bundled["lantern"] = {p.lanternBin, FileExistsUtf8(p.lanternBin)};
   in.bundled["tor"] = {p.torBin, FileExistsUtf8(p.torBin)};
+  // TGP: the fixed own-image "telegram-proxy" — the exact bundled path,
+  // resolved here (never from Dart), only while the subsystem is enabled
+  in.bundled[guardlife::kTelegramProxyCore] = {p.tgProxyBin, FileExistsUtf8(p.tgProxyBin)};
+  in.telegramProxy = g_tgp_enabled.load();
   in.coresDeclared = g_guard_cores_declared;
   in.cores = g_guard_cores;
   {
@@ -3993,6 +4000,9 @@ bool SdmCycleLocked(bool force) {
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
   g_sdm_last_cycle_us.store(us);
   if (us > g_sdm_max_cycle_us.load()) g_sdm_max_cycle_us.store(us);
+  // TGP: the supervisor re-reads the proxy's verdict now (stop + hold on a
+  // new block, restart on a release) — a wake only, never blocking here
+  tgproxy::OnQuotaCycle();
   return out.newBlocks;
 }
 
@@ -4106,6 +4116,11 @@ void SdmStart() {
     } while (FindNextFileW(h, &fd));
     FindClose(h);
   }
+  // TGP: the Telegram Proxy is NOT overhead and NOT protected — its own
+  // upstream bytes are its identity (it lives in a subfolder the glob does
+  // not reach; excluded explicitly so a later glob change cannot regress)
+  const std::string tgpId = sdm::NormalizeAppId(Paths().tgProxyBin);
+  if (!tgpId.empty()) cfg.overheadApps.erase(tgpId);
   g_sdm.reset(new sdm::win::Service());
   std::string err;
   g_sdm->Start(cfg, &err);
@@ -4122,6 +4137,8 @@ void SdmStart() {
   // S3.8: D5 / D6 written ON by an S3.5 / S3.6 build are switched off here
   // (not approved in this build; the history records it)
   if (SdmCtl().ClearUnapproved(sdm::win::NowMs())) fprintf(stderr, "sdm: D5/D6 not approved: switched off\n");
+  // TGP: the proxy's quota block is path-independent (sdm_policy kSidecar)
+  if (!tgpId.empty()) SdmCtl().SetSidecars({tgpId});
   winnet::SetFrontQuota(&SdmFrontQuota);
   g_sdm_ctl_active.store(true);
   g_sdm_planner_stop.store(false);
@@ -4181,7 +4198,8 @@ std::string SdmQuotaStateJson() {
            static_cast<unsigned long long>(g_sdm_save_failures.load()),
            static_cast<unsigned long long>(g_sdm_cycles_skipped.load()), g_sdm_flush_seconds_now.load(),
            static_cast<unsigned long long>(g_sdm_fast_flush_cycles.load()));
-  return j + buf;
+  // TGP: the proxy's app entries carry "kind":"telegram-proxy"
+  return tgproxy::TagAppKind(j + buf, tgproxy::AppId(), tgproxy::kKind);
 #else
   return "{\"ready\":false}";
 #endif
@@ -4191,7 +4209,8 @@ std::string SdmOverviewJson(const std::string& period, int weekStart, int days) 
 #ifdef _WIN32
   std::lock_guard<std::mutex> lock(g_sdm_mutex);
   if (!g_sdm) return "{\"running\":false}";
-  return g_sdm->OverviewJson(period, weekStart, days, sdm::win::NowMs());
+  return tgproxy::TagAppKind(g_sdm->OverviewJson(period, weekStart, days, sdm::win::NowMs()), tgproxy::AppId(),
+                             tgproxy::kKind);
 #else
   (void)period;
   (void)weekStart;
@@ -4386,7 +4405,71 @@ std::string SdmStatusJson() {
 #endif
 }
 
+// ---- Telegram Proxy (TGP) — the engine side of the subsystem ----------------
+#ifdef _WIN32
+namespace {
+std::mutex g_tgp_sink_mutex;
+std::function<void(const std::string&)> g_tgp_sink;
+
+// enabled / disabled (and once at startup): the forced-direct route and the
+// Kill Switch own-image permit follow at once (an armed guard is reconfigured
+// in place: its TUN permit or hold stays exactly as it is).
+void TgProxyEnabledChanged(bool on) {
+  g_tgp_enabled.store(on);
+  routing::SetForcedDirect(on ? std::vector<std::string>{Paths().tgProxyBin} : std::vector<std::string>());
+  std::lock_guard<std::mutex> lock(g_guard_mutex);
+  const guardlife::ConfigResult cfg = GuardConfigLocked();
+  if (!cfg.error.empty()) return;  // the next connect reports it, as before
+  const guardlife::Step step = g_guard_life.OnSidecarChange(cfg.config);
+  if (step != guardlife::Step::kNone && step != guardlife::Step::kKeep) {
+    fprintf(stderr, "guard: telegram-proxy %s -> %s\n", on ? "enabled" : "disabled", guardlife::StepName(step));
+  }
+  RunGuardStep(step, nullptr);
+}
+}  // namespace
+#endif
+
+void TgProxyStartup() {
+#ifdef _WIN32
+  tgproxy::EngineHooks hooks;
+  const std::string id = tgproxy::AppId();
+  hooks.quotaRefused = [id]() { return g_sdm_ctl_active.load() && SdmCtl().SidecarRefused(id); };
+  hooks.enabledChanged = &TgProxyEnabledChanged;
+  hooks.stateChanged = [](const std::string& json) {
+    std::function<void(const std::string&)> sink;
+    {
+      std::lock_guard<std::mutex> lock(g_tgp_sink_mutex);
+      sink = g_tgp_sink;
+    }
+    if (sink) sink(json);
+  };
+  tgproxy::SetHooks(hooks);
+  tgproxy::Init();
+#endif
+}
+
+void SetTgProxyStateSink(std::function<void(const std::string&)> sink) {
+#ifdef _WIN32
+  std::lock_guard<std::mutex> lock(g_tgp_sink_mutex);
+  g_tgp_sink = std::move(sink);
+#else
+  (void)sink;
+#endif
+}
+
+void TgProxyNetworkChanged() {
+#ifdef _WIN32
+  tgproxy::OnNetworkChange();
+#endif
+}
+
 void ShutdownCleanup() {
+#ifdef _WIN32
+  // TGP — the Telegram Proxy first (SHUTDOWN, 2 s, TerminateProcess; its
+  // WFP quota block removed): it is independent of the tunnel and must not
+  // ask the SDM controller anything while SdmStop tears it down.
+  tgproxy::Shutdown();
+#endif
   // The tunnel (routes, the adapter's DNS, the WFP filters) and the OS proxy
   // go down BEFORE the process does: a quit while connected used to leave
   // the proxy pointing at a dead listener until the next launch.
@@ -4483,10 +4566,13 @@ int ReapChildCores() {
   const DesktopPaths& p = Paths();
   // «Tor over WARP» — tor.exe joins the list: an orphan keeps 127.0.0.1:1820
   // and its DataDirectory lock, and the next Tor over WARP start fails.
-  const std::wstring ours[4] = {Utf8ToWide(p.psiphonBin),
+  // TGP — the Telegram Proxy sidecar (its subfolder image) joins the list:
+  // an orphan keeps 127.0.0.1:1443 and the next start sees port-conflict.
+  const std::wstring ours[5] = {Utf8ToWide(p.psiphonBin),
                                 Utf8ToWide(p.lyrebirdBin),
                                 Utf8ToWide(p.lanternBin),
-                                Utf8ToWide(p.torBin)};
+                                Utf8ToWide(p.torBin),
+                                Utf8ToWide(p.tgProxyBin)};
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return 0;
   int killed = 0;
@@ -4500,7 +4586,8 @@ int ReapChildCores() {
     if (_wcsicmp(exe.c_str(), L"psiphon.exe") != 0 &&
         _wcsicmp(exe.c_str(), L"lyrebird.exe") != 0 &&
         _wcsicmp(exe.c_str(), L"lantern.exe") != 0 &&
-        _wcsicmp(exe.c_str(), L"tor.exe") != 0) {
+        _wcsicmp(exe.c_str(), L"tor.exe") != 0 &&
+        _wcsicmp(exe.c_str(), L"aethone-tgproxy.exe") != 0) {
       continue;
     }
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE |
