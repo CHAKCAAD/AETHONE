@@ -90,3 +90,44 @@ dependency-license inventory (e.g. `go-licenses report ./cmd/lanternsidecar`).
   under their own terms, see the Tor documentation). No pluggable transports
   from the bundle are shipped: in this mode tor.exe rides the WARP leg's
   loopback SOCKS listener and uses no bridges.
+
+## Telegram Proxy (Windows `tgproxy\aethone-tgproxy.exe`)
+
+The Telegram Proxy sidecar is a PyInstaller ONEDIR build. Its sources are
+`native/tgproxy/` (the AETHONE launcher, AGPL-3.0) plus the pinned upstream
+core and the Python packages below. The build verifies all of them: the
+upstream per-file sha256 and every wheel by `--require-hashes`. Each component
+keeps its own license. The texts are in `licenses/TGPROXY-*.txt` and are
+shipped in the installed app as `tgproxy\licenses\*.txt`, with the upstream
+license as `tgproxy\LICENSE-tg-ws-proxy.txt`. Details:
+`docs/windows-telegram-proxy-packaging.md`.
+
+| Component | Version | License | Text |
+|---|---|---|---|
+| tg-ws-proxy (Flowseal), `proxy/` core only, unmodified | v1.12.0 = `3fc8b9ee984fc36f52d59b2323735dc8d681864d` | MIT, © 2026 Flowseal | `licenses/TGPROXY-tg-ws-proxy-1.12.0-MIT.txt` |
+| CPython (python.org Windows build): interpreter and stdlib, including its bundled bzip2, libffi, OpenSSL 3.0.16, zlib, libmpdec and xz (public domain) | 3.12.10 | PSF-2.0, plus the incorporated components' own licenses | `licenses/TGPROXY-CPython-3.12.10-LICENSE.txt` (the Windows build's LICENSE.txt, verbatim), `licenses/TGPROXY-CPython-3.12.10-incorporated-software.txt` |
+| PyInstaller bootloader and runtime modules | 6.22.3 | GPL-2.0-or-later **with the bootloader exception**, which allows distributing the built program under any license | `licenses/TGPROXY-PyInstaller-6.22.3-COPYING.txt` |
+| cryptography (with statically linked **OpenSSL 4.1.1** and Rust crates per its `sboms/`) | 51.0.1 | Apache-2.0 OR BSD-3-Clause; OpenSSL: Apache-2.0 | `licenses/TGPROXY-cryptography-51.0.1-LICENSE*.txt`, `licenses/TGPROXY-OpenSSL-Apache-2.0.txt` |
+| cffi | 2.1.1 | MIT-0 | `licenses/TGPROXY-cffi-2.1.1-MIT-0.txt` |
+| pycparser | 3.12 | BSD-3-Clause | `licenses/TGPROXY-pycparser-3.12-BSD-3-Clause.txt` |
+| httpx | 0.28.1 | BSD-3-Clause | `licenses/TGPROXY-httpx-0.28.1-BSD-3-Clause.txt` |
+| httpcore | 1.0.9 | BSD-3-Clause | `licenses/TGPROXY-httpcore-1.0.9-BSD-3-Clause.txt` |
+| h11 | 0.16.0 | MIT | `licenses/TGPROXY-h11-0.16.0-MIT.txt` |
+| h2 | 4.4.1 | MIT | `licenses/TGPROXY-h2-4.4.1-MIT.txt` |
+| hpack | 4.2.0 | MIT | `licenses/TGPROXY-hpack-4.2.0-MIT.txt` |
+| hyperframe | 6.2.1 | MIT | `licenses/TGPROXY-hyperframe-6.2.1-MIT.txt` |
+| anyio | 4.16.0 | MIT | `licenses/TGPROXY-anyio-4.16.0-MIT.txt` |
+| idna | 3.22 | BSD-3-Clause | `licenses/TGPROXY-idna-3.22-BSD-3-Clause.txt` |
+| certifi (Mozilla CA bundle `cacert.pem`, unmodified) | 2026.11.20 | MPL-2.0; source at https://github.com/certifi/python-certifi | `licenses/TGPROXY-certifi-2026.11.20-MPL-2.0.txt` |
+| typing_extensions | 4.16.0 | PSF-2.0 | `licenses/TGPROXY-typing_extensions-4.16.0-PSF-2.0.txt` |
+
+Notes:
+
+- Not shipped: upstream's tray app and updater (`windows.py`, `ui/`,
+  `utils/`) and their dependencies (pyperclip, psutil, Pillow, customtkinter,
+  pystray, Tcl/Tk). The headless core does not import them.
+- Python's `vcruntime140*.dll` is Microsoft Distributable Code, the same
+  runtime the app already ships app-local. See "Additional Conditions for this
+  Windows binary build" in the CPython license file.
+- Upstream pins cryptography 46.0.5. AETHONE uses 51.0.1 because 46.0.5 has
+  no Windows ARM64 wheel; upstream's own core tests pass with it.
