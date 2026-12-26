@@ -146,6 +146,16 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // M3.1: the bundled Fox core ships BYTE-IDENTICAL to the sha256 pinned
+            // in android/fox-core.lock (the CI gate compares the APK entry to it).
+            // AGP's strip<Variant>DebugSymbols runs the NDK's llvm-strip
+            // --strip-unneeded on every native lib; on libfoxcore.so (no .symtab,
+            // no .debug_*) it only rewrites ~309 bytes of section-header tail,
+            // size unchanged, sha 81e0addc… -> 593810906…  (CI run 51933180448;
+            // reproduced byte-exact with llvm-strip 19 --strip-unneeded).
+            // Exempt ONLY the Fox core; every other native lib keeps AGP's
+            // default stripping. Do not widen this pattern.
+            keepDebugSymbols += "**/libfoxcore.so"
         }
     }
 }
