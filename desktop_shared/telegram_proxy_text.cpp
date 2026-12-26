@@ -806,6 +806,7 @@ std::string StatusJson(const StatusView& v) {
   j += ",\"crashLoop\":" + std::string(B(v.crashLoop));
   j += ",\"retryAt\":" + I64(v.retryAt);
   j += ",\"binaryPresent\":" + std::string(B(v.binaryPresent));
+  j += ",\"configPort\":" + std::to_string(v.configPort);
   return j + "}";
 }
 

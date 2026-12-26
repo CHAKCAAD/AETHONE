@@ -251,6 +251,7 @@ struct StatusView {
   bool crashLoop = false;
   int64_t retryAt = 0;
   bool binaryPresent = false;
+  int configPort = 0;  // configured port; 0 = automatic
 };
 // The tgProxyStatus map as JSON (never carries the secret).
 std::string StatusJson(const StatusView& v);

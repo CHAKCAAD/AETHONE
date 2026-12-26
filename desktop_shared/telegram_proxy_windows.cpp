@@ -490,6 +490,7 @@ std::string StatusLocked() {
   v.crashLoop = g_sup.crashLoop();
   v.retryAt = g_sup.retryAt() > 0 ? WallMs() + std::max<int64_t>(0, g_sup.retryAt() - NowMs()) : 0;
   v.binaryPresent = FileExists(Paths().tgProxyBin);
+  v.configPort = g_cfg.port;
   return tgproxy::StatusJson(v);
 }
 
