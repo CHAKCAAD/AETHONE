@@ -76,7 +76,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.connectionMode, ConnectionMode.proxy);
       expect(store.coreSettings.systemProxy, isTrue);
-      expect(find.byKey(const ValueKey('conn-mode-system-proxy-desc')), findsOneWidget);
+      // S3.12 item 3 — no explanation text under the picker, even with
+      // System Proxy selected (the option itself stays).
+      expect(find.byKey(const ValueKey('conn-mode-system-proxy-desc')), findsNothing);
+      expect(find.textContaining('پروکسی ویندوز'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('conn-mode-proxy')));
       await tester.pumpAndSettle();
