@@ -53,7 +53,8 @@ The build is driven by `scripts/build_tgproxy_windows.ps1` and CI by
 
 ```
 aethone-tgproxy.exe --host 127.0.0.1 --port <p> --secret <32 hex> --aethone-control stdin
-                    [--dc-ip <dc>:<ipv4> ...] [--ifindex <n>] [--no-cfproxy] [--no-h2] [--verbose]
+                    [--dc-ip <dc>:<ipv4> ...] [--ifindex <n>] [--dns <ipv4> ...]
+                    [--doh | --no-doh] [--no-cfproxy] [--no-h2] [--verbose]
 ```
 
 - `--host` must be `127.0.0.1`. Any other value is bad-args (exit 2).
@@ -71,6 +72,13 @@ aethone-tgproxy.exe --host 127.0.0.1 --port <p> --secret <32 hex> --aethone-cont
   2026-12-26). By default the Cloudflare-fronted fallback and its H2 media
   path are **on**. `--no-cfproxy` turns off both, and `--no-h2` turns off only
   H2 media. Native passes neither (`FixedFlags()` is empty).
+- `--dns <ipv4>` (repeatable; CF DNS addendum) gives the physical adapter's
+  IPv4 DNS servers for the CF fallback names. A value that is not a dotted
+  IPv4 is bad-args; loopback, `198.18/15`, link-local, unspecified and
+  non-unicast values are dropped with a warning; at most 8 are kept.
+- `--doh` / `--no-doh` force the DoH fallback (1.1.1.1 / 1.0.0.1) on or off.
+  The default is on when running on Windows or when `--dns` is given. The OS
+  resolver is used only when there is neither a `--dns` server nor DoH.
 - Optional tuning: `--pool-size 0..16` (default 4) and `--buf-kb 4..4096`
   (default 256).
 - `--version` prints the version and exits 0.
@@ -83,6 +91,9 @@ aethone-tgproxy.exe --host 127.0.0.1 --port <p> --secret <32 hex> --aethone-cont
 - **stdin**, UTF-8 lines:
   - `IFINDEX <n>` sets the `IP_UNICAST_IF` index for new dials (0 means
     unpinned).
+  - `DNS [<ipv4> ...]` replaces the physical DNS servers (none = DoH only).
+    A token that is not a dotted IPv4 voids the line; excluded ranges are
+    dropped one by one.
   - `SHUTDOWN` makes a graceful stop that exits 0, with a hard
     `os._exit(0)` backstop at 1.8 s.
   - **EOF** means the parent is gone: `os._exit(0)` immediately.
@@ -117,8 +128,16 @@ The launcher enforces these; `UPSTREAM_NOTES.md` has the details.
   - dials literal Telegram DC IPv4 addresses, plus (CF fallback, on unless
     `--no-cfproxy`) the hostnames `^(?:kws\d{1,4}(?:-1)?\.)?<base>$` where
     `<base>` is one of upstream's baked `CFPROXY_DEFAULT_DOMAINS` (20 domains at
-    the pin; a test pins their sha256). Those are resolved through the OS
-    resolver (`getaddrinfo`, `AF_INET` only). Only answers inside Cloudflare's
+    the pin; a test pins their sha256). Those are resolved by the launcher's
+    own DNS client (`CfResolver`, A records only) on sockets pinned like the
+    dials: first the physical adapter's DNS servers (`--dns` / `DNS`) over
+    UDP 53 (all in parallel, 2 s, TCP 53 retry on truncation, random ID and
+    source port, ID/question/QR/opcode/RCODE checked), then DoH (RFC 8484
+    GET, wire format) to the literal IPs `1.1.1.1` / `1.0.0.1` on 443 with SNI
+    `cloudflare-dns.com` and the certifi bundle (5 s each). A source whose
+    answers hold no Cloudflare IPv4 counts as failed. The OS resolver
+    (`getaddrinfo`, `AF_INET`) is used only when neither is configured.
+    Answers are cached by TTL, clamped to 60 s .. 1 h. Only answers inside Cloudflare's
     published IPv4 ranges (hard-coded `CLOUDFLARE_IPV4_RANGES`) are dialled,
     in order, each on its own pinned socket, on port 443 (TLS, SNI = the
     hostname, full certificate verification) or 80 (upstream's no-TLS retry).

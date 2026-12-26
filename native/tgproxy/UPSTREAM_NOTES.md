@@ -93,7 +93,9 @@ method on the process's only event loop. The guard:
   (`DC_DEFAULT_IPS` ∪ `DC_TEST_IPS` ∪ the `--dc-ip` values) or, with the CF
   fallback on, a hostname matching `^(?:kws\d{1,4}(?:-1)?\.)?<base>$` for a
   `<base>` in the baked `CFPROXY_DEFAULT_DOMAINS`. Such a hostname is resolved
-  via `loop.getaddrinfo(AF_INET, SOCK_STREAM)`, and only answers inside Cloudflare's
+  by the launcher's own pinned DNS client (physical DNS over UDP 53, then DoH
+  to 1.1.1.1 / 1.0.0.1; `loop.getaddrinfo(AF_INET)` only when neither is
+  configured), and only answers inside Cloudflare's
   IPv4 ranges are dialled (ports 443/80 only). No IPv6, no other hosts;
 - creates the `AF_INET` socket itself;
 - applies `IP_UNICAST_IF` before `sock_connect`;
