@@ -144,7 +144,13 @@ android {
             // M4.1 sync: ahreTest and a non-default aethoneDaSuffix are
             // mutually exclusive (one package identity per build).
             val daSuffix = (project.findProperty("aethoneDaSuffix") as String?)?.trim().takeUnless { it.isNullOrEmpty() } ?: ".da"
-            require(daSuffix == ".da" || daSuffix == ".dam") { "aethoneDaSuffix must be .da or .dam (got $daSuffix)" }
+            // M4.1 (owner decision 2026-12-26, option B): ".dam2" =
+            // com.chakcaad.aethone.dam2, a NEW parallel Fox test package that
+            // never touches the existing .dam install. It is FIXED-KEY ONLY:
+            // without the four AETHONE_DA_* variables the build fails here
+            // (no AGP per-machine key, ever), so the very first .dam2 APK and
+            // every later one share one certificate.
+            require(daSuffix == ".da" || daSuffix == ".dam" || daSuffix == ".dam2") { "aethoneDaSuffix must be .da, .dam or .dam2 (got $daSuffix)" }
             if (ahreTest) {
                 require(daSuffix == ".da") { "ahreTest=true cannot be combined with aethoneDaSuffix=$daSuffix" }
                 applicationIdSuffix = ".ahretest"
@@ -153,9 +159,14 @@ android {
             } else {
                 applicationIdSuffix = daSuffix
                 versionNameSuffix = "-" + daSuffix.removePrefix(".")
-                resValue("string", "app_name", if (daSuffix == ".da") "AETHONE DA" else "AETHONE DAM")
+                resValue("string", "app_name", when (daSuffix) { ".da" -> "AETHONE DA"; ".dam" -> "AETHONE DAM"; else -> "AETHONE DAM2" })
             }
-            signingConfig = signingConfigs.findByName("daDebug") ?: signingConfigs.getByName("debug")
+            signingConfig = if (daSuffix == ".dam2") {
+                signingConfigs.findByName("daDebug")
+                    ?: throw GradleException(".dam2 is fixed-key only: set all four AETHONE_DA_* variables (no per-machine debug key fallback)")
+            } else {
+                signingConfigs.findByName("daDebug") ?: signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -183,6 +194,26 @@ android {
 // AHRE Build B guard: a release task with -P ahreTest is a mistake — fail
 // the build instead of producing anything (the Dart side is release-proof
 // on its own; this keeps the package id / label separation honest too).
+// M4.1 .dam2 upgrade chain: every .dam2 APK must carry a versionCode higher
+// than the last one, or `adb install -r` / the package installer refuses the
+// update as a downgrade. CI passes -PaethoneDaVersionCode (1000000 + the
+// workflow's run_number, monotonic for this workflow file); it applies to the
+// DEBUG variant only and must exceed pubspec's code. Absent: unchanged.
+val daVersionCode: Int? = (project.findProperty("aethoneDaVersionCode") as String?)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+    it.toIntOrNull()?.takeIf { v -> v in 1..2_100_000_000 } ?: throw GradleException("aethoneDaVersionCode must be an integer 1..2100000000 (got $it)")
+}
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        daVersionCode?.let { code ->
+            variant.outputs.forEach { out ->
+                val base = out.versionCode.orNull ?: 0
+                if (code <= base) throw GradleException("aethoneDaVersionCode $code must be > the pubspec versionCode $base")
+                out.versionCode.set(code)
+            }
+        }
+    }
+}
+
 gradle.taskGraph.whenReady {
     if (ahreTest && allTasks.any { it.project == project && Regex("^(assemble|bundle|package)Release$").matches(it.name) }) {
         throw GradleException("ahreTest=true is debug-only: refusing a release build (AHRE Build B is NOT-A-RELEASE)")

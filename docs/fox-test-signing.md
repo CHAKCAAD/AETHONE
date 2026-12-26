@@ -1,4 +1,4 @@
-# Fixed TEST signing key for debug (.da / .dam) builds
+# Fixed TEST signing key for debug (.da / .dam / .dam2) builds
 
 Purpose: every debug APK of an upgrade chain must be signed by the SAME
 certificate, otherwise `adb install -r` is refused and the chain (B2, B5,
@@ -53,3 +53,25 @@ Dispatch `android-debug.yml` with `signing=fixed-required` and
 * the packaging gate fails if the APK's signer differs from the fingerprint.
 
 `signing=auto` (default, push builds) keeps the old behaviour.
+
+## 4. The `.dam2` chain (M4.1, owner decision 2026-12-26 — option B)
+
+The phone's `.dam` stays exactly as it is (never uninstalled, never cleared).
+Fox testing moves to a NEW package `com.chakcaad.aethone.dam2`, label
+«AETHONE DAM2», that installs beside `.da`, `.dam` and `.ahretest`.
+
+* Dispatch `android-debug.yml` with `package=dam2`. The workflow forces
+  `signing=fixed-required` for it (the `signing` input is ignored), and
+  `build.gradle.kts` refuses a `.dam2` build without the fixed key — there is
+  no per-runner-key fallback at either layer.
+* versionCode = 1000000 + the workflow run number, so every later `.dam2`
+  APK is an update (`adb install -r`), never a downgrade.
+* The first `.dam2` build prints its certificate SHA-256; the owner commits it
+  to `android/signing/dam2-signer.sha256`, after which CI rejects any `.dam2`
+  APK signed by another certificate.
+* Side-by-side gate (every DA package): provider authorities and declared
+  permissions must be scoped under the package id; no sharedUserId.
+* Android allows ONE active VPN per user profile: `.dam` and `.dam2` can be
+  installed together, but only one of them can hold the VPN at a time (the
+  other gets onRevoke). Both use loopback ports 1819–1823: do not run one in
+  proxy mode while the other connects.

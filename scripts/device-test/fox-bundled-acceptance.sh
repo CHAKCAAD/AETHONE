@@ -6,7 +6,7 @@
 #   APK=AETHONE-DA-Debug.apk scripts/device-test/fox-bundled-acceptance.sh
 #   FOX_BUNDLED_SELFTEST=1 scripts/device-test/fox-bundled-acceptance.sh   # helper self-tests, no device
 #
-# Optional env: PKG (com.chakcaad.aethone.da default, or .dam), LOCK (android/fox-core.lock),
+# Optional env: PKG (com.chakcaad.aethone.da default, .dam, or .dam2 — the M4.1 Fox chain), LOCK (android/fox-core.lock),
 #   TTL_WAIT (seconds to wait for the warm-:fox retire, default 140 = 120 s TTL + margin),
 #   OFFLINE=1 (B11: turn airplane mode ON for the offline first-load row and back OFF; default
 #   NOT TESTED because it changes device state).
@@ -18,7 +18,7 @@
 set -uo pipefail
 
 PKG="${PKG:-com.chakcaad.aethone.da}"
-case "$PKG" in com.chakcaad.aethone.da|com.chakcaad.aethone.dam) ;; *) echo "refusing: PKG must be com.chakcaad.aethone.da or .dam (got $PKG)" >&2; exit 2 ;; esac
+case "$PKG" in com.chakcaad.aethone.da|com.chakcaad.aethone.dam|com.chakcaad.aethone.dam2) ;; *) echo "refusing: PKG must be com.chakcaad.aethone.da, .dam or .dam2 (got $PKG)" >&2; exit 2 ;; esac
 RCV="$PKG/com.chakcaad.aethone.fox.FoxPocReceiver"
 ACTION="com.chakcaad.aethone.FOX_POC"
 LOCK="${LOCK:-$(cd "$(dirname "$0")/../.." && pwd)/android/fox-core.lock}"

@@ -56,13 +56,14 @@ on:
           - all
           - arm64-v8a
       package:
-        description: "M2.0b: 'da' = com.chakcaad.aethone.da (default); 'dam' = com.chakcaad.aethone.dam, a parallel test install with its own data (same code)"
+        description: "M2.0b: 'da' = com.chakcaad.aethone.da (default); 'dam' = com.chakcaad.aethone.dam (legacy parallel test install); M4.1: 'dam2' = com.chakcaad.aethone.dam2, the Fox test chain — ALWAYS signing=fixed-required, signer pinned in android/signing/dam2-signer.sha256"
         required: false
         default: "da"
         type: choice
         options:
           - da
           - dam
+          - dam2
       signing:
         description: "M3.2: 'auto' = fixed test key when all four AETHONE_DA_* secrets exist, else the per-runner key (old behaviour); 'fixed-required' = FAIL early unless the fixed key is configured (use for every upgrade-chain build)"
         required: false
@@ -97,9 +98,13 @@ env:
   AGP_VERSION:          "9.4.0"
   BUILD_TOOLS_VERSION:  "36.0.0"
   # M2.0b: .da (default, push builds too) or .dam (dispatch input 'package')
-  DA_SUFFIX:            ${{ inputs.package == 'dam' && '.dam' || '.da' }}
-  DA_PACKAGE_ID:        ${{ inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
-  DA_LABEL:             ${{ inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
+  # M4.1: .dam2 (owner decision 2026-12-26) — the Fox test chain beside .dam
+  DA_SUFFIX:            ${{ inputs.package == 'dam2' && '.dam2' || inputs.package == 'dam' && '.dam' || '.da' }}
+  DA_PACKAGE_ID:        ${{ inputs.package == 'dam2' && 'com.chakcaad.aethone.dam2' || inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
+  DA_LABEL:             ${{ inputs.package == 'dam2' && 'AETHONE DAM2' || inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
+  # M4.1: the .dam2 chain is fixed-key only, whatever the 'signing' input says
+  DA_SIGNING:           ${{ inputs.package == 'dam2' && 'fixed-required' || inputs.signing || 'auto' }}
+  DA_SIGNER_PIN_FILE:   android/signing/dam2-signer.sha256
   # M2.0b: which key signed the debug APK (recorded in the build report only)
   # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four;
   # with one missing it silently used the per-runner key while this said "fixed").
@@ -142,7 +147,7 @@ jobs:
           S_STOREPASS: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && 'set' || 'unset' }}
           S_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS != '' && 'set' || 'unset' }}
           S_KEYPASS: ${{ secrets.AETHONE_DA_KEY_PASSWORD != '' && 'set' || 'unset' }}
-          SIGNING: ${{ inputs.signing || 'auto' }}
+          SIGNING: ${{ env.DA_SIGNING }}
           EXPECTED: ${{ inputs.expected_signer_sha256 || '' }}
         run: |
           set -euo pipefail
@@ -453,9 +458,23 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+      - name: M4.1 .dam2 chain versionCode (monotonic, 1000000 + run_number)
+        run: |
+          set -euo pipefail
+          # An update must never look like a downgrade. run_number is
+          # monotonic for this workflow file across branches; other packages
+          # keep pubspec's versionCode (empty = unchanged).
+          if [ "$DA_SUFFIX" = ".dam2" ]; then
+            echo "DA_VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+            echo "dam2 versionCode=$((1000000 + GITHUB_RUN_NUMBER))"
+          else
+            echo "DA_VERSION_CODE=" >> "$GITHUB_ENV"
+          fi
+
       - name: Build the DA debug APK
         env:
           ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
+          ORG_GRADLE_PROJECT_aethoneDaVersionCode: ${{ env.DA_VERSION_CODE }}
           # M2.0b: optional fixed TEST key for the debug variant (repo secrets;
           # absent -> AGP's per-runner debug key, as before). Never a release key.
           AETHONE_DA_KEYSTORE_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 }}
@@ -527,7 +546,7 @@ jobs:
       - name: Packaging gates (zipalign -P 16 + apksigner verify)
         env:
           EXPECTED_SIGNER: ${{ inputs.expected_signer_sha256 || '' }}
-          SIGNING_MODE: ${{ inputs.signing || 'auto' }}
+          SIGNING_MODE: ${{ env.DA_SIGNING }}
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
@@ -546,6 +565,22 @@ jobs:
           fi
           if [ "${SIGNING_MODE:-auto}" = "fixed-required" ] && [ "${DA_KEY_SOURCE#fixed}" = "$DA_KEY_SOURCE" ]; then
             echo "::error::signing=fixed-required but the APK was not signed with the fixed key"; exit 1
+          fi
+          # M4.1 .dam2 chain: the certificate is pinned in the repo after the
+          # FIRST .dam2 build (owner records it); every later build must match.
+          if [ "$DA_SUFFIX" = ".dam2" ]; then
+            [ "${GOT}" != "" ] || { echo "::error::no signer certificate read from the APK"; exit 1; }
+            if [ -f "$DA_SIGNER_PIN_FILE" ]; then
+              PIN="$(grep -oE '^[0-9a-f]{64}' "$DA_SIGNER_PIN_FILE" | head -1)"
+              [ -n "$PIN" ] || { echo "::error::$DA_SIGNER_PIN_FILE has no 64-hex fingerprint"; exit 1; }
+              [ "$GOT" = "$PIN" ] || { echo "::error::.dam2 signer $GOT != pinned $PIN — this APK can NOT update the installed .dam2"; exit 1; }
+              echo "gate PASS: .dam2 signer = pinned chain certificate ($PIN)"
+            else
+              echo "::warning::.dam2 FIRST-BUILD: no pin yet. Chain certificate = $GOT — commit it to $DA_SIGNER_PIN_FILE before the next .dam2 build."
+            fi
+            # API v1 signatures only would break nothing, but the chain needs v2+ (Android 11+ installs)
+            "$BT/apksigner" verify -v "$APK" | grep -E 'Verified using v2 scheme \(APK Signature Scheme v2\): true|Verified using v3 scheme \(APK Signature Scheme v3\): true' \
+              || { echo "::error::.dam2 APK lacks a v2/v3 signature"; exit 1; }
           fi
           echo "gate PASS: zipalign -P 16 + apksigner (debug-signed — test install ONLY, not a release signature)"
 
@@ -566,6 +601,42 @@ jobs:
             || { echo "::error::package id is NOT ${DA_PACKAGE_ID}"; exit 1; }
           echo "$BADGING" | grep -q "application-label:'${DA_LABEL}'" \
             || { echo "::error::launcher label is NOT '${DA_LABEL}'"; exit 1; }
+          # M4.1 .dam2: the upgrade-chain versionCode is the one CI asked for
+          if [ -n "${DA_VERSION_CODE:-}" ]; then
+            echo "$BADGING" | grep -q "versionCode='${DA_VERSION_CODE}'" \
+              || { echo "::error::versionCode is NOT ${DA_VERSION_CODE} (upgrade chain)"; exit 1; }
+            echo "versionCode=${DA_VERSION_CODE} (monotonic .dam2 chain)"
+          fi
+          # M4.1 side-by-side install gate (any DA package): every provider
+          # authority and every declared <permission> is scoped under THIS
+          # package id, and no sharedUserId — so .da/.dam/.dam2/.ahretest can
+          # never collide (INSTALL_FAILED_CONFLICTING_PROVIDER /
+          # INSTALL_FAILED_DUPLICATE_PERMISSION / shared-uid clash).
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          if grep -q 'android:sharedUserId' manifest-tree.txt; then echo "::error::sharedUserId declared"; exit 1; fi
+          python3 - "$DA_PACKAGE_ID" manifest-tree.txt <<'PY'
+          import re, sys
+          pkg, path = sys.argv[1], sys.argv[2]
+          lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+          bad, auths, perms, elem = [], [], [], None
+          for l in lines:
+              m = re.match(r'\s*E: (\S+)', l)
+              if m:
+                  elem = m.group(1); continue
+              m = re.search(r'A: android:authorities\(0x[0-9a-f]+\)="([^"]*)"', l)
+              if m and elem == "provider":
+                  for a in m.group(1).split(";"):
+                      auths.append(a)
+                      if not a.startswith(pkg + "."): bad.append("authority " + a)
+              m = re.search(r'A: android:name\(0x[0-9a-f]+\)="([^"]*)"', l)
+              if m and elem in ("permission", "permission-group", "permission-tree"):
+                  perms.append(m.group(1))
+                  if not m.group(1).startswith(pkg + "."): bad.append(elem + " " + m.group(1))
+          print("providers:", auths or "none"); print("declared permissions:", perms or "none")
+          if bad:
+              print("::error::not scoped to " + pkg + ": " + ", ".join(bad)); sys.exit(1)
+          print("gate PASS: side-by-side safe (authorities + permissions scoped to " + pkg + ")")
+          PY
 
           # 3) every ABI carries the four cores
           #    (listing dumped ONCE to a file: grep -q against a FILE cannot
@@ -630,6 +701,11 @@ jobs:
             echo "label=${DA_LABEL}"
             echo "variant=debug (debug-keystore signed — TEST INSTALL ONLY, not a release signature)"
             echo "debug_key=${DA_KEY_SOURCE}"
+            echo "signing_mode=${DA_SIGNING}"
+            echo "version_code=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump badging dist/AETHONE-DA-Debug.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)"
+            if [ "$DA_SUFFIX" = ".dam2" ]; then
+              if [ -f "$DA_SIGNER_PIN_FILE" ]; then echo "dam2_signer_pin=$(grep -oE '^[0-9a-f]{64}' "$DA_SIGNER_PIN_FILE" | head -1) (enforced)"; else echo "dam2_signer_pin=NONE (first build — record signer_sha256 below)"; fi
+            fi
             echo "signer_sha256=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --print-certs dist/AETHONE-DA-Debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
             if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
               echo "abis=arm64-v8a (lean v8a round — the owner's-phone ABI only)"
