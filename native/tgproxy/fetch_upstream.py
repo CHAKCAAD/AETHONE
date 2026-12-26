@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Fetch Flowseal/tg-ws-proxy at the pinned commit, verify it, extract the
+headless core (proxy/ + LICENSE) and apply AETHONE patches (if any).
+
+Verification is fail-closed, three layers:
+  1. the remote tag v1.12.0 must resolve (peeled) to the pinned commit;
+  2. the fetched object must be exactly that commit (`git rev-parse`);
+  3. every extracted file must match native/tgproxy/upstream-files.sha256
+     (sha256 — independent of git's SHA-1), and no file may be extra.
+
+Then patches/NNNN-*.patch are applied in lexical order with `git apply`
+(there are none today: the launcher wraps upstream at runtime instead).
+
+Usage:
+  python native/tgproxy/fetch_upstream.py [--dest DIR] [--source URL_OR_PATH]
+                                          [--skip-tag-check] [--write-manifest]
+Exit code 0 = verified; anything else = do not build.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+UPSTREAM_REPO = "https://github.com/Flowseal/tg-ws-proxy.git"
+UPSTREAM_TAG = "v1.12.0"
+UPSTREAM_COMMIT = "3fc8b9ee984fc36f52d59b2323735dc8d681864d"
+PATHS = ["proxy", "LICENSE"]
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MANIFEST = os.path.join(HERE, "upstream-files.sha256")
+PATCH_DIR = os.path.join(HERE, "patches")
+
+
+def _git(*args: str, cwd: str) -> str:
+    res = subprocess.run(["git", *args], cwd=cwd,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if res.returncode != 0:
+        _die("git %s failed (%d): %s" % (" ".join(args), res.returncode,
+                                          res.stderr.decode("utf-8", "replace").strip()))
+    return res.stdout.decode("utf-8", "replace")
+
+
+def _die(msg: str) -> None:
+    print("fetch_upstream: ERROR: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def check_tag(source: str) -> None:
+    out = subprocess.run(["git", "ls-remote", source,
+                          "refs/tags/%s" % UPSTREAM_TAG, "refs/tags/%s^{}" % UPSTREAM_TAG],
+                         check=True, stdout=subprocess.PIPE).stdout.decode()
+    refs = dict(reversed(line.split("\t", 1)) for line in out.splitlines() if "\t" in line)
+    peeled = refs.get("refs/tags/%s^{}" % UPSTREAM_TAG) or refs.get("refs/tags/%s" % UPSTREAM_TAG)
+    if peeled is None:
+        _die("tag %s not found at %s" % (UPSTREAM_TAG, source))
+    if peeled.strip() != UPSTREAM_COMMIT:
+        _die("tag %s resolves to %s, pinned %s" % (UPSTREAM_TAG, peeled, UPSTREAM_COMMIT))
+    print("tag %s -> %s (matches pin)" % (UPSTREAM_TAG, peeled.strip()))
+
+
+def fetch_tree(source: str, workdir: str) -> bytes:
+    """Returns a tar of PATHS at the pinned commit."""
+    _git("init", "-q", cwd=workdir)
+    # Byte-exact extraction on every OS (Windows runners default to autocrlf).
+    _git("config", "core.autocrlf", "false", cwd=workdir)
+    _git("config", "core.eol", "lf", cwd=workdir)
+    _git("fetch", "-q", "--depth", "1", "--no-tags", source, UPSTREAM_COMMIT, cwd=workdir)
+    got = _git("rev-parse", "FETCH_HEAD^{commit}", cwd=workdir).strip()
+    if got != UPSTREAM_COMMIT:
+        _die("fetched commit %s != pinned %s" % (got, UPSTREAM_COMMIT))
+    print("commit %s fetched and verified" % got)
+    return subprocess.run(["git", "archive", "--format=tar", UPSTREAM_COMMIT, *PATHS],
+                          cwd=workdir, check=True, stdout=subprocess.PIPE).stdout
+
+
+def extract(tar_bytes: bytes, dest: str) -> None:
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    os.makedirs(dest)
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tf:
+        for m in tf.getmembers():
+            if not (m.isfile() or m.isdir()) or m.name.startswith("/") or ".." in m.name.split("/"):
+                _die("unexpected tar member %r" % m.name)
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(dest, filter="data")
+        else:  # pragma: no cover - members were validated above
+            tf.extractall(dest)
+
+
+def file_hashes(root: str) -> dict:
+    out = {}
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            with open(p, "rb") as fh:
+                out[rel] = hashlib.sha256(fh.read()).hexdigest()
+    return out
+
+
+def read_manifest() -> dict:
+    want = {}
+    with open(MANIFEST, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            digest, rel = line.split(None, 1)
+            want[rel.strip()] = digest
+    return want
+
+
+def write_manifest(hashes: dict) -> None:
+    with open(MANIFEST, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# sha256 of every file extracted from Flowseal/tg-ws-proxy %s (%s)\n"
+                 % (UPSTREAM_TAG, UPSTREAM_COMMIT))
+        fh.write("# paths: %s ; generated by fetch_upstream.py --write-manifest\n" % " ".join(PATHS))
+        for rel in sorted(hashes):
+            fh.write("%s  %s\n" % (hashes[rel], rel))
+
+
+def verify(dest: str) -> None:
+    got, want = file_hashes(dest), read_manifest()
+    missing = sorted(set(want) - set(got))
+    extra = sorted(set(got) - set(want))
+    bad = sorted(r for r in want if r in got and got[r] != want[r])
+    if missing or extra or bad:
+        _die("manifest mismatch: missing=%s extra=%s changed=%s" % (missing, extra, bad))
+    print("%d files match upstream-files.sha256" % len(got))
+
+
+def apply_patches(dest: str) -> None:
+    if not os.path.isdir(PATCH_DIR):
+        return
+    patches = sorted(p for p in os.listdir(PATCH_DIR) if p.endswith(".patch"))
+    for p in patches:
+        path = os.path.join(PATCH_DIR, p)
+        subprocess.run(["git", "apply", "-p1", "--whitespace=nowarn", path], cwd=dest, check=True)
+        print("applied %s" % p)
+    if not patches:
+        print("patches: none (runtime wrapping in aethone_tgproxy.py)")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dest", default=os.path.join(HERE, "build", "upstream"))
+    ap.add_argument("--source", default=UPSTREAM_REPO,
+                    help="git URL or local clone (must contain the pinned commit)")
+    ap.add_argument("--skip-tag-check", action="store_true",
+                    help="only for a local clone without tags; the commit + sha256 checks still run")
+    ap.add_argument("--write-manifest", action="store_true",
+                    help="maintainers only: (re)generate upstream-files.sha256 after a reviewed bump")
+    a = ap.parse_args()
+    if os.path.isdir(a.source):
+        a.source = os.path.abspath(a.source)
+
+    if not a.skip_tag_check:
+        check_tag(a.source)
+    with tempfile.TemporaryDirectory(prefix="tgws-") as work:
+        tar_bytes = fetch_tree(a.source, work)
+    extract(tar_bytes, a.dest)
+    if a.write_manifest:
+        write_manifest(file_hashes(a.dest))
+        print("wrote %s" % MANIFEST)
+    verify(a.dest)
+    apply_patches(a.dest)
+    with open(os.path.join(a.dest, "UPSTREAM_PIN.txt"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("repo=%s\ntag=%s\ncommit=%s\n" % (UPSTREAM_REPO, UPSTREAM_TAG, UPSTREAM_COMMIT))
+    print("upstream core ready in %s" % a.dest)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
