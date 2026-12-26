@@ -61,7 +61,6 @@ on:
       - "desktop_shared/tests/owner_match_test.cpp"
       - "windows/runner/engine_channel_windows.cpp"
       - "lib/datamanager/sdm_win_client.dart"
-      - "lib/features/datamanager/win_quota_view.dart"
       - "test/sdm_win_*"
       - "test/ping_readout_test.dart"
       - "docs/windows-sdm-s38.md"
@@ -205,8 +204,11 @@ jobs:
       - run: flutter pub get
       - name: analyze
         run: flutter analyze
-      - name: SDM Windows channel / view tests
-        run: flutter test test/sdm_win_channel_contract_test.dart test/sdm_win_quota_view_test.dart
+      # S3.12 item 1 — the Windows Limits view (win_quota_view.dart) and its
+      # widget test were removed with the Limits tab; the channel contract
+      # test stays in full.
+      - name: SDM Windows channel contract tests
+        run: flutter test test/sdm_win_channel_contract_test.dart
 
   desktop:
     name: Windows desktop build (MSVC, runner incl. engine_channel_windows.cpp)
