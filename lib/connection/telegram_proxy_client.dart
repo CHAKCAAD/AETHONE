@@ -64,20 +64,37 @@ enum TgProxyState {
 }
 
 /// What the state chip on the proxy page says — one headline that keeps
-/// «the proxy runs» apart from «Telegram is connected through it», from
+/// «the proxy runs» apart from «Telegram's traffic flows through it», from
 /// «Telegram's servers cannot be reached» and from «stopped by a data limit».
+///
+/// The traffic-based chips (working / degraded / checking / reconnecting /
+/// quiet) need history and come from [TgProxyHealth]
+/// (telegram_proxy_health.dart); [TgProxyStatus.chipFor] is the snapshot
+/// rule for a single map and never claims «connected».
 enum TgProxyChip {
   off,
   starting,
 
-  /// the local proxy listens; no Telegram client has connected yet
+  /// the local proxy listens; Telegram has not used it in this run
   proxyRunning,
 
-  /// a Telegram client is connected and the upstream works
+  /// working: bytes come back from Telegram's servers right now
   telegramConnected,
 
-  /// the proxy runs but reaching Telegram's servers fails
+  /// the proxy runs but Telegram's servers cannot be reached (sustained)
   upstreamFailing,
+
+  /// traffic flows but some of Telegram's servers fail
+  degraded,
+
+  /// Telegram attached / a failure just began: too early to tell
+  checking,
+
+  /// after a network (VPN) change or an automatic restart
+  reconnecting,
+
+  /// Telegram used the proxy in this run; nothing moves right now
+  quiet,
 
   /// stopped and held by a Smart Data Manager limit
   blockedByLimit,
@@ -126,7 +143,9 @@ class TgProxyStatus {
   /// `ok` | `failing` | '' (not known yet)
   String get upstream => _str('upstream');
 
-  /// `connected` | `idle` | ''
+  /// `connected` | `idle` | '' — the launcher's «a local connection is
+  /// open» flag. Telegram Desktop opens short-lived connections, so it
+  /// flaps every second: a hint for retries, never proof of traffic.
   String get client => _str('client');
   int get statsUp => _int('statsUp');
   int get statsDown => _int('statsDown');
@@ -167,8 +186,11 @@ class TgProxyStatus {
 
   TgProxyChip get chip => chipFor(this);
 
-  /// The pure chip rule (tested). A quota block wins over everything: the
-  /// proxy is down because of the user's own limit, not because it broke.
+  /// The pure SNAPSHOT chip rule (tested) for one map without history. A
+  /// quota block wins over everything: the proxy is down because of the
+  /// user's own limit, not because it broke. A running proxy is
+  /// «running» (or «servers unreachable» on the upstream flag): whether
+  /// Telegram's traffic flows needs two byte samples — [TgProxyHealth].
   static TgProxyChip chipFor(TgProxyStatus s) {
     if (s.quotaBlocked || s.state == TgProxyState.blocked) return TgProxyChip.blockedByLimit;
     switch (s.state) {
@@ -186,7 +208,6 @@ class TgProxyStatus {
         return TgProxyChip.upstreamFailing;
       case TgProxyState.running:
         if (s.upstream == 'failing') return TgProxyChip.upstreamFailing;
-        if (s.client == 'connected') return TgProxyChip.telegramConnected;
         return TgProxyChip.proxyRunning;
       case TgProxyState.blocked:
         return TgProxyChip.blockedByLimit;

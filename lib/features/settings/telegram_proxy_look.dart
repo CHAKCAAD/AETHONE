@@ -20,6 +20,12 @@ import '../../l10n/app_strings.dart';
         (label: t.tgpChipConnected, color: AethColors.semanticSuccess, icon: Icons.check_circle_rounded),
       TgProxyChip.upstreamFailing =>
         (label: t.tgpChipUpstream, color: AethColors.semanticWarning, icon: Icons.cloud_off_rounded),
+      TgProxyChip.degraded =>
+        (label: t.tgpChipDegraded, color: AethColors.semanticWarning, icon: Icons.cloud_queue_rounded),
+      TgProxyChip.checking => (label: t.tgpChipChecking, color: AethColors.accent, icon: Icons.sync_rounded),
+      TgProxyChip.reconnecting =>
+        (label: t.tgpChipReconnecting, color: AethColors.accent, icon: Icons.sync_problem_rounded),
+      TgProxyChip.quiet => (label: t.tgpChipQuiet, color: AethColors.accent, icon: Icons.send_rounded),
       TgProxyChip.blockedByLimit => (label: t.tgpChipBlocked, color: AethColors.semanticError, icon: Icons.block_rounded),
       TgProxyChip.portConflict =>
         (label: t.tgpChipPortConflict, color: AethColors.semanticError, icon: Icons.settings_ethernet_rounded),
