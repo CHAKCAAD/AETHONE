@@ -1,0 +1,7 @@
+# Runtime deps of the headless tg-ws-proxy v1.12.0 core as imported by
+# aethone_tgproxy.py (see UPSTREAM_NOTES.md, "Dependencies"). Tray/GUI deps
+# (pyperclip, psutil, Pillow, customtkinter, pystray) are NOT imported by the
+# core and are not shipped.
+cryptography==51.0.1      # upstream pins 46.0.5, which has no win_arm64 wheel
+httpx[http2]==0.28.1      # == upstream; imported at module load by proxy/cf_h2.py
+certifi==2026.11.20       # upstream: unpinned; imported by proxy/utils.py
