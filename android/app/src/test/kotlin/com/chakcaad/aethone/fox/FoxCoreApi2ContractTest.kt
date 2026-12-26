@@ -45,7 +45,7 @@ class FoxCoreApi2ContractTest {
         val p = FoxBundledCore.guardianCallProblem(true, 1, "refresh")!!
         assertTrue(p, p.startsWith(FoxFailurePolicy.E_UNSUPPORTED))
         assertTrue(p.contains("core_api 1"))
-        assertNull("an unsupported call is a usage refusal, never a load failure / hold", FoxFailurePolicy.classify(p, false, null))
+        assertFalse("an unsupported call is a usage refusal, never a load failure / hold", FoxFailurePolicy.classify(p, false, null)?.countsTowardHold ?: false)
         assertTrue(FoxBundledCore.guardianCallProblem(true, 0, "take-credential")!!.startsWith(FoxFailurePolicy.E_UNSUPPORTED))
         assertNull(FoxBundledCore.guardianCallProblem(true, 2, "refresh"))
         assertEquals("an unsupported core_api at LOAD is a deterministic load failure", FoxFailure.LOAD_FAILED,

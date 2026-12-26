@@ -48,6 +48,8 @@ class FoxCoreService : Service() {
         const val MSG_STATUS = FoxIpc.MSG_STATUS
         const val MSG_SHUTDOWN = FoxIpc.MSG_SHUTDOWN
         const val MSG_PING = FoxIpc.MSG_PING
+        const val MSG_REFRESH = FoxIpc.MSG_REFRESH
+        const val MSG_TAKE_CREDENTIAL = FoxIpc.MSG_TAKE_CREDENTIAL
         const val KEY_OK = FoxIpc.KEY_OK
         const val KEY_JSON = FoxIpc.KEY_JSON
         const val KEY_ERROR = FoxIpc.KEY_ERROR
@@ -118,7 +120,13 @@ class FoxCoreService : Service() {
         val replyTo = msg.replyTo
         val data = msg.data
         val keys = data?.keySet()?.toSet() ?: emptySet()
-        val config = if (msg.what == MSG_START) data?.getString(KEY_CONFIG) else null
+        // START config / REFRESH request. May hold credentials: validated,
+        // passed to the core, NEVER logged (refusal reasons name fields only).
+        val config = when (msg.what) {
+            MSG_START -> data?.getString(KEY_CONFIG)
+            MSG_REFRESH -> data?.getString(FoxIpc.KEY_REQUEST)
+            else -> null
+        }
         val refusal = FoxIpc.validate(msg.what, msg.sendingUid, Process.myUid(), replyTo != null, keys, config)
         if (refusal != null) {
             Log.w(TAG, "request ${msg.what} refused: $refusal")
@@ -137,7 +145,9 @@ class FoxCoreService : Service() {
         }
         // A link bound while ON must not load or start a core after Fox was
         // turned OFF (fresh read per request; STOP/STATUS/SHUTDOWN stay allowed).
-        if ((msg.what == MSG_LOAD || msg.what == MSG_START) && !FoxFeature.enabledFresh(this)) {
+        // M4 S2: REFRESH can hand the core a new credential and dial Mozilla,
+        // so it is gated like START.
+        if ((msg.what == MSG_LOAD || msg.what == MSG_START || msg.what == MSG_REFRESH) && !FoxFeature.enabledFresh(this)) {
             out.putBoolean(KEY_OK, false)
             out.putString(KEY_ERROR, "${FoxFailurePolicy.E_DISABLED}: Fox feature disabled")
             reply(replyTo!!, msg, out)
@@ -158,6 +168,19 @@ class FoxCoreService : Service() {
                 MSG_STATUS -> {
                     requireLoaded()
                     json(out, FoxNative.nativeStatus())
+                }
+                // M4 S2: api-2 only. FoxNative.refresh/takeCredential refuse
+                // with "E_UNSUPPORTED: ..." on a core_api-1 core without
+                // touching the absent JNI symbol.
+                MSG_REFRESH -> {
+                    requireLoaded()
+                    json(out, FoxNative.refresh(config!!))
+                }
+                MSG_TAKE_CREDENTIAL -> {
+                    requireLoaded()
+                    // the reply holds the refresh token: into the Bundle for
+                    // the (same-uid) caller only, never logged here
+                    json(out, FoxNative.takeCredential())
                 }
                 MSG_SHUTDOWN -> {
                     shuttingDown = true
@@ -192,7 +215,8 @@ class FoxCoreService : Service() {
     }
 
     private fun fail(out: Bundle, code: String?, t: Throwable) {
-        val msg = t.message ?: ""
+        // M4 S2: scrub any credential-shaped JSON a message might quote
+        val msg = FoxRedact.json(t.message) ?: ""
         val c = code ?: if (msg.startsWith("E_")) "" else "${FoxFailurePolicy.E_IPC}: "
         Log.w(TAG, "request failed: ${t.javaClass.simpleName}: $msg")
         out.putBoolean(KEY_OK, false)

@@ -106,7 +106,7 @@ class FoxPocReceiver : BroadcastReceiver() {
         linkedMapOf("session_port" to s?.boundPort?.toLong(), "session_requested_port" to s?.port?.toLong())
     }
 
-    private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to r.json, "error" to r.error)
+    private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to FoxRedact.json(r.json), "error" to FoxRedact.json(r.error)) // M4 S2: never log a credential
 
     private fun run(app: Context, cmd: String, intent: Intent) {
         when (cmd) {

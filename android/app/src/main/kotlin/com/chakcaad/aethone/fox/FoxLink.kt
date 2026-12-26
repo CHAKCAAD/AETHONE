@@ -32,6 +32,11 @@ class FoxLink {
     private var nextId = 1
     private var listenerUp = false
 
+    /// M4 S2: core_api the core loaded in THIS :fox instance reported in its
+    /// LOAD reply; 0 = not loaded here (fresh instance, death, unbind).
+    var coreApi: Int = 0
+        private set
+
     @Synchronized fun onBindRequested(): Boolean {
         if (state == State.BINDING || state == State.BOUND || state == State.LOADED || state == State.RUNNING) return false
         state = State.BINDING
@@ -45,6 +50,7 @@ class FoxLink {
         serviceInstance = instance
         outstanding = null
         listenerUp = false
+        coreApi = 0
         state = State.BOUND
         return generation
     }
@@ -61,6 +67,7 @@ class FoxLink {
         val o = outstanding
         outstanding = null
         listenerUp = false
+        coreApi = 0
         serviceInstance = null
         if (state != State.UNBOUND) state = State.DEAD
         return o
@@ -69,9 +76,15 @@ class FoxLink {
     @Synchronized fun onUnbound() {
         outstanding = null
         listenerUp = false
+        coreApi = 0
         serviceInstance = null
         state = State.UNBOUND
     }
+
+    /// Why [begin] would refuse an api-2-only request right now (null = it
+    /// would not refuse it for that reason). For the client's error text.
+    @Synchronized fun guardianRefusal(op: String): String? =
+        FoxBundledCore.guardianCallProblem(state == State.LOADED || state == State.RUNNING, coreApi, op)
 
     /// Reserves the single request slot. Null = refused (not bound, busy,
     /// unresponsive, or a request that the state does not allow).
@@ -83,7 +96,11 @@ class FoxLink {
             // BOUND again after onConnected, so a START there is refused
             // locally instead of failing with "core not loaded" in :fox.
             State.BOUND -> what == FoxIpc.MSG_LOAD || what == FoxIpc.MSG_PING || what == FoxIpc.MSG_SHUTDOWN
-            State.LOADED, State.RUNNING -> true
+            // M4 S2: REFRESH/TAKE_CREDENTIAL exist only in core_api >= 2 and
+            // only once the core is loaded in this instance; refused locally
+            // otherwise (never sent to an api-1 core).
+            State.LOADED, State.RUNNING ->
+                if (what == FoxIpc.MSG_REFRESH || what == FoxIpc.MSG_TAKE_CREDENTIAL) FoxBundledCore.guardianCapable(coreApi) else true
             else -> false
         }
         if (!allowed) return null
@@ -109,9 +126,13 @@ class FoxLink {
         outstanding = null
         if (!ok) return
         when (o.what) {
-            FoxIpc.MSG_LOAD -> if (state == State.BOUND) state = State.LOADED
+            FoxIpc.MSG_LOAD -> {
+                if (state == State.BOUND) state = State.LOADED
+                coreApi = FoxIpc.loadedApi(json)
+            }
             FoxIpc.MSG_START -> listenerUp = false // must be confirmed by STATUS
-            FoxIpc.MSG_STATUS -> {
+            // a successful refresh reply is a Status of the running session
+            FoxIpc.MSG_STATUS, FoxIpc.MSG_REFRESH -> {
                 listenerUp = FoxIpc.statusListening(json)
                 if (state == State.LOADED || state == State.RUNNING) state = if (listenerUp) State.RUNNING else State.LOADED
             }
@@ -121,6 +142,7 @@ class FoxLink {
             }
             FoxIpc.MSG_SHUTDOWN -> {
                 listenerUp = false
+                coreApi = 0
                 state = State.UNBOUND
             }
         }
@@ -147,6 +169,10 @@ object FoxIpc {
     const val MSG_STATUS = 4
     const val MSG_SHUTDOWN = 5
     const val MSG_PING = 6
+    /// M4 S2 (core_api 2): FoxRefresh(request) → Status JSON.
+    const val MSG_REFRESH = 7
+    /// M4 S2 (core_api 2): FoxTakeCredential() → the only reply with a secret.
+    const val MSG_TAKE_CREDENTIAL = 8
 
     const val KEY_OK = "ok"
     const val KEY_JSON = "json"
@@ -154,10 +180,27 @@ object FoxIpc {
     const val KEY_CONFIG = "config"
     const val KEY_PID = "pid"
     const val KEY_INSTANCE = "instance"
+    /// M4 S2: the FoxRefresh request JSON (MSG_REFRESH only).
+    const val KEY_REQUEST = "request"
 
-    const val MAX_CONFIG_CHARS = 4096
+    /// M4 S2: api-2 configs carry FxA tokens of up to 4096 chars each
+    /// (refresh + head-start access token) plus resolvers etc.; 16 KiB keeps
+    /// a bound far below the Binder transaction limit. (api 1: 4096.)
+    const val MAX_CONFIG_CHARS = 16_384
+    const val MAX_REQUEST_CHARS = 16_384
 
-    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_PING
+    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_TAKE_CREDENTIAL
+
+    /// core_api from a LOAD reply ({"version":..,"api":N,..}); 0 = unknown.
+    fun loadedApi(json: String?): Int {
+        val m = try {
+            json?.let { MiniJson.parse(it, 2) as? Map<*, *> }
+        } catch (_: Exception) {
+            null
+        } ?: return 0
+        val a = m["api"] as? Long ?: return 0
+        return if (a in 1..1000) a.toInt() else 0
+    }
 
     /// Server-side gate for every incoming Message. Returns null when
     /// acceptable, else the refusal reason.
@@ -166,33 +209,50 @@ object FoxIpc {
     ///  * a reply Messenger is required;
     ///  * known request code only;
     ///  * START needs a bounded config that is a JSON object listening on
-    ///    127.0.0.1 with non-empty credentials; nothing else carries data,
-    ///    and NO request may carry a file path (the service loads only the
-    ///    bundled library, by name, from nativeLibraryDir).
+    ///    127.0.0.1 with non-empty credentials; M4 S2: optionally
+    ///    `mode` direct|guardian and, for guardian only, a `guardian` object
+    ///    with exactly one of refresh_token/session_token and the optional
+    ///    CORE-API-2 §3 fields within their bounds ([FoxConfigRules]);
+    ///    unknown keys at any level are refused;
+    ///  * REFRESH needs a bounded request ([FoxConfigRules.refreshProblem]);
+    ///  * nothing else carries data, and NO request may carry a file path
+    ///    (the service loads only the bundled library, by name, from
+    ///    nativeLibraryDir).
+    /// [config] is the payload of the request: the START config or the
+    /// REFRESH request. Reasons never contain a value from it.
     fun validate(what: Int, sendingUid: Int, myUid: Int, hasReplyTo: Boolean, dataKeys: Set<String>, config: String?): String? {
         if (sendingUid == -1 || sendingUid != myUid) return "caller uid refused"
         if (!hasReplyTo) return "no reply messenger"
         if (!isKnownRequest(what)) return "unknown request $what"
-        val allowedKeys = if (what == MSG_START) setOf(KEY_CONFIG) else emptySet()
+        val allowedKeys = when (what) {
+            MSG_START -> setOf(KEY_CONFIG)
+            MSG_REFRESH -> setOf(KEY_REQUEST)
+            else -> emptySet()
+        }
         if (!allowedKeys.containsAll(dataKeys)) return "unexpected request data"
         if (what == MSG_START) {
             val c = config ?: return "no config"
             if (c.length > MAX_CONFIG_CHARS) return "config too large"
-            val m = try {
-                MiniJson.parse(c, 2) as? Map<*, *>
-            } catch (_: Exception) {
-                null
-            } ?: return "config not a JSON object"
-            if (m["listen_host"] != "127.0.0.1") return "listen_host must be 127.0.0.1"
-            val port = m["listen_port"] as? Long ?: return "listen_port"
-            if (port < 0 || port > 65535) return "listen_port"
-            if ((m["socks_username"] as? String).isNullOrEmpty() || (m["socks_password"] as? String).isNullOrEmpty()) return "credentials required"
-            if (m.keys.any { it !in setOf("listen_host", "listen_port", "socks_username", "socks_password") }) return "unknown config key"
+            val m = parseObject(c) ?: return "config not a JSON object"
+            return FoxConfigRules.startProblem(m)
+        }
+        if (what == MSG_REFRESH) {
+            val c = config ?: return "no request"
+            if (c.length > MAX_REQUEST_CHARS) return "request too large"
+            val m = parseObject(c) ?: return "request not a JSON object"
+            return FoxConfigRules.refreshProblem(m)
         }
         return null
     }
 
-    /// M3.2 port contract (core_api 1, internal/host): a successful START
+    // depth 4: config → guardian → credential / transports → values
+    private fun parseObject(c: String): Map<*, *>? = try {
+        MiniJson.parse(c, 4) as? Map<*, *>
+    } catch (_: Exception) {
+        null
+    }
+
+    /// M3.2 port contract (core_api 1 and 2, internal/host): a successful START
     /// reply names the address the core REALLY bound in "listen". That port
     /// is the only one a client may dial:
     ///  * listen must be 127.0.0.1:N with N in 1..65535;

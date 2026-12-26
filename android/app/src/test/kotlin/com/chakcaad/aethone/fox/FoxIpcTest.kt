@@ -25,7 +25,8 @@ class FoxIpcTest {
 
     @Test fun malformedRequestsRefused() {
         assertNotNull(v(reply = false))
-        assertNotNull(v(what = 0)); assertNotNull(v(what = 7)); assertNotNull(v(what = -5))
+        assertNotNull(v(what = 0)); assertNotNull(v(what = 9)); assertNotNull(v(what = -5))
+        assertNotNull("refresh needs its request", v(what = FoxIpc.MSG_REFRESH))
         assertNotNull("no path/extra data accepted", v(FoxIpc.MSG_LOAD, keys = setOf("path")))
         assertNotNull(v(FoxIpc.MSG_START, keys = setOf(FoxIpc.KEY_CONFIG, "path"), config = cfg))
         assertNotNull(v(FoxIpc.MSG_START, keys = setOf(FoxIpc.KEY_CONFIG), config = null))

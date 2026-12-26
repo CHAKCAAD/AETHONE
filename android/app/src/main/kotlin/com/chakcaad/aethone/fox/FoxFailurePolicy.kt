@@ -22,10 +22,22 @@ enum class FoxFailure {
     SYSTEM_KILL,
     /// The health check could not complete because the network timed out.
     NETWORK_TIMEOUT,
-    /// Mozilla control plane / account / quota problems (future protocol): the core works.
+    /// Mozilla control plane / account / quota problems: the core works.
     CONTROL_PLANE,
+    /// core_api 2 E_AUTH: FxA/Guardian refused the credential → re-sign-in.
     AUTH,
+    /// core_api 2 E_QUOTA: Guardian quota exhausted (reply carries reset_at).
     QUOTA,
+    /// core_api 2 E_REGION: HTTP 451 unavailable_in_region.
+    REGION,
+    /// core_api 2 E_UPSTREAM: network/TLS/proxy/5xx/timeouts beyond the core.
+    UPSTREAM,
+    /// core_api 2 E_CONFIG / E_STATE, and E_UNSUPPORTED: the app asked for
+    /// something invalid or out of order — an app/usage bug, not a core fault.
+    USAGE;
+
+    /// M4 S2: only these count toward the crash-loop hold (FoxCoreHealth).
+    val countsTowardHold: Boolean get() = this == LOAD_FAILED || this == NATIVE_CRASH
 }
 
 object FoxFailurePolicy {
@@ -54,6 +66,27 @@ object FoxFailurePolicy {
     /// The main process holds Fox off for this app build (crash loop guard).
     const val E_HELD = "E_HELD"
 
+    // M4 S2 — codes the core_api-2 core itself returns in `error_code` /
+    // `last_error.code` (CORE-API-2 §6). None of them is a core fault.
+    const val E_CONFIG = "E_CONFIG"
+    const val E_AUTH = "E_AUTH"
+    const val E_QUOTA = "E_QUOTA"
+    const val E_REGION = "E_REGION"
+    const val E_UPSTREAM = "E_UPSTREAM"
+    const val E_STATE = "E_STATE"
+
+    /// Class of one bare code (no ": detail"). Null = not a classified failure.
+    fun classifyCode(code: String): FoxFailure? = when (code.trim()) {
+        E_LOAD, E_API, E_NO_CORE, E_START -> FoxFailure.LOAD_FAILED
+        E_NET_TIMEOUT -> FoxFailure.NETWORK_TIMEOUT
+        E_AUTH -> FoxFailure.AUTH
+        E_QUOTA -> FoxFailure.QUOTA
+        E_REGION -> FoxFailure.REGION
+        E_UPSTREAM -> FoxFailure.UPSTREAM
+        E_CONFIG, E_STATE, E_UNSUPPORTED -> FoxFailure.USAGE
+        else -> null
+    }
+
     /// Maps a failed health-check step to a failure class.
     /// [serviceDied] = the :fox process died while the request was in flight;
     /// [exitIsNativeCrash] = ApplicationExitInfo said REASON_CRASH_NATIVE /
@@ -63,13 +96,21 @@ object FoxFailurePolicy {
             return if (exitIsNativeCrash == false) FoxFailure.SYSTEM_KILL else FoxFailure.NATIVE_CRASH
         }
         val e = error ?: return null
-        return when {
-            e.startsWith(E_LOAD) || e.startsWith(E_API) || e.startsWith(E_NO_CORE) || e.startsWith(E_START) -> FoxFailure.LOAD_FAILED
-            e.startsWith(E_NET_TIMEOUT) -> FoxFailure.NETWORK_TIMEOUT
-            // timeouts of the IPC itself mean the core hung: treated like a crash
-            e == "timeout" -> FoxFailure.NATIVE_CRASH
-            else -> null // IPC/usage errors (not bound, busy, disabled, restart required) are not the core's fault
-        }
+        // timeouts of the IPC itself mean the core hung: treated like a crash
+        if (e == "timeout") return FoxFailure.NATIVE_CRASH
+        // M4 S2: match the exact code before ":" (E_STATE must never be read
+        // as E_START). IPC/usage errors (not bound, busy, disabled, restart
+        // required, held) are not the core's fault ⇒ null.
+        return classifyCode(e.substringBefore(':'))
+    }
+
+    /// Class of a core reply: the transport error, else the core's own
+    /// `error_code` (failed reply) from its Status JSON.
+    fun classifyReply(error: String?, json: String?, serviceDied: Boolean, exitIsNativeCrash: Boolean?): FoxFailure? {
+        classify(error, serviceDied, exitIsNativeCrash)?.let { return it }
+        if (serviceDied || error != null) return null
+        val st = FoxCoreStatus.parse(json) ?: return null
+        return if (st.ok) null else st.failure()
     }
 }
 
@@ -104,6 +145,9 @@ class FoxCoreHealth(private val file: File, private val buildKey: String) {
     /// Records [f]; returns the record after it.
     @Synchronized fun report(f: FoxFailure): Record {
         val r = record()
+        // M4 S2: AUTH/QUOTA/REGION/UPSTREAM/USAGE/CONTROL_PLANE, system kills
+        // and network timeouts never count ([FoxFailure.countsTowardHold]).
+        if (!f.countsTowardHold) return r
         val n = when (f) {
             FoxFailure.LOAD_FAILED -> r.copy(loadFailures = r.loadFailures + 1)
             FoxFailure.NATIVE_CRASH -> r.copy(crashes = r.crashes + 1)

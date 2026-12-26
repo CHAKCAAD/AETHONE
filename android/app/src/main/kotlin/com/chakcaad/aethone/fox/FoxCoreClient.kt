@@ -32,7 +32,11 @@ import java.util.concurrent.locks.ReentrantLock
 /// shows the loopback listener up. Nothing here touches the VPN service or
 /// any other protocol.
 class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
-    data class Reply(val ok: Boolean, val json: String?, val error: String?, val pid: Int, val serviceDied: Boolean = false)
+    data class Reply(val ok: Boolean, val json: String?, val error: String?, val pid: Int, val serviceDied: Boolean = false) {
+        /// M4 S2: a reply may carry a credential (TAKE_CREDENTIAL) — never
+        /// print it, whatever logs this object.
+        override fun toString() = "Reply(ok=$ok, json=${FoxRedact.json(json)}, error=${FoxRedact.json(error)}, pid=$pid, serviceDied=$serviceDied)"
+    }
 
     companion object {
         /// FoxRetire.FALLBACK_MS plus margin: the longest a retiring :fox may live.
@@ -303,11 +307,23 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
             link.complete(o, ok, json)
             val pid = b.getInt(FoxIpc.KEY_PID, -1)
             if (pid > 0) lastFoxPid = pid
-            return Reply(ok, json, b.getString(FoxIpc.KEY_ERROR), pid)
+            return Reply(ok, json, b.getString(FoxIpc.KEY_ERROR) ?: coreError(ok, what, json), pid)
         } finally {
             slot = null
             callLock.unlock()
         }
+    }
+
+    /// M4 S2: a core reply with ok:false and no transport error carries its
+    /// own `error_code` (CORE-API-2 §6); lift it to "E_X: message" so the
+    /// failure policy sees it. Never for TAKE_CREDENTIAL's secret-bearing
+    /// JSON beyond its code; the core already redacts messages.
+    private fun coreError(ok: Boolean, what: Int, json: String?): String? {
+        if (ok) return null
+        if (what == FoxIpc.MSG_TAKE_CREDENTIAL) return FoxTakenCredential.parse(json).error
+        val st = FoxCoreStatus.parse(json) ?: return null
+        val code = st.errorCode?.takeIf { it.startsWith("E_") && it.length <= 32 } ?: return null
+        return "$code: ${FoxRedact.json(st.error ?: "failed")!!.take(300)}"
     }
 
     /// Loads the bundled core in :fox. E_RESTART_REQUIRED cannot normally
@@ -352,7 +368,10 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
             val l = load()
             if (!l.ok) return l
         }
-        val r = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) })
+        // M4 S2: guardian START blocks in the core up to start_timeout_ms.
+        // An api-1 core cannot run a guardian session: refuse locally.
+        if (session.guardian != null) link.guardianRefusal("guardian start")?.let { return Reply(false, null, it, -1) }
+        val r = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) }, session.startIpcTimeoutMs())
         if (!r.ok) return r
         return when (val b = FoxIpc.boundPort(session.port, r.json)) {
             is FoxIpc.Bound.Port -> {
@@ -373,6 +392,28 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
     fun status() = call(FoxIpc.MSG_STATUS)
     fun ping() = call(FoxIpc.MSG_PING)
+
+    /// M4 S2 — FoxRefresh (core_api 2, guardian session; CORE-API-2 §5).
+    /// Refused locally with E_UNSUPPORTED when the loaded core is api 1, or
+    /// E_IPC when no core is loaded in this :fox. The request may hold a
+    /// credential: it travels in the Bundle only.
+    fun refresh(request: FoxRefreshRequest): Reply {
+        link.guardianRefusal("refresh")?.let { return Reply(false, null, it, -1) }
+        return call(FoxIpc.MSG_REFRESH, Bundle().apply { putString(FoxIpc.KEY_REQUEST, request.toJson()) }, request.ipcTimeoutMs())
+    }
+
+    /// M4 S2 — FoxTakeCredential (core_api 2): the newest refresh token the
+    /// core holds, for the caller to seal into the vault. Same local refusal
+    /// as [refresh]. The result's toString is redacted.
+    fun takeCredential(): FoxTakenCredential {
+        link.guardianRefusal("take-credential")?.let { return FoxTakenCredential.failed(it) }
+        val r = call(FoxIpc.MSG_TAKE_CREDENTIAL)
+        if (r.json == null) return FoxTakenCredential.failed(r.error ?: "${FoxFailurePolicy.E_IPC}: no reply")
+        return FoxTakenCredential.parse(r.json)
+    }
+
+    /// core_api of the core loaded in the current :fox (0 = none loaded).
+    fun coreApi(): Int = link.coreApi
 
     /// Ends the :fox process (the only way to unload a Go core). Graceful:
     /// the service closes the listener before it exits.
@@ -448,7 +489,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         if (last.ok) {
             runCatching { health.markHealthy() }
         } else {
-            val failure = FoxFailurePolicy.classify(last.error, last.serviceDied, if (last.serviceDied) lastExitWasCrash() else null)
+            val failure = FoxFailurePolicy.classifyReply(last.error, last.json, last.serviceDied, if (last.serviceDied) lastExitWasCrash() else null)
             if (failure != null) runCatching { health.report(failure) }
         }
         return last
