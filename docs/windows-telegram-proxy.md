@@ -31,8 +31,11 @@ process-wide job), then resumed. Exactly two handles are inherited
 and the read end of a stdin pipe.
 
 Command line: `--host 127.0.0.1 --port P --secret <32 hex> --aethone-control
-stdin [--dc-ip DC:IP …] --no-cfproxy --no-h2 [--verbose]`.
-The fixed flags come from `tgproxy::FixedFlags()`. The secret appears only on
+stdin [--dc-ip DC:IP …] [--verbose]`.
+`tgproxy::FixedFlags()` is empty since the CF fallback addendum (§2a): native
+no longer passes `--no-cfproxy --no-h2`, so the launcher's Cloudflare-fronted
+fallback and its H2 media path are on. Both flags are still real launcher
+switches for manual or diagnostic runs. The secret appears only on
 the child's command line, which is wiped from memory after `CreateProcessW`.
 It never appears in a log line, status, or event.
 
@@ -40,7 +43,10 @@ It never appears in a log line, status, or event.
 physical IPv4 interface (`winnet::PhysicalIfIndexV4()` = the same
 `BestPhysicalIndex` the bypass relay pins to), on a net-watcher event, and
 after a resume from sleep. Resume is detected when the gap between
-`GetTickCount64` and `QueryUnbiasedInterruptTime` grows. `SHUTDOWN` starts a
+`GetTickCount64` and `QueryUnbiasedInterruptTime` grows. Each `IFINDEX` is
+followed by `DNS <ip> [<ip>...]`, the IPv4 DNS servers of that same
+interface (§2a, CF DNS); `DNS` is also sent when only the servers change.
+The spawn command line carries them as repeated `--dns`. `SHUTDOWN` starts a
 graceful stop. Closing stdin (EOF) tells the child that the parent is gone,
 so an orphan exits at once.
 
@@ -68,14 +74,22 @@ again natively before they reach the log.
   crash.
 - **Stop**: `SHUTDOWN`, a 2 s grace period, then `TerminateProcess`. Closing
   the job reaps anything left over.
-- **Ports**: a fixed port is used exactly. If it is busy, the state is
-  `port-conflict`; the proxy never silently moves. With port 0 (auto) the
-  order is: the last auto-chosen port (so a saved Telegram link stays valid),
-  then 1443, then an OS-chosen free loopback port.
+- **Ports**: the default is a **fixed 1443** (2026-12-26). A fixed port is
+  used exactly. If it is busy, the state is `port-conflict`, the proxy never
+  silently moves, and the UI offers "change port" (`tgProxyConfig {port}`).
+  Port 0 (auto) is still accepted, but **only as an explicit choice**. With
+  auto, the order is: the last auto-chosen port (so a saved Telegram link
+  stays valid), then 1443, then an OS-chosen free loopback port. Why keep
+  auto: the Flutter settings page already shows `configPort 0` as
+  "automatic", so dropping it would break that control. Migration:
+  `config.tsv` gains an `M 1` line. A version-1 file without it was written
+  when auto was the untouched default, so its `P 0` loads as 1443. With
+  `M 1`, `P 0` is an explicit auto and is kept. Older builds keep `M` as an
+  unknown line, so there is no version bump and a downgrade is safe.
 
 **Persistence**: `<filesDir>\tgproxy\config.tsv` is a versioned header with an
 FNV-1a checksum and an atomic replace, the `sdm_config` style. It holds
-enabled / port / last auto port / dc-ips / verbose. The secret is stored as
+enabled / port / last auto port / port mode (`M`) / dc-ips / verbose. The secret is stored as
 the hex of a **DPAPI** blob (`CryptProtectData`, user scope,
 `CRYPTPROTECT_LOCAL_MACHINE` off). Unknown lines from a newer minor build are
 kept and written back. A newer version or a corrupt file is set aside, never
@@ -88,9 +102,11 @@ rotate at 1 MiB, with 3 files in total (`.log`, `.log.1`, `.log.2`).
 
 1. **Primary (pinned egress)**: the proxy pins each upstream IPv4 socket to
    the physical interface (`IP_UNICAST_IF`, index from `IFINDEX`). It dials
-   only literal Telegram DC IPs (`--no-cfproxy`, no refresh / update checks),
-   so it needs no DNS (zeptun's fake-IP DNS is never involved), and IPv6
-   upstream is off. With the VPN on, the TUN's 0/1 + 128/1 routes do not
+   literal Telegram DC IPs, plus (CF fallback, §2a) allow-listed
+   Cloudflare-fronted hostnames that resolve to Cloudflare IPv4 only. There
+   are no refresh / update checks, and IPv6 upstream is off. The DC path needs no DNS. The CF path
+   resolves its names itself on pinned sockets (physical DNS, then DoH),
+   never through the OS resolver; see §2a. With the VPN on, the TUN's 0/1 + 128/1 routes do not
    capture a socket pinned to another interface. This is the same mechanism
    the bypass relay and `lantern.exe --bypass-physical` use. With index 0
    the proxy dials unpinned.
@@ -105,6 +121,141 @@ rotate at 1 MiB, with 3 files in total (`.log`, `.log.1`, `.log.2`).
    tunnel. Every other app decides exactly as before (tested against the same
    rules without the list). The cost: `NeedsApp()` turns true, so TUN flows
    pay the owner lookup while TGP is enabled.
+
+## 2a. CF fallback addendum (2026-12-26)
+
+**Why.** A user on Windows in Iran had the proxy running, but every Telegram
+DC was unreachable: `WS pool refill failed for DC2/DC4`, `TCP fallback to
+149.154.x:443 failed: ConnectionRefusedError(… 1225)`, `DCn no fallback
+available`, and stats `up=0 down=0`. Telegram's IPs are blocked there. Upstream's
+answer is the Cloudflare-fronted fallback: WSS (or HTTP/2 for media) to
+`kws<N>.<domain>`, where `<domain>` is a Cloudflare-proxied domain run by
+third parties that relays to Telegram. The launcher used to force
+`--no-cfproxy --no-h2` and allow literal DC IPs only, which removed that
+path. The user approved turning it on.
+
+**What changed.**
+- The launcher turns on the CF proxy fallback and CF H2 media by default.
+  `--no-cfproxy` (both off) and `--no-h2` (H2 off) are real switches; native
+  passes neither.
+- These stay off: CF worker domains, Fake TLS, the GitHub domain-list
+  refresh (start and hourly; `start_cfproxy_domain_refresh`,
+  `refresh_cfproxy_domains`, `_fetch_cfproxy_domain_list` and
+  `build_github_opener` are all replaced), and the link-host probe.
+- The domain pool is seeded explicitly with
+  `balancer.update_domains_list(config.CFPROXY_DEFAULT_DOMAINS)`. That is
+  the list baked into the pinned commit `3fc8b9ee`: 20 `*.co.uk` domains,
+  whose sha256 a test pins.
+- **Allow-list (DialGuard)**: in addition to literal DC IPv4s, a hostname
+  must fully match `^(?:kws\d{1,4}(?:-1)?\.)?<base>$` (case-insensitive),
+  where `<base>` is in the baked list. The port must be 443 (TLS) or 80
+  (upstream's no-TLS retry). Every other hostname is refused without a DNS
+  lookup, and the refusal is logged with its reason.
+- **Cloudflare-range filter**: the hostname is resolved by the launcher's
+  own DNS client (A records only; see "CF DNS" below). Only answers inside Cloudflare's published IPv4 ranges are dialled. The
+  ranges are hard-coded from cloudflare.com/ips-v4 as of 2026-12-26: 15
+  CIDRs. Any other answer is refused and logged. That covers a poisoned answer
+  such as Iran's `10.10.34.x`, a fake-ip answer `198.18/15` (logged with its
+  own reason), IPv6, and anything else. Acceptable IPs are tried in order,
+  each on a new socket pinned with `IP_UNICAST_IF` before `connect`. TLS
+  SNI is the hostname, never the IP, and certificates are fully verified
+  (upstream `create_ssl_context()`, `check_hostname=True`).
+- **Events**: CF WSS dials are counted by the existing `RawWebSocket.connect`
+  hook (handshake level, dc from `kwsN`). CF H2 dials are counted by
+  DialGuard (TLS-connect level, dc from `kwsN`). A context variable keeps a
+  dial from being counted twice.
+
+**CF DNS (2026-12-26, second change): the launcher resolves CF names
+itself.** The first version used the OS resolver (Dnscache). That made the CF
+fallback dead exactly where it is needed: with the AETHONE VPN connected,
+zeptun's `[dns] fake_ip + hijack` makes Dnscache answer every name from
+`198.18/15` (refused by the range filter), and during a Kill Switch hold
+Dnscache's own queries are not the proxy image's, so the guard blocks them.
+Now `CfResolver` in the launcher resolves the allow-listed names, A records
+only, on sockets pinned with the same `Pinner` (`IP_UNICAST_IF`, the
+`IFINDEX` interface) as the dials:
+
+1. **Physical DNS, UDP 53.** Native reads the IPv4 DNS servers of the
+   interface whose index it already sends (`GetAdaptersAddresses`
+   `FirstDnsServerAddress` for that `IfIndex`,
+   `winnet::DnsServersV4Of`). It drops loopback, `0/8`, link-local, fake-ip
+   `198.18/15`, multicast/reserved/broadcast, and every address of the
+   Wintun adapter (its unicast and DNS addresses), keeps at most 8
+   (`FilterDnsServers`), and passes them as `--dns` at spawn and as
+   `DNS <ip> ...` on stdin (with `IFINDEX`, and whenever they change).
+   The launcher queries all of them in parallel: random 16-bit ID, random
+   source port, 2 s; it checks ID, QR, opcode, RCODE and that the question
+   echoes the query; it ignores a stray ID and keeps waiting; it follows a
+   CNAME chain to the A records; on TC it retries on a pinned TCP 53 socket.
+2. **DoH fallback.** When no physical server gives a Cloudflare address
+   (timeout, error, NXDOMAIN, or poisoned/fake-ip answers), it uses
+   RFC 8484 GET (`/dns-query?dns=<base64url>`, `application/dns-message`)
+   to the literal IPs `1.1.1.1`, then `1.0.0.1`, on 443. That is a pinned TCP
+   socket, TLS with SNI `cloudflare-dns.com`, the certificate verified
+   against the certifi bundle (hostname checked, TLS ≥ 1.2), 5 s per
+   endpoint. These two `(ip, 443)` pairs are the only literal non-DC
+   destinations in the process, and only the resolver can open them:
+   `DialGuard.create_connection` still refuses `1.1.1.1` / `1.0.0.1` for
+   upstream code.
+3. **OS resolver** only when neither source is configured. DoH is on by
+   default on Windows (and whenever `--dns` is given; `--doh` / `--no-doh`
+   override), so on Windows the OS resolver is never used. The Linux tests
+   and smoke without flags still use it.
+
+A source whose answers hold no Cloudflare IPv4 counts as failed and the next
+one is tried. If every source answers only with non-Cloudflare addresses,
+those reach DialGuard, which refuses and logs them as before (fake-ip with
+its own reason). Answers holding a Cloudflare address are cached by TTL,
+clamped to 60 s … 1 h. Concurrent lookups of one name share one query. When
+every physical server times out, UDP is skipped for 30 s (straight to DoH)
+until the next `DNS` line.
+
+What works where:
+
+| situation | physical DNS (UDP 53) | DoH 1.1.1.1/1.0.0.1 (TCP 443) |
+|---|---|---|
+| VPN off, no hold | yes | yes |
+| AETHONE VPN connected | **blocked**: zeptun's strict-route WFP sublayer blocks remote port 53 for every image it does not permit, and the proxy is deliberately not an `allow_app` (§3). Times out after 2 s, then UDP is skipped for 30 s | yes (pinned to the physical NIC; zeptun only blocks port 53 and IPv6) |
+| Kill Switch hold (no TUN, no zeptun) | yes (the guard's TGP permit is app-path only) | yes |
+| Kill Switch armed + VPN connected | blocked by zeptun as above | yes |
+
+So with the VPN on, the CF fallback runs on DoH. The first cold lookup after
+connecting pays the 2 s UDP timeout once; later lookups go straight to DoH
+for 30 s at a time, and answers are cached.
+
+**Iran.** ISP resolvers poison blocked names (`10.10.34.x`). Such answers are
+refused and DoH is tried. If the ISP also blocks or resets `1.1.1.1` /
+`1.0.0.1` on 443, the CF fallback works only if the ISP's DNS answers the
+baked CF domains truthfully. Those domains are obscure `*.co.uk` names
+that may not be on a block list, but nothing guarantees it. With the VPN
+on, UDP 53 is blocked locally by zeptun (above), so in that state the only
+DNS path is DoH. The DC literal path needs no DNS and is unchanged.
+
+**Kill Switch and routing.** The guard's TGP permit is an `ALE_APP_ID`
+exact-path permit with no remote-address condition (`guard_plan.cpp`, rows
+of weight 14). It therefore already covers connections from the proxy image
+to Cloudflare destinations; no guard change is needed. Forced-direct
+(`routing::Policy`) is per image, so it also applies to CF flows that would
+enter the TUN. As before, no zeptun `allow_app` is added.
+
+**Privacy.** With the CF fallback, Telegram traffic, which is still MTProto
+end-to-end encrypted, can pass through Cloudflare and through Workers or
+origins behind the **third-party domains on upstream's baked list**. AETHONE
+does not run these domains. Their operators and Cloudflare can see the
+user's IP, timing and volume, and which DC is used (`kwsN`). On upstream's
+port-80 retry they also see the obfuscated MTProto stream without TLS. The
+DNS lookups for these names go to the physical adapter's DNS servers
+(normally the ISP's or the router's, which then see them) or, as fallback,
+to Cloudflare's DoH resolver (1.1.1.1 / 1.0.0.1, which sees them over TLS;
+the ISP sees a TLS connection to 1.1.1.1 with SNI `cloudflare-dns.com`). `--no-cfproxy` turns all of this off.
+
+**Limitation: the list is frozen at the pinned commit.** The runtime
+refresh from GitHub stays off on purpose (no third-party network fetch, and
+a reviewed list). When baked domains die or get blocked, the CF fallback
+degrades until the next upstream bump. That bump re-reviews the list,
+because the sha256 test fails. The Cloudflare ranges are also hard-coded.
+If Cloudflare adds a range, answers inside it are refused until the
+constant is updated.
 
 ## 3. Kill Switch exemption
 
@@ -122,10 +273,19 @@ Why this is acceptable: the user enabled the subsystem explicitly, and only
 one binary is exempt (exact path, under admin-writable Program Files, onedir
 so the path is stable). The proxy dials only Telegram DCs over a pinned
 socket, so a Kill Switch hold (reconnect, no TUN) does not cut Telegram. That
-is the point of a VPN-independent Telegram path. Consequences:
+is the point of a VPN-independent Telegram path. The proxy also dials the
+allow-listed Cloudflare-fronted fallback hosts (§2a). The permit has no
+remote-address, protocol or port condition (`guard_plan.cpp` rows of weight
+14 carry only `ALE_APP_ID`, on connect and recv/accept, v4 and v6;
+`guard_lifecycle_test` asserts it). It therefore also covers the
+launcher's own CF DNS: UDP 53 (and TCP 53) to the physical DNS servers and
+TCP 443 to the DoH IPs. No guard change was needed. Consequences:
 
 - No zeptun `allow_app` is added. That would be a hard permit, which defeats
-  the quota block, and it is not needed: no DNS, no IPv6.
+  the quota block. It is also not needed for the Kill
+  Switch: there is no IPv6, and CF-fallback DNS is the proxy's own traffic.
+  The price: with the VPN connected, zeptun's strict-route filter blocks the
+  proxy's UDP 53 to the physical DNS, so CF DNS uses DoH on 443 then (§2a).
 - The listener is 127.0.0.1 and requires the random per-install secret.
   Without the secret, a local program cannot use the proxy to get around the
   Kill Switch.
@@ -212,7 +372,7 @@ add it to the scope (`sdmSetScope`, an explicit user act; Flutter side).
 | `tgProxyStatus` | – | status map |
 | `tgProxySetEnabled` | `enabled: bool` | status map (+`error` if `enabled` is missing) |
 | `tgProxyRestart` | – | status map |
-| `tgProxyConfig` | `port?: int` (absent = keep, 0 = auto), `regenerateSecret?: bool` | status map (+`error` on a refused change) |
+| `tgProxyConfig` | `port?: int` (absent = keep, 0 = auto, explicit only; default 1443), `regenerateSecret?: bool` | status map (+`error` on a refused change) |
 | `tgProxySecret` | – | `{secret}` |
 | `tgProxyOpenTelegram` | – | `{ok, error?}` |
 | `tgProxyReadLog` | `maxLines` (default 200, max 5000) | `{lines:[…]}` (redacted) |
@@ -231,18 +391,26 @@ Pure parts, host-tested with the CI flags (ASan/UBSan, `-Wconversion
 
 | suite | before → after |
 |---|---|
-| `telegram_proxy_text_test` (new) | 259 |
+| `telegram_proxy_text_test` (new) | 259 → 286 (CF addendum: no fixed flags, fixed-1443 default + `M` migration) → 329 (CF DNS: `--dns`, `DNS` line, server filter) |
 | `sdm_policy_test` (kSidecar any path, gates, release) | 73 → 140 |
 | `sdm_controller_test` (VPN off, restart, v1 file, concurrent) | 228 → 259 |
 | `route_policy_test` (forced-direct first, others unchanged, live) | 111 → 140 |
-| `guard_lifecycle_test` (own image, live reconfigure, hold kept) | 81 → 107 |
+| `guard_lifecycle_test` (own image, live reconfigure, hold kept) | 81 → 107 → 108 (TGP permit is app-path only) |
 
 `telegram_proxy_text_test` runs in `scripts/check_proxy_text.sh` and the SDM
 S3.6–S3.8 workflow (g++ and MSVC).
 
+Launcher (Python, `native/tgproxy/tests`): 44 → 78 (`test_cf_dns.py`: DNS
+wire format, ID/RCODE/QR/question checks, fake-ip and poisoned answers,
+physical DNS before the OS resolver, DoH on UDP timeout, certificate
+checks, TCP retry on TC, TTL cache, pinning, `DNS` line, `--dns`).
+
 The Win32 half cannot be run off Windows. It was syntax-checked with
 mingw-w64 (`-Wall -Wextra -Wconversion -Wshadow -Werror`). MSVC `/W4 /WX`
 and runtime behaviour on a real Windows host are **not tested** yet.
+The CF DNS change (`telegram_proxy_windows.cpp`, `windows_net.cpp`) was
+compiled with zig's mingw target (`-target x86_64-windows-gnu -Wall -Wextra
+-Wconversion -Wshadow -Werror`, both files clean).
 
 ## 9. Limitations and open risks
 
@@ -259,7 +427,19 @@ and runtime behaviour on a real Windows host are **not tested** yet.
   old path stay listed but do not match. This is the existing model's
   limitation for every app.
 - **A fixed port that stays busy** ends in `port-conflict` after the
-  crash-loop cap. Auto mode avoids this.
+  crash-loop cap. Since 1443 is now the default, a machine where 1443 is
+  taken starts in `port-conflict` until the user changes the port (or picks
+  auto).
+- **CF fallback** (§2a): its DNS no longer depends on the OS resolver, so
+  it works with the VPN on (via DoH: zeptun blocks the proxy's UDP 53) and
+  during a Kill Switch hold. Residual risk: where `1.1.1.1` / `1.0.0.1`
+  on 443 are blocked **and** the ISP's DNS poisons the baked CF domains,
+  the CF fallback has no DNS and is unavailable (with the VPN on, only
+  DoH is possible, so a DoH block alone is enough). It also relies on
+  third-party domains frozen at the pin, and on hard-coded Cloudflare ranges.
+  The runtime path (Windows sockets, `IP_UNICAST_IF` on UDP, zeptun's port
+  53 block) is not proven on a real host.
 - **The Kill Switch exemption is deliberate**: while TGP is enabled, Telegram
   traffic leaves through the physical NIC even during a Kill Switch hold. Only
-  Telegram DCs are reachable through it, and only with the secret.
+  Telegram DCs and the allow-listed CF hosts that resolve to Cloudflare are
+  reachable through it, and only with the secret.

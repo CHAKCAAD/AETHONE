@@ -108,6 +108,14 @@ uint64_t TunAdapterLuid();
 // the Wintun adapter), 0 when none: the Telegram Proxy's IP_UNICAST_IF pin
 // (sent to the sidecar as "IFINDEX <n>"; the bypass relay uses the same).
 uint32_t PhysicalIfIndexV4();
+// TGP CF DNS addendum — the IPv4 DNS servers configured on interface
+// `ifIndex` (GetAdaptersAddresses FirstDnsServerAddress), dotted, in order,
+// unfiltered (telegram_proxy_text FilterDnsServers drops loopback, fake-ip,
+// link-local, ... and the TUN's own addresses). Empty for index 0.
+std::vector<std::string> DnsServersV4Of(uint32_t ifIndex);
+// Every IPv4 address belonging to the Wintun adapter: its unicast addresses
+// and its DNS servers (zeptun's fake-ip resolver). Empty when absent.
+std::vector<std::string> TunAdapterAddressesV4();
 int BypassRelayStart(std::string* err);
 void BypassRelayStop();
 int BypassRelayPort();

@@ -350,6 +350,24 @@ void TestTelegramProxyImage() {
     }
   }
   Check(plan.errors.empty() && row, "the plan has the exact-path permit");
+  // CF DNS addendum: the permit is the app path and NOTHING else (no
+  // protocol, port or remote-address condition), on connect + recv/accept,
+  // v4 and v6, so it covers the CF fallback's pinned UDP 53 to the physical
+  // DNS servers and TCP 443 to the DoH IPs / Cloudflare as well as the DCs.
+  int tgpRows = 0;
+  bool onlyAppPath = true;
+  bool v4Connect = false, v4Accept = false;
+  for (const auto& r : plan.rows) {
+    bool mine = false;
+    for (const auto& c : r.conditions) mine = mine || (c.kind == guard::Condition::Kind::kAppPath && c.path == kTgp);
+    if (!mine) continue;
+    ++tgpRows;
+    onlyAppPath = onlyAppPath && r.conditions.size() == 1 && r.action == guard::Action::kPermit;
+    v4Connect = v4Connect || r.layer == guard::Layer::kConnectV4;
+    v4Accept = v4Accept || r.layer == guard::Layer::kRecvAcceptV4;
+  }
+  Check(tgpRows == 4 && onlyAppPath && v4Connect && v4Accept,
+        "TGP permit = app path only on all 4 ALE layers (any protocol, any remote: UDP 53 + TCP 443 covered)");
 }
 
 void TestTelegramProxyLive() {

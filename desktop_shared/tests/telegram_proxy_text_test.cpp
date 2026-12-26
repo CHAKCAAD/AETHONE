@@ -93,14 +93,15 @@ static void TestArgs() {
   const auto v = BuildArgs(a);
   const std::vector<std::string> want = {"--host", "127.0.0.1", "--port", "1443", "--secret", kSecretLow,
                                          "--aethone-control", "stdin", "--dc-ip", "2:149.154.167.220",
-                                         "--dc-ip", "4:149.154.167.91", "--no-cfproxy", "--no-h2"};
+                                         "--dc-ip", "4:149.154.167.91"};
   CHECK(v == want);
   a.verbose = true;
   CHECK(BuildArgs(a).back() == "--verbose");
   // the listener is loopback only, always
   CHECK(BuildArgs(a)[1] == "127.0.0.1");
-  // fixed flags exported for packaging
-  CHECK(FixedFlags().size() == 2 && FixedFlags()[0] == "--no-cfproxy");
+  // CF fallback addendum: no fixed flags; CF fallback / H2 are the launcher default
+  CHECK(FixedFlags().empty());
+  for (const auto& arg : v) CHECK(arg != "--no-cfproxy" && arg != "--no-h2");
 
   // Windows quoting round trip (spaces, unicode, trailing backslash)
   for (const std::string& exe : {std::string("C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe"),
@@ -119,6 +120,73 @@ static void TestArgs() {
   CHECK(ShutdownCommand() == "SHUTDOWN\n");
   CHECK(std::string(kSubDir) == "tgproxy" && std::string(kExeName) == "aethone-tgproxy.exe");
   CHECK(std::string(kKind) == "telegram-proxy");
+}
+
+// CF DNS addendum: --dns at spawn, DNS on stdin, and the server filter.
+static void TestDnsServers() {
+  CHECK(ValidDnsServer("192.168.1.1") && ValidDnsServer("8.8.8.8") && ValidDnsServer("10.10.34.34"));
+  CHECK(ValidDnsServer("1.1.1.1") && ValidDnsServer("223.255.255.255") && ValidDnsServer("198.17.0.1") &&
+        ValidDnsServer("198.20.0.1") && ValidDnsServer("169.253.1.1"));
+  for (const char* bad : {"127.0.0.1", "127.53.0.1", "0.0.0.0", "0.1.2.3", "169.254.1.1", "198.18.0.2",
+                          "198.19.255.254", "224.0.0.251", "239.1.1.1", "240.0.0.1", "255.255.255.255",
+                          "", "1.2.3", "1.2.3.4.5", "01.2.3.4", "1.2.3.256", "1.2.3.-1", " 1.2.3.4",
+                          "1.2.3.4 ", "fe80::1", "2001:4860::8888", "dns.google", "1.2.3.4\n"}) {
+    CHECK(!ValidDnsServer(bad));
+  }
+  // order kept, duplicates / invalid / TUN addresses dropped
+  const std::vector<std::string> tun = {"198.18.0.1", "10.66.0.2"};
+  CHECK(FilterDnsServers({"192.168.1.1", "198.18.0.2", "10.66.0.2", "192.168.1.1", "127.0.0.1", "8.8.4.4",
+                          "fe80::1"},
+                         tun) == (std::vector<std::string>{"192.168.1.1", "8.8.4.4"}));
+  std::vector<std::string> many;
+  for (int i = 1; i <= 12; ++i) many.push_back("10.0.0." + std::to_string(i));
+  const auto capped = FilterDnsServers(many);
+  CHECK(capped.size() == kMaxDnsServers && capped.front() == "10.0.0.1" && capped.back() == "10.0.0.8");
+  CHECK(FilterDnsServers({}).empty());
+
+  // argv: --dns after --dc-ip, before fixed flags / --verbose
+  StartArgs a;
+  a.exe = "C:\\x\\aethone-tgproxy.exe";
+  a.port = 1443;
+  a.secret = kSecret;
+  a.dcIps = {"2:149.154.167.220"};
+  a.dnsServers = {"192.168.1.1", "198.18.0.2", "8.8.8.8", "192.168.1.1", "bogus"};
+  a.verbose = true;
+  const std::vector<std::string> want = {"--host", "127.0.0.1", "--port", "1443", "--secret", kSecretLow,
+                                         "--aethone-control", "stdin", "--dc-ip", "2:149.154.167.220",
+                                         "--dns", "192.168.1.1", "--dns", "8.8.8.8", "--verbose"};
+  CHECK(BuildArgs(a) == want);
+  {
+    const auto back = SplitWindows(BuildCommandLine(a));
+    std::vector<std::string> full = {a.exe};
+    full.insert(full.end(), want.begin(), want.end());
+    CHECK(back == full);
+  }
+  a.dnsServers = {"127.0.0.1"};
+  int dnsFlags = 0;
+  for (const auto& arg : BuildArgs(a)) dnsFlags += arg == "--dns" ? 1 : 0;
+  CHECK(dnsFlags == 0);
+  a.dnsServers = many;
+  dnsFlags = 0;
+  for (const auto& arg : BuildArgs(a)) dnsFlags += arg == "--dns" ? 1 : 0;
+  CHECK(dnsFlags == static_cast<int>(kMaxDnsServers));
+
+  // stdin line
+  CHECK(DnsCommand({"192.168.1.1", "8.8.8.8"}) == "DNS 192.168.1.1 8.8.8.8\n");
+  CHECK(DnsCommand({}) == "DNS\n");
+  CHECK(DnsCommand({"198.18.0.2", "127.0.0.1"}) == "DNS\n");
+  CHECK(DnsCommand({"1.1.1.1", "x; SHUTDOWN"}) == "DNS 1.1.1.1\n");  // never injects a command
+  std::vector<std::string> got = {"stale"};
+  CHECK(ParseDnsCommand(DnsCommand({"192.168.1.1", "8.8.8.8"}), &got) &&
+        got == (std::vector<std::string>{"192.168.1.1", "8.8.8.8"}));
+  CHECK(ParseDnsCommand("DNS\n", &got) && got.empty());
+  CHECK(ParseDnsCommand("dns  10.0.0.1\r\n", &got) && got == std::vector<std::string>{"10.0.0.1"});
+  CHECK(ParseDnsCommand("DNS 127.0.0.1 198.18.0.2 192.168.0.1", &got) &&
+        got == std::vector<std::string>{"192.168.0.1"});
+  got = {"keep"};
+  CHECK(!ParseDnsCommand("DNS 192.168.1.1 not-an-ip", &got) && got == std::vector<std::string>{"keep"});
+  CHECK(!ParseDnsCommand("DNS 01.2.3.4", &got));
+  CHECK(!ParseDnsCommand("IFINDEX 12", &got) && !ParseDnsCommand("", &got) && !ParseDnsCommand("DNSX 1.1.1.1", &got));
 }
 
 static void TestRedact() {
@@ -486,7 +554,9 @@ static void TestSupervisorRestart() {
 
 static void TestConfig() {
   Config c;
-  CHECK(!c.enabled && c.port == 0);
+  CHECK(!c.enabled && c.port == 1443 && c.port == kPreferredPort);  // fixed default
+  CHECK(SerializeConfig(c).find("\nP\t1443\n") != std::string::npos);
+  CHECK(SerializeConfig(c).find("\nM\t1\n") != std::string::npos);
   c.enabled = true;
   c.port = 1443;
   c.lastAutoPort = 1444;
@@ -547,7 +617,31 @@ static void TestConfig() {
     std::snprintf(sum, sizeof(sum), "END\t%016llx\n", static_cast<unsigned long long>(h));
     return b + sum;
   };
-  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\n"), &g, &why) && g.enabled && g.port == 0);
+  // fixed-port migration: a legacy file (no M line) with P 0 = the old
+  // untouched "automatic" default -> the new fixed default 1443
+  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\n"), &g, &why) && g.enabled && g.port == 1443);
+  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\nA\t1555\n"), &g, &why) && g.port == 1443 && g.lastAutoPort == 1555);
+  CHECK(DeserializeConfig(Sealed("E\t1\n"), &g, &why) && g.port == 1443);       // no P line at all
+  CHECK(DeserializeConfig(Sealed("P\t2000\n"), &g, &why) && g.port == 2000);    // a legacy fixed port is kept
+  // with the M line, P 0 is an explicit "automatic" and is kept
+  CHECK(DeserializeConfig(Sealed("P\t0\nM\t1\n"), &g, &why) && g.port == 0 && g.unknownLines.empty());
+  CHECK(DeserializeConfig(Sealed("M\t1\nP\t0\n"), &g, &why) && g.port == 0);
+  CHECK(DeserializeConfig(Sealed("P\t1444\nM\t1\n"), &g, &why) && g.port == 1444);
+  CHECK(DeserializeConfig(Sealed("P\t0\nM\t7\n"), &g, &why) && g.port == 0);  // a newer mode: still authoritative
+  CHECK(!DeserializeConfig(Sealed("M\tx\n"), &g, &why) && why == "bad-line");
+  CHECK(!DeserializeConfig(Sealed("M\t0\n"), &g, &why) && why == "bad-line");
+  CHECK(!DeserializeConfig(Sealed("M\t1\t2\n"), &g, &why) && why == "bad-line");
+  {
+    // an explicit automatic survives a save/load round trip
+    Config autoCfg;
+    autoCfg.port = 0;
+    Config back;
+    CHECK(DeserializeConfig(SerializeConfig(autoCfg), &back, &why) && back.port == 0);
+    CHECK(SerializeConfig(back) == SerializeConfig(autoCfg));
+    // and the fixed default survives too
+    Config fixedCfg;
+    CHECK(DeserializeConfig(SerializeConfig(fixedCfg), &back, &why) && back.port == 1443);
+  }
   CHECK(!DeserializeConfig(Sealed("P\t70000\n"), &g, &why) && why == "bad-line");
   CHECK(!DeserializeConfig(Sealed("P\tabc\n"), &g, &why) && why == "bad-line");
   CHECK(!DeserializeConfig(Sealed("E\tyes\n"), &g, &why) && why == "bad-line");
@@ -670,6 +764,7 @@ static void TestBlockPlan() {
 
 int main() {
   TestArgs();
+  TestDnsServers();
   TestRedact();
   TestLinks();
   TestEvents();

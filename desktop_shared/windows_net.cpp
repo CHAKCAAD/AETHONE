@@ -1407,6 +1407,56 @@ int BypassRelayPort() {
 
 uint32_t PhysicalIfIndexV4() { return static_cast<uint32_t>(BestPhysicalIndex(AF_INET)); }
 
+namespace {
+std::string V4Text(const in_addr& a) {
+  char text[INET_ADDRSTRLEN] = {};
+  if (inet_ntop(AF_INET, &a, text, sizeof(text)) == nullptr) return std::string();
+  return text;
+}
+}  // namespace
+
+std::vector<std::string> DnsServersV4Of(uint32_t ifIndex) {
+  std::vector<std::string> out;
+  if (ifIndex == 0) return out;
+  for (const in_addr& a : DnsServersOf(static_cast<NET_IFINDEX>(ifIndex))) {
+    const std::string t = V4Text(a);
+    if (!t.empty()) out.push_back(t);
+  }
+  return out;
+}
+
+std::vector<std::string> TunAdapterAddressesV4() {
+  std::vector<std::string> out;
+  NET_LUID tun{};
+  if (ConvertInterfaceGuidToLuid(&kTunGuid, &tun) != NO_ERROR) return out;
+  ULONG size = 16 * 1024;
+  std::vector<unsigned char> buf(size);
+  ULONG rc = ERROR_BUFFER_OVERFLOW;
+  for (int attempt = 0; attempt < 3 && rc == ERROR_BUFFER_OVERFLOW; ++attempt) {
+    buf.resize(size);
+    rc = GetAdaptersAddresses(AF_INET,
+                              GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME,
+                              nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &size);
+  }
+  if (rc != NO_ERROR) return out;
+  for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()); a != nullptr; a = a->Next) {
+    if (a->Luid.Value != tun.Value) continue;
+    for (auto* u = a->FirstUnicastAddress; u != nullptr; u = u->Next) {
+      const sockaddr* sa = u->Address.lpSockaddr;
+      if (sa != nullptr && sa->sa_family == AF_INET) {
+        out.push_back(V4Text(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr));
+      }
+    }
+    for (auto* d = a->FirstDnsServerAddress; d != nullptr; d = d->Next) {
+      const sockaddr* sa = d->Address.lpSockaddr;
+      if (sa != nullptr && sa->sa_family == AF_INET) {
+        out.push_back(V4Text(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr));
+      }
+    }
+  }
+  return out;
+}
+
 uint64_t TunAdapterLuid() {
   NET_LUID luid{};
   if (ConvertInterfaceGuidToLuid(&kTunGuid, &luid) != NO_ERROR) return 0;

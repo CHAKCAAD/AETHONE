@@ -78,9 +78,9 @@ appears.
 
 | # | Site | What | AETHONE status |
 |---|---|---|---|
-| 1 | `raw_websocket.py:126` `asyncio.open_connection(host, 443\|80, ssl=…)` | Every WSS: the DC pool (`pool.py:178`, host = DC IP), CF domains (`cf_websocket.py:66`), CF worker (`pool.py:399`) | Through `DialGuard` (pinned). Only DC IPs get through; CF and worker are off |
+| 1 | `raw_websocket.py:126` `asyncio.open_connection(host, 443\|80, ssl=…)` | Every WSS: the DC pool (`pool.py:178`, host = DC IP), CF domains (`cf_websocket.py:66`), CF worker (`pool.py:399`) | Through `DialGuard` (pinned). DC IPs, plus CF hosts `[kwsN[-1].]<baked base>` resolved to Cloudflare IPv4 only (CF fallback, default on). Worker is off |
 | 2 | `bridge.py:265` `asyncio.open_connection(dst, 443)` | TCP fallback to `DC_DEFAULT_IPS` / `DC_TEST_IPS` | Through `DialGuard` (pinned) |
-| 3 | `h2_transport.py:341` `asyncio.open_connection` | CF HTTP/2 media | Off (`h2_enabled` is false: no cfproxy, no h2). `DialGuard` would refuse it (domain) |
+| 3 | `h2_transport.py:341` `asyncio.open_connection` | CF HTTP/2 media | On by default (`--no-h2` / `--no-cfproxy` turn it off). Host is `kwsN.<baked base>`: through `DialGuard`'s CF path (pinned, Cloudflare IPv4 only, SNI = host) |
 | 4 | `fake_tls.py:331`, `:462` `asyncio.open_connection(domain)` | Fake-TLS profile probe and masking relay | Off (no `--fake-tls-domain`). `DialGuard` would refuse it |
 | 5 | `utils.py:129` `socket.create_connection((185.199.109.133, 443))` | GitHub domain-list opener | Disabled (opener replaced, refresh never starts) |
 | 6 | `utils.py:83-84` UDP `connect(('8.8.8.8', 80))` | `get_link_host('0.0.0.0')` (sends no packet) | Disabled (`get_link_host` returns the host; the listener is always 127.0.0.1) |
@@ -89,9 +89,14 @@ appears.
 
 Sites 1 to 4 all reach `loop.create_connection`. The launcher replaces that
 method on the process's only event loop. The guard:
-- requires a **literal IPv4** address in the allow-list (`DC_DEFAULT_IPS` ∪
-  `DC_TEST_IPS` ∪ the `--dc-ip` values), which means no DNS, no IPv6 and no
-  third-party hosts;
+- requires either a **literal IPv4** address in the allow-list
+  (`DC_DEFAULT_IPS` ∪ `DC_TEST_IPS` ∪ the `--dc-ip` values) or, with the CF
+  fallback on, a hostname matching `^(?:kws\d{1,4}(?:-1)?\.)?<base>$` for a
+  `<base>` in the baked `CFPROXY_DEFAULT_DOMAINS`. Such a hostname is resolved
+  by the launcher's own pinned DNS client (physical DNS over UDP 53, then DoH
+  to 1.1.1.1 / 1.0.0.1; `loop.getaddrinfo(AF_INET)` only when neither is
+  configured), and only answers inside Cloudflare's
+  IPv4 ranges are dialled (ports 443/80 only). No IPv6, no other hosts;
 - creates the `AF_INET` socket itself;
 - applies `IP_UNICAST_IF` before `sock_connect`;
 - then hands the connected socket to the original `create_connection`, so TLS
