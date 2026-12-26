@@ -1,6 +1,7 @@
 // telegram_proxy_text.cpp — see telegram_proxy_text.h. Portable C++17.
 #include "telegram_proxy_text.h"
 
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cstdio>
@@ -936,6 +937,109 @@ std::vector<WfpBlockRow> BlockPlan(const std::string& appPath) {
     rows.push_back(WfpBlockRow{l, appPath});
   }
   return rows;
+}
+
+// ---- VPN isolation ------------------------------------------------------------
+bool ReapMayKillTgProxy(ReapScope scope, uint32_t pid, uint32_t supervisedPid) {
+  if (scope == ReapScope::kSession) return false;  // never a VPN-session reap
+  return pid != 0 && pid != supervisedPid;         // never the live, supervised one
+}
+
+PinUpdate PlanPinUpdate(const PinState& last, uint32_t observedIdx, const std::vector<std::string>& observedDns,
+                        bool resumed) {
+  PinUpdate u;
+  // a transient "no physical default route" keeps the known pin
+  const bool transientZero = last.sent && observedIdx == 0 && last.ifIndex != 0;
+  if (!last.sent || resumed) {
+    u.sendIfIndex = u.sendDns = true;
+    u.ifIndex = transientZero ? last.ifIndex : observedIdx;
+    u.dns = transientZero ? last.dns : observedDns;
+    return u;
+  }
+  if (transientZero) return u;
+  if (observedIdx != last.ifIndex) {
+    u.sendIfIndex = u.sendDns = true;  // the DNS servers travel with the index
+    u.ifIndex = observedIdx;
+    u.dns = observedDns;
+  } else if (observedDns != last.dns) {
+    u.sendDns = true;
+    u.dns = observedDns;
+  }
+  return u;
+}
+
+PinState ApplyPinUpdate(const PinState& last, const PinUpdate& u) {
+  PinState s = last;
+  if (!u.any()) return s;
+  s.sent = true;
+  if (u.sendIfIndex) s.ifIndex = u.ifIndex;
+  if (u.sendDns) s.dns = u.dns;
+  return s;
+}
+
+bool WfpArbitrate(const std::vector<WfpSublayerDecision>& sublayers) {
+  std::vector<WfpSublayerDecision> order = sublayers;
+  std::stable_sort(order.begin(), order.end(),
+                   [](const WfpSublayerDecision& a, const WfpSublayerDecision& b) { return a.weight > b.weight; });
+  bool permit = true;     // no matching filter anywhere = permitted
+  bool writable = true;   // FWPS_RIGHT_ACTION_WRITE
+  for (const WfpSublayerDecision& s : order) {
+    switch (s.decision) {
+      case WfpDecision::kNone:
+        break;
+      case WfpDecision::kBlock:
+        // a block is final while the action is writable; below a hard
+        // permit only a CALLOUT veto would win (none here: conservative)
+        if (writable) return false;
+        break;
+      case WfpDecision::kSoftPermit:
+        if (writable) permit = true;
+        break;
+      case WfpDecision::kHardPermit:
+        if (writable) {
+          permit = true;
+          writable = false;
+        }
+        break;
+    }
+  }
+  return permit;
+}
+
+std::vector<WfpSublayerDecision> TgpWfpSublayers(const TgpFlow& f, const TgpWfpEnv& env) {
+  std::vector<WfpSublayerDecision> out;
+  // zeptun's strict-route sublayer (ALE connect only; filters by weight:
+  // 13 hard permit aethone.exe + allow_app / soft permit soft_allow_app,
+  // 12 block IPv6 when the TUN has none, 11 permit the TUN interface,
+  // 10 block remote port 53 when [dns] hijack is on).
+  if (env.zeptunStrict && !f.loopback) {
+    WfpDecision d = WfpDecision::kNone;
+    if (f.aethoneImage || (f.proxyImage && env.zeptunHardAllowProxy)) {
+      d = WfpDecision::kHardPermit;
+    } else if (f.proxyImage && env.zeptunSoftAllowProxy) {
+      d = WfpDecision::kSoftPermit;
+    } else if (f.v6 && !env.zeptunIpv6) {
+      d = WfpDecision::kBlock;
+    } else if (f.onTun && (f.v6 ? env.zeptunIpv6 : env.zeptunIpv4)) {
+      d = WfpDecision::kSoftPermit;
+    } else if (env.zeptunBlockDns && f.remotePort == 53) {
+      d = WfpDecision::kBlock;
+    }
+    out.push_back(WfpSublayerDecision{0xFFFF, d, "zeptun"});
+  }
+  // the Kill Switch guard (guard_plan.cpp: 15 loopback, 14 own images incl.
+  // the telegram-proxy row, 13 the TUN, ..., 0 block everything else)
+  if (env.guardArmed) {
+    WfpDecision d = WfpDecision::kBlock;
+    if (f.loopback || f.aethoneImage || (f.proxyImage && env.guardTgpPermit) || (f.onTun && env.guardTunUp)) {
+      d = WfpDecision::kSoftPermit;
+    }
+    out.push_back(WfpSublayerDecision{0xFFFF, d, "guard"});
+  }
+  // the TGP quota block: one BLOCK per layer, ALE_APP_ID = the proxy only
+  out.push_back(WfpSublayerDecision{
+      0xFFFE, (env.quotaBlock && f.proxyImage) ? WfpDecision::kBlock : WfpDecision::kNone, "tgp-quota"});
+  return out;
 }
 
 }  // namespace tgproxy

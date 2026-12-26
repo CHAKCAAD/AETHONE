@@ -300,6 +300,86 @@ class TestDialGuard(unittest.TestCase):
             self.loop.run_until_complete(run())
 
 
+
+class TestControlKeepsLiveSessions(unittest.TestCase):
+    """VPN isolation (2026-12-26): a VPN connect / disconnect / mode switch
+    reaches the launcher at most as IFINDEX / DNS lines. They apply to NEW
+    dials only: an established upstream connection keeps flowing, and the
+    CF-name cache survives (no re-resolution under a VPN's DNS block)."""
+
+    def setUp(self):
+        self.loop = asyncio.new_event_loop()
+        self.calls = []
+        self.pinner = L.Pinner(9, setsockopt=lambda s, lvl, opt, val: self.calls.append(val))
+        self.guard = L.DialGuard(self.loop, self.pinner, {"127.0.0.1"},
+                                 cf_bases=["pclead.co.uk"], dns_servers=["192.168.1.1"], doh=True)
+        self.guard.install()
+        self.stops = []
+        self.control = L.Control(L.Output(io.BytesIO()), self.pinner, lambda: self.stops.append(1),
+                                 lambda code: self.stops.append(code),
+                                 set_dns=self.guard.cf_resolver.set_servers)
+
+    def tearDown(self):
+        self.loop.close()
+
+    def test_ifindex_and_dns_do_not_touch_established_connections(self):
+        async def run():
+            async def echo(r, w):
+                while True:
+                    data = await r.read(64)
+                    if not data:
+                        break
+                    w.write(data)
+                    await w.drain()
+                w.close()
+            srv = await asyncio.start_server(echo, "127.0.0.1", 0)
+            port = srv.sockets[0].getsockname()[1]
+            r, w = await asyncio.open_connection("127.0.0.1", port)      # pinned with 9
+            w.write(b"before")
+            await w.drain()
+            got = [await r.readexactly(6)]
+            # the VPN comes up / switches mode / goes down: the parent sends
+            # a new pin and DNS list (and a transient change back)
+            for line in (b"IFINDEX 12\n", b"DNS 192.168.7.1 8.8.8.8\n", b"IFINDEX 12\n",
+                         b"DNS 192.168.7.1 8.8.8.8\n", b"IFINDEX 9\n", b"DNS\n"):
+                self.control.handle_line(line)
+                w.write(b"during")
+                await w.drain()
+                got.append(await r.readexactly(6))
+            self.assertFalse(w.is_closing())
+            self.assertFalse(r.at_eof())
+            # a NEW dial uses the latest pin
+            self.control.handle_line(b"IFINDEX 21\n")
+            r2, w2 = await asyncio.open_connection("127.0.0.1", port)
+            w2.write(b"new")
+            await w2.drain()
+            got.append(await r2.readexactly(3))
+            # the old one still flows after all of it
+            w.write(b"after!")
+            await w.drain()
+            got.append(await r.readexactly(6))
+            w.close()
+            w2.close()
+            srv.close()
+            await srv.wait_closed()
+            return got
+        got = self.loop.run_until_complete(run())
+        self.assertEqual(got, [b"before"] + [b"during"] * 6 + [b"new", b"after!"])
+        pins = [struct.unpack("!I", v)[0] for v in self.calls]
+        self.assertEqual(pins, [9, 21])           # one pin per dial, never a re-pin
+        self.assertEqual(self.guard.dials, 2)
+        self.assertEqual(self.stops, [])          # nothing asked the process to stop
+
+    def test_dns_line_keeps_the_cf_name_cache(self):
+        r = self.guard.cf_resolver
+        r._store("kws2.pclead.co.uk", ["104.16.1.1"], 600)
+        self.control.handle_line(b"IFINDEX 12\n")
+        self.control.handle_line(b"DNS 192.168.7.1\n")
+        self.assertEqual(r.servers, ["192.168.7.1"])
+        self.assertEqual(self.loop.run_until_complete(r.resolve("kws2.pclead.co.uk", 443)), ["104.16.1.1"])
+        self.assertEqual(r.counts["cache"], 1)
+        self.assertEqual(self.calls, [])          # answered from the cache: no socket at all
+
 class TestCfFallbackConfig(unittest.TestCase):
     BASE = ["--port", "1443", "--secret", SECRET]
 

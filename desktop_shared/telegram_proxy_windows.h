@@ -16,7 +16,8 @@
 //    restart when enabled), a dynamic WFP block filter on the proxy's app id
 //    in its own sublayer while blocked (removed on release / shutdown);
 //  * IFINDEX = the best physical IPv4 interface (windows_net), sent on start,
-//    on every change and after a resume from sleep;
+//    on every REAL change and after a resume from sleep (a VPN event alone
+//    sends nothing; a transient index 0 never unpins) — never a restart;
 //  * stop: SHUTDOWN, 2 s grace, TerminateProcess, job closed;
 //  * config <filesDir>\tgproxy\config.tsv (secret DPAPI-protected, user
 //    scope); log <filesDir>\tgproxy\logs\tgproxy.log (1 MiB x 3, redacted).
@@ -79,8 +80,14 @@ std::vector<std::string> ReadLog(size_t maxLines);
 // ---- engine nudges (non-blocking) ----
 // after each SDM planner cycle: re-read the verdict now
 void OnQuotaCycle();
-// a settled network change: re-resolve the physical interface now
+// a settled network change (incl. a VPN connect / disconnect / mode switch):
+// re-read the physical interface now. Only a REAL change of the index or its
+// DNS servers is sent to the proxy (new dials only); the process is never
+// restarted for it.
 void OnNetworkChange();
+// The pid of the process the supervisor owns (0 = none spawned yet). The
+// child-core reaper never terminates it (ReapMayKillTgProxy).
+uint32_t SupervisedPid();
 
 }  // namespace tgproxy
 }  // namespace aethone

@@ -1377,6 +1377,26 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
     doc += "allow_app = [" + TomlString(p.psiphonBin) + ", " +
            TomlString(p.lyrebirdBin) + ", " + TomlString(p.lanternBin) +
            "]\n";
+    // TGP VPN isolation (2026-12-26) — the Telegram Proxy dials pinned to
+    // the physical NIC, and its CF-fallback resolver asks the physical
+    // adapter's DNS on UDP/TCP 53. The strict filters' port-53 block (and
+    // the IPv6 block) hit that pinned DNS: with the VPN on the CF fallback
+    // had DoH only, which Iran blocks too — total loss in TUN mode. It is
+    // NOT an allow_app: that is a HARD permit (CLEAR_ACTION_RIGHT) in a
+    // sublayer of weight 0xFFFF, above the TGP quota block's 0xFFFE, so the
+    // quota block would silently lose. soft_allow_app (AETHONE patch
+    // scripts/zeptun-windows-soft-permit.patch) is a SOFT permit of exactly
+    // this image: it passes zeptun's own blocks and nothing else, so the
+    // quota block (a hard block in its own sublayer) still wins
+    // (tgproxy::TgpWfpPermits, telegram_proxy_text_test). Present whenever
+    // the binary is bundled, enabled or not: the subsystem can be enabled
+    // while the tunnel is up (zeptun installs its filters once per session),
+    // and the image only runs while enabled.
+    const DWORD tgpAttr = GetFileAttributesW(Utf8ToWide(p.tgProxyBin).c_str());
+    if (!p.tgProxyBin.empty() && tgpAttr != INVALID_FILE_ATTRIBUTES &&
+        (tgpAttr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      doc += "soft_allow_app = [" + TomlString(p.tgProxyBin) + "]\n";
+    }
   }
   doc += "exclude = [";
   for (size_t i = 0; i < sizeof(kWarpExcludeWindows) / sizeof(kWarpExcludeWindows[0]);
@@ -3424,8 +3444,9 @@ std::string SystemProxyHygiene() {
 #ifdef _WIN32
   // r32 (item 15) — runs at EVERY process start: an orphaned child core of
   // a crashed/killed earlier instance must not hold the Psiphon/Tor ports
-  // and data directory hostage.
-  ReapChildCores();
+  // and data directory hostage. TGP: an orphaned proxy too (this runs
+  // before TgProxyStartup, so there is no supervised one yet).
+  ReapChildCores(/*includeTgProxy=*/true);
 #endif
   std::string saved;
   if (!ProxyFileRead(ProxyBackupPath(), &saved)) return std::string();
@@ -4493,7 +4514,9 @@ void ShutdownCleanup() {
   // r32 Lantern — the sidecar goes down cleanly (control /shutdown, then
   // TerminateProcess) before the reaper sweeps.
   lantern::Stop();
-  ReapChildCores();
+  // TGP: tgproxy::Shutdown ran first (above), so a proxy left now is an
+  // orphan; the supervised pid is skipped anyway.
+  ReapChildCores(/*includeTgProxy=*/true);
 #endif
 }
 
@@ -4555,7 +4578,7 @@ std::string ApplyDirectRoutesLive() {
 }
 
 #ifdef _WIN32
-int ReapChildCores() {
+int ReapChildCores(bool includeTgProxy) {
   // r32 (item 15) — a child core (psiphon.exe / lyrebird.exe beside
   // aethone.exe) that outlived its session — a core stop that timed out, a
   // crashed earlier instance whose job object did not exist or did not
@@ -4568,6 +4591,15 @@ int ReapChildCores() {
   // and its DataDirectory lock, and the next Tor over WARP start fails.
   // TGP — the Telegram Proxy sidecar (its subfolder image) joins the list:
   // an orphan keeps 127.0.0.1:1443 and the next start sees port-conflict.
+  // VPN isolation (2026-12-26): ONLY in the process-level sweeps. The VPN
+  // session cleanup (_hardCleanup -> reapChildCores, at the start of EVERY
+  // connect walk, after every failed candidate and on disconnect) used to
+  // TerminateProcess the LIVE, supervised proxy: the supervisor saw a crash
+  // and respawned it after 1 s — every Telegram connection dropped, and in
+  // TUN mode the new process had to re-resolve its CF names under zeptun's
+  // port-53 block. tgproxy::ReapMayKillTgProxy decides.
+  const tgproxy::ReapScope scope = includeTgProxy ? tgproxy::ReapScope::kProcess : tgproxy::ReapScope::kSession;
+  const uint32_t supervised = tgproxy::SupervisedPid();
   const std::wstring ours[5] = {Utf8ToWide(p.psiphonBin),
                                 Utf8ToWide(p.lyrebirdBin),
                                 Utf8ToWide(p.lanternBin),
@@ -4601,6 +4633,10 @@ int ReapChildCores() {
       for (const std::wstring& o : ours) {
         if (!o.empty() && _wcsicmp(path, o.c_str()) == 0) mine = true;
       }
+    }
+    if (mine && _wcsicmp(exe.c_str(), L"aethone-tgproxy.exe") == 0 &&
+        !tgproxy::ReapMayKillTgProxy(scope, static_cast<uint32_t>(pe.th32ProcessID), supervised)) {
+      mine = false;  // the Telegram Proxy is not a VPN session core
     }
     if (mine && TerminateProcess(h, 1)) {
       WaitForSingleObject(h, 3000);

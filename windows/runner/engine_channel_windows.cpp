@@ -775,7 +775,9 @@ void HandleMethodCall(
   }
   if (name == "reapChildCores") {
     flutter::EncodableMap out;
-    SetInt(out, "killed", aethone::ReapChildCores());
+    // the VPN session cleanup: never the Telegram Proxy (it is not a
+    // session core and must survive every VPN connect / disconnect)
+    SetInt(out, "killed", aethone::ReapChildCores(/*includeTgProxy=*/false));
     result->Success(flutter::EncodableValue(out));
     return;
   }

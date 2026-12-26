@@ -309,5 +309,94 @@ struct WfpBlockRow {
 // when appPath is not an absolute path (never an unconditioned block).
 std::vector<WfpBlockRow> BlockPlan(const std::string& appPath);
 
+// ---- VPN isolation (2026-12-26): the proxy never follows a VPN session ------
+//
+// (1) The child-core reaper. A VPN session's cleanup (every connect walk
+// starts with one, every candidate failure and every disconnect runs one)
+// sweeps orphaned child cores. The Telegram Proxy is NOT a session core: it
+// is owned by its own supervisor and runs with the VPN on or off. A session
+// reap must never touch it; only the process-level sweeps (start-up hygiene,
+// before the supervisor exists, and quit, after it stopped) may, and even
+// then never the process the supervisor currently owns.
+enum class ReapScope {
+  kSession,  // the channel's reapChildCores (VPN session cleanup)
+  kProcess,  // app start (SystemProxyHygiene) / quit (ShutdownCleanup) / uninstall
+};
+// May the reaper terminate an aethone-tgproxy.exe with this pid? supervisedPid
+// = the pid the supervisor owns right now (0 = none).
+bool ReapMayKillTgProxy(ReapScope scope, uint32_t pid, uint32_t supervisedPid);
+
+// (2) The physical-interface pin. The supervisor re-reads the best physical
+// IPv4 interface and its DNS servers on every tick and on every network-watch
+// nudge (a VPN connect / disconnect / mode switch is such a nudge). Only a
+// REAL change is sent: a nudge with nothing changed sends nothing, and a
+// transient "no physical default route" (index 0, e.g. while a tunnel comes
+// up or a link flaps) never replaces a known index — an unpinned dial would
+// enter the TUN. The launcher applies IFINDEX / DNS to NEW dials only;
+// established connections are never touched.
+struct PinState {
+  bool sent = false;       // anything sent to the current process yet
+  uint32_t ifIndex = 0;    // last IFINDEX sent
+  std::vector<std::string> dns;  // last DNS list sent
+};
+struct PinUpdate {
+  bool sendIfIndex = false;
+  uint32_t ifIndex = 0;
+  bool sendDns = false;
+  std::vector<std::string> dns;
+  bool any() const { return sendIfIndex || sendDns; }
+};
+// observedIdx / observedDns: what winnet reads now; resumed: a resume from
+// sleep was detected (everything is re-sent once).
+PinUpdate PlanPinUpdate(const PinState& last, uint32_t observedIdx, const std::vector<std::string>& observedDns,
+                        bool resumed);
+// The state after `u` was sent successfully.
+PinState ApplyPinUpdate(const PinState& last, const PinUpdate& u);
+
+// (3) WFP filter arbitration, modelled (docs.microsoft.com "Filter
+// Arbitration"): sublayers are evaluated from the highest weight down; within
+// one sublayer the highest-weight matching filter decides. A BLOCK filter is a
+// hard block (final). A PERMIT is soft unless the filter carries
+// FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT (a hard permit): then a lower sublayer
+// can override it only by a CALLOUT veto. AETHONE uses static filters only,
+// so this model is conservative: a static block below a hard permit LOSES.
+enum class WfpDecision { kNone, kSoftPermit, kHardPermit, kBlock };
+struct WfpSublayerDecision {
+  uint16_t weight;       // sublayer weight (priority)
+  WfpDecision decision;  // that sublayer's arbitration result for the flow
+  const char* name;
+};
+// true = the flow is permitted. Equal-weight sublayers are evaluated in the
+// given order (WFP leaves their order undefined: test both orders).
+bool WfpArbitrate(const std::vector<WfpSublayerDecision>& sublayers);
+
+// The three sublayers a Telegram-Proxy flow meets on Windows:
+//   zeptun strict route (weight 0xFFFF; route/wfp.zig + the AETHONE
+//   zeptun-windows-soft-permit patch), the Kill Switch guard (0xFFFF;
+//   guard_plan.cpp) and the TGP quota block (0xFFFE; WfpBlock).
+struct TgpFlow {
+  bool proxyImage = true;   // the flow's ALE_APP_ID is aethone-tgproxy.exe
+  bool aethoneImage = false;  // aethone.exe (zeptun's own hard permit)
+  bool v6 = false;
+  bool onTun = false;       // leaves through the TUN (else the physical NIC)
+  bool loopback = false;
+  uint16_t remotePort = 443;
+};
+struct TgpWfpEnv {
+  bool zeptunStrict = false;   // TUN session with strict route
+  bool zeptunIpv4 = true;      // zeptun routes IPv4 (permits the TUN on v4)
+  bool zeptunIpv6 = false;     // AETHONE's TUN is IPv4-only => v6 blocked
+  bool zeptunBlockDns = true;  // [dns] hijack => remote port 53 blocked
+  bool zeptunHardAllowProxy = false;  // proxy in allow_app (hard permit) — NOT used
+  bool zeptunSoftAllowProxy = false;  // proxy in soft_allow_app (soft permit)
+  bool guardArmed = false;     // Kill Switch filters present
+  bool guardTgpPermit = false; // the guard's telegram-proxy own-image row
+  bool guardTunUp = false;     // the guard's TUN permit row (not a hold)
+  bool quotaBlock = false;     // the TGP quota WFP block
+};
+// The per-sublayer decisions for `f` under `env`, in evaluation order.
+std::vector<WfpSublayerDecision> TgpWfpSublayers(const TgpFlow& f, const TgpWfpEnv& env);
+inline bool TgpWfpPermits(const TgpFlow& f, const TgpWfpEnv& env) { return WfpArbitrate(TgpWfpSublayers(f, env)); }
+
 }  // namespace tgproxy
 }  // namespace aethone

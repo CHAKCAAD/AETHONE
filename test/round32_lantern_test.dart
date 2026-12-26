@@ -105,7 +105,7 @@ void main() {
       final shutdown = eng.substring(eng.indexOf('void ShutdownCleanup()'));
       expect(
         shutdown.indexOf('lantern::Stop()'),
-        lessThan(shutdown.indexOf('ReapChildCores()')),
+        lessThan(shutdown.indexOf('ReapChildCores(')),
       );
       expect(_read('windows/runner/CMakeLists.txt'),
           contains('desktop_shared/lantern_windows.cpp'));
