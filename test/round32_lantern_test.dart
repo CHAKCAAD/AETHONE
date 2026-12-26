@@ -130,7 +130,7 @@ void main() {
         'ships it through every installer gate', () {
       final wf = _read('.github/workflows/windows-installer.yml');
       expect(wf, contains('bash scripts/build_lantern_windows.sh'));
-      expect(wf, contains('needs: [native-windows, lantern-windows]'));
+      expect(wf, contains('needs: [native-windows, lantern-windows, tgproxy-windows]'));
       expect(wf, contains('cp lantern-out/lantern.exe "\$B/lantern.exe"'));
       expect(wf, contains('audit "lantern.exe"'));
       expect(wf, contains('"lantern.exe", "vcruntime140.dll"'));

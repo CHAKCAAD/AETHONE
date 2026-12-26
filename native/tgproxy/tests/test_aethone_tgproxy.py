@@ -223,7 +223,12 @@ class TestPinner(unittest.TestCase):
         try:
             self.assertTrue(p.pin(sock))
             got = sock.getsockopt(L.IPPROTO_IP, L.IP_UNICAST_IF, 4)
-            self.assertEqual(got, struct.pack("!I", 1))
+            # Winsock asymmetry (seen on windows-2025 CI): the IPv4 value is
+            # SET in network byte order but getsockopt returns the index in
+            # HOST order. Reading back 1 (not 0x01000000) proves Winsock took
+            # the network-order value as interface 1.
+            self.assertEqual(len(got), 4)
+            self.assertEqual(struct.unpack("=I", got)[0], 1)
         finally:
             sock.close()
 
