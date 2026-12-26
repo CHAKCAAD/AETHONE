@@ -86,6 +86,7 @@ void main() {
   late Map<String, dynamic> current;
   late Map<String, dynamic> overview;
   String? appIdAnswer;
+  Map<String, Object?>? proxyStatus;
   final calls = <MethodCall>[];
 
   setUp(() {
@@ -93,6 +94,7 @@ void main() {
     current = _state();
     overview = _overview();
     appIdAnswer = null;
+    proxyStatus = null;
     messenger.setMockMethodCallHandler(_ch, (c) async {
       calls.add(c);
       switch (c.method) {
@@ -104,6 +106,9 @@ void main() {
           return '[]';
         case 'trafficLabels':
           return <String, String>{};
+        case 'tgProxyStatus':
+          if (proxyStatus == null) throw MissingPluginException();
+          return proxyStatus;
         case 'sdmTgProxyAppId':
           if (appIdAnswer == null) throw MissingPluginException();
           return jsonEncode({'appId': appIdAnswer});
@@ -124,7 +129,7 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(_ch, null));
 
-  Future<void> pump(WidgetTester t, {bool tgpSupported = false}) async {
+  Future<void> pump(WidgetTester t, {bool tgpSupported = false, VoidCallback? onOpen}) async {
     t.view.physicalSize = const Size(1200, 3000);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
@@ -134,6 +139,7 @@ void main() {
           child: WinQuotaView(
             client: SdmWinClient(channel: _ch, supportedOverride: true),
             tgProxy: TelegramProxyClient(channel: _ch, supportedOverride: tgpSupported),
+            onOpenTgProxy: onOpen,
           ),
         ),
       ),
@@ -238,6 +244,26 @@ void main() {
     await t.pump(const Duration(milliseconds: 50));
     final g = calls.where((c) => c.method == 'sdmGrant').single;
     expect(g.arguments, {'id': 'tg1', 'kind': 'release-1h', 'bytes': 0});
+    await unmount(t);
+  });
+
+  testWidgets('the card names the proxy\'s state as its page does and links to it', (t) async {
+    appIdAnswer = _tgp;
+    proxyStatus = {'enabled': true, 'state': 'running', 'port': 1443, 'upstream': 'ok', 'client': 'connected'};
+    var opened = 0;
+    await pump(t, tgpSupported: true, onOpen: () => opened++);
+    final chip = find.byKey(const ValueKey('win-quota-tgp-state'));
+    expect(find.descendant(of: chip, matching: find.text('Telegram connected')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('win-quota-tgp-open')));
+    await t.pump();
+    expect(opened, 1);
+    await unmount(t);
+  });
+
+  testWidgets('no link without a callback; no chip without a runner answer', (t) async {
+    await pump(t);
+    expect(find.byKey(const ValueKey('win-quota-tgp-open')), findsNothing);
+    expect(find.byKey(const ValueKey('win-quota-tgp-state')), findsNothing);
     await unmount(t);
   });
 }

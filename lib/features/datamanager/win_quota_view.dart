@@ -29,11 +29,16 @@ import '../../datamanager/sdm_win_client.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
+import '../settings/telegram_proxy_look.dart';
 
 class WinQuotaView extends StatefulWidget {
-  const WinQuotaView({super.key, this.client, this.tgProxy});
+  const WinQuotaView({super.key, this.client, this.tgProxy, this.onOpenTgProxy});
 
   final SdmWinClient? client;
+
+  /// Opens the Telegram Proxy settings page from its card (null = the card
+  /// offers no link).
+  final VoidCallback? onOpenTgProxy;
 
   /// The Telegram Proxy client (its SDM app id); null = the app's own.
   final TelegramProxyClient? tgProxy;
@@ -289,6 +294,10 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   String? _tgpAppId;
   bool _tgpAsked = false;
 
+  /// Telegram Proxy: its runner status (the card names the state the way
+  /// the proxy's page does); null = not read / not answered
+  TgProxyStatus? _tgpStatus;
+
   @override
   void initState() {
     super.initState();
@@ -310,6 +319,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       final ov = await _c.overview(_period);
       final h = await _c.history(limit: 15);
       await _askTgpAppId();
+      final tgpStatus = await _readTgpStatus();
       final apps = <String>{
         for (final r in st.rules) r['app'] as String? ?? '',
         for (final a in ((ov['overview'] as Map?)?['apps'] as List? ?? const [])) (a as Map)['app'] as String? ?? '',
@@ -323,6 +333,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       if (!mounted) return;
       setState(() {
         _accept(st);
+        _tgpStatus = tgpStatus;
         _ov = ov;
         _hist = h;
         _loadError = null;
@@ -347,6 +358,16 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       _tgpAppId = await _tgp.sdmAppId();
     } catch (e) {
       debugPrint('WinQuota: no Telegram Proxy app id: $e');
+    }
+  }
+
+  // the proxy's state for its card; a runner without it shows no chip
+  Future<TgProxyStatus?> _readTgpStatus() async {
+    if (!_tgp.supported) return null;
+    try {
+      return await _tgp.status();
+    } catch (e) {
+      return null;
     }
   }
 
@@ -889,21 +910,40 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final total = has ? _fig(s, u) : b('total');
     final hasRule = st.rules.any((r) => r['app'] == app);
     final blocked = st.planFor(app)?['block'] == true;
+    final ps = _tgpStatus;
+    final look = ps == null ? null : tgProxyChipLook(t, ps.chip);
+    final open = widget.onOpenTgProxy;
     return SubSectionCard(
       child: Column(
         key: const ValueKey('win-quota-tgp-card'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            SvgGlyph(asset: AppAssets.iconSend3, size: 22, color: AethColors.accent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(t.tgpTitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 15)),
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: (look?.color ?? AethColors.accent).withValues(alpha: 0.16), shape: BoxShape.circle),
+              child: SvgGlyph(asset: AppAssets.iconSend3, size: 18, color: look?.color ?? AethColors.accent),
             ),
-            _badge(t.tgpBadge),
-            if (blocked) ...[const SizedBox(width: 8), _pill(s.g('stBLOCKED'), _red)],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(t.tgpTitle,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 15)),
+                const SizedBox(height: 4),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  _badge(t.tgpBadge),
+                  // the proxy's own state, worded as on its page; the
+                  // quota's «blocked» only when the runner says nothing
+                  if (look != null)
+                    TgProxyStateChip(key: const ValueKey('win-quota-tgp-state'), label: look.label, color: look.color)
+                  else if (blocked)
+                    _pill(s.g('stBLOCKED'), _red),
+                ]),
+              ]),
+            ),
           ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 6, children: [
@@ -914,13 +954,25 @@ class _WinQuotaViewState extends State<WinQuotaView> {
           if (!hasRule) ...[
             const SizedBox(height: 10),
             Text(t.tgpNoLimit, style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5)),
+          ],
+          if (!hasRule || open != null) ...[
             const SizedBox(height: 6),
-            OutlinedButton.icon(
-              key: const ValueKey('win-quota-tgp-set-limit'),
-              onPressed: _busy ? null : () => unawaited(_editRule(s, app: app)),
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(t.tgpSetLimit),
-            ),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              if (!hasRule)
+                OutlinedButton.icon(
+                  key: const ValueKey('win-quota-tgp-set-limit'),
+                  onPressed: _busy ? null : () => unawaited(_editRule(s, app: app)),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(t.tgpSetLimit),
+                ),
+              if (open != null)
+                TextButton.icon(
+                  key: const ValueKey('win-quota-tgp-open'),
+                  onPressed: open,
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: Text(t.tgpOpenSettings),
+                ),
+            ]),
           ],
         ],
       ),
