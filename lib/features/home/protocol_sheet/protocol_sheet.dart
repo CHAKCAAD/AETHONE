@@ -55,6 +55,7 @@ import '../../../l10n/app_strings.dart';
 import '../../shared/protocol_glyph.dart';
 import '../../../connection/connection_state.dart';
 import '../widgets/connection_details_sheet.dart';
+import '../../../core/app_message.dart';
 
 /// The handle the home screen uses to open/close the sheet — the flutterfx
 /// `CustomDrawerController` pattern (the controller outlives the host and
@@ -205,15 +206,13 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
     // Audit D8 — never commit a tile this build cannot run; say why.
     if (!LanternPlatform.runs(id)) {
       final strings = AppStrings.of(context);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          key: const ValueKey('proto-unavailable'),
-          content: Text(
-            id == ProtocolId.lantern
-                ? strings.capLanternUnavailable
-                : strings.capLanternHybridUnavailable,
-          ),
-        ),
+      AppMessage.show(
+        context,
+        id == ProtocolId.lantern
+            ? strings.capLanternUnavailable
+            : strings.capLanternHybridUnavailable,
+        key: const ValueKey('proto-unavailable'),
+        tone: AppMessageTone.warning,
       );
       return;
     }
@@ -229,7 +228,13 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
   }
 
   /// The details panel; the session ending under it closes it.
-  Widget _detailsPanel() => ConnectionDetailsPanel(store: widget.store);
+  Widget _detailsPanel() => ConnectionDetailsPanel(
+        store: widget.store,
+        // S3.10 (item 13) — «Copy details» returns to the home screen.
+        onCopiedAll: () {
+          if (mounted && _controller.value > 0) _controller.reverse();
+        },
+      );
 
   void _onStore() {
     final st = widget.store.state;

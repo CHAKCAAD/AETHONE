@@ -25,6 +25,7 @@ import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class AutoEngineSettingsPage extends StatefulWidget {
   const AutoEngineSettingsPage({super.key, required this.store, this.hub});
@@ -268,10 +269,10 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
                 keyId: 'auto-clear',
                 label: t.autoClear,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final done = t.autoClearDone;
                   await hub.clearHistory();
-                  messenger?.showSnackBar(SnackBar(content: Text(done)));
+                  if (!context.mounted) return;
+                  AppMessage.show(context, done, tone: AppMessageTone.success);
                 },
               ),
               const SubSectionDivider(),

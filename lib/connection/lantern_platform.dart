@@ -26,15 +26,16 @@ abstract final class LanternPlatform {
   @visibleForTesting
   static bool? debugHybridSupported;
 
-  /// v1.2 — the pure rule (tested) for the Lantern ⇄ WARP hybrids: Android
-  /// only. The chain's sidecar half (`--upstream-socks`) serves its
-  /// radiance/bypass relay to its own process only, an identity check that
-  /// walks /proc/self/fd (Linux/Android); the Windows runner neither passes
-  /// the upstream nor has that check, so Windows refuses the hybrids
-  /// honestly (platformLimit) instead of serving an open relay. Standalone
-  /// Lantern on Windows is unchanged.
+  /// v1.2 — the pure rule (tested) for the Lantern ⇄ WARP hybrids. The
+  /// chain's sidecar half (`--upstream-socks`) serves its radiance/bypass
+  /// relay to its own process only: Android/Linux walk /proc/self/fd;
+  /// S3.10 (item 16) — Windows reads the owner pid of the client end from
+  /// the kernel TCP table (ownprocess_windows.go, fail closed), and the
+  /// runner passes the loopback upstream to lantern.exe (lantern_text
+  /// NormalizeUpstream: `127.0.0.1:<port>` only). So Android AND Windows run
+  /// the hybrids; elsewhere they are refused honestly (platformLimit).
   static bool hybridSupportedOn({required bool android, required bool windows}) =>
-      android;
+      android || windows;
 
   /// True when this build can run the Lantern hybrids.
   static bool get hybridSupported =>

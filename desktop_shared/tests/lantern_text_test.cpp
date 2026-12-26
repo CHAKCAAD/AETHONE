@@ -115,6 +115,26 @@ int main() {
   const auto line = SplitWindows(BuildCommandLine(a));
   CHECK(line.size() == 18 && line[0] == a.exe && line[2] == a.dataDir);
 
+  // S3.10 (item 16) — «Lantern over WARP»: the loopback upstream replaces
+  // --bypass-physical (the sidecar refuses both); only 127.0.0.1:<port>.
+  CHECK(NormalizeUpstream("127.0.0.1:1819") == "127.0.0.1:1819");
+  CHECK(NormalizeUpstream("127.0.0.1:0").empty());
+  CHECK(NormalizeUpstream("127.0.0.1:65536").empty());
+  CHECK(NormalizeUpstream("127.0.0.1:18a").empty());
+  CHECK(NormalizeUpstream("10.0.0.1:1819").empty());
+  CHECK(NormalizeUpstream("127.0.0.1:").empty());
+  CHECK(NormalizeUpstream("").empty());
+  a.bypassPhysical = true;
+  a.upstreamSocks = "127.0.0.1:1819";
+  const auto args3 = BuildArgs(a);
+  CHECK(args3.size() == 19);
+  CHECK(args3[17] == "--upstream-socks" && args3[18] == "127.0.0.1:1819");
+  for (const auto& s : args3) CHECK(s != "--bypass-physical");
+  a.upstreamSocks = "8.8.8.8:53";  // never passed
+  const auto args4 = BuildArgs(a);
+  CHECK(args4.back() == "--bypass-physical");
+  a.upstreamSocks = "";
+
   // Control request lines.
   CHECK(BuildControlRequest("t0k", "GET", "/servers", "") ==
         "{\"token\":\"t0k\",\"method\":\"GET\",\"path\":\"/servers\"}\n");

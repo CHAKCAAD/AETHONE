@@ -924,6 +924,20 @@ class ConnectionStore extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Test seam: forces the «this is the Windows host» answer.
+  @visibleForTesting
+  static bool? debugWindowsHost;
+
+  static bool get _windowsHost =>
+      debugWindowsHost ?? (!kIsWeb && Platform.isWindows);
+
+  /// True when the picked mode is the Windows System Proxy mode (Proxy +
+  /// the system-proxy switch — the switch only exists on Windows).
+  bool get systemProxyModeActive =>
+      _windowsHost &&
+      connectionMode == ConnectionMode.proxy &&
+      coreSettings.systemProxy;
+
   /// r33 (owner, item 5) — the local proxy address the CURRENT session
   /// serves (set by the engine once the port is fixed — 127.0.0.1:1819,
   /// 1820 for Tor over WARP, …); null when no session holds one.
@@ -931,9 +945,16 @@ class ConnectionStore extends ChangeNotifier
 
   /// The «127.0.0.1:port» the home screen shows under the connect button:
   /// only in PROXY mode, only while connecting/connected with a known port.
+  ///
+  /// S3.10 (item 1) — NOT in the Windows SYSTEM PROXY mode: there the OS
+  /// proxy itself points at the routing front (the user configures
+  /// nothing by hand), so the core's raw address/port is not shown on the
+  /// home screen. The plain Proxy mode keeps it (the user copies it into
+  /// an app's settings).
   String? get visibleProxyAddress {
     final ep = proxyEndpoint;
     if (ep == null || connectionMode != ConnectionMode.proxy) return null;
+    if (systemProxyModeActive) return null;
     final st = state;
     if (st != VpnState.connected &&
         st != VpnState.connecting &&

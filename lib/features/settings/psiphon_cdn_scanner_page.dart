@@ -32,6 +32,7 @@ import '../../l10n/app_strings.dart';
 import '../home/widgets/hero_logo.dart' show ScanRings;
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 /// Whether probes reach the network directly right now (see library doc).
 bool cdnScanAllowedFor(ConnectionStore store) {
@@ -110,16 +111,13 @@ class _PsiphonCdnScannerPageState extends State<PsiphonCdnScannerPage> {
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
-  void _snack(String text, {SnackBarAction? action}) {
-    final m = ScaffoldMessenger.maybeOf(context);
-    m?.hideCurrentSnackBar();
-    m?.showSnackBar(
-      SnackBar(
-        content: Text(text, style: const TextStyle(fontFamily: 'IRANYekanX')),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 5),
-        action: action,
-      ),
+  void _snack(String text, {String? actionLabel, VoidCallback? onAction}) {
+    AppMessage.show(
+      context,
+      text,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: const Duration(seconds: 5),
     );
   }
 
@@ -133,10 +131,8 @@ class _PsiphonCdnScannerPageState extends State<PsiphonCdnScannerPage> {
     if (_scan.previous == null) _scan.rememberPrevious(before);
     _snack(
       t.cdnScanApplied(plan.count),
-      action: SnackBarAction(
-        label: t.cdnScanUndo,
-        onPressed: () => _restore(before, t, silent: true),
-      ),
+      actionLabel: t.cdnScanUndo,
+      onAction: () => _restore(before, t, silent: true),
     );
   }
 

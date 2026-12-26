@@ -110,6 +110,10 @@ class ProcessTable {
 struct MeterStats {
   uint64_t events = 0, local = 0, decodeFail = 0;
   uint64_t unattributedBytes = 0, overheadBytes = 0, attributedBytes = 0;
+  // S3.10 (item 2) — the overhead split per direction (overheadBytes is
+  // their sum): AETHONE's own processes' non-local bytes, read by the home
+  // counters of the plain Proxy mode. Diagnostics only, never charged.
+  uint64_t overheadUp = 0, overheadDown = 0;
   uint64_t pendingResolved = 0, pendingExpired = 0;
 };
 

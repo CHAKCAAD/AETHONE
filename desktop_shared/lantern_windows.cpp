@@ -293,7 +293,14 @@ std::string Start(const WinStartOptions& o) {
   a.location = o.location;
   if (FileExists(o.routesFile)) a.routesFile = o.routesFile;
   if (FileExists(o.socksAuthFile)) a.socksAuthFile = o.socksAuthFile;
-  a.bypassPhysical = true;
+  // S3.10 (item 16) — «Lantern over WARP»: the sidecar's only dials go to
+  // the loopback WARP listener (never the TUN), so the physical bypass is
+  // not used (the sidecar refuses the two together).
+  a.upstreamSocks = NormalizeUpstream(o.upstreamSocks);
+  if (!o.upstreamSocks.empty() && a.upstreamSocks.empty()) {
+    return "the Lantern upstream must be a 127.0.0.1:<port> listener";
+  }
+  a.bypassPhysical = a.upstreamSocks.empty();
 
   // The stdout/stderr pipe: the read end stays private, the write end is
   // the ONLY handle the child inherits.

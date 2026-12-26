@@ -270,6 +270,8 @@ class DmStrings {
       'autoEconomyBody': 'Your budget reached {pct}%. Your limits now use {scale}% of their size.',
       'hubTitle': 'Data usage',
       'hubSubtitle': 'Usage, data plan, app limits and alerts — all in one place.',
+      // S3.12 — Windows: no Limits tab, so no limits wording.
+      'hubSubtitleDesktop': 'What this computer and the tunnel used — all in one place.',
       'tabUsage': 'Usage',
       'tabLimits': 'Limits',
       'netNow': 'Now on: {net}',
@@ -535,6 +537,8 @@ class DmStrings {
       'autoEconomyBody': 'بودجه شما به {pct}٪ رسید. سقف‌ها اکنون {scale}٪ اندازه خود هستند.',
       'hubTitle': 'مصرف داده',
       'hubSubtitle': 'مصرف، بسته اینترنت، محدودیت برنامه‌ها و هشدارها؛ همه در یک صفحه.',
+      // S3.12 — Windows: no Limits tab, so no limits wording.
+      'hubSubtitleDesktop': 'مصرف این رایانه و تونل؛ همه در یک صفحه.',
       'tabUsage': 'مصرف',
       'tabLimits': 'محدودیت‌ها',
       'netNow': 'الان روی: {net}',
@@ -799,6 +803,8 @@ class DmStrings {
       'autoEconomyBody': 'Бюджет достиг {pct}%. Лимиты теперь составляют {scale}% от заданных.',
       'hubTitle': 'Трафик',
       'hubSubtitle': 'Расход, тариф, лимиты приложений и уведомления — в одном месте.',
+      // S3.12 — Windows: no Limits tab, so no limits wording.
+      'hubSubtitleDesktop': 'Расход компьютера и туннеля — в одном месте.',
       'tabUsage': 'Расход',
       'tabLimits': 'Лимиты',
       'netNow': 'Сейчас: {net}',
@@ -1063,6 +1069,8 @@ class DmStrings {
       'autoEconomyBody': '预算已达 {pct}%。上限现按 {scale}% 计算。',
       'hubTitle': '流量使用',
       'hubSubtitle': '用量、套餐、应用限额和提醒，集中在一处。',
+      // S3.12 — Windows: no Limits tab, so no limits wording.
+      'hubSubtitleDesktop': '这台电脑和隧道的用量，集中在一处。',
       'tabUsage': '用量',
       'tabLimits': '限额',
       'netNow': '当前：{net}',
@@ -1329,6 +1337,8 @@ class DmStrings {
       'autoEconomyBody': 'Býujet {pct}% ýetdi. Çäkler indi ölçeginiň {scale}%.',
       'hubTitle': 'Maglumat sarpy',
       'hubSubtitle': 'Sarp, tarif, programma çäkleri we duýduryşlar — hemmesi bir ýerde.',
+      // S3.12 — Windows: no Limits tab, so no limits wording.
+      'hubSubtitleDesktop': 'Kompýuteriň we tuneliň sarpy — hemmesi bir ýerde.',
       'tabUsage': 'Sarp',
       'tabLimits': 'Çäkler',
       'netNow': 'Häzir: {net}',

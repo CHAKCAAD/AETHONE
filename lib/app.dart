@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoLocalizations;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'connection/ahre/ahre_build_config.dart';
@@ -174,7 +175,20 @@ class _AethoneAppState extends State<AethoneApp>
     // Issue #16 item 3 — the optional start-up update prompt: Android
     // only, at most once per 24 h (UpdateService.autoCheckDue), one small
     // ETag-cached GET; no background service, no WorkManager.
-    if (Platform.isAndroid) unawaited(_maybePromptUpdate());
+    // S3.11 item 5 — Windows too: the same once-a-day prompt, and after the
+    // installer starts the app quits (window.quit: tunnel + OS proxy down
+    // first) so the installer can replace its files.
+    if (Platform.isAndroid || Platform.isWindows) unawaited(_maybePromptUpdate());
+    if (Platform.isWindows) {
+      UpdateController.instance.onInstallerStarted = () async {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        try {
+          await const MethodChannel('aethone/engine').invokeMethod<void>('window.quit');
+        } on Object catch (e) {
+          debugPrint('updater: quit after installer start failed: $e');
+        }
+      };
+    }
   }
 
   Future<void> _maybePromptUpdate() async {

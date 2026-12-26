@@ -117,6 +117,19 @@ void TrayController::Configure(const TrayLook& look) {
   }
 }
 
+bool TrayController::ShowBalloon(const std::wstring& title,
+                                 const std::wstring& body) {
+  if (!icon_added_) return false;
+  NOTIFYICONDATAW n = nid_;
+  n.uFlags = NIF_INFO;
+  n.dwInfoFlags = NIIF_WARNING;
+  wcsncpy_s(n.szInfoTitle, sizeof(n.szInfoTitle) / sizeof(n.szInfoTitle[0]),
+            title.c_str(), _TRUNCATE);
+  wcsncpy_s(n.szInfo, sizeof(n.szInfo) / sizeof(n.szInfo[0]), body.c_str(),
+            _TRUNCATE);
+  return Shell_NotifyIconW(NIM_MODIFY, &n) != FALSE;
+}
+
 void TrayController::ApplyShellTheme() {
   if (WindowsBuild() < 18362) return;
   HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr,

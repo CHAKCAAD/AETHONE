@@ -31,7 +31,16 @@ struct StartArgs {
   std::string routesFile;     // "" = none (caller checks the file exists)
   std::string socksAuthFile;  // "" = no loopback gate
   bool bypassPhysical = true; // Windows: the sidecar's own TUN bypass
+  // S3.10 (item 16) — «Lantern over WARP»: the loopback SOCKS5 listener
+  // every Radiance dial is chained through (`--upstream-socks`). Only a
+  // 127.0.0.1:<port> value is ever passed ([NormalizeUpstream]); when set,
+  // --bypass-physical is NOT passed (the sidecar refuses both together —
+  // its only dials are to that loopback listener).
+  std::string upstreamSocks;
 };
+
+// S3.10 (item 16) — "127.0.0.1:<1..65535>" as given; anything else "".
+std::string NormalizeUpstream(const std::string& raw);
 
 // 30..300, like LanternSidecar.kt's coerceIn.
 int ClampConnectTimeout(int seconds);

@@ -23,6 +23,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -60,6 +61,7 @@ import 'routing_page.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
 import 'updates_page.dart';
+import '../../core/app_message.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -768,7 +770,8 @@ class _CategoryList extends StatelessWidget {
         // Windows parity phase 2 (2026-12-21): the meter HAS a desktop twin
         // now (desktop_shared/traffic_ledger.cpp), so the entry is back on
         // Windows (the owner's phase-2 brief asks for per-app usage); Linux
-        // stays hidden. The Data Manager limits inside stay Android-only.
+        // stays hidden. The Data Manager limits inside stay Android-only (S3.12:
+        // Windows has no Limits tab).
         // Smart Data Manager (docs/data-manager.md) — the same entry (same
         // key) now opens the Data Manager; the tunnel dashboard above is one
         // tap away inside it («Tunnel analytics»).
@@ -777,8 +780,12 @@ class _CategoryList extends StatelessWidget {
             keyId: 'settings-cat-traffic',
             icon: AppAssets.iconGraphUp,
             title: DmStrings.of(context).g('hubTitle'),
-            summary: DmStrings.of(context).g('hubSubtitle'),
-            // one page for usage AND limits (docs/data-manager.md §14)
+            // S3.12 — the Limits tab is Android-only, so Windows gets
+            // wording without plan/limits/alerts.
+            summary: DmStrings.of(context).g(
+                defaultTargetPlatform == TargetPlatform.android ? 'hubSubtitle' : 'hubSubtitleDesktop'),
+            // one page for usage AND limits on Android (docs/data-manager.md §14);
+            // usage only on Windows (S3.12)
             onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
           ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
@@ -1101,11 +1108,11 @@ class _CoreLogPageState extends State<CoreLogPage> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _snapshot.text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppStrings.of(context).coreLogCopied),
-        duration: const Duration(seconds: 2),
-      ),
+    AppMessage.show(
+      context,
+      AppStrings.of(context).coreLogCopied,
+      tone: AppMessageTone.success,
+      duration: const Duration(seconds: 3),
     );
   }
 

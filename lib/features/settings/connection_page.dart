@@ -129,28 +129,18 @@ class ConnectionSettingsPage extends StatelessWidget {
           // Round 27 (item 4) — the Appearance page's segmented track
           // (the Animation section's selection treatment).
           child: (Platform.isWindows || debugShowSystemProxyMode)
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SettingSegmented<ConnectionModePick>(
-                      keyId: 'conn-mode',
-                      options: [
-                        (ConnectionModePick.tunnel, strings.modeTunnel),
-                        (ConnectionModePick.proxy, strings.modeProxy),
-                        (ConnectionModePick.systemProxy, strings.modeSystemProxy),
-                      ],
-                      selected: _pickOf(store),
-                      onSelect: (p) => _applyPick(store, p),
-                      slotKeyOf: (m) => 'conn-mode-${m.name}',
-                    ),
-                    if (_pickOf(store) == ConnectionModePick.systemProxy) ...[
-                      const SubSectionDivider(),
-                      SettingInfoText(
-                        strings.modeSystemProxyDesc,
-                        key: const ValueKey('conn-mode-system-proxy-desc'),
-                      ),
-                    ],
+              // S3.12 item 3 — the System Proxy option carries no
+              // explanation text under the picker any more (owner).
+              ? SettingSegmented<ConnectionModePick>(
+                  keyId: 'conn-mode',
+                  options: [
+                    (ConnectionModePick.tunnel, strings.modeTunnel),
+                    (ConnectionModePick.proxy, strings.modeProxy),
+                    (ConnectionModePick.systemProxy, strings.modeSystemProxy),
                   ],
+                  selected: _pickOf(store),
+                  onSelect: (p) => _applyPick(store, p),
+                  slotKeyOf: (m) => 'conn-mode-${m.name}',
                 )
               : SettingSegmented<ConnectionMode>(
                   keyId: 'conn-mode',

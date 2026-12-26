@@ -33,6 +33,7 @@ import '../../core/motion.dart' show appContentDirection;
 import '../../l10n/app_strings.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class ShadowModeSettingsPage extends StatefulWidget {
   const ShadowModeSettingsPage({super.key, required this.store, this.hub});
@@ -280,7 +281,6 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
                 keyId: 'shadow-selftest',
                 label: t.shadowSelfTest,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final dir = await FileShadowKv.platformDirectory();
                   final r = await ShadowSelfTest.run(
                     hub.selfTestInputs(),
@@ -293,7 +293,16 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
                     SelfCheckStatus.warn => t.shadowSelfTestWarn,
                     _ => t.shadowSelfTestPass,
                   };
-                  messenger?.showSnackBar(SnackBar(content: Text(msg)));
+                  if (!context.mounted) return;
+                  AppMessage.show(
+                    context,
+                    msg,
+                    tone: switch (r.worst) {
+                      SelfCheckStatus.fail => AppMessageTone.error,
+                      SelfCheckStatus.warn => AppMessageTone.warning,
+                      _ => AppMessageTone.success,
+                    },
+                  );
                 },
               ),
               const SubSectionDivider(),
@@ -301,10 +310,10 @@ class _ShadowModeSettingsPageState extends State<ShadowModeSettingsPage> {
                 keyId: 'shadow-clear',
                 label: t.shadowClear,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final done = t.shadowClearDone;
                   await hub.clearHistory();
-                  messenger?.showSnackBar(SnackBar(content: Text(done)));
+                  if (!context.mounted) return;
+                  AppMessage.show(context, done, tone: AppMessageTone.success);
                 },
               ),
               const SubSectionDivider(),

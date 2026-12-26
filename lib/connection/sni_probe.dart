@@ -460,16 +460,7 @@ class PlatformSniProbe extends SniProbe {
         'AETHER_MASQUE_SNI': sni,
         'AETHER_MASQUE_HTTP2': '1',
       };
-      if (settings.fragmentPreset != FragmentPreset.off) {
-        wanted['AETHER_MASQUE_H2_FRAGMENT'] = '1';
-        final f = settings.effectiveFragment;
-        if (f.size.isNotEmpty) {
-          wanted['AETHER_MASQUE_H2_FRAGMENT_SIZE'] = f.size;
-        }
-        if (f.delay.isNotEmpty) {
-          wanted['AETHER_MASQUE_H2_FRAGMENT_DELAY'] = f.delay;
-        }
-      }
+      // S3.10 (item 15) — TLS fragmentation is removed: never planted.
       // Pro mode — the whole TLS fingerprint lab (the v1.1 «fuller
       // Chrome» switch is its brotli + ALPS «new» subset, same two vars).
       wanted.addAll(settings.pro.tlsEnv);

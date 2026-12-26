@@ -59,6 +59,7 @@ on:
     branches:
       - fix/owner-round-2
       - feature/flutterfx-animations
+      - feature/ui-s3.10
 
 permissions:
   contents: read

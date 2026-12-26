@@ -144,6 +144,8 @@ void Meter::Book(const std::string& resolved, int64_t bucket, int kind, int cost
   } else if (overhead_.count(app)) {
     app = kOverheadApp;
     stats_.overheadBytes += n;
+    stats_.overheadUp += static_cast<uint64_t>(up);
+    stats_.overheadDown += static_cast<uint64_t>(down);
   } else {
     stats_.attributedBytes += n;
     if (!watch_.empty()) watch_.Add(app, static_cast<int64_t>(n));  // S3.9

@@ -53,8 +53,28 @@ std::vector<std::string> BuildArgs(const StartArgs& a) {
     v.push_back("--socks-auth-file");
     v.push_back(a.socksAuthFile);
   }
-  if (a.bypassPhysical) v.push_back("--bypass-physical");
+  const std::string up = NormalizeUpstream(a.upstreamSocks);
+  if (!up.empty()) {
+    v.push_back("--upstream-socks");
+    v.push_back(up);
+  } else if (a.bypassPhysical) {
+    v.push_back("--bypass-physical");
+  }
   return v;
+}
+
+std::string NormalizeUpstream(const std::string& raw) {
+  static const std::string kHost = "127.0.0.1:";
+  if (raw.size() <= kHost.size() || raw.compare(0, kHost.size(), kHost) != 0) return std::string();
+  const std::string port = raw.substr(kHost.size());
+  if (port.size() > 5) return std::string();
+  long value = 0;
+  for (const char c : port) {
+    if (c < '0' || c > '9') return std::string();
+    value = value * 10 + (c - '0');
+  }
+  if (value < 1 || value > 65535) return std::string();
+  return raw;
 }
 
 std::string QuoteWindowsArg(const std::string& arg) {

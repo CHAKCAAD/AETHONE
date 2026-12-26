@@ -637,8 +637,8 @@ void main() {
           {'title', 'body', 'channelName', 'channelDescription'});
     });
 
-    testWidgets('U4. foreground default surface: a SnackBar on the root '
-        'ScaffoldMessenger (the app\'s navigator key)', (tester) async {
+    testWidgets('U4. foreground default surface: the app top message on the root '
+        'overlay (the app\'s navigator key)', (tester) async {
       await tester.pumpWidget(MaterialApp(
         navigatorKey: appNavigatorKey,
         home: const Scaffold(body: SizedBox()),

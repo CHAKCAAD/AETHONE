@@ -36,6 +36,7 @@ import 'hybrid_app_picker_page.dart';
 import 'hybrid_route_widgets.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class HybridRoutingPage extends StatefulWidget {
   const HybridRoutingPage({super.key, required this.store, required this.profile});
@@ -96,29 +97,16 @@ class _HybridRoutingPageState extends State<HybridRoutingPage> {
   }
 
   void _toast(String text, {List<HybridRule>? undoTo, ProtocolId? undoProfile}) {
-    final s = hxScale(context);
     final hx = HybridUxStrings.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AethColors.surfaceFloating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14 * s)),
-        content: Directionality(
-          textDirection: appContentDirection(context),
-          child: Text(text, style: hxText(s, size: 12.5, w: FontWeight.w600)),
-        ),
-        action: undoTo == null
-            ? null
-            : SnackBarAction(
-                key: const ValueKey('hx-undo'),
-                label: hx.undo,
-                textColor: AethColors.accentConnected,
-                onPressed: () => unawaited(store.setHybridRules(undoProfile ?? profile, undoTo)),
-              ),
-      ));
+    AppMessage.show(
+      context,
+      text,
+      actionLabel: undoTo == null ? null : hx.undo,
+      actionKey: const ValueKey('hx-undo'),
+      onAction: undoTo == null
+          ? null
+          : () => unawaited(store.setHybridRules(undoProfile ?? profile, undoTo)),
+    );
   }
 
   @override

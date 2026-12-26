@@ -21,6 +21,9 @@
 ///    (the owner's left/right are physical).
 library;
 
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -207,11 +210,7 @@ class _Look3StatusOrbState extends State<Look3StatusOrb>
             // 2026-12-22 (owner) — connected, the orb is a GRADIENT: the
             // accent on top, a darker shade of the same accent below
             // (the palette's own deep tone). Walking keeps grey → accent.
-            final bottom = Color.lerp(
-              ink.bottom,
-              look3AccentDark(),
-              grow,
-            )!;
+            final bottom = Color.lerp(ink.bottom, look3AccentDark(), grow)!;
             final shadow = ink.shadow;
             return Center(
               child: Container(
@@ -567,6 +566,10 @@ class _StatusDisc extends StatelessWidget {
   }
 }
 
+/// How long the wheel must stay quiet before a wheel-driven slide is
+/// judged (S3.10 item 11).
+const Duration look3WheelSettle = Duration(milliseconds: 220);
+
 /// The slide control. The knob rests on the RIGHT while off (arrow «<»,
 /// «slide to connect») and on the LEFT while walking or connected (arrow
 /// «>», «stop» / «disconnect»). Only a FULL slide acts; a partial one
@@ -598,13 +601,27 @@ class _Look3SlideState extends State<Look3Slide>
   );
   bool _dragging = false;
 
+  /// S3.10 item 11 — the mouse wheel (and a trackpad's two-finger scroll
+  /// signal) drives the knob too. S3.11 item 8: wheel DOWN pushes toward
+  /// CONNECT (off), wheel UP toward DISCONNECT / stop (on); the other
+  /// direction only pulls the knob back (or does nothing at rest). When the wheel goes quiet for [look3WheelSettle] the same rule
+  /// as a released drag decides: past 80 % acts, otherwise it springs back.
+  bool _wheeling = false;
+  Timer? _wheelIdle;
+
+  /// After a wheel slide has acted, the rest of that same wheel burst is
+  /// swallowed (a spinning wheel must not connect and then at once
+  /// disconnect). Cleared when the state flips or the wheel stays quiet.
+  bool _wheelSpent = false;
+
   bool get _locked => widget.state == VpnState.disconnecting;
 
   @override
   void didUpdateWidget(covariant Look3Slide old) {
     super.didUpdateWidget(old);
-    if (look3SlideOn(old.state) != look3SlideOn(widget.state) && !_dragging) {
-      _settle();
+    if (look3SlideOn(old.state) != look3SlideOn(widget.state)) {
+      _wheelSpent = false;
+      if (!_dragging) _settle();
     }
   }
 
@@ -634,8 +651,71 @@ class _Look3SlideState extends State<Look3Slide>
 
   @override
   void dispose() {
+    _wheelIdle?.cancel();
     _pos.dispose();
     super.dispose();
+  }
+
+  void _onPointerSignal(PointerSignalEvent e, double travel) {
+    if (e is! PointerScrollEvent || _locked || travel <= 0) return;
+    // Claim the signal so a scrollable ancestor does not scroll as well.
+    GestureBinding.instance.pointerSignalResolver.register(e, (event) {
+      if (_wheelSpent) {
+        _wheelIdle?.cancel();
+        _wheelIdle = Timer(look3WheelSettle, () => _wheelSpent = false);
+        return;
+      }
+      final d = (event as PointerScrollEvent).scrollDelta;
+      final on = look3SlideOn(widget.state);
+      // S3.11 item 8 (owner): wheel DOWN connects, wheel UP disconnects —
+      // a fixed direction per action, not «toward the far end». Off: down
+      // (dy > 0) advances, up only pulls a pushed knob back (at rest: no-op).
+      // On (connecting / connected): up (dy < 0) advances toward
+      // stop / disconnect, down only pulls back (connected + down = no-op).
+      // scrollDelta is the OS's own delta, so Windows' wheel direction
+      // setting (and natural scrolling on a trackpad that reports wheel
+      // signals) is already applied. Sideways (shift+wheel / tilt) still
+      // pushes toward the end that acts.
+      final advance = d.dy.abs() >= d.dx.abs() ? (on ? -d.dy : d.dy) : (on ? d.dx : -d.dx);
+      if (advance == 0) return;
+      if (!_wheeling) {
+        _wheeling = true;
+        _dragging = true;
+        _pos.stop();
+      }
+      final step = advance / travel;
+      _pos.value = (_pos.value + (on ? step : -step)).clamp(0.0, 1.0);
+      _wheelIdle?.cancel();
+      final p = on ? _pos.value : 1 - _pos.value;
+      if (p >= 1.0) {
+        _wheelEnd();
+      } else {
+        _wheelIdle = Timer(look3WheelSettle, _wheelEnd);
+      }
+    });
+  }
+
+  void _wheelEnd() {
+    _wheelIdle?.cancel();
+    _wheelIdle = null;
+    if (!_wheeling || !mounted) return;
+    _wheeling = false;
+    _dragging = false;
+    if (_locked) {
+      _settle();
+      return;
+    }
+    final wasOn = look3SlideOn(widget.state);
+    final p = wasOn ? _pos.value : 1 - _pos.value;
+    if (p >= 0.8) {
+      HapticFeedback.mediumImpact();
+      _wheelSpent = true;
+      _wheelIdle = Timer(look3WheelSettle, () => _wheelSpent = false);
+      _springTo(wasOn ? 1 : 0);
+      _act();
+    } else {
+      _settle();
+    }
   }
 
   void _act() {
@@ -671,126 +751,131 @@ class _Look3SlideState extends State<Look3Slide>
           label: label,
           onTap: _locked ? null : _act,
           child: ExcludeSemantics(
-            child: GestureDetector(
-              key: const ValueKey('look3-slide'),
-              behavior: HitTestBehavior.opaque,
-              onHorizontalDragStart: _locked
-                  ? null
-                  : (_) {
-                      _dragging = true;
-                      _pos.stop();
-                    },
-              onHorizontalDragUpdate: _locked
-                  ? null
-                  : (d) {
-                      if (travel <= 0) return;
-                      _pos.value = (_pos.value + d.delta.dx / travel).clamp(
-                        0.0,
-                        1.0,
-                      );
-                    },
-              onHorizontalDragEnd: _locked
-                  ? null
-                  : (d) {
-                      _dragging = false;
-                      final wasOn = look3SlideOn(widget.state);
-                      // Release velocity in track units per second.
-                      final v = travel > 0
-                          ? d.velocity.pixelsPerSecond.dx / travel
-                          : 0.0;
-                      // Past 80 % of the way — or a confident flick toward
-                      // the far end from past the middle — acts; the knob
-                      // glides the rest of the way on the spring.
-                      final p = wasOn ? _pos.value : 1 - _pos.value;
-                      final flick = wasOn ? v > 1.6 : v < -1.6;
-                      final done = p >= 0.8 || (flick && p >= 0.45);
-                      if (done) {
-                        HapticFeedback.mediumImpact();
-                        _springTo(wasOn ? 1 : 0, velocity: v);
-                        _act();
-                      } else {
-                        _settle(velocity: v);
-                      }
-                    },
-              onHorizontalDragCancel: () {
-                _dragging = false;
-                _settle();
-              },
-              child: Container(
-                height: h,
-                decoration: BoxDecoration(
-                  color: AethColors.topTile,
-                  borderRadius: BorderRadius.circular(h / 2),
-                ),
-                child: AnimatedBuilder(
-                  animation: _pos,
-                  builder: (context, _) {
-                    final x = _pos.value * travel;
-                    // The words sit in the free part of the track and fade
-                    // as the knob runs over them.
-                    final fade = on ? _pos.value : 1 - _pos.value;
-                    return Stack(
-                      children: [
-                        // 2026-12-22 (owner, 2nd pass) — the words are
-                        // centred in the EMPTY part of the track beside
-                        // the resting knob (knob edge → far end of the
-                        // track), not on the whole track.
-                        Builder(
-                          builder: (context) {
-                            final textStyle = TextStyle(
-                              fontFamily: 'IRANYekanX',
-                              fontWeight: FontWeight.w500,
-                              fontSize: 14 * s,
-                              color: AethColors.textPrimary,
-                            );
-                            final dir = appContentDirection(context);
-                            final width = box.maxWidth;
-                            final knobEdge = inset + knob;
-                            final double left = on ? knobEdge : 0.0;
-                            final double w =
-                                (width - knobEdge).clamp(0.0, width).toDouble();
-                            return Positioned(
-                              left: left,
-                              width: w,
-                              top: 0,
-                              bottom: 0,
-                              child: Center(
-                                child: Opacity(
-                                  opacity:
-                                      (1 - fade * 1.6).clamp(0.0, 1.0),
-                                  child: Directionality(
-                                    textDirection: dir,
-                                    child: Text(
-                                      label,
-                                      key: const ValueKey('look3-slide-label'),
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textStyle,
+            child: Listener(
+              onPointerSignal: (e) => _onPointerSignal(e, travel),
+              child: GestureDetector(
+                key: const ValueKey('look3-slide'),
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: _locked
+                    ? null
+                    : (_) {
+                        _dragging = true;
+                        _pos.stop();
+                      },
+                onHorizontalDragUpdate: _locked
+                    ? null
+                    : (d) {
+                        if (travel <= 0) return;
+                        _pos.value = (_pos.value + d.delta.dx / travel).clamp(
+                          0.0,
+                          1.0,
+                        );
+                      },
+                onHorizontalDragEnd: _locked
+                    ? null
+                    : (d) {
+                        _dragging = false;
+                        final wasOn = look3SlideOn(widget.state);
+                        // Release velocity in track units per second.
+                        final v = travel > 0
+                            ? d.velocity.pixelsPerSecond.dx / travel
+                            : 0.0;
+                        // Past 80 % of the way — or a confident flick toward
+                        // the far end from past the middle — acts; the knob
+                        // glides the rest of the way on the spring.
+                        final p = wasOn ? _pos.value : 1 - _pos.value;
+                        final flick = wasOn ? v > 1.6 : v < -1.6;
+                        final done = p >= 0.8 || (flick && p >= 0.45);
+                        if (done) {
+                          HapticFeedback.mediumImpact();
+                          _springTo(wasOn ? 1 : 0, velocity: v);
+                          _act();
+                        } else {
+                          _settle(velocity: v);
+                        }
+                      },
+                onHorizontalDragCancel: () {
+                  _dragging = false;
+                  _settle();
+                },
+                child: Container(
+                  height: h,
+                  decoration: BoxDecoration(
+                    color: AethColors.topTile,
+                    borderRadius: BorderRadius.circular(h / 2),
+                  ),
+                  child: AnimatedBuilder(
+                    animation: _pos,
+                    builder: (context, _) {
+                      final x = _pos.value * travel;
+                      // The words sit in the free part of the track and fade
+                      // as the knob runs over them.
+                      final fade = on ? _pos.value : 1 - _pos.value;
+                      return Stack(
+                        children: [
+                          // 2026-12-22 (owner, 2nd pass) — the words are
+                          // centred in the EMPTY part of the track beside
+                          // the resting knob (knob edge → far end of the
+                          // track), not on the whole track.
+                          Builder(
+                            builder: (context) {
+                              final textStyle = TextStyle(
+                                fontFamily: 'IRANYekanX',
+                                fontWeight: FontWeight.w500,
+                                fontSize: 14 * s,
+                                color: AethColors.textPrimary,
+                              );
+                              final dir = appContentDirection(context);
+                              final width = box.maxWidth;
+                              final knobEdge = inset + knob;
+                              final double left = on ? knobEdge : 0.0;
+                              final double w = (width - knobEdge)
+                                  .clamp(0.0, width)
+                                  .toDouble();
+                              return Positioned(
+                                left: left,
+                                width: w,
+                                top: 0,
+                                bottom: 0,
+                                child: Center(
+                                  child: Opacity(
+                                    opacity: (1 - fade * 1.6).clamp(0.0, 1.0),
+                                    child: Directionality(
+                                      textDirection: dir,
+                                      child: Text(
+                                        label,
+                                        key: const ValueKey(
+                                          'look3-slide-label',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: textStyle,
+                                      ),
                                     ),
                                   ),
                                 ),
+                              );
+                            },
+                          ),
+                          Positioned(
+                            left: inset + x,
+                            top: inset,
+                            width: knob,
+                            height: knob,
+                            child: RepaintBoundary(
+                              child: _Knob(
+                                size: knob,
+                                on: on,
+                                state: widget.state,
+                                style: widget.style,
                               ),
-                            );
-                          },
-                        ),
-                        Positioned(
-                          left: inset + x,
-                          top: inset,
-                          width: knob,
-                          height: knob,
-                          child: RepaintBoundary(
-                            child: _Knob(
-                              size: knob,
-                              on: on,
-                              state: widget.state,
-                              style: widget.style,
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

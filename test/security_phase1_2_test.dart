@@ -116,11 +116,14 @@ void main() {
       expect(find.text('${en.protTunLine}: ${en.protTunHold}'), findsNothing);
     });
 
-    test('tk uses the documented tk→en table for the new strings', () {
+    // S3.11 item 11 — tk no longer aliases English: own translations.
+    test('tk carries its own wording for the new strings', () {
       final tk = AppStrings.forLocale('tk');
       final en = AppStrings.forLocale('en');
-      expect(tk.protStateUnknown, en.protStateUnknown);
-      expect(tk.protStateRevoked, en.protStateRevoked);
+      expect(tk.protStateUnknown, isNotEmpty);
+      expect(tk.protStateRevoked, isNotEmpty);
+      expect(tk.protStateUnknown, isNot(en.protStateUnknown));
+      expect(tk.protStateRevoked, isNot(en.protStateRevoked));
     });
 
     // (tk is not pumped: the bare test booth lacks the app's tk Material

@@ -415,8 +415,12 @@ void main() {
     });
 
     test('masque SNI: always explicit, app default chatgpt.com', () {
+      // S3.11 item 3 — the default selection is the first six presets
+      // (chatgpt.com first); a single explicit name is passed as before.
+      expect(defaultSniSelection().first, 'chatgpt.com');
+      expect(defaultSniSelection(), hasLength(kMaxMasqueSnis));
       expect(
-        build(core: CoreSettings()),
+        build(core: CoreSettings()..masqueSnis = ['chatgpt.com']),
         containsAllInOrder(['--masque-sni', 'chatgpt.com']),
       );
       expect(
@@ -2753,8 +2757,9 @@ void main() {
           1,
         );
         final attempts = events.whereType<EngineSmartAttempt>().toList();
-        // cold start: the ladder (masque-H3 first, then masque-H2) — the
-        // second attempt connects and the walk stops there.
+        // cold start: the ladder (the user's transport first — S3.11: the
+        // default is HTTP/2, so masque-H2, then masque-H3) — the second
+        // attempt connects and the walk stops there.
         expect(attempts.length, 2);
         expect(attempts.where((e) => e.measuring), isEmpty);
         // 2026-12-19 — standalone Psiphon joined the ladder (7 on Linux).
@@ -2763,14 +2768,14 @@ void main() {
             ProtocolId.masque);
         expect(core.startedArgs.length, 2,
             reason: 'one core per attempt — the winner is never restarted');
-        expect(core.startedArgs.first.contains('--h2'), isFalse);
-        expect(core.startedArgs[1], contains('--h2'));
+        expect(core.startedArgs.first, contains('--h2'));
+        expect(core.startedArgs[1].contains('--h2'), isFalse);
 
-        // Learned: one H3 failure, one H2 success (with its connect time).
+        // Learned: one H2 failure, one H3 success (with its connect time).
         final g = hub.store.contexts[IapeStore.globalKey]!;
-        expect(g.protocols['masque-h3']!.failures, greaterThan(0.9));
-        expect(g.protocols['masque-h2']!.successes, greaterThan(0.9));
-        expect(g.protocols['masque-h2']!.connectMs, isNotNull);
+        expect(g.protocols['masque-h2']!.failures, greaterThan(0.9));
+        expect(g.protocols['masque-h3']!.successes, greaterThan(0.9));
+        expect(g.protocols['masque-h3']!.connectMs, isNotNull);
         expect(hub.store.autoDecisions, 1);
         expect(hub.store.autoFirstTryWins, 0);
         expect(scorecard.scoreOf(ProtocolId.masque).attempts, 2);
@@ -2779,9 +2784,9 @@ void main() {
         await pumpEventQueue();
 
         // The next Auto connect starts with the learned winner.
-        hub.engine.candidates = IapeCandidates.ladder(h2First: false);
+        hub.engine.candidates = IapeCandidates.ladder(h2First: true);
         expect(hub.engine.plan(NetworkContext.unknown).entries.first
-            .candidate.key, 'masque-h2');
+            .candidate.key, 'masque-h3');
       } finally {
         await listener.dispose();
       }
@@ -2828,13 +2833,14 @@ void main() {
             lessThan(states.lastIndexOf(VpnState.connected)));
         expect(states, isNot(contains(VpnState.failed)));
         expect(core.startedArgs.length, 2);
-        // masque-H3 dropped → demoted: the recovery ran another candidate.
+        // masque-H2 (the S3.11 default transport, first on the ladder)
+        // dropped → demoted: the recovery ran another candidate.
         final second = core.startedArgs[1];
-        final sameAsDropped = second.contains('masque') && !second.contains('--h2');
+        final sameAsDropped = second.contains('masque') && second.contains('--h2');
         expect(sameAsDropped, isFalse,
             reason: 'the dropped candidate is not retried first: $second');
         final g = hub.store.contexts[IapeStore.globalKey]!;
-        expect(g.protocols['masque-h3']!.drops, greaterThan(0.9));
+        expect(g.protocols['masque-h2']!.drops, greaterThan(0.9));
 
         await adapter.disconnect();
         await pumpEventQueue();
