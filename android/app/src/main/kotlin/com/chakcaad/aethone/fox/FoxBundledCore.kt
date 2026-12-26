@@ -22,8 +22,20 @@ object FoxBundledCore {
     const val LIB_NAME = "foxcore"
     const val FILE_NAME = "lib$LIB_NAME.so"
 
-    /// JNI/C contract the app was built against (AETHONE-fox-core core_api).
+    /// core_api of the core PINNED in `android/fox-core.lock` (the bytes this
+    /// APK bundles). FoxBundledCoreTest checks it against the lock.
     const val EXPECTED_CORE_API = 1
+
+    /// M4 S1: the core_api levels this app can drive. core_api 2 is a strict
+    /// superset of 1 (docs CORE-API-2 §1): every api-1 config means
+    /// `mode:"direct"`, every api-1 reply field keeps its meaning. So an api-2
+    /// core is accepted and direct mode keeps working unchanged; the api-2
+    /// entry points (refresh, take-credential) are only ever called when the
+    /// LOADED core reports >= [GUARDIAN_MIN_API] ([guardianCallProblem]).
+    val SUPPORTED_CORE_APIS: Set<Int> = setOf(1, 2)
+
+    /// First core_api with guardian mode, FoxRefresh and FoxTakeCredential.
+    const val GUARDIAN_MIN_API = 2
 
     /// The version string the pinned core reports (`FoxVersion()`); it must
     /// match `android/fox-core.lock` (FoxBundledCoreTest checks the lock).
@@ -54,9 +66,29 @@ object FoxBundledCore {
 
     /// Contract check right after System.loadLibrary: null = OK, else
     /// "<E_CODE>: detail" (FoxFailurePolicy codes).
+    ///
+    /// M4 S1: the api level may be any of [SUPPORTED_CORE_APIS]; the version
+    /// must still be EXACTLY the pinned [EXPECTED_VERSION] — the APK can only
+    /// contain the lock's bytes, so any other version string means the wrong
+    /// library was loaded. Switching the bundle to an api-2 core therefore
+    /// changes the lock, [EXPECTED_VERSION] and [EXPECTED_CORE_API] together.
     fun contractProblem(api: Int, version: String?): String? = when {
-        api != EXPECTED_CORE_API -> "${FoxFailurePolicy.E_API}: core_api $api != expected $EXPECTED_CORE_API"
+        api !in SUPPORTED_CORE_APIS -> "${FoxFailurePolicy.E_API}: core_api $api not in supported ${SUPPORTED_CORE_APIS.sorted()}"
         version != EXPECTED_VERSION -> "${FoxFailurePolicy.E_API}: core version $version != expected $EXPECTED_VERSION"
+        else -> null
+    }
+
+    /// Does a core reporting [api] have guardian mode + refresh/take-credential?
+    fun guardianCapable(api: Int): Boolean = api >= GUARDIAN_MIN_API && api in SUPPORTED_CORE_APIS
+
+    /// Guard for every api-2-only JNI call ([FoxNative.refresh],
+    /// [FoxNative.takeCredential]): null = the loaded core has the entry point,
+    /// else "E_IPC/E_UNSUPPORTED: ..." and the JNI symbol is NEVER touched (on an api-1
+    /// library it does not exist; JNI would only fail at the first call with
+    /// UnsatisfiedLinkError, which must not be mistaken for a load failure).
+    fun guardianCallProblem(loaded: Boolean, api: Int, op: String): String? = when {
+        !loaded -> "${FoxFailurePolicy.E_IPC}: core not loaded"
+        !guardianCapable(api) -> "${FoxFailurePolicy.E_UNSUPPORTED}: $op needs core_api >= $GUARDIAN_MIN_API, loaded core_api $api"
         else -> null
     }
 }

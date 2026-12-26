@@ -211,6 +211,7 @@ class FoxCoreService : Service() {
         val version = FoxNative.nativeVersion()
         val api = FoxNative.nativeApiLevel()
         FoxBundledCore.contractProblem(api, version)?.let { throw IllegalStateException(it) }
+        FoxNative.onContractAccepted(api)
         out.putBoolean(KEY_OK, true)
         out.putString(
             KEY_JSON,

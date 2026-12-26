@@ -42,6 +42,10 @@ object FoxFailurePolicy {
     const val E_NO_CORE = "E_NO_CORE"
     const val E_LOAD = "E_LOAD"
     const val E_API = "E_API"
+    /// M4 S1: an api-2-only call (refresh, take-credential) asked of a core
+    /// that reports core_api 1. A usage refusal, NOT a load failure: unlike
+    /// E_API it never counts toward the crash-loop hold.
+    const val E_UNSUPPORTED = "E_UNSUPPORTED"
     const val E_RESTART = "E_RESTART_REQUIRED"
     const val E_IPC = "E_IPC"
     /// M3.2: the core's START reply broke the port contract (FoxIpc.boundPort).

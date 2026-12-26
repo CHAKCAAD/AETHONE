@@ -57,7 +57,10 @@ class FoxBundledCoreTest {
 
     @Test fun contract() {
         assertNull(FoxBundledCore.contractProblem(1, "0.1.0-poc"))
-        assertNotNull(FoxBundledCore.contractProblem(2, "0.1.0-poc"))
+        // M4 S1: core_api 2 is a superset of 1 and is accepted (version still pinned)
+        assertNull(FoxBundledCore.contractProblem(2, "0.1.0-poc"))
+        for (bad in listOf(0, 3, -1, 99)) assertTrue("api $bad", FoxBundledCore.contractProblem(bad, "0.1.0-poc")!!.startsWith(FoxFailurePolicy.E_API))
+        assertNotNull("version stays pinned for api 2 too", FoxBundledCore.contractProblem(2, "0.2.0-m4.dev"))
         assertTrue(FoxBundledCore.contractProblem(1, "0.2.0")!!.startsWith(FoxFailurePolicy.E_API))
         assertNotNull(FoxBundledCore.contractProblem(1, null))
         assertEquals("a contract problem is a load failure", FoxFailure.LOAD_FAILED, FoxFailurePolicy.classify(FoxBundledCore.contractProblem(1, "x"), false, null))

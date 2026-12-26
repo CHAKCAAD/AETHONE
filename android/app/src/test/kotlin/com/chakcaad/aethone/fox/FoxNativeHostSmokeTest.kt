@@ -31,7 +31,7 @@ class FoxNativeHostSmokeTest {
         val lib = System.getProperty("fox.hostlib")
         assumeTrue("fox.hostlib not set", lib != null)
         FoxNative.loadForHostTest(File(lib!!))
-        assertEquals(1, FoxNative.nativeApiLevel())
+        assertTrue("core_api in ${FoxBundledCore.SUPPORTED_CORE_APIS}", FoxNative.nativeApiLevel() in FoxBundledCore.SUPPORTED_CORE_APIS)
         assertTrue(FoxNative.nativeVersion().isNotEmpty())
 
         val echo = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
