@@ -169,11 +169,15 @@ about this for its own onefile tray build. What we do and recommend:
   - wheels by sha256 (`--require-hashes --only-binary=:all: --no-deps`, so no
     sdist builds and no resolver surprises);
   - PyInstaller by version and hash.
-- **Runtime network surface** is Telegram DC IPv4 literals only. The launcher
-  guard refuses domains (so no DNS), IPv6 and any other IP. It turns off
-  upstream's hourly GitHub CF-domain refresh, which v1.12.0 runs even with
-  `--no-cfproxy`. It also turns off the CF, CF-worker and H2 fallbacks and
-  Fake TLS. A test inventories upstream's dial primitives, so an upstream
+- **Runtime network surface** is Telegram DC IPv4 literals plus, since the
+  CF fallback addendum (`docs/windows-telegram-proxy.md` §2a), the
+  hostnames `[kwsN[-1].]<base>` for the 20 CF domains baked into the pinned
+  commit. Those are resolved by the OS resolver (IPv4) and dialled only when
+  the answer is inside Cloudflare's IPv4 ranges. The launcher guard refuses
+  every other domain, IPv6 and any other IP. It turns off upstream's hourly
+  GitHub CF-domain refresh, which v1.12.0 runs even with `--no-cfproxy`, and
+  seeds the baked list itself. CF-worker and Fake TLS stay off. CF and H2
+  are on by default (`--no-cfproxy` / `--no-h2` turn them off). A test inventories upstream's dial primitives, so an upstream
   bump that adds one fails CI until someone reviews it.
 - **TLS:**
   - Direct WSS to `kws*.web.telegram.org` uses full verification against the
