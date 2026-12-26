@@ -19,6 +19,7 @@ const char* ToString(Mechanism m) {
     case Mechanism::kNone: return "none";
     case Mechanism::kTunReject: return "tun-reject";
     case Mechanism::kProxyRefuse: return "proxy-refuse";
+    case Mechanism::kSidecar: return "sidecar-stop";
   }
   return "none";
 }
@@ -81,6 +82,11 @@ Capability CapabilityFor(const std::string& app, Path path, const Protected& gua
                          const PolicyConfig& cfg) {
   const std::string p = Protection(app, guard);
   if (!p.empty()) return Capability{false, p};
+  // TGP: AETHONE owns this process — stopping it needs no session / hook
+  if (cfg.sidecarApps.count(app)) {
+    if (health.storeDegraded) return Capability{false, "store-degraded"};
+    return Capability{true, ""};
+  }
   if (path == Path::kOff) return Capability{false, "vpn-off"};
   if (path == Path::kTun && !cfg.tunCallbackInstalled) return Capability{false, "no-route-callback"};
   // a degraded store lost the past: nothing NEW may be verified on it
@@ -204,10 +210,17 @@ Plan MakePlan(const PlanInput& in, const PolicyConfig& cfg) {
     // ---- may it be enforced, on this path, on this network? ----
     const std::string prot = Protection(r.app, in.guard);
     if (!prot.empty()) { AddReason(&ap.reasons, prot); continue; }
-    if (in.path == Path::kOff) { AddReason(&ap.reasons, "vpn-off"); continue; }
     Mechanism mech = Mechanism::kNone;
     Coverage cov = Coverage::kNone;
-    if (in.path == Path::kTun) {
+    if (cfg.sidecarApps.count(r.app)) {
+      // TGP: the supervisor stops the process itself — every flow of it,
+      // open ones included, on any path (VPN on or off)
+      mech = Mechanism::kSidecar;
+      cov = Coverage::kFull;
+    } else if (in.path == Path::kOff) {
+      AddReason(&ap.reasons, "vpn-off");
+      continue;
+    } else if (in.path == Path::kTun) {
       if (!cfg.tunCallbackInstalled) { AddReason(&ap.reasons, "no-route-callback"); continue; }
       mech = Mechanism::kTunReject;
       cov = cfg.tunOwnerIpv6 ? Coverage::kFull : Coverage::kPartial;

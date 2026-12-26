@@ -263,6 +263,7 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   pc.holdVerifiedVerdicts = sw.holdVerifiedVerdicts;
   pc.tunCallbackInstalled = in.tunCallbackInstalled;
   pc.tunOwnerIpv6 = in.tunOwnerIpv6 && sw.ipv6Owner;
+  pc.sidecarApps = sidecars_;
 
   Protected guard;
   guard.ownApps = own_;
@@ -343,6 +344,7 @@ CycleOutcome Controller::RunCycle(const CycleInput& in, const UsageFn& usage, co
   snap->scope = store_.scope();
   snap->protectedApps = own_;
   snap->protectedApps.insert(critical_.begin(), critical_.end());
+  snap->sidecarApps = sidecars_;
   snap->configLost = store_.lostReason();
   snap->unloadedRules = store_.unloadedCount();
 
@@ -421,6 +423,29 @@ bool Controller::Refuse(const std::string& app) const {
   const bool r = ShouldRefuse(s->plan, app, NetNow());
   if (r) refuseHits_.fetch_add(1, std::memory_order_relaxed);
   return r;
+}
+
+void Controller::SetSidecars(const std::set<std::string>& apps) {
+  std::set<std::string> n;
+  for (const std::string& a : apps) {
+    const std::string id = NormalizeAppId(a);
+    if (!id.empty() && !IsReservedApp(id)) n.insert(id);
+  }
+  std::lock_guard<std::mutex> lk(mu_);
+  sidecars_ = n;
+}
+
+std::set<std::string> Controller::Sidecars() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return sidecars_;
+}
+
+bool Controller::SidecarRefused(const std::string& app) const {
+  if (!AnyRefuse() || app.empty() || IsReservedApp(app)) return false;
+  const std::shared_ptr<const Snapshot> s = std::atomic_load(&snap_);
+  if (!s || !s->switches.enforce) return false;
+  if (!s->sidecarApps.count(app) || s->protectedApps.count(app) || !s->scope.count(app)) return false;
+  return ShouldRefuse(s->plan, app, NetNow());
 }
 
 std::shared_ptr<const Snapshot> Controller::Current() const { return std::atomic_load(&snap_); }

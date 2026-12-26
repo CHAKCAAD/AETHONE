@@ -422,6 +422,110 @@ void TestScopeNeverOverridesProtection() {
   CHECK(!ShouldRefuse(p, "", Wifi()) && !ShouldRefuse(p, kUnattributedApp, Wifi()));
 }
 
+// TGP: the Telegram Proxy sidecar is blocked by AETHONE stopping its own
+// process (kSidecar) — on every path, VPN off included, with or without the
+// route callback; D1, the S3.8 scope and every protection still gate it, and
+// no other app's decision changes.
+const char* kTgp = "c:\\program files\\aethone\\tgproxy\\aethone-tgproxy.exe";
+PolicyConfig Sidecar(PolicyConfig c) {
+  c.sidecarApps = {kTgp};
+  return c;
+}
+
+void TestSidecarAnyPath() {
+  for (const Path path : {Path::kOff, Path::kTun, Path::kProxy}) {
+    for (const bool hook : {false, true}) {
+      World w;
+      w.path = path;
+      w.scope.insert(kTgp);
+      w.rules = {BlockRule("p", kTgp, 100 * kMB), BlockRule("t", kTg, 100 * kMB)};
+      w.usage["p"] = U(200 * kMB, Quality::kExact);
+      w.usage["t"] = U(200 * kMB, Quality::kExact);
+      PolicyConfig c = Sidecar(On());
+      c.tunCallbackInstalled = hook;
+      Plan p = w.Run(c);
+      CHECK(p.apps[kTgp].block);
+      CHECK(p.apps[kTgp].mechanism == Mechanism::kSidecar);
+      CHECK(p.apps[kTgp].coverage == Coverage::kFull);
+      CHECK(!HasReason(p, kTgp, "vpn-off") && !HasReason(p, kTgp, "no-route-callback"));
+      CHECK(!HasReason(p, kTgp, "ipv6-unowned") && !HasReason(p, kTgp, "proxy-unaware"));
+      CHECK(ShouldRefuse(p, kTgp, Wifi()));
+      CHECK(p.refuse.count(kTgp) == 1);
+      // the other app keeps exactly its path-dependent answer
+      if (path == Path::kOff) {
+        CHECK(!p.apps[kTg].block && HasReason(p, kTg, "vpn-off") && !ShouldRefuse(p, kTg, Wifi()));
+      } else if (path == Path::kTun && !hook) {
+        CHECK(!p.apps[kTg].block && HasReason(p, kTg, "no-route-callback"));
+      } else {
+        CHECK(p.apps[kTg].block && p.apps[kTg].mechanism != Mechanism::kSidecar);
+      }
+      CHECK(std::string(ToString(Mechanism::kSidecar)) == "sidecar-stop");
+    }
+  }
+  // the capability the evaluator sees: blockable with the VPN off
+  Protected g;
+  Health h = Good(kNow);
+  CHECK(CapabilityFor(kTgp, Path::kOff, g, h, Sidecar(On())).blockable);
+  CHECK(!CapabilityFor(kTgp, Path::kOff, g, h, On()).blockable);  // not a sidecar: vpn-off
+  CHECK(!CapabilityFor(kTg, Path::kOff, g, h, Sidecar(On())).blockable);
+  h.storeDegraded = true;
+  CHECK(!CapabilityFor(kTgp, Path::kOff, g, h, Sidecar(On())).blockable);
+}
+
+void TestSidecarGates() {
+  World w;
+  w.path = Path::kOff;
+  w.rules = {BlockRule("p", kTgp, 100 * kMB)};
+  w.usage["p"] = U(200 * kMB, Quality::kExact);
+  // not in scope: planned and shown, never refused
+  Plan a = w.Run(Sidecar(On()));
+  CHECK(!a.apps[kTgp].block && a.apps[kTgp].wouldBlock && HasReason(a, kTgp, "not-in-scope") && a.refuse.empty());
+  // D1 off: never refused
+  w.scope.insert(kTgp);
+  PolicyConfig off = Sidecar(On());
+  off.enforce = false;
+  Plan b = w.Run(off);
+  CHECK(!b.apps[kTgp].block && HasReason(b, kTgp, "enforcement-off") && b.refuse.empty());
+  // a protection still wins (never "own-app" in the engine, but if it were)
+  w.guard.exempt = {kTgp};
+  Plan c = w.Run(Sidecar(On()));
+  CHECK(!c.apps[kTgp].block && HasReason(c, kTgp, "exempt") && c.refuse.empty());
+  w.guard.exempt.clear();
+  w.guard.ownApps = {kTgp};
+  Plan d = w.Run(Sidecar(On()));
+  CHECK(!d.apps[kTgp].block && HasReason(d, kTgp, "own-app"));
+  w.guard.ownApps.clear();
+  // unmeasured never blocks, even for a sidecar
+  w.usage["p"] = U(0, Quality::kNone);
+  Plan e = w.Run(Sidecar(On()));
+  CHECK(!e.apps[kTgp].block && e.refuse.empty());
+  // a network the rule does not name: refuse set carries the scope, not blocking now
+  w.usage["p"] = U(200 * kMB, Quality::kExact);
+  w.rules = {BlockRule("p", kTgp, 100 * kMB, Net::kCellular)};
+  Plan f = w.Run(Sidecar(On()));
+  CHECK(!f.apps[kTgp].block && HasReason(f, kTgp, "other-network") && !ShouldRefuse(f, kTgp, Wifi()));
+  // under the limit: nothing
+  w.rules = {BlockRule("p", kTgp, 100 * kMB)};
+  w.usage["p"] = U(100 * kMB - 1, Quality::kExact);
+  w.verdicts.clear();
+  Plan g = w.Run(Sidecar(On()));
+  CHECK(!g.apps[kTgp].block && g.refuse.empty());
+  // a release lifts it (block-end on the transition)
+  w.usage["p"] = U(200 * kMB, Quality::kExact);
+  Plan h1 = w.Run(Sidecar(On()));
+  CHECK(h1.apps[kTgp].block && HasEvent(h1, EventKind::kBlockStart, kTgp));
+  Grant gr;
+  gr.id = 1;
+  gr.ruleId = "p";
+  gr.kind = "release-day";
+  gr.until = kNow + kHourMs;
+  gr.createdAt = kNow;
+  w.grants = {gr};
+  w.verdicts = h1.verdicts;
+  Plan h2 = w.Run(Sidecar(On()), &h1);
+  CHECK(!h2.apps[kTgp].block && h2.refuse.empty() && HasEvent(h2, EventKind::kBlockEnd, kTgp));
+}
+
 }  // namespace
 
 int main() {
@@ -440,6 +544,8 @@ int main() {
   TestGap();
   TestScopeRequired();
   TestScopeNeverOverridesProtection();
+  TestSidecarAnyPath();
+  TestSidecarGates();
   std::printf("sdm_policy_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

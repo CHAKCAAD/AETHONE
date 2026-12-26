@@ -87,6 +87,9 @@ struct Snapshot {
   // S3.8: own + critical as of this snapshot's Init (the hooks read them
   // here, never the controller's members, which a re-Init replaces)
   std::set<std::string> protectedApps;
+  // TGP: the apps AETHONE supervises itself (sdm_policy kSidecar), as of
+  // this cycle
+  std::set<std::string> sidecarApps;
   Result eval;
   Plan plan;
   std::string configLost;
@@ -131,6 +134,14 @@ class Controller {
   // (sdm_config kD5Approved / kD6Approved); true when something changed
   bool ClearUnapproved(int64_t now);
 
+  // TGP: the apps whose process AETHONE supervises (NormalizeAppId form;
+  // today the bundled Telegram Proxy). Their quota block is path-independent
+  // (sdm_policy Mechanism::kSidecar): the supervisor reads SidecarRefused()
+  // after each cycle. Replaces the previous set; takes effect at the next
+  // cycle; survives a re-Init (it is the build's, not the user's).
+  void SetSidecars(const std::set<std::string>& apps);
+  std::set<std::string> Sidecars() const;
+
   // ---- the planner pass ----
   CycleOutcome RunCycle(const CycleInput& in, const UsageFn& usage, const Tz& tz);
   // writes the configuration when it changed; true when nothing to do or saved
@@ -145,6 +156,10 @@ class Controller {
   // a TUN session needs RouteTunFlow for quotas: enforcement on and at least
   // one enabled BLOCK rule whose app is in the enforcement scope (D1 + S3.8:
   // installed only when really needed)
+  // TGP: the published plan refuses this sidecar app on the network of the
+  // moment (D1 on, in scope, not protected). Lock-free like Refuse(), but it
+  // does not count a refused flow (the supervisor asks, not a flow).
+  bool SidecarRefused(const std::string& app) const;
   bool NeedsRouteHook() const { return needsHook_.load(std::memory_order_acquire); }
   bool Ipv6OwnerWanted() const { return ipv6Wanted_.load(std::memory_order_acquire); }
   bool EndOpenFlowsWanted() const { return endFlowsWanted_.load(std::memory_order_acquire); }
@@ -178,6 +193,7 @@ class Controller {
   ConfigStore store_;
   std::string path_;
   std::set<std::string> own_, critical_;
+  std::set<std::string> sidecars_;  // mu_ held
   bool dirty_ = false;
   std::shared_ptr<const Snapshot> snap_;  // std::atomic_load / atomic_store only
   uint64_t generation_ = 0;
