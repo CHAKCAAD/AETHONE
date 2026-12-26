@@ -24,6 +24,7 @@ import '../../analytics/traffic_client.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../connection/telegram_proxy_client.dart';
+import '../../connection/telegram_proxy_health.dart';
 import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
 import '../../l10n/app_strings.dart';
@@ -298,6 +299,10 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   /// the proxy's page does); null = not read / not answered
   TgProxyStatus? _tgpStatus;
 
+  /// the proxy's health from the 5-s reads (the page's rule: traffic, not
+  /// the flapping client flag)
+  final TgProxyHealth _tgpHealth = TgProxyHealth();
+
   @override
   void initState() {
     super.initState();
@@ -334,6 +339,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       setState(() {
         _accept(st);
         _tgpStatus = tgpStatus;
+        if (tgpStatus != null) _tgpHealth.observe(tgpStatus, DateTime.now());
         _ov = ov;
         _hist = h;
         _loadError = null;
@@ -911,7 +917,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final hasRule = st.rules.any((r) => r['app'] == app);
     final blocked = st.planFor(app)?['block'] == true;
     final ps = _tgpStatus;
-    final look = ps == null ? null : tgProxyChipLook(t, ps.chip);
+    final look = ps == null ? null : tgProxyChipLook(t, _tgpHealth.chipAt(DateTime.now()));
     final open = widget.onOpenTgProxy;
     return SubSectionCard(
       child: Column(

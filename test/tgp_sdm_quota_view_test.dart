@@ -249,14 +249,28 @@ void main() {
 
   testWidgets('the card names the proxy\'s state as its page does and links to it', (t) async {
     appIdAnswer = _tgp;
-    proxyStatus = {'enabled': true, 'state': 'running', 'port': 1443, 'upstream': 'ok', 'client': 'connected'};
+    // the page's rule: «connected» only from bytes, never from the client flag
+    proxyStatus = {'enabled': true, 'state': 'running', 'port': 1443, 'upstream': 'failing', 'client': 'connected'};
     var opened = 0;
     await pump(t, tgpSupported: true, onOpen: () => opened++);
     final chip = find.byKey(const ValueKey('win-quota-tgp-state'));
-    expect(find.descendant(of: chip, matching: find.text('Telegram connected')), findsOneWidget);
+    expect(find.descendant(of: chip, matching: find.text('Checking connection…')), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('win-quota-tgp-open')));
     await t.pump();
     expect(opened, 1);
+    await unmount(t);
+  });
+
+  testWidgets('the card says «Telegram connected» once bytes come back between two reads', (t) async {
+    appIdAnswer = _tgp;
+    proxyStatus = {'enabled': true, 'state': 'running', 'port': 1443, 'upstream': 'ok', 'client': 'idle', 'statsDown': 1000, 'statsUp': 10};
+    await pump(t, tgpSupported: true);
+    final chip = find.byKey(const ValueKey('win-quota-tgp-state'));
+    expect(find.descendant(of: chip, matching: find.text('Proxy running — no traffic right now')), findsOneWidget);
+    proxyStatus = {...proxyStatus!, 'statsDown': 90000, 'client': 'connected'};
+    await t.pump(const Duration(seconds: 6)); // the card's 5-s read
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.descendant(of: chip, matching: find.text('Telegram connected')), findsOneWidget);
     await unmount(t);
   });
 
