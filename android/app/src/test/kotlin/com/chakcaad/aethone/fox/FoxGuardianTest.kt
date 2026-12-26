@@ -21,14 +21,14 @@ class FoxGuardianTest {
     private fun refresh(c: String?) = FoxIpc.validate(FoxIpc.MSG_REFRESH, me, me, true, setOf(FoxIpc.KEY_REQUEST), c)
 
     private fun cfg(extra: String = "", guardian: String? = """{"credential":{"refresh_token":"$rt"}}""", mode: String? = "\"guardian\"") =
-        "{\"listen_host\":\"127.0.0.1\",\"listen_port\":1823,\"socks_username\":\"fox-0011223344556677\",\"socks_password\":\"${"ab".repeat(24)}\"" +
+        "{\"listen_host\":\"127.0.0.1\",\"listen_port\":1824,\"socks_username\":\"fox-0011223344556677\",\"socks_password\":\"${"ab".repeat(24)}\"" +
             (if (mode != null) ",\"mode\":$mode" else "") + (if (guardian != null) ",\"guardian\":$guardian" else "") + extra + "}"
 
     @Test fun docExampleConfigIsAccepted() {
         // CORE-API-2 §3 example with its placeholders filled by well-formed values
         val doc = """{
   "listen_host": "127.0.0.1",
-  "listen_port": 1823,
+  "listen_port": 1824,
   "socks_username": "fox0011223344556677",
   "socks_password": "${"ab".repeat(24)}",
   "mode": "guardian",
@@ -204,7 +204,7 @@ class FoxGuardianTest {
         val s = FoxSession.guardian(g)
         val r = FoxRefreshRequest(credential = FoxCredential.Session(st), networkChanged = true)
         val reply = FoxCoreClient.Reply(true, """{"ok":true,"seq":2,"refresh_token":"$rt"}""", "E_X: {\"access_token\":\"$at\"}", 1)
-        for (text in listOf(acc.toString(), g.toString(), s.toString(), s.bound(1823).toString(), r.toString(), FoxCredential.Session(st).toString(), reply.toString())) {
+        for (text in listOf(acc.toString(), g.toString(), s.toString(), s.bound(1824).toString(), r.toString(), FoxCredential.Session(st).toString(), reply.toString())) {
             for (secret in listOf(rt, st, at, s.password, s.username)) assertFalse("$text leaks", text.contains(secret))
         }
         assertTrue(r.toJson().contains(st)) // the payload itself must carry it

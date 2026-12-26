@@ -36,11 +36,11 @@ class FoxIpcTest {
         fun s(c: String) = v(FoxIpc.MSG_START, keys = setOf(FoxIpc.KEY_CONFIG), config = c)
         assertNotNull(s("[]"))
         assertNotNull(s("{"))
-        assertNotNull(s("""{"listen_host":"0.0.0.0","listen_port":1823,"socks_username":"u","socks_password":"p"}"""))
+        assertNotNull(s("""{"listen_host":"0.0.0.0","listen_port":1824,"socks_username":"u","socks_password":"p"}"""))
         assertNotNull(s("""{"listen_host":"127.0.0.1","listen_port":70000,"socks_username":"u","socks_password":"p"}"""))
-        assertNotNull(s("""{"listen_host":"127.0.0.1","listen_port":1823,"socks_username":"","socks_password":"p"}"""))
-        assertNotNull(s("""{"listen_host":"127.0.0.1","listen_port":1823,"socks_username":"u","socks_password":"p","udp":true}"""))
+        assertNotNull(s("""{"listen_host":"127.0.0.1","listen_port":1824,"socks_username":"","socks_password":"p"}"""))
+        assertNotNull(s("""{"listen_host":"127.0.0.1","listen_port":1824,"socks_username":"u","socks_password":"p","udp":true}"""))
         assertNotNull(s("{\"listen_host\":\"127.0.0.1\",\"pad\":\"" + "x".repeat(FoxIpc.MAX_CONFIG_CHARS) + "\"}"))
-        assertNull(s("""{"listen_host":"127.0.0.1","listen_port":1823,"socks_username":"u","socks_password":"p"}"""))
+        assertNull(s("""{"listen_host":"127.0.0.1","listen_port":1824,"socks_username":"u","socks_password":"p"}"""))
     }
 }

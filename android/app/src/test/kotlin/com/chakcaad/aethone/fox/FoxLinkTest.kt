@@ -42,7 +42,7 @@ class FoxLinkTest {
         l.roundTrip(FoxIpc.MSG_LOAD); l.roundTrip(FoxIpc.MSG_START, json = running)
         l.roundTrip(FoxIpc.MSG_STATUS, json = stopped)
         assertFalse(l.isConnected())
-        l.roundTrip(FoxIpc.MSG_STATUS, json = """{"ok":true,"state":"running","listen":"0.0.0.0:1823"}""")
+        l.roundTrip(FoxIpc.MSG_STATUS, json = """{"ok":true,"state":"running","listen":"0.0.0.0:1824"}""")
         assertFalse("non-loopback listener is never 'connected'", l.isConnected())
         l.roundTrip(FoxIpc.MSG_STATUS, json = "not json")
         assertFalse(l.isConnected())

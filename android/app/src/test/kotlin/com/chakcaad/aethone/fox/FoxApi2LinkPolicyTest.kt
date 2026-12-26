@@ -19,7 +19,7 @@ class FoxApi2LinkPolicyTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private fun load(api: Int) = """{"version":"0.1.0-poc","api":$api,"bundled":true,"fresh_load":true}"""
-    private val running = """{"ok":true,"state":"running","api":2,"mode":"guardian","listen":"127.0.0.1:1823"}"""
+    private val running = """{"ok":true,"state":"running","api":2,"mode":"guardian","listen":"127.0.0.1:1824"}"""
 
     private fun bound(): FoxLink = FoxLink().apply { assertTrue(onBindRequested()); onConnected(42) }
 

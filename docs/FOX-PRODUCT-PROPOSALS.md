@@ -22,7 +22,9 @@ Facts the ranking relies on, all **[SRC]** (read in source, not run):
   fail-closed `Refuse`), Smart Data Manager / `QuotaGuard`, IAPE failover,
   `NetworkWatch` events and fa/en/ru/tk/zh l10n.
 - zeptun early-accept turns SOCKS refusals into connect-then-reset
-  (audit G-2). Port 1823 collides with `kDefaultHttpProxyPort` (audit G-5).
+  (audit G-2). Port 1823 collides with `kDefaultHttpProxyPort` (audit G-5) —
+  **resolved in Fox cycle 2: Fox = 1824** (`FoxPorts.FOX_SOCKS` / Dart `kFoxSocksPort`,
+  in `kReservedLocalPorts`; the Tor HTTP front default moved 1824 → 1826).
 
 Scoring: **Impact** (user-visible benefit), **Cost** (engineering),
 **SecRisk** (new attack/leak surface), **Rel** (reliability gain),
@@ -35,7 +37,7 @@ needed before release.
 
 | Rank | Proposal | Impact | Cost | SecRisk | Rel | Cx | Live | Safe w/o account |
 |---|---|---|---|---|---|---|---|---|
-| 1 | H-1 Resolve the 1823 port collision + Fox mode = `tcpOnly` | H (blocker) | L | L | H | L | none | **Yes** |
+| 1 | H-1 Resolve the 1823 port collision + Fox mode = `tcpOnly` (port part DONE in cycle 2: Fox = 1824) | H (blocker) | L | L | H | L | none | **Yes** |
 | 2 | H-2 User-facing error text (fa/en + others) from core codes | H | L | L | M | L | low | **Yes** |
 | 3 | H-3 Eligibility / region preflight | H | M | L | H | M | medium | **Yes** (logic + UI on fixtures) |
 | 4 | H-4 Auto auth recovery (refresh → reauth prompt) | H | M | **M** | H | M | high | Partly (state machine yes; FxA flows no) |
@@ -51,7 +53,10 @@ needed before release.
 ### H-1 Port + mode hygiene (do first)
 - **What.** Give Fox a reserved port that cannot collide: either add 1823
   to `kReservedLocalPorts` and move `kDefaultHttpProxyPort` (migrate a
-  stored 1823), or use 1824 for Fox. Start the Fox mode with
+  stored 1823), or use 1824 for Fox. **Decided (owner, cycle 2): 1824 for
+  Fox**, `kDefaultHttpProxyPort` stays 1823, 1824 is in `kReservedLocalPorts`
+  and the Tor HTTP front default moved 1824 → 1826 (a stored 1824 is
+  migrated on load). Still open: start the Fox mode with
   `tcpOnly = true` so zeptun refuses UDP with ICMP at the TUN (QUIC falls
   back at once) instead of per-flow SOCKS REP 0x07.
 - **Why.** A WARP user with the HTTP proxy on would break Fox (or the

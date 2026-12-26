@@ -313,7 +313,7 @@ S = null
 If a Fox VPN session is running (re-auth after `E_AUTH`, `C:API:165-166`): `REFRESH{credential:{session_token:S}}` → Take → seal; tunnels stay.
 If a START is in progress (walk connecting): the sign-in exchange waits on the executor (no parallel START; `C:host.go:467-469` would give `E_STATE`).
 
-**Connect (walk 2F):** `FoxEngine.start` reads the vault → START `{refresh_token}` (or `{session_token}` if `pending_exchange`) with gate creds on 1823.
+**Connect (walk 2F):** `FoxEngine.start` reads the vault → START `{refresh_token}` (or `{session_token}` if `pending_exchange`) with gate creds on 1824 (`FoxPorts.FOX_SOCKS`).
 `baseline = reply.credential_seq` (the seq of the token we sent, or of the exchange); if `kind == session` → Take → reseal as refresh.
 
 ### 4.3 Rotation persistence

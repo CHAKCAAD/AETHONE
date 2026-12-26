@@ -27,7 +27,7 @@ Branch: `feature/fox-provider` (from `095f7d4c`). Core repo: `CHAKCAAD/AETHONE-f
 | Delivery | Per-ABI `libfoxcore.so` (arm64-v8a, armeabi-v7a, x86_64; 16 KB aligned) **downloaded in-app**, never bundled in the APK. |
 | Trust | Signed manifest, ECDSA P-256 / SHA-256, detached signature over the exact published bytes; two pinned public keys (active + standby), revocation list, monotonic serial, expiry. |
 | Loading | `System.load()` inside a dedicated `android:process=":fox"` service, from app-private storage, only after a fresh hash re-check. |
-| Connection (later) | SOCKS5 on `127.0.0.1:1823` only, mandatory per-session random user/pass (RFC 1929), zeptun via the existing VpnService, **TCP-only v1 (UDP explicitly rejected)**, **not in AUTO**. |
+| Connection (later) | SOCKS5 on `127.0.0.1:1824` only (`FoxPorts.FOX_SOCKS`; 1823 is the user HTTP proxy default and never Fox's — owner decision, cycle 2), mandatory per-session random user/pass (RFC 1929), zeptun via the existing VpnService, **TCP-only v1 (UDP explicitly rejected)**, **not in AUTO**. |
 | Distribution | **AETHONE is not distributed on Google Play** (owner decision, P1.1). No Play gate: Fox core download/load is part of normal Release builds; gated only by the runtime flag (default off) and, in Release, by pinned production keys. |
 
 ## 2. Architecture
@@ -59,7 +59,7 @@ Files (all in `android/app/src/main/kotlin/com/chakcaad/aethone/fox/` unless not
 | `FoxCoreDownloader.kt` | HTTPS-only + host allow-list (every redirect hop), resumable Range, strict Content-Range, size cap, SHA-256 | yes |
 | `FoxCoreStore.kt` | versioned dirs, pending/active/previous, atomic `state.json`, activate-only-when-disconnected, health mark, rollback + bad list, cleanup, hash re-check before load | yes |
 | `FoxCorePipeline.kt` | fetch → verify → record trust → download → stage → activate | yes |
-| `FoxSession.kt` | per-session random SOCKS credentials, config JSON (port 1823) | yes |
+| `FoxSession.kt` | per-session random SOCKS credentials, config JSON (port 1824) | yes |
 | `FoxNative.kt` | JNI declarations + one-time `System.load` per process | yes |
 | `FoxBytes.kt` | Base64 (minSdk 24 has no `java.util.Base64`), hex, SHA-256 | yes |
 | `FoxFeature.kt` | gate: runtime flag (default off) ∧ `FoxReleaseReadiness` (debuggable, or Release with pinned production keys) | Android (+ pure `FoxReleaseReadiness`) |
@@ -244,10 +244,10 @@ a `ps16k` emulator) → P3/P4 still pass.
   `firefoxtls`, `hellosplit`, `resolver`, `serverlist`, `proxy` minus
   WARP/TUN/desktop, `accounts` policy, `logx`, `securefile`) with per-file
   hashes in `UPSTREAM.json`; JNI/C API `core_api 2` (accounts in memory,
-  control events, status with quota); SOCKS on 1823 backed by Mozilla H2/H1.
+  control events, status with quota); SOCKS on 1824 backed by Mozilla H2/H1.
 * App: `FoxCoreService` as `specialUse` FGS; `shield/SocksAuth.kt` slot
-  `FOX(1823)`; Dart `ProtocolId.fox` + `TransportMode fox` (`tcpOnly: true`);
-  engine-adapter branch modelled on Lantern; zeptun → 1823 with credentials;
+  `FOX(1824)`; Dart `ProtocolId.fox` + `TransportMode fox` (`tcpOnly: true`);
+  engine-adapter branch modelled on Lantern; zeptun → 1824 with credentials;
   explicitly excluded from the IAPE/AUTO ladder; disclaimer in the UI.
 * Delivery UI states (Not installed → Downloading → Verifying → Installed /
   Failed / Rolled back), activation-after-disconnect wiring, health check on

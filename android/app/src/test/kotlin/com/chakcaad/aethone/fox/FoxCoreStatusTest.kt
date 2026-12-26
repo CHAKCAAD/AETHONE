@@ -32,7 +32,7 @@ class FoxCoreStatusTest {
 }"""
 
         /// core_api-1 style reply (internal/host api 1): no api-2 fields.
-        const val STATUS_V1 = """{"ok":true,"state":"running","engine":"fox","version":"0.1.0-poc","api":1,"listen":"127.0.0.1:1823","tcp_only":true,"udp":false}"""
+        const val STATUS_V1 = """{"ok":true,"state":"running","engine":"fox","version":"0.1.0-poc","api":1,"listen":"127.0.0.1:1824","tcp_only":true,"udp":false}"""
 
         /// CORE-API-2 §7, verbatim except the "<secret>" placeholder (not a
         /// well-formed token) replaced by a well-formed fake one.
@@ -70,7 +70,7 @@ class FoxCoreStatusTest {
         assertNull(s.mode)
         assertEquals("direct", s.effectiveMode)
         assertFalse(s.isGuardian)
-        assertEquals(1823, s.listenPort())
+        assertEquals(1824, s.listenPort())
         assertNull("missing quota is unknown, not 0", s.quota)
         assertNull(s.allowedTcpPorts); assertNull(s.upstream); assertNull(s.pass); assertNull(s.credentialSeq)
         assertFalse(s.credentialRotatedSince(null))
@@ -99,7 +99,7 @@ class FoxCoreStatusTest {
     }
 
     @Test fun backgroundRenewalErrorWhileRunningIsNotAFailedReply() {
-        val s = FoxCoreStatus.parse("""{"ok":true,"state":"running","api":2,"mode":"guardian","listen":"127.0.0.1:1823","last_error":{"code":"E_AUTH","detail":"sign_in","message":"fxa: invalid_grant","at":"x"},"credential_seq":3}""")!!
+        val s = FoxCoreStatus.parse("""{"ok":true,"state":"running","api":2,"mode":"guardian","listen":"127.0.0.1:1824","last_error":{"code":"E_AUTH","detail":"sign_in","message":"fxa: invalid_grant","at":"x"},"credential_seq":3}""")!!
         assertTrue(s.ok)
         assertEquals("E_AUTH", s.lastError!!.code)
         assertNull("ok reply: failure() is about this call", s.failure())
@@ -121,7 +121,7 @@ class FoxCoreStatusTest {
         assertNull(FoxCoreStatus.parse("[]"))
         assertNull(FoxCoreStatus.parse("{"))
         assertNull(FoxCoreStatus.parse(null))
-        assertNull(FoxCoreStatus.parse("""{"ok":true,"state":"running","listen":"0.0.0.0:1823"}""")!!.listenPort())
+        assertNull(FoxCoreStatus.parse("""{"ok":true,"state":"running","listen":"0.0.0.0:1824"}""")!!.listenPort())
     }
 
     @Test fun parsedStatusNeverCarriesASecret() {
@@ -161,10 +161,10 @@ class FoxCoreStatusTest {
     @Test fun boundPortContractHoldsForApi2Replies() {
         assertEquals(FoxIpc.Bound.Port(41823), FoxIpc.boundPort(0, STATUS_V2))
         assertEquals(FoxIpc.Bound.Port(41823), FoxIpc.boundPort(41823, STATUS_V2))
-        assertTrue(FoxIpc.boundPort(1823, STATUS_V2) is FoxIpc.Bound.Invalid)
+        assertTrue(FoxIpc.boundPort(1824, STATUS_V2) is FoxIpc.Bound.Invalid)
         assertTrue(FoxIpc.statusListening(STATUS_V2))
         val failed = """{"ok":false,"error":"fxa: invalid_grant","error_code":"E_AUTH","state":"stopped","api":2,"mode":"guardian","tcp_only":true,"udp":false,"credential_seq":0}"""
-        assertEquals(FoxIpc.Bound.Invalid("E_START: core refused start"), FoxIpc.boundPort(1823, failed))
+        assertEquals(FoxIpc.Bound.Invalid("E_START: core refused start"), FoxIpc.boundPort(1824, failed))
         assertFalse(FoxIpc.statusListening(failed))
         assertFalse("starting is not listening", FoxIpc.statusListening("""{"ok":true,"state":"starting","api":2,"mode":"guardian"}"""))
     }

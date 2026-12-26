@@ -5,8 +5,9 @@ import java.security.SecureRandom
 
 /// One Fox session's loopback SOCKS5 parameters. Credentials are fresh
 /// random values per session (never persisted, never logged; [toString] is
-/// redacted). Port 1823 is the Fox slot next to Aether/Tor/Psiphon/Lantern
-/// (1819–1822, shield/SocksAuth.kt). Pure JVM.
+/// redacted). Port 1824 ([FoxPorts.FOX_SOCKS]) is the Fox slot next to
+/// Aether/Tor/Psiphon/Lantern (1819–1822, shield/SocksAuth.kt); 1823 is the
+/// user HTTP proxy default and is never Fox's. Pure JVM.
 ///
 /// M3.2 port contract: [port] is what was REQUESTED (0 = let the kernel
 /// choose). [boundPort] is what the core actually bound, known only after a
@@ -26,7 +27,7 @@ class FoxSession private constructor(
     val guardian: FoxGuardianConfig? = null,
 ) {
     companion object {
-        const val FOX_SOCKS_PORT = 1823
+        const val FOX_SOCKS_PORT = FoxPorts.FOX_SOCKS
         private val rnd = SecureRandom()
 
         private fun token(bytes: Int): String {

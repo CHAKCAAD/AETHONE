@@ -22,14 +22,14 @@ class FoxPortContractTest {
     }
 
     @Test fun explicitRequestMustBeHonouredExactly() {
-        assertEquals(FoxIpc.Bound.Port(1823), FoxIpc.boundPort(1823, reply("127.0.0.1:1823")))
-        assertTrue(FoxIpc.boundPort(1823, reply("127.0.0.1:41853")) is FoxIpc.Bound.Invalid)
+        assertEquals(FoxIpc.Bound.Port(1824), FoxIpc.boundPort(1824, reply("127.0.0.1:1824")))
+        assertTrue(FoxIpc.boundPort(1824, reply("127.0.0.1:41853")) is FoxIpc.Bound.Invalid)
     }
 
     @Test fun invalidRepliesAreRejectedWithEStart() {
         for (bad in listOf(
-            reply("127.0.0.1:0"), reply("0.0.0.0:1823"), reply("[::1]:1823"), reply(null),
-            reply("127.0.0.1:70000"), reply("127.0.0.1:x"), reply("127.0.0.1:1823", ok = false), "nope", null,
+            reply("127.0.0.1:0"), reply("0.0.0.0:1824"), reply("[::1]:1824"), reply(null),
+            reply("127.0.0.1:70000"), reply("127.0.0.1:x"), reply("127.0.0.1:1824", ok = false), "nope", null,
         )) {
             val b = FoxIpc.boundPort(0, bad)
             assertTrue("$bad -> $b", b is FoxIpc.Bound.Invalid)
@@ -56,8 +56,8 @@ class FoxPortContractTest {
     }
 
     @Test fun explicitSessionCannotBeRebound() {
-        val s = FoxSession.create(1823)
-        assertEquals(1823, s.bound(1823).endpointPort())
+        val s = FoxSession.create(1824)
+        assertEquals(1824, s.bound(1824).endpointPort())
         assertNotNull(runCatching { s.bound(41853) }.exceptionOrNull())
         assertNotNull(runCatching { FoxSession.create(0).bound(0) }.exceptionOrNull())
     }

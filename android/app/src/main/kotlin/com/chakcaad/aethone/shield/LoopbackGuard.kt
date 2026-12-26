@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /// Family Shield — bypass (A): local SOCKS listeners. Phase-2 accept gate.
 ///
-/// Loopback never crosses the TUN, so any app can dial 127.0.0.1:1819–1822
+/// Loopback never crosses the TUN, so any app can dial 127.0.0.1:1819–1822 (and Fox 1824)
 /// and use the tunnel unfiltered. The gate decides, for every ACCEPTED
 /// loopback TCP connection, who the client is, and admits only AETHONE
 /// itself. Fail-closed: unknown → reject.

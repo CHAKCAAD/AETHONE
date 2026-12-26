@@ -577,7 +577,7 @@ void main() {
         nativeLibraryDir: '/l',
       );
       expect(args, containsAllInOrder(['--tor-relays', 'only:10']));
-      expect(args, containsAllInOrder(['--tor-http', '127.0.0.1:1824']));
+      expect(args, containsAllInOrder(['--tor-http', '127.0.0.1:1826']));
 
       store.selectedProtocol = ProtocolId.psiphonOnly;
       await t.pumpWidget(_booth(PsiphonSettingsPage(store: store), locale));

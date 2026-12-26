@@ -73,5 +73,5 @@ Fox testing moves to a NEW package `com.chakcaad.aethone.dam2`, label
   permissions must be scoped under the package id; no sharedUserId.
 * Android allows ONE active VPN per user profile: `.dam` and `.dam2` can be
   installed together, but only one of them can hold the VPN at a time (the
-  other gets onRevoke). Both use loopback ports 1819–1823: do not run one in
+  other gets onRevoke). Both use loopback ports 1819–1826 (engines 1819–1822, HTTP fronts 1823/1825/1826, Fox 1824): do not run one in
   proxy mode while the other connects.

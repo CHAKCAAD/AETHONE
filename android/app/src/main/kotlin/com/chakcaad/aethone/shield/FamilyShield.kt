@@ -389,12 +389,13 @@ object FamilyShield {
         }
     }
 
-    /// Live probe of the four local SOCKS ports (127.0.0.1:1819–1822): a
+    /// Live probe of the fixed local SOCKS ports (127.0.0.1:1819–1822 and
+    /// Fox 1824, every SocksAuth.Listener row): a
     /// port that accepts a TCP connection is a listener; it counts as
     /// guarded only when a LoopbackGuard listener of this process owns it.
-    /// Blocking I/O (≤ 4 × 150 ms) — never call on the main thread.
+    /// Blocking I/O (≤ 5 × 150 ms) — never call on the main thread.
     ///
-    /// Phase 2.1: the ports are 1819–1822 plus every loopback listener the
+    /// Phase 2.1: the ports are 1819–1822 (+ Fox 1824) plus every loopback listener the
     /// gated Aether core declares (e.g. the Psiphon child's own port). A
     /// listening port is guarded only when a guard is in force for it at
     /// runtime AND a probe from another process (toybox nc, no secret) was

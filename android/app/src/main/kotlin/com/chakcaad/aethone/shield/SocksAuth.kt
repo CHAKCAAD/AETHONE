@@ -4,7 +4,8 @@ import java.security.SecureRandom
 
 /// Family Shield — bypass path (A): the local SOCKS5 listeners.
 ///
-/// Every tunnel core serves a SOCKS5 listener on 127.0.0.1 (1819–1822).
+/// Every tunnel core serves a SOCKS5 listener on 127.0.0.1 (1819–1822, and
+/// Fox on 1824 = FoxPorts.FOX_SOCKS; 1823 is the user HTTP proxy default).
 /// Loopback traffic never crosses the TUN, so ANY app on the phone can dial
 /// such a listener directly and reach the internet without passing the
 /// shield. The fix is per-session random SOCKS username/password: zeptun's
@@ -19,6 +20,7 @@ import java.security.SecureRandom
 /// | 1820 | Tor mode listener (aether `tor.rs` → `socks::bind_listener`) | own-process accept gate (same `loopback_gate.rs`) | as 1819; emulator proof pending |
 /// | 1821 + Psiphon child port | psiphon-tunnel-core local SOCKS/HTTP proxy | RFC 1929 secret with `LocalProxyAuthLoopback` (scripts/psiphon-local-proxy-auth.patch removes the loopback exemption) | psiphon fork tests (incl. localProxyAuth_test.go) pass in CI; emulator proof pending |
 /// | 1822 | Lantern sidecar (Radiance mixed inbound) | RFC 1929 secret via `--socks-auth-file` (scripts/radiance-socks-auth.patch); TCP-only (no UDP ASSOCIATE through it) | sidecar builds pass in CI; the core never got a real tunnel in CI so far — UNPROVEN |
+/// | 1824 | Fox core (libfoxcore.so in :fox, FoxPorts.FOX_SOCKS) | RFC 1929 enforced in the core with per-session FoxSession credentials; TCP-only (UDP rejected) | fox-core socks5 tests; not wired into the tunnel yet (feature flag off) — UNPROVEN on device |
 ///
 /// This table is documentation only. Family Shield never trusts it: a
 /// listener counts as guarded only from runtime evidence
@@ -31,6 +33,7 @@ object SocksAuth {
         TOR(1820, "tor", false),
         PSIPHON(1821, "psiphon", false),
         LANTERN(1822, "lantern", false),
+        FOX(com.chakcaad.aethone.fox.FoxPorts.FOX_SOCKS, "fox", false),
         ;
 
         companion object {

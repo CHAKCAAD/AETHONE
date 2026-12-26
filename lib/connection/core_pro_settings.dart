@@ -53,8 +53,19 @@ String? tlsAlpsValue(TlsAlps a) => switch (a) {
 enum TorRelayMode { auto, only, off }
 
 /// Default loopback ports the Tor / Psiphon HTTP CONNECT fronts propose.
-const int kDefaultTorHttpPort = 1824;
+/// The Tor front moved from 1824 to 1826 in Fox cycle 2: 1824 is Fox's
+/// fixed SOCKS port ([kFoxSocksPort]); a stored 1824 is migrated on load.
+const int kDefaultTorHttpPort = 1826;
 const int kDefaultPsiphonHttpPort = 1825;
+
+/// The Fox engine's fixed loopback SOCKS5 port (owner decision, Fox cycle 2).
+/// Mirrors `FoxPorts.FOX_SOCKS` in android/.../fox/FoxPorts.kt (a JVM test
+/// pins the two together). Never 1823: that is [kDefaultHttpProxyPort].
+const int kFoxSocksPort = 1824;
+
+/// The Tor HTTP front's pre-cycle-2 default, now Fox's port (see
+/// [kFoxSocksPort]); [CoreProSettings.fromJson] moves a stored value off it.
+const int kLegacyTorHttpPort = 1824;
 
 /// `host:port` for AETHER_TOR_CHECK (tor.rs proof_target).
 bool isValidHostPort(String raw) {
@@ -70,12 +81,19 @@ bool isValidHostPort(String raw) {
 /// `--perf` (sysprofile.rs detect_tier): auto = not passed.
 enum PerfProfile { auto, low, medium, high }
 
-/// The app's fixed loopback ports (SOCKS, tor-bind, psiphon-bind, Lantern)
-/// a user `--http-proxy` port may never take.
-const Set<int> kReservedLocalPorts = <int>{1819, 1820, 1821, 1822};
+/// The app's fixed loopback ports (SOCKS, tor-bind, psiphon-bind, Lantern,
+/// Fox) a user `--http-proxy` / `--tor-http` / `--psiphon-http` port may
+/// never take.
+const Set<int> kReservedLocalPorts = <int>{
+  1819,
+  1820,
+  1821,
+  1822,
+  kFoxSocksPort,
+};
 
-/// The default HTTP CONNECT port the Pro page proposes (free of the four
-/// fixed ports above).
+/// The default HTTP CONNECT port the Pro page proposes (free of the fixed
+/// ports above; it is NOT Fox's port).
 const int kDefaultHttpProxyPort = 1823;
 
 // ---------------------------------------------------------------------------
@@ -829,6 +847,8 @@ class CoreProSettings {
     p.torCheck = str('torCheck');
     p.torHttp = b('torHttp', false);
     p.torHttpPort = n('torHttpPort', kDefaultTorHttpPort);
+    // Fox cycle 2: 1824 (the old Tor front default) is Fox's reserved port.
+    if (p.torHttpPort == kLegacyTorHttpPort) p.torHttpPort = kDefaultTorHttpPort;
     p.psiphonHttp = b('psiphonHttp', false);
     p.psiphonHttpPort = n('psiphonHttpPort', kDefaultPsiphonHttpPort);
     return p;

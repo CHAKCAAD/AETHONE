@@ -210,7 +210,7 @@ Per engine (upstream reachability on v6-only without CLAT; all
 - **Psiphon** (TCP-only, strict socks): server entries are mostly IPv4
   literals, so it relies on CLAT.
 - **Lantern 1822**: not established.
-- **Fox (planned 1823)**: the control plane resolves through DoH to
+- **Fox (1824 since cycle 2; was planned 1823)**: the control plane resolves through DoH to
   **IPv4 literals** (`aethonebridge/bridge.go` `DefaultDNS` =
   `https://1.1.1.1|8.8.8.8|9.9.9.9/dns-query`). Without CLAT these fail;
   `DNSSystemFallback` (if enabled) asks the system resolver after 1 s
@@ -301,7 +301,7 @@ edit rights.
 | G-2 | Medium (UX) | Early-accept turns SOCKS refusals (Fox ports/quota/auth, any engine's unreachable) into connected-then-reset. Defeats Happy Eyeballs and next-address retries. | Evaluate `[stack]` `tcp_early_accept = false` for the **Fox** mode only (key: `config_json.zig:42,270`; documented in `native/zeptun/docs/wiki/Configuration.md:82`). Then a refusal becomes a RST to the SYN, i.e. a connect failure the app can retry on another address. Cost: one loopback SOCKS round trip before SYN-ACK. Device A/B test needed. |
 | G-3 | Low | Fox on v6-only without CLAT: the default DoH list is IPv4 literals. | Fox config builder (Kotlin/Dart, Fox workstream): set `guardian.dns_system_fallback = true` by default, or add a v6 DoH literal (`https://[2606:4700:4700::1111]/dns-query`) to the Fox DNS list. |
 | G-4 | Low | Underlying `v4`/`v6` flags are sent to Dart and ignored. | Dart `network_recovery.dart` / IAPE: on LINK_CHANGED where `v4` went false (v6-only without CLAT), prefer engines with v6-capable upstreams and call Fox `Refresh(network_change)` on `switched`. |
-| G-5 | Medium (blocker for 1823) | Planned Fox port 1823 = `kDefaultHttpProxyPort`. | `core_pro_settings.dart`: add Fox's port to `kReservedLocalPorts` and move `kDefaultHttpProxyPort` (with a settings migration for stored 1823), **or** give Fox 1824. Decide before Fox ships. |
+| G-5 | Medium (blocker for 1823) — **RESOLVED cycle 2: Fox = 1824, reserved; Tor HTTP default 1824 → 1826** | Planned Fox port 1823 = `kDefaultHttpProxyPort`. | `core_pro_settings.dart`: add Fox's port to `kReservedLocalPorts` and move `kDefaultHttpProxyPort` (with a settings migration for stored 1823), **or** give Fox 1824. Decide before Fox ships. |
 | G-6 | Info | `ShieldStatus` reports `ipv6-not-captured` correctly, but the non-shielded `liveIpv6 = blocked` is not explained in the UI. | UI copy: "IPv6 is blocked while connected (by design, prevents leaks)". |
 | G-7 | Info | Hybrid v4 CIDR rules do not match NAT64-synthesized v6 forms. | Document it in `docs/hybrid-routing.md`; optionally also match `64:ff9b::/96` + v4 for v4 rules. Pinned by T13 so a change is deliberate. |
 

@@ -188,7 +188,7 @@ class FoxRebindRecoveryTest {
         assertFalse(l.isConnected())
         l.complete(l.begin(FoxIpc.MSG_START)!!, true, """{"ok":true}""")
         assertFalse("start alone is not connected", l.isConnected())
-        l.complete(l.begin(FoxIpc.MSG_STATUS)!!, true, """{"ok":true,"state":"running","listen":"127.0.0.1:1823"}""")
+        l.complete(l.begin(FoxIpc.MSG_STATUS)!!, true, """{"ok":true,"state":"running","listen":"127.0.0.1:1824"}""")
         assertTrue(l.isConnected())
         l.onDisconnected() // :fox died
         assertFalse(l.isConnected())

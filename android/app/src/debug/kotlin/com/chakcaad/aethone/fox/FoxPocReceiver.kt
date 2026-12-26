@@ -23,7 +23,7 @@ import java.net.SocketTimeoutException
 ///
 /// cmd: enable | disable | core (bundled library: path, size, sha256, abi) |
 ///      migrate (M3 legacy dynamic-store migration report) |
-///      load | start [--ei port 1823] | status | probe [--es host H --ei dport 80] |
+///      load | start [--ei port 1824 (FoxSession.FOX_SOCKS_PORT, the default) | 0] | status | probe [--es host H --ei dport 80] |
 ///      stop | shutdown | health | state | link |
 ///      concurrent [--ei n 8] (n parallel status calls on one started session) |
 ///      clearhold (clear the crash-loop hold of this app build) |
