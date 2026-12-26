@@ -694,3 +694,89 @@ Tests: JVM `FoxPortContractTest` (8 new; suite 86/86). Device rows B15
 (dynamic port → probe on the bound port) and B16 (START on a fresh :fox with
 no explicit load) added to `fox-bundled-acceptance.sh`; **not run on a device
 yet**.
+
+## M4 S1–S3 — core_api 2 support in the app (Kotlin only)
+
+Branch `fox-m4-api2` (base `23331635`). The APK still bundles the core_api-1
+PoC (`fox-core.lock` unchanged); everything below keeps working against it,
+and every api-2-only path is refused cleanly when the loaded core reports
+api 1. Contract: AETHONE-fox-core `docs/CORE-API-2.md` (branch
+`m4-guardian-core`). Note: these S1–S3 are the slices of the M4 Kotlin brief,
+not rows S1–S3 of the M4 design table (port slot / gate session / host
+contract); the design's S2 "gate-credential session" is not done here.
+
+**S1 — contract.** `FoxBundledCore.SUPPORTED_CORE_APIS = {1, 2}`;
+`contractProblem` accepts either level but still requires the exact pinned
+`EXPECTED_VERSION` (the APK can only hold the lock's bytes, so a different
+version string means the wrong library). Moving the bundle to an api-2 core
+changes the lock, `EXPECTED_VERSION` and `EXPECTED_CORE_API` together.
+`FoxNative` declares `nativeRefresh(String): String` and
+`nativeTakeCredential(): String` (jni.c names). Declaring them is harmless on
+an api-1 library (JNI binds lazily); they are only reached through
+`FoxNative.refresh/takeCredential`, which check `loadedApi` (recorded after the
+contract check in `:fox` LOAD) and throw `E_UNSUPPORTED: … needs core_api >= 2`
+or `E_IPC: core not loaded` without touching the symbol. `E_UNSUPPORTED` is a
+usage refusal: unlike `E_API` it never counts toward the crash-loop hold.
+
+**S2 — IPC, config, status.**
+* `FoxIpc.MSG_REFRESH = 7` (payload `KEY_REQUEST`) and
+  `MSG_TAKE_CREDENTIAL = 8` (no payload). `FoxLink` remembers the `api` of
+  the LOAD reply per `:fox` instance (`coreApi`, reset on new instance /
+  death / unbind / shutdown) and allows both only in LOADED/RUNNING with
+  `coreApi >= 2`; `FoxCoreClient.refresh/takeCredential` refuse locally with
+  the same coded reason. `:fox` gates REFRESH on the runtime flag like START.
+  A successful REFRESH reply is a running Status (updates `isConnected`).
+* `FoxIpc.validate` (`FoxConfigRules`): START = the api-1 four keys plus
+  optional `mode` (`direct` default | `guardian`) and `guardian` (forbidden in
+  direct, required in guardian) with `credential` = exactly one of
+  `refresh_token`/`session_token` (16..4096 printable ASCII, no space/`"`/`\`;
+  optional `access_token`+`access_expires_at` only with `refresh_token`, both
+  or neither), `endpoint` https://, `server` host:port, `country` 2 letters,
+  `transports` ⊆ {h2,h1} no duplicates (h3 refused), `dns` ≤16 strings,
+  booleans, `start_timeout_ms` 0..180000, `connect_timeout_ms` 0..60000;
+  unknown keys refused at every level. REFRESH request = `credential` /
+  `renew` / `network_changed`, at least one action. `MAX_CONFIG_CHARS` and
+  `MAX_REQUEST_CHARS` = 16384 (two 4096-char tokens + the rest). Refusal
+  reasons name fields, never values.
+* `FoxSession.guardian(FoxGuardianConfig(FoxCredential.Refresh|Session …))`
+  builds the api-2 config; the credential lives in memory only (JVM strings
+  cannot be wiped: dropping the session is the erase). Direct sessions emit
+  exactly the api-1 keys (no `mode`), so the api-1 core still accepts them.
+  Guardian START waits `start_timeout_ms` (default 60 s) + 15 s on the IPC,
+  refresh 75 s — the fixed 15 s would mark a healthy `:fox` UNRESPONSIVE.
+  Caveat: `:fox` handles requests on one thread, so a STATUS sent while a
+  guardian START/REFRESH blocks waits behind it.
+* `FoxCoreStatus.parse` (state, mode, listen, tcp_only, udp,
+  allowed_tcp_ports, upstream, quota, pass, last_error, credential_seq, …):
+  strict types, unknown keys ignored, missing ⇒ null (unknown quota is never
+  0). `credentialRotatedSince(storedSeq)` says when to TakeCredential.
+  `FoxTakenCredential.parse` for §7. `FoxIpc.boundPort` / `statusListening`
+  unchanged and tested with the api-2 reply.
+* Failure policy: new `FoxFailure.REGION/UPSTREAM/USAGE`; `classifyCode`
+  maps E_AUTH→AUTH, E_QUOTA→QUOTA, E_REGION→REGION, E_UPSTREAM→UPSTREAM,
+  E_CONFIG/E_STATE/E_UNSUPPORTED→USAGE, matching the exact code before `:`
+  (E_STATE is never read as E_START). Only LOAD_FAILED and NATIVE_CRASH
+  `countsTowardHold`. `FoxCoreClient` lifts a failed core reply's
+  `error_code` into `Reply.error` ("E_X: redacted message").
+* Redaction: `FoxRedact` masks the values of refresh/session/access token
+  and SOCKS user/password keys. `FoxCoreClient.Reply.toString`,
+  `FoxSession`/`FoxGuardianConfig`/`FoxCredential`/`FoxRefreshRequest`/
+  `FoxTakenCredential.toString`, `:fox` failure logs and the debug receiver's
+  RESULT log are redacted; tests assert none of them contains a secret.
+
+**S3 — testability.** The fox suite runs under Gradle with
+`:app:testDebugUnitTest --tests 'com.chakcaad.aethone.fox.*'` without
+`returnDefaultValues` or Robolectric (no fox test calls an Android method;
+working dir `android/app` finds `../fox-core.lock`). `FoxNativeHostSmokeTest`
+skips via JUnit Assume unless `fox.hostlib` names an existing file; Gradle
+forwards `-Pfox.hostlib=…` as that system property (no other suite reads
+it). New `api2EntryPointsWithoutGuardianSession` runs only on an api-2 host
+core. `FoxSession` usernames are now `fox` + 16 hex (was `fox-` + 16 hex):
+same 64 random bits, letters+digits only, so `shield/SocksAuth.tomlLines`
+accepts them (`socksAuthTomlLinesAcceptsFoxCredentials` cross-checks the real
+function when it is on the classpath and skips in the fox-only runner).
+
+Tests: standalone fox runner 123 run, 0 failures (3 skipped by Assume:
+2 host smoke, 1 SocksAuth cross-check — the latter runs when
+`shield/SocksAuth.kt` is compiled in). Not run: Gradle itself (no Gradle
+distribution in this environment), any device row, any api-2 host library.

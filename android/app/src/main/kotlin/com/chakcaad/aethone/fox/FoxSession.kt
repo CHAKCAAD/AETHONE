@@ -35,16 +35,33 @@ class FoxSession private constructor(
             return FoxBytes.hex(b)
         }
 
+        /// M4 S3: usernames are "fox" + 16 hex chars (64 random bits, as
+        /// before) — letters and digits only, so the same credentials are
+        /// valid for zeptun's `[handler.socks5]` (shield/SocksAuth.tomlLines
+        /// requires letters+digits, 1..255) and for the core (username
+        /// 8..255, password 16..255 bytes). The old "fox-" prefix made
+        /// tomlLines throw. Password: 48 hex chars (192 bits), unchanged.
+        const val USERNAME_PREFIX = "fox"
+        const val USERNAME_RANDOM_BYTES = 8
+        const val PASSWORD_RANDOM_BYTES = 24
+
+        private fun newUsername() = USERNAME_PREFIX + token(USERNAME_RANDOM_BYTES)
+        private fun newPassword() = token(PASSWORD_RANDOM_BYTES)
+
+        /// Mirrors SocksAuth.tomlLines' rule with ASCII only (stricter than
+        /// Char.isLetterOrDigit, which also admits non-ASCII letters).
+        fun socksAuthCompatible(v: String): Boolean = v.length in 1..255 && v.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+
         fun create(port: Int = FOX_SOCKS_PORT): FoxSession {
             require(port in 0..65535)
-            return FoxSession(port, "fox-" + token(8), token(24))
+            return FoxSession(port, newUsername(), newPassword())
         }
 
         /// M4 S2: a guardian-mode session (core_api 2) with fresh random
         /// SOCKS credentials and the given FxA credential/options.
         fun guardian(guardian: FoxGuardianConfig, port: Int = FOX_SOCKS_PORT): FoxSession {
             require(port in 0..65535)
-            return FoxSession(port, "fox-" + token(8), token(24), guardian = guardian)
+            return FoxSession(port, newUsername(), newPassword(), guardian = guardian)
         }
 
         /// IPC wait for a direct START (the core binds and returns at once).

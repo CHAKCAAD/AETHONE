@@ -191,3 +191,12 @@ tasks.withType<Test>().configureEach {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+// M4 S3: the Fox JVM suite (`--tests 'com.chakcaad.aethone.fox.*'`) needs no
+// Android runtime and no returnDefaultValues. Its one native test,
+// FoxNativeHostSmokeTest, SKIPS (JUnit Assume) unless a host build of the
+// core is named: `-Pfox.hostlib=/abs/libfoxcore-host.so` is forwarded as the
+// system property it reads. Absent ⇒ nothing is set; no other suite reads it.
+tasks.withType<Test>().configureEach {
+    (project.findProperty("fox.hostlib") as String?)?.takeIf { it.isNotBlank() }?.let { systemProperty("fox.hostlib", it) }
+}
