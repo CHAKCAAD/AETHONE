@@ -687,12 +687,26 @@ int64_t SleepDriftMs() {
   return static_cast<int64_t>(GetTickCount64()) - static_cast<int64_t>(unbiased / 10000ULL);
 }
 
+// CF DNS addendum: the physical interface's IPv4 DNS servers for the
+// launcher's own CF-name resolver (pinned UDP 53, then DoH). Never the TUN's
+// addresses / fake-ip resolver, never loopback, 198.18/15 or link-local.
+std::vector<std::string> PhysicalDnsServers(uint32_t ifIndex) {
+  return FilterDnsServers(winnet::DnsServersV4Of(ifIndex), winnet::TunAdapterAddressesV4());
+}
+
+std::string JoinSpace(const std::vector<std::string>& v) {
+  std::string out;
+  for (const auto& x : v) out += (out.empty() ? "" : " ") + x;
+  return out.empty() ? std::string("(none)") : out;
+}
+
 void SupervisorLoop() {
   constexpr int64_t kTickMs = 2000;
   std::string lastKey;
   int64_t lastDrift = SleepDriftMs();
   bool lastBlocked = false;
   bool firstIf = true;
+  std::vector<std::string> lastDns;  // last DNS line sent to this process
   for (;;) {
     const int64_t now = NowMs();
     Action act = Action::kNone;
@@ -751,6 +765,7 @@ void SupervisorLoop() {
         g_sup.OnSpawnFailed(false, "no free loopback port", now);
       } else {
         bool missing = false;
+        sp.args.dnsServers = PhysicalDnsServers(winnet::PhysicalIfIndexV4());
         const std::string err = SpawnProcess(sp, generation, &missing);
         int64_t pid = 0;
         {
@@ -766,6 +781,7 @@ void SupervisorLoop() {
           Note("started (pid " + std::to_string(pid) + ", 127.0.0.1:" + std::to_string(sp.args.port) + ") " +
                Redact(BuildCommandLine(sp.args), sp.args.secret));
           firstIf = true;  // the new process gets the pin at once
+          lastDns = sp.args.dnsServers;
         } else {
           Note("start failed: " + err);
         }
@@ -797,13 +813,19 @@ void SupervisorLoop() {
         std::lock_guard<std::mutex> lock(g_mu);
         last = g_ifindex;
       }
-      if (firstIf || resumed || nudge || idx != last) {
+      const std::vector<std::string> dns = PhysicalDnsServers(idx);
+      if (firstIf || resumed || nudge || idx != last || dns != lastDns) {
         if (SendControl(IfIndexCommand(idx))) {
           if (idx != last || firstIf || resumed) {
             Note("IFINDEX " + std::to_string(idx) + (resumed ? " (resume)" : ""));
           }
           std::lock_guard<std::mutex> lock(g_mu);
           g_ifindex = idx;
+        }
+        // the physical interface's DNS servers travel with its index
+        if (SendControl(DnsCommand(dns))) {
+          if (dns != lastDns || firstIf || resumed) Note("DNS " + JoinSpace(dns));
+          lastDns = dns;
         }
         firstIf = false;
       }

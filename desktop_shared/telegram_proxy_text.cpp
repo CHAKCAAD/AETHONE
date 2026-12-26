@@ -280,12 +280,58 @@ bool ValidDcIp(const std::string& s) {
   return true;
 }
 
+namespace {
+// Canonical dotted quad: 4 parts, 1..3 digits each, no leading zero, <= 255.
+bool ParseV4(const std::string& s, int out[4]) {
+  const auto parts = Split(s, '.');
+  if (parts.size() != 4) return false;
+  for (size_t i = 0; i < 4; ++i) {
+    const std::string& p = parts[i];
+    int v = 0;
+    if (!AllDigits(p) || p.size() > 3 || (p.size() > 1 && p[0] == '0') || !ParseInt(p, &v) || v > 255) {
+      return false;
+    }
+    out[i] = v;
+  }
+  return true;
+}
+}  // namespace
+
+bool ValidDnsServer(const std::string& ip) {
+  int b[4] = {0, 0, 0, 0};
+  if (!ParseV4(ip, b)) return false;
+  if (b[0] == 0) return false;                       // 0.0.0.0/8
+  if (b[0] == 127) return false;                     // loopback
+  if (b[0] == 169 && b[1] == 254) return false;      // link-local
+  if (b[0] == 198 && (b[1] & 0xFE) == 18) return false;  // fake-ip 198.18/15
+  if (b[0] >= 224) return false;                     // multicast, reserved, broadcast
+  return true;
+}
+
+std::vector<std::string> FilterDnsServers(const std::vector<std::string>& candidates,
+                                          const std::vector<std::string>& exclude) {
+  std::vector<std::string> out;
+  for (const auto& c : candidates) {
+    if (out.size() >= kMaxDnsServers) break;
+    if (!ValidDnsServer(c)) continue;
+    bool skip = false;
+    for (const auto& e : exclude) skip = skip || e == c;
+    for (const auto& o : out) skip = skip || o == c;
+    if (!skip) out.push_back(c);
+  }
+  return out;
+}
+
 std::vector<std::string> BuildArgs(const StartArgs& a) {
   std::vector<std::string> v = {"--host", kHost, "--port", std::to_string(a.port), "--secret", LowerHex(a.secret),
                                 "--aethone-control", "stdin"};
   for (const auto& d : a.dcIps) {
     if (!ValidDcIp(d)) continue;
     v.push_back("--dc-ip");
+    v.push_back(d);
+  }
+  for (const auto& d : FilterDnsServers(a.dnsServers)) {
+    v.push_back("--dns");
     v.push_back(d);
   }
   for (const auto& f : FixedFlags()) v.push_back(f);
@@ -304,6 +350,40 @@ std::string BuildCommandLine(const StartArgs& a) {
 
 std::string IfIndexCommand(uint32_t ifIndex) { return "IFINDEX " + std::to_string(ifIndex) + "\n"; }
 std::string ShutdownCommand() { return "SHUTDOWN\n"; }
+
+std::string DnsCommand(const std::vector<std::string>& servers) {
+  std::string line = "DNS";
+  for (const auto& s : FilterDnsServers(servers)) line += " " + s;
+  return line + "\n";
+}
+
+bool ParseDnsCommand(const std::string& line, std::vector<std::string>* servers) {
+  std::string l = line;
+  while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ' || l.back() == '\t')) l.pop_back();
+  std::vector<std::string> tokens;
+  std::string cur;
+  for (const char c : l) {
+    if (c == ' ' || c == '\t') {
+      if (!cur.empty()) tokens.push_back(cur);
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  if (!cur.empty()) tokens.push_back(cur);
+  if (tokens.empty()) return false;
+  std::string cmd = tokens[0];
+  for (auto& c : cmd) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  if (cmd != "DNS") return false;
+  std::vector<std::string> ips;
+  for (size_t i = 1; i < tokens.size(); ++i) {
+    int b[4];
+    if (!ParseV4(tokens[i], b)) return false;  // garbage voids the whole line
+    ips.push_back(tokens[i]);
+  }
+  *servers = FilterDnsServers(ips);
+  return true;
+}
 
 // ---- redaction -----------------------------------------------------------
 std::string Redact(const std::string& line, const std::string& secret) {

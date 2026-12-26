@@ -58,6 +58,10 @@ struct StartArgs {
   int port = kPreferredPort;       // the resolved port (never 0 here)
   std::string secret;              // 32 lowercase hex chars
   std::vector<std::string> dcIps;  // "<dc>:<ipv4>" (validated, else dropped)
+  // CF DNS addendum: the physical adapter's IPv4 DNS servers (the interface
+  // whose index goes out as IFINDEX). Passed as repeated --dns; filtered by
+  // FilterDnsServers (invalid / excluded dropped, at most kMaxDnsServers).
+  std::vector<std::string> dnsServers;
   bool verbose = false;
 };
 
@@ -69,14 +73,37 @@ bool ValidDcIp(const std::string& s);
 // 1..65535.
 bool ValidPort(int port);
 
+// ---- CF-fallback DNS servers (CF DNS addendum) ------------------------------
+// The launcher resolves the CF fallback names itself over sockets pinned to
+// the physical interface: these servers first (UDP 53), then DoH to
+// 1.1.1.1 / 1.0.0.1. At most this many servers are passed.
+constexpr size_t kMaxDnsServers = 8;
+// A canonical dotted IPv4 (no leading zeros, no spaces) usable as a physical
+// DNS server: not 0/8, loopback 127/8, link-local 169.254/16, fake-ip
+// 198.18/15, multicast 224/4, reserved 240/4 or broadcast.
+bool ValidDnsServer(const std::string& ip);
+// `candidates` in order, valid ones only, without duplicates, without any in
+// `exclude` (the TUN/VPN adapter's own addresses and DNS servers), at most
+// kMaxDnsServers.
+std::vector<std::string> FilterDnsServers(const std::vector<std::string>& candidates,
+                                          const std::vector<std::string>& exclude = {});
+
 // argv[1..]: --host 127.0.0.1 --port P --secret S --aethone-control stdin
-// [--dc-ip X ...] [fixed flags] [--verbose]
+// [--dc-ip X ...] [--dns IPV4 ...] [fixed flags] [--verbose]
 std::vector<std::string> BuildArgs(const StartArgs& a);
 // "<exe>" arg ... (each quoted for CommandLineToArgvW / the MSVC CRT).
 std::string BuildCommandLine(const StartArgs& a);
 
 // stdin control lines (UTF-8, '\n'-terminated).
 std::string IfIndexCommand(uint32_t ifIndex);
+// "DNS <ip> [<ip>...]\n" (FilterDnsServers applied); "DNS\n" = none known
+// (the launcher then uses DoH only). Sent with IFINDEX when the physical
+// interface or its DNS servers change.
+std::string DnsCommand(const std::vector<std::string>& servers);
+// The launcher's reading of a DNS line (for round-trip tests and the
+// contract): false when it is not a DNS line or a token is not a dotted
+// IPv4 (the whole line is ignored); excluded ranges are dropped.
+bool ParseDnsCommand(const std::string& line, std::vector<std::string>* servers);
 std::string ShutdownCommand();
 
 // ---- secret redaction ----------------------------------------------------
