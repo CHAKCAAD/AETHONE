@@ -32,6 +32,7 @@ part 'app_strings_revoke_notice.dart';
 part 'app_strings_lantern_hybrid.dart';
 part 'app_strings_ahre.dart';
 part 'app_strings_windows_parity.dart';
+part 'app_strings_telegram_proxy.dart';
 part 'app_strings_conn_details.dart';
 part 'app_strings_shadow.dart';
 part 'app_strings_shadow_v4.dart';
@@ -684,6 +685,7 @@ class AppStrings {
       ..._protFa,
       ..._revokeNoticeFa,
       ..._windowsParityFa,
+      ..._telegramProxyFa,
       ..._cdFa,
       ..._iapeFa,
       ..._shadowFa,
@@ -1134,6 +1136,7 @@ class AppStrings {
       ..._protEn,
       ..._revokeNoticeEn,
       ..._windowsParityEn,
+      ..._telegramProxyEn,
       ..._cdEn,
       ..._iapeEn,
       ..._shadowEn,
@@ -1571,6 +1574,7 @@ class AppStrings {
       ..._protRu,
       ..._revokeNoticeRu,
       ..._windowsParityRu,
+      ..._telegramProxyRu,
       ..._cdRu,
       ..._iapeRu,
       ..._shadowRu,
@@ -2004,6 +2008,7 @@ class AppStrings {
       ..._protZh,
       ..._revokeNoticeZh,
       ..._windowsParityZh,
+      ..._telegramProxyZh,
       ..._cdZh,
       ..._iapeZh,
       ..._shadowZh,
@@ -2443,6 +2448,7 @@ class AppStrings {
       ..._protTk,
       ..._revokeNoticeTk,
       ..._windowsParityTk,
+      ..._telegramProxyTk,
       ..._cdTk,
       ..._iapeTk,
       ..._shadowTk,
