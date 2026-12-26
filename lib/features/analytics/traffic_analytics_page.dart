@@ -45,6 +45,7 @@ import '../datamanager/win_quota_view.dart';
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
+import '../settings/telegram_proxy_page.dart' show TelegramProxySettingsPage;
 import 'traffic_charts.dart';
 
 // ---------------------------------------------------------------------------
@@ -550,7 +551,16 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
         if (_win && _tab == 1) {
           return _dir(context, [
             ...tabs,
-            const WinQuotaView(key: ValueKey('hub-win-quotas')),
+            WinQuotaView(
+              key: const ValueKey('hub-win-quotas'),
+              // the Telegram Proxy card links to the proxy's own page
+              onOpenTgProxy: () => Navigator.of(context).push(
+                aethPageRoute<void>(
+                  style: store.effectiveMotionStyle(context),
+                  builder: (_) => TelegramProxySettingsPage(store: store),
+                ),
+              ),
+            ),
             SizedBox(height: 24 * s),
           ]);
         }

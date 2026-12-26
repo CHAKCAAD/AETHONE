@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../connection/auto_start_controller.dart';
 import '../../../connection/connection_state.dart';
 import '../../../connection/connection_store.dart';
 import '../../../connection/desktop_window.dart';
@@ -26,9 +27,13 @@ import 'subpage_frame.dart';
 import '../../core/motion.dart';
 
 class GeneralSettingsPage extends StatefulWidget {
-  const GeneralSettingsPage({super.key, required this.store});
+  const GeneralSettingsPage({super.key, required this.store, this.autoStart});
 
   final ConnectionStore store;
+
+  /// The shared login auto-start state (test seam; null = the app's one —
+  /// the Telegram Proxy page shows the same switch).
+  final AutoStartController? autoStart;
 
   @override
   State<GeneralSettingsPage> createState() => _GeneralSettingsPageState();
@@ -38,42 +43,37 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
   static bool get _isDesktop => Platform.isLinux || Platform.isWindows;
   static bool get _isAndroid => Platform.isAndroid;
 
-  bool _autoStart = false;
+  AutoStartController get _auto => widget.autoStart ?? AutoStartController.instance;
 
   @override
   void initState() {
     super.initState();
     if (_isDesktop) {
-      _readAutoStart();
+      _auto.addListener(_onAuto);
+      _auto.ensureLoaded();
     }
   }
 
-  Future<void> _readAutoStart() async {
-    try {
-      final status = await const MethodChannelProxy().autoStartStatus();
-      if (mounted) {
-        setState(() => _autoStart = status);
-      }
-    } catch (_) {
-      // the honest fallback: the toggle stays off and a flip retries the
-      // write
-    }
+  @override
+  void dispose() {
+    _auto.removeListener(_onAuto);
+    super.dispose();
   }
 
+  void _onAuto() {
+    if (mounted) setState(() {});
+  }
+
+  /// One state for every auto-start switch (AutoStartController): a
+  /// refused write rolls the switch back and says why.
   Future<void> _writeAutoStart(bool enabled) async {
-    try {
-      await const MethodChannelProxy().setAutoStart(enabled);
-      if (mounted) {
-        setState(() => _autoStart = enabled);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${AppStrings.of(context).autoStartFailed}: $e'),
-          ),
-        );
-      }
+    final e = await _auto.set(enabled);
+    if (e != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${AppStrings.of(context).autoStartFailed}: $e'),
+        ),
+      );
     }
   }
 
@@ -244,7 +244,7 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
               icon: AppAssets.iconShieldStar,
               title: strings.autoStartTitle,
               description: strings.autoStartDesc,
-              value: _autoStart,
+              value: _auto.value,
               onChanged: _writeAutoStart,
             ),
           ),
