@@ -215,8 +215,8 @@ if (-not $SkipSmoke) {
     $port = ($blocker.LocalEndpoint).Port
     $p = Start-Proxy $port
     if (-not $p.WaitForExit(15000)) { $p.Kill(); Fail "port-in-use run did not exit" }
-    $out = $p.StandardOutput.ReadToEnd()
-    if ($p.ExitCode -ne 3 -or $out -notmatch '"code":"port-in-use"') { Write-Host $out; Fail "port in use: exit $($p.ExitCode), expected 3 + port-in-use event" }
+    $portOut = $p.StandardOutput.ReadToEnd()
+    if ($p.ExitCode -ne 3 -or $portOut -notmatch '"code":"port-in-use"') { Write-Host $portOut; Fail "port in use: exit $($p.ExitCode), expected 3 + port-in-use event" }
     Write-Host "smoke: port in use -> exit 3"
   } finally { $blocker.Stop() }
 }
