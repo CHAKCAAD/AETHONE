@@ -366,8 +366,10 @@ void LogLine(const std::string& redacted) {
   SYSTEMTIME t;
   GetLocalTime(&t);
   char ts[40];
-  std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02u:%02u:%02u.%03u ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-                t.wSecond, t.wMilliseconds);
+  std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02u:%02u:%02u.%03u ", static_cast<unsigned>(t.wYear),
+                static_cast<unsigned>(t.wMonth), static_cast<unsigned>(t.wDay), static_cast<unsigned>(t.wHour),
+                static_cast<unsigned>(t.wMinute), static_cast<unsigned>(t.wSecond),
+                static_cast<unsigned>(t.wMilliseconds));
   std::string line = ts + (redacted.size() > 2000 ? redacted.substr(0, 2000) : redacted) + "\r\n";
   std::lock_guard<std::mutex> lock(g_log_mu);
   LogOpenLocked();
