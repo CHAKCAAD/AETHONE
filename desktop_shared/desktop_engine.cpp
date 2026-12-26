@@ -1637,6 +1637,9 @@ const DesktopPaths& Paths() {
     // «Tor over WARP» — the official C Tor runs as a separate process over
     // the WARP leg's SOCKS listener (lib/connection/tor_exe.dart).
     cached.torBin = cached.exeDir + "\\tor.exe";
+    // Telegram Proxy (TGP) — the PyInstaller onedir sidecar in its own
+    // subfolder (docs/windows-telegram-proxy.md).
+    cached.tgProxyBin = cached.exeDir + "\\tgproxy\\aethone-tgproxy.exe";
     // The privilege helper is a Linux concept (Polkit); Windows keeps its
     // own requireAdministrator manifest model — both stay empty here.
 #else

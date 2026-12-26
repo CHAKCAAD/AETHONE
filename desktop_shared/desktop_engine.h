@@ -38,6 +38,9 @@ struct DesktopPaths {
   std::string torBin;       // Windows «Tor over WARP»: the official tor.exe
                             // (Tor Expert Bundle) beside the executable; ""
                             // elsewhere (Android/Linux keep in-process Tor)
+  std::string tgProxyBin;   // Windows Telegram Proxy: <exeDir>\tgproxy\aethone-tgproxy.exe
+                            // (a SUBFOLDER: outside the "*.exe" overhead
+                            // glob); "" elsewhere
   std::string helperBin;    // Linux: the bundled privilege helper ("" elsewhere)
   std::string helperPolicy; // Linux: its Polkit action file ("" elsewhere)
 };

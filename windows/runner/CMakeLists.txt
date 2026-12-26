@@ -41,6 +41,8 @@ add_executable(${BINARY_NAME} WIN32
   "../../desktop_shared/sdm_insights.cpp"
   "../../desktop_shared/sdm_controller.cpp"
   "../../desktop_shared/owner_match.cpp"
+  "../../desktop_shared/telegram_proxy_text.cpp"
+  "../../desktop_shared/telegram_proxy_windows.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_chrome_windows.cpp"
@@ -105,6 +107,10 @@ target_link_libraries(${BINARY_NAME} PRIVATE "comdlg32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "fwpuclnt.lib")
 # SDM S2.5 — ETW consumer + TDH decode, process memory (desktop_shared/sdm_windows.cpp)
 target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "tdh.lib" "oleaut32.lib" "psapi.lib")
+# Telegram Proxy (TGP) — DPAPI for the persisted proxy secret
+# (desktop_shared/telegram_proxy_windows.cpp: CryptProtectData /
+# CryptUnprotectData, user scope) and ShellExecuteW for the tg:// link.
+target_link_libraries(${BINARY_NAME} PRIVATE "crypt32.lib" "shell32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
@@ -143,7 +149,10 @@ set_source_files_properties("../../desktop_shared/desktop_engine.cpp"
   "../../desktop_shared/sdm_direct.cpp"
   "../../desktop_shared/sdm_insights.cpp"
   "../../desktop_shared/sdm_controller.cpp"
-  "../../desktop_shared/owner_match.cpp" PROPERTIES
+  "../../desktop_shared/owner_match.cpp"
+  # TGP — snprintf / std::getline only, kept with the other desktop_shared files
+  "../../desktop_shared/telegram_proxy_text.cpp"
+  "../../desktop_shared/telegram_proxy_windows.cpp" PROPERTIES
   COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
 
 # v4.36j: the LNK1327 manifest-merge conflict (run 42216088653, and the same
