@@ -77,6 +77,11 @@ on:
         required: false
         default: ""
         type: string
+      fox_emulator_only:
+        description: "Fox cycle 2: with fox_emulator=true, run ONLY the fox-emulator job (skips the signing preflight and, through needs, the native-core and APK jobs)"
+        required: false
+        default: false
+        type: boolean
       fox_emulator:
         description: "Fox cycle 2: also run the fox-emulator job (x86_64 emulator — real AndroidKeyStore vault androidTest + .da install-chain N -> N+1 check). Dispatch-only; push builds never run it"
         required: false
@@ -144,6 +149,7 @@ jobs:
   # per-runner key (such an APK can never be upgraded in place).
   signing-preflight:
     name: "Signing preflight (fixed test key present?)"
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fox_emulator && inputs.fox_emulator_only) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Signing secrets — presence only
@@ -813,7 +819,8 @@ jobs:
           done
           (cd android && ORG_GRADLE_PROJECT_aethoneDaVersionCode="$N1" bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
             ./gradlew --no-daemon :app:assembleDebugAndroidTest -Ptarget-platform=android-x64)
-          TEST_APK="$(find build/app android/app/build -name '*androidTest*.apk' 2>/dev/null | head -1)"
+          # (find exits 1 on a missing search root; never let pipefail kill the step here)
+          TEST_APK="$(find build/app android/app/build -name '*androidTest*.apk' 2>/dev/null | head -1 || true)"
           [ -n "$TEST_APK" ] || { echo "::error::androidTest APK not found"; exit 1; }
           cp "$TEST_APK" emu/app-androidTest.apk
           ls -la emu
