@@ -7,6 +7,13 @@
 /// (all OFF by default) and the recent history. Every figure keeps the
 /// quality the native side gave it: «at least» stays «at least», an
 /// unmeasured rule says so and is never shown as 0.
+///
+/// Telegram Proxy (Windows): the engine tags the proxy's app entry with
+/// `"kind":"telegram-proxy"`. That entry is pinned as its own card at the
+/// top (Telegram icon, «Local service» badge — never mistaken for a VPN
+/// protocol or an ordinary app), with its usage, its limits, threshold
+/// warnings, the blocked state and the release actions. The same limit
+/// dialog is reachable from the proxy's own page ([showWinLimitEditor]).
 library;
 
 import 'dart:async';
@@ -16,15 +23,26 @@ import 'package:flutter/material.dart';
 import '../../analytics/traffic_client.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
+import '../../connection/telegram_proxy_client.dart';
 import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
+import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 
 class WinQuotaView extends StatefulWidget {
-  const WinQuotaView({super.key, this.client});
+  const WinQuotaView({super.key, this.client, this.tgProxy});
 
   final SdmWinClient? client;
+
+  /// The Telegram Proxy client (its SDM app id); null = the app's own.
+  final TelegramProxyClient? tgProxy;
+
+  /// The SDM kind of the Telegram Proxy's app entry.
+  static const String tgProxyKind = 'telegram-proxy';
+
+  /// Whether an sdmQuotaState / sdmOverview app entry is the Telegram Proxy.
+  static bool isTgProxyEntry(Map<String, dynamic> e) => e['kind'] == tgProxyKind;
 
   @override
   State<WinQuotaView> createState() => _WinQuotaViewState();
@@ -267,6 +285,10 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   bool _busy = false;
   VisiblePeriodic? _poll;
 
+  /// Telegram Proxy: its SDM app id as the runner answered it (fetched once)
+  String? _tgpAppId;
+  bool _tgpAsked = false;
+
   @override
   void initState() {
     super.initState();
@@ -287,6 +309,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       final st = await _c.state();
       final ov = await _c.overview(_period);
       final h = await _c.history(limit: 15);
+      await _askTgpAppId();
       final apps = <String>{
         for (final r in st.rules) r['app'] as String? ?? '',
         for (final a in ((ov['overview'] as Map?)?['apps'] as List? ?? const [])) (a as Map)['app'] as String? ?? '',
@@ -312,6 +335,43 @@ class _WinQuotaViewState extends State<WinQuotaView> {
       if (mounted) setState(() => _loadError = 'bad-answer');
     }
   }
+
+  TelegramProxyClient get _tgp => widget.tgProxy ?? TelegramProxyClient.instance;
+
+  // Telegram Proxy: the runner's id for it, asked once; a runner without
+  // the method (or a failure) leaves only the kind tags to find it
+  Future<void> _askTgpAppId() async {
+    if (_tgpAsked || !_tgp.supported) return;
+    _tgpAsked = true;
+    try {
+      _tgpAppId = await _tgp.sdmAppId();
+    } catch (e) {
+      debugPrint('WinQuota: no Telegram Proxy app id: $e');
+    }
+  }
+
+  List<Map<String, dynamic>> get _ovApps => [
+        for (final a in (((_ov['overview'] as Map?)?['apps'] as List?) ?? const []))
+          if (a is Map) a.cast<String, dynamic>(),
+      ];
+
+  /// The Telegram Proxy's app id: the engine's kind tag first (state, then
+  /// overview), then the id the runner answered. null = not known.
+  String? _tgpId(SdmQuotaState? st) {
+    for (final a in [...?st?.apps, ..._ovApps]) {
+      if (WinQuotaView.isTgProxyEntry(a)) {
+        final id = a['app'];
+        if (id is String && id.isNotEmpty) return id;
+      }
+    }
+    final id = _tgpAppId;
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  bool _isTgp(String app) => app.isNotEmpty && app == _tgpId(_st);
+
+  /// The display name of an app (the Telegram Proxy by its own name).
+  String _name(String app) => _isTgp(app) ? AppStrings.of(context).tgpTitle : _label(app);
 
   // S3.6: a poll that left before a change can answer after it — the older
   // state (lower generation) never overwrites the newer one
@@ -360,10 +420,21 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     }
     if (st == null) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
     if (!st.ready) return SubSectionCard(child: Text(s.g('notRunning'), style: TextStyle(color: AethColors.textSecondary)));
+    final tgp = _tgpId(st);
+    final t = AppStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _statusStrip(s, st),
+        // Telegram Proxy: pinned above every app, its own card + its limits
+        if (tgp != null) ...[
+          const SubSectionGap.cardToHeading(),
+          SubSectionHeading(icon: AppAssets.iconSend3, title: t.tgpTitle, subtitle: t.tgpCardDesc),
+          const SubSectionGap.headingToCard(),
+          _tgpCard(s, t, st, tgp),
+          for (final r in st.rules)
+            if (r['app'] == tgp) ...[const SizedBox(height: 10), _ruleCard(s, st, r)],
+        ],
         const SubSectionGap.cardToHeading(),
         SubSectionHeading(icon: AppAssets.iconGraphUp, title: s.g('usage')),
         const SubSectionGap.headingToCard(),
@@ -512,17 +583,27 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final u = (a['usage'] as Map?)?.cast<String, dynamic>();
     final v = (u?['total'] as num?)?.toDouble() ?? 0;
     final reserved = app.startsWith('~');
+    final tgp = !reserved && _isTgp(app);
     return InkWell(
+      key: tgp ? const ValueKey('win-quota-tgp-row') : null,
       onTap: reserved ? null : () => unawaited(_editRule(s, app: app)),
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(children: [
+          if (tgp) ...[
+            SvgGlyph(asset: AppAssets.iconSend3, size: 16, color: AethColors.accent),
+            const SizedBox(width: 6),
+          ],
           Expanded(
             flex: 4,
-            child: Text(reserved ? app.substring(1) : _label(app),
+            child: Text(reserved ? app.substring(1) : _name(app),
                 overflow: TextOverflow.ellipsis, style: TextStyle(color: AethColors.textPrimary)),
           ),
+          if (tgp) ...[
+            _badge(AppStrings.of(context).tgpBadge),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             flex: 5,
             child: ClipRRect(
@@ -544,10 +625,13 @@ class _WinQuotaViewState extends State<WinQuotaView> {
 
   List<Widget> _limits(_S s, SdmQuotaState st) {
     final out = <Widget>[];
-    if (st.rules.isEmpty) {
+    final tgp = _tgpId(st);
+    // the Telegram Proxy's limits sit in its pinned card above
+    final rules = [for (final r in st.rules) if (tgp == null || r['app'] != tgp) r];
+    if (rules.isEmpty) {
       out.add(SubSectionCard(child: Text(s.g('noLimits'), style: TextStyle(color: AethColors.textSecondary))));
     }
-    for (final r in st.rules) {
+    for (final r in rules) {
       out.add(_ruleCard(s, st, r));
       out.add(const SizedBox(height: 10));
     }
@@ -588,6 +672,16 @@ class _WinQuotaViewState extends State<WinQuotaView> {
     final releasedUntil = (status['releasedUntil'] as num?)?.toInt() ?? 0;
     final ruleGrants = [for (final g in st.grants) if (g['rule'] == id) g];
     final allowed = st.inScope(app);
+    final tgp = _isTgp(app);
+    final t = AppStrings.of(context);
+    // Telegram Proxy: the highest alert threshold the use has crossed
+    int? crossed;
+    if (tgp && q != 'none' && lim > 0) {
+      final pct = used * 100 / lim;
+      for (final x in (r['thresholds'] as List? ?? const [80, 100])) {
+        if (x is num && pct >= x && (crossed == null || x > crossed)) crossed = x.toInt();
+      }
+    }
     // S3.8: the state in plain words (an unknown future state stays as sent)
     final stateText = blocked ? s.g('stBLOCKED') : (would ? s.g('stWOULD') : s.gOr('st$state', state));
     final scopeText = '${s.gOr('p${r['period']}', '${r['period']}')} · ${isBlock ? s.g('block') : s.g('notify')}'
@@ -598,15 +692,27 @@ class _WinQuotaViewState extends State<WinQuotaView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
+            if (tgp) ...[
+              SvgGlyph(asset: AppAssets.iconSend3, size: 18, color: AethColors.accent),
+              const SizedBox(width: 6),
+            ],
             Expanded(
-              child: Text(_label(app),
+              child: Text(_name(app),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 15)),
             ),
+            if (tgp) ...[
+              _badge(t.tgpBadge),
+              const SizedBox(width: 8),
+            ],
             _pill(scopeText, AethColors.textSecondary),
             const SizedBox(width: 8),
             _pill(stateText, color),
           ]),
+          if (tgp && blocked) ...[
+            const SizedBox(height: 8),
+            Text(t.tgpBlockedDesc, key: const ValueKey('win-quota-tgp-blocked'), style: const TextStyle(color: _red, fontSize: 12.5)),
+          ],
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(5),
@@ -619,6 +725,9 @@ class _WinQuotaViewState extends State<WinQuotaView> {
           ),
           const SizedBox(height: 6),
           Text('$fig ${s.g('of')} ${_bytes(lim)}', style: TextStyle(color: AethColors.textSecondary)),
+          if (crossed != null && !blocked)
+            Text(t.tgpThreshold(crossed),
+                key: const ValueKey('win-quota-tgp-threshold'), style: const TextStyle(color: _amber, fontSize: 12.5)),
           if (verifiedAt > 0) Text('✓ ${_when(verifiedAt)} · ${plan?['verifiedQuality'] ?? ''}',
               style: TextStyle(color: AethColors.textSecondary, fontSize: 12)),
           if ((status['depletionAt'] as num? ?? 0) > 0 && !blocked)
@@ -656,7 +765,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
               TextButton(
                   onPressed: _busy ? null : () => unawaited(_run(() => _c.cancelGrant((g['id'] as num).toInt()))),
                   child: Text(s.g('endRelease'))),
-            TextButton(onPressed: _busy ? null : () => unawaited(_editRule(s, rule: r)), child: Text(s.g('edit'))),
+            TextButton(onPressed: _busy ? null : () => unawaited(_editRule(s, app: app, rule: r)), child: Text(s.g('edit'))),
             TextButton(
                 onPressed: _busy ? null : () => unawaited(_run(() => _c.setEnabled(id, !enabled))),
                 child: Text(enabled ? s.g('disable') : s.g('enable'))),
@@ -725,7 +834,7 @@ class _WinQuotaViewState extends State<WinQuotaView> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: Text(
-                  '${_when((e['at'] as num?)?.toInt() ?? 0)}  ${_S.of(context).gOr('h${e['kind']}', '${e['kind']}')}  ${(e['app'] as String? ?? '').isEmpty ? '' : _label(e['app'] as String)}  ${e['detail'] ?? ''}',
+                  '${_when((e['at'] as num?)?.toInt() ?? 0)}  ${_S.of(context).gOr('h${e['kind']}', '${e['kind']}')}  ${(e['app'] as String? ?? '').isEmpty ? '' : _name(e['app'] as String)}  ${e['detail'] ?? ''}',
                   style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5),
                 ),
               ),
@@ -737,41 +846,166 @@ class _WinQuotaViewState extends State<WinQuotaView> {
   // enabled state and period anchors are kept). The dialog owns its text
   // controllers (S3.8 fix: they were disposed while the closing dialog
   // still built its TextFields — «used after being disposed»).
+  // Telegram Proxy: its app is fixed and shown by name, and a Block limit
+  // made for it also allows it to be blocked (the user's explicit act).
   Future<void> _editRule(_S s, {String app = '', Map<String, dynamic>? rule}) async {
-    final editing = rule != null;
-    final v = await showDialog<_LimitInput>(
-      context: context,
-      builder: (ctx) => _LimitDialog(s: s, app: app, rule: rule),
+    final tgp = _isTgp(app);
+    final op = await _askLimit(
+      context,
+      s,
+      _c,
+      app: app,
+      rule: rule,
+      appLabel: tgp ? AppStrings.of(context).tgpTitle : null,
+      scopeOnBlock: tgp,
     );
-    if (v == null || !mounted) return;
-    // a bad entry says why instead of silently doing nothing
-    if (v.path.isEmpty || !RegExp(r'^[A-Za-z]:\\').hasMatch(v.path)) {
-      _say(s.g('badApp'));
-      return;
+    if (op == null || !mounted) return;
+    await _run(op);
+  }
+
+  // ---- Telegram Proxy -------------------------------------------------------
+
+  Widget _badge(String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: AethColors.accent.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(text, style: TextStyle(color: AethColors.accent, fontSize: 11, fontWeight: FontWeight.w700)),
+      );
+
+  Widget _tgpCard(_S s, AppStrings t, SdmQuotaState st, String app) {
+    Map<String, dynamic>? entry;
+    for (final a in _ovApps) {
+      if (a['app'] == app) entry = a;
     }
-    final n = v.amount;
-    if (n == null || !n.isFinite || n <= 0) {
-      _say(s.g('badLimit'));
-      return;
+    final o = (_ov['overview'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+    final measured = ((o['total'] as Map?)?['quality'] ?? 'none') != 'none';
+    final u = (entry?['usage'] as Map?)?.cast<String, dynamic>();
+    // no entry while the period is measured = nothing used yet (0), never
+    // «not measured»
+    final has = u != null && u['quality'] != 'none';
+    String b(String k) => has ? _bytes((u[k] as num?) ?? 0) : (measured ? _bytes(0) : s.g('notMeasured'));
+    final total = has ? _fig(s, u) : b('total');
+    final hasRule = st.rules.any((r) => r['app'] == app);
+    final blocked = st.planFor(app)?['block'] == true;
+    return SubSectionCard(
+      child: Column(
+        key: const ValueKey('win-quota-tgp-card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            SvgGlyph(asset: AppAssets.iconSend3, size: 22, color: AethColors.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(t.tgpTitle,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AethColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 15)),
+            ),
+            _badge(t.tgpBadge),
+            if (blocked) ...[const SizedBox(width: 8), _pill(s.g('stBLOCKED'), _red)],
+          ]),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            _pill('↑ ${t.tgpSent} · ${b('up')}', AethColors.textSecondary),
+            _pill('↓ ${t.tgpReceived} · ${b('down')}', AethColors.textSecondary),
+            _pill('${t.tgpTotal} · $total', AethColors.accent),
+          ]),
+          if (!hasRule) ...[
+            const SizedBox(height: 10),
+            Text(t.tgpNoLimit, style: TextStyle(color: AethColors.textSecondary, fontSize: 12.5)),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              key: const ValueKey('win-quota-tgp-set-limit'),
+              onPressed: _busy ? null : () => unawaited(_editRule(s, app: app)),
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(t.tgpSetLimit),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks for a limit (new, or [rule] edited in place) and returns the change
+/// to run, or null when the dialog was cancelled or the entry was bad (the
+/// reason is said). [appLabel] fixes the app and shows it by that name;
+/// [scopeOnBlock] also allows the app to be blocked when the limit blocks.
+Future<Future<SdmQuotaState> Function()?> _askLimit(
+  BuildContext context,
+  _S s,
+  SdmWinClient c, {
+  String app = '',
+  Map<String, dynamic>? rule,
+  String? appLabel,
+  bool scopeOnBlock = false,
+}) async {
+  final editing = rule != null;
+  final v = await showDialog<_LimitInput>(
+    context: context,
+    builder: (ctx) => _LimitDialog(s: s, app: app, rule: rule, appLabel: appLabel),
+  );
+  if (v == null || !context.mounted) return null;
+  void say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+  // a bad entry says why instead of silently doing nothing
+  if (v.path.isEmpty || !RegExp(r'^[A-Za-z]:\\').hasMatch(v.path)) {
+    say(s.g('badApp'));
+    return null;
+  }
+  final n = v.amount;
+  if (n == null || !n.isFinite || n <= 0) {
+    say(s.g('badLimit'));
+    return null;
+  }
+  final bytes = (n * (v.unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)).round();
+  return () async {
+    var st = await c.upsertRule(
+      id: editing ? rule['id'] as String : 'w${DateTime.now().millisecondsSinceEpoch}',
+      app: v.path,
+      limitBytes: bytes,
+      period: v.period,
+      net: v.net,
+      cost: v.cost,
+      action: v.action,
+      enabled: editing ? rule['enabled'] == true : true,
+      thresholds: editing
+          ? [for (final t in (rule['thresholds'] as List? ?? const [80, 100])) if (t is num) t.toInt()]
+          : const [80, 100],
+      startDay: (rule?['startDay'] as num?)?.toInt(),
+      weekStart: (rule?['weekStart'] as num?)?.toInt(),
+      customFrom: (rule?['customFrom'] as num?)?.toInt(),
+      customTo: (rule?['customTo'] as num?)?.toInt(),
+    );
+    if (scopeOnBlock && v.action == 'BLOCK' && !st.inScope(v.path)) {
+      st = await c.setScope(({...st.scope, v.path}.toList())..sort());
     }
-    final bytes = (n * (v.unit == 'GB' ? 1024 * 1024 * 1024 : 1024 * 1024)).round();
-    await _run(() => _c.upsertRule(
-          id: editing ? rule['id'] as String : 'w${DateTime.now().millisecondsSinceEpoch}',
-          app: v.path,
-          limitBytes: bytes,
-          period: v.period,
-          net: v.net,
-          cost: v.cost,
-          action: v.action,
-          enabled: editing ? rule['enabled'] == true : true,
-          thresholds: editing
-              ? [for (final t in (rule['thresholds'] as List? ?? const [80, 100])) if (t is num) t.toInt()]
-              : const [80, 100],
-          startDay: (rule?['startDay'] as num?)?.toInt(),
-          weekStart: (rule?['weekStart'] as num?)?.toInt(),
-          customFrom: (rule?['customFrom'] as num?)?.toInt(),
-          customTo: (rule?['customTo'] as num?)?.toInt(),
-        ));
+    return st;
+  };
+}
+
+/// Telegram Proxy page → the SAME limit dialog and flow as the Limits view,
+/// for one fixed app ([app], shown as [appLabel]). Editing passes [rule].
+/// A Block limit made here also allows the app to be blocked (sdmSetScope),
+/// the user's explicit act. Returns the engine's new state, or null when
+/// nothing was changed (cancelled, bad entry, or the engine refused — the
+/// reason is shown as a snack bar).
+Future<SdmQuotaState?> showWinLimitEditor(
+  BuildContext context, {
+  required SdmWinClient client,
+  required String app,
+  String? appLabel,
+  Map<String, dynamic>? rule,
+  bool scopeOnBlock = true,
+}) async {
+  final s = _S.of(context);
+  final op = await _askLimit(context, s, client, app: app, rule: rule, appLabel: appLabel, scopeOnBlock: scopeOnBlock);
+  if (op == null) return null;
+  try {
+    return await op();
+  } on SdmChannelError catch (e) {
+    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s.err(e))));
+    return null;
   }
 }
 
@@ -783,10 +1017,13 @@ class _LimitInput {
 }
 
 class _LimitDialog extends StatefulWidget {
-  const _LimitDialog({required this.s, required this.app, this.rule});
+  const _LimitDialog({required this.s, required this.app, this.rule, this.appLabel});
   final _S s;
   final String app;
   final Map<String, dynamic>? rule;
+
+  /// a fixed app shown by this name (Telegram Proxy) instead of its path
+  final String? appLabel;
 
   @override
   State<_LimitDialog> createState() => _LimitDialogState();
@@ -850,7 +1087,13 @@ class _LimitDialogState extends State<_LimitDialog> {
         width: 440,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: _app, readOnly: editing, decoration: InputDecoration(labelText: s.g('app'))),
+            if (widget.appLabel != null)
+              InputDecorator(
+                decoration: InputDecoration(labelText: s.g('app')),
+                child: Text(widget.appLabel!, key: const ValueKey('limit-app-label')),
+              )
+            else
+              TextField(controller: _app, readOnly: editing, decoration: InputDecoration(labelText: s.g('app'))),
             Row(children: [
               Expanded(
                 child: TextField(

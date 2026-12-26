@@ -32,6 +32,7 @@ import '../../datamanager/dm_strings.dart';
 import '../../connection/connection_state.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/core_log.dart';
+import '../../connection/telegram_proxy_client.dart';
 import '../../connection/hybrid_app_selection.dart';
 import '../../connection/transport_modes.dart';
 import '../../core/app_activity.dart';
@@ -58,6 +59,7 @@ import 'lantern_page.dart';
 import 'psiphon_page.dart';
 import 'routing_page.dart';
 import 'subpage_frame.dart';
+import 'telegram_proxy_page.dart';
 import 'tor_page.dart';
 import 'updates_page.dart';
 
@@ -175,6 +177,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget lantern() => LanternSettingsPage(store: store);
     Widget autoEngine() => AutoEngineSettingsPage(store: store);
     Widget updates() => UpdatesSettingsPage(store: store);
+    Widget tgProxy() => TelegramProxySettingsPage(store: store);
     final cs = t.settingsConnSecTitle;
     final rt = t.settingsRouting;
     final lk = t.settingsLookLangTitle;
@@ -242,6 +245,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         tinted: false,
       ),
       _SearchEntry(t.secTorBridges, t.settingsTor, AppAssets.iconShuffle1, tor),
+      // Telegram Proxy (Windows only) — a local service, not a protocol.
+      if (TelegramProxyClient.instance.supported) ...[
+        _SearchEntry(t.tgpTitle, t.tgpSubtitle, AppAssets.iconSend3, tgProxy),
+        _SearchEntry(t.tgpOpenTelegram, t.tgpTitle, AppAssets.iconSend3, tgProxy),
+        _SearchEntry(t.tgpSecret, t.tgpTitle, AppAssets.iconLock1, tgProxy),
+        _SearchEntry(t.tgpSecPort, t.tgpTitle, AppAssets.iconSetting, tgProxy),
+        _SearchEntry(t.tgpSecLimit, t.tgpTitle, AppAssets.iconShield1, tgProxy),
+      ],
       _SearchEntry(
         t.settingsLantern,
         t.settingsProtocolsSection,
@@ -780,6 +791,17 @@ class _CategoryList extends StatelessWidget {
             summary: DmStrings.of(context).g('hubSubtitle'),
             // one page for usage AND limits (docs/data-manager.md §14)
             onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
+          ),
+        // Telegram Proxy — Windows only: a local proxy for Telegram Desktop.
+        // An auxiliary service with its own lifecycle (not tied to the VPN),
+        // so it is a category row, never a tile of the protocol grid.
+        if (TelegramProxyClient.instance.supported)
+          _ListRow(
+            keyId: 'settings-cat-tgproxy',
+            icon: AppAssets.iconSend3,
+            title: t.tgpTitle,
+            summary: t.tgpSubtitle,
+            onTap: () => onOpen(TelegramProxySettingsPage(store: store)),
           ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
         // hook); the entry is hidden on desktop.
