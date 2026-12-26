@@ -85,6 +85,8 @@ extension TelegramProxyStrings on AppStrings {
   String get tgpVersion => _tgp('tgpVersion');
   String get tgpLastError => _tgp('tgpLastError');
   String get tgpLastLine => _tgp('tgpLastLine');
+  String get tgpRetryAt => _tgp('tgpRetryAt');
+  String get tgpCrashLoop => _tgp('tgpCrashLoop');
   String get tgpSecLog => _tgp('tgpSecLog');
   String get tgpShowLog => _tgp('tgpShowLog');
   String get tgpRefreshLog => _tgp('tgpRefreshLog');
@@ -109,6 +111,8 @@ extension TelegramProxyStrings on AppStrings {
 }
 
 const Map<String, String> _telegramProxyFa = {
+  'tgpRetryAt': 'تلاش خودکار بعدی',
+  'tgpCrashLoop': 'پس از چند توقف پشت‌سرهم، تلاش خودکار متوقف شد. «راه‌اندازی دوباره» را بزنید.',
   'tgpTitle': 'پروکسی تلگرام',
   'tgpSubtitle': 'پروکسی محلی برای تلگرام دسکتاپ',
   'tgpIntro':
@@ -201,6 +205,8 @@ const Map<String, String> _telegramProxyFa = {
 };
 
 const Map<String, String> _telegramProxyEn = {
+  'tgpRetryAt': 'Next automatic retry',
+  'tgpCrashLoop': 'Automatic retries stopped after repeated failures. Use «Restart proxy».',
   'tgpTitle': 'Telegram Proxy',
   'tgpSubtitle': 'Local proxy for Telegram Desktop',
   'tgpIntro':
@@ -294,6 +300,8 @@ const Map<String, String> _telegramProxyEn = {
 };
 
 const Map<String, String> _telegramProxyRu = {
+  'tgpRetryAt': 'Следующая автоматическая попытка',
+  'tgpCrashLoop': 'Автоматические попытки прекращены после повторных сбоев. Нажмите «Перезапустить прокси».',
   'tgpTitle': 'Прокси Telegram',
   'tgpSubtitle': 'Локальный прокси для Telegram Desktop',
   'tgpIntro':
@@ -387,6 +395,8 @@ const Map<String, String> _telegramProxyRu = {
 };
 
 const Map<String, String> _telegramProxyZh = {
+  'tgpRetryAt': '下次自动重试',
+  'tgpCrashLoop': '多次失败后已停止自动重试。请点击“重启代理”。',
   'tgpTitle': 'Telegram 代理',
   'tgpSubtitle': '供 Telegram Desktop 使用的本地代理',
   'tgpIntro': '本机上的本地代理，让 Telegram Desktop 通过 WebSocket 连接 Telegram 服务器。它独立于 VPN 运行：连接或断开 VPN 不会影响它。',
@@ -476,6 +486,8 @@ const Map<String, String> _telegramProxyZh = {
 };
 
 const Map<String, String> _telegramProxyTk = {
+  'tgpRetryAt': 'Indiki awtomatik synanyşyk',
+  'tgpCrashLoop': 'Yzygiderli şowsuzlykdan soň awtomatik synanyşyklar duruzyldy. «Proksini täzeden işe girizmek» düwmesine basyň.',
   'tgpTitle': 'Telegram proksisi',
   'tgpSubtitle': 'Telegram Desktop üçin ýerli proksi',
   'tgpIntro':

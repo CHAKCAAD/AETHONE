@@ -138,6 +138,18 @@ class TgProxyStatus {
   String get appId => _str('appId');
   String get version => _str('version');
 
+  /// native addendum: the supervisor gave up after repeated crashes
+  bool get crashLoop => raw['crashLoop'] == true;
+
+  /// native addendum: next automatic retry (epoch ms; 0 = none)
+  int get retryAt => _int('retryAt');
+
+  /// native addendum: whether the bundled binary is there (null = not reported)
+  bool? get binaryPresent {
+    final v = raw['binaryPresent'];
+    return v is bool ? v : null;
+  }
+
   /// the local listening address, e.g. `127.0.0.1:1443` ('' while unknown)
   String get address => port > 0 ? '${TgProxyLinks.host}:$port' : '';
 

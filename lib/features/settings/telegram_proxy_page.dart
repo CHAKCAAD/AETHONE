@@ -43,6 +43,12 @@ String _bytes(num b) {
   return '${v >= 100 || i == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} ${u[i]}';
 }
 
+String _clock(int ms) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
+}
+
 /// The chip's words, colour and glyph (pure; tested).
 ({String label, Color color, IconData icon}) tgProxyChipLook(AppStrings t, TgProxyChip c) => switch (c) {
       TgProxyChip.off => (label: t.tgpChipOff, color: AethColors.textSecondary, icon: Icons.power_settings_new),
@@ -725,6 +731,8 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
       '${t.tgpRestarts}: ${st.restarts}',
       if (st.version.isNotEmpty) '${t.tgpVersion}: ${st.version}${st.pid > 0 ? ' · PID ${st.pid}' : ''}',
       if (st.lastLine.isNotEmpty) '${t.tgpLastLine}: ${st.lastLine}',
+      if (st.retryAt > 0) '${t.tgpRetryAt}: ${_clock(st.retryAt)}',
+      if (st.crashLoop) t.tgpCrashLoop,
     ];
     return [
       SubSectionHeading(icon: AppAssets.iconGraphUp, title: t.tgpSecDiag, subtitle: t.tgpDiagNote),

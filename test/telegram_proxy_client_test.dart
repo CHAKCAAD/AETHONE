@@ -105,6 +105,14 @@ void main() {
       expect(s.appId, '');
     });
 
+    test('native addendum keys: crashLoop / retryAt / binaryPresent', () {
+      final s = TgProxyStatus({'crashLoop': true, 'retryAt': 1767000000000, 'binaryPresent': false});
+      expect(s.crashLoop, isTrue);
+      expect(s.retryAt, 1767000000000);
+      expect(s.binaryPresent, isFalse);
+      expect(TgProxyStatus(const {}).binaryPresent, isNull);
+    });
+
     test('configPort 0 means automatic', () {
       expect(TgProxyStatus({'configPort': 0}).portAuto, isTrue);
       expect(TgProxyStatus({'configPort': 1443}).portAuto, isFalse);
@@ -210,6 +218,11 @@ void main() {
     test('an older runner without the method: no-handler, no crash', () async {
       messenger.setMockMethodCallHandler(_ch, null);
       await expectLater(client.status(), throwsA(isA<TgProxyError>().having((e) => e.code, 'code', 'no-handler')));
+    });
+
+    test('a refused change: the status map carrying "error" is a failure', () async {
+      handler = (c) async => {..._status(), 'error': 'bad-port'};
+      await expectLater(client.config(port: 1), throwsA(isA<TgProxyError>().having((e) => e.code, 'code', 'bad-port')));
     });
 
     test('{"error"} is a failure with the reason', () async {

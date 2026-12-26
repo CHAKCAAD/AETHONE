@@ -262,6 +262,12 @@ void main() {
     });
   });
 
+  testWidgets('a crash loop says how to recover', (t) async {
+    status = {..._status(state: 'crashed'), 'crashLoop': true};
+    await pumpPage(t);
+    expect(find.textContaining('Automatic retries stopped'), findsOneWidget);
+  });
+
   testWidgets('a live onTgProxyState event updates the chip', (t) async {
     await pumpPage(t);
     TelegramProxyClient.deliverPlatformEvent(_status(client: 'connected'));
