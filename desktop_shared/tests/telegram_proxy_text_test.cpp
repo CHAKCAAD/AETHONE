@@ -93,14 +93,15 @@ static void TestArgs() {
   const auto v = BuildArgs(a);
   const std::vector<std::string> want = {"--host", "127.0.0.1", "--port", "1443", "--secret", kSecretLow,
                                          "--aethone-control", "stdin", "--dc-ip", "2:149.154.167.220",
-                                         "--dc-ip", "4:149.154.167.91", "--no-cfproxy", "--no-h2"};
+                                         "--dc-ip", "4:149.154.167.91"};
   CHECK(v == want);
   a.verbose = true;
   CHECK(BuildArgs(a).back() == "--verbose");
   // the listener is loopback only, always
   CHECK(BuildArgs(a)[1] == "127.0.0.1");
-  // fixed flags exported for packaging
-  CHECK(FixedFlags().size() == 2 && FixedFlags()[0] == "--no-cfproxy");
+  // CF fallback addendum: no fixed flags; CF fallback / H2 are the launcher default
+  CHECK(FixedFlags().empty());
+  for (const auto& arg : v) CHECK(arg != "--no-cfproxy" && arg != "--no-h2");
 
   // Windows quoting round trip (spaces, unicode, trailing backslash)
   for (const std::string& exe : {std::string("C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe"),
@@ -486,7 +487,9 @@ static void TestSupervisorRestart() {
 
 static void TestConfig() {
   Config c;
-  CHECK(!c.enabled && c.port == 0);
+  CHECK(!c.enabled && c.port == 1443 && c.port == kPreferredPort);  // fixed default
+  CHECK(SerializeConfig(c).find("\nP\t1443\n") != std::string::npos);
+  CHECK(SerializeConfig(c).find("\nM\t1\n") != std::string::npos);
   c.enabled = true;
   c.port = 1443;
   c.lastAutoPort = 1444;
@@ -547,7 +550,31 @@ static void TestConfig() {
     std::snprintf(sum, sizeof(sum), "END\t%016llx\n", static_cast<unsigned long long>(h));
     return b + sum;
   };
-  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\n"), &g, &why) && g.enabled && g.port == 0);
+  // fixed-port migration: a legacy file (no M line) with P 0 = the old
+  // untouched "automatic" default -> the new fixed default 1443
+  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\n"), &g, &why) && g.enabled && g.port == 1443);
+  CHECK(DeserializeConfig(Sealed("E\t1\nP\t0\nA\t1555\n"), &g, &why) && g.port == 1443 && g.lastAutoPort == 1555);
+  CHECK(DeserializeConfig(Sealed("E\t1\n"), &g, &why) && g.port == 1443);       // no P line at all
+  CHECK(DeserializeConfig(Sealed("P\t2000\n"), &g, &why) && g.port == 2000);    // a legacy fixed port is kept
+  // with the M line, P 0 is an explicit "automatic" and is kept
+  CHECK(DeserializeConfig(Sealed("P\t0\nM\t1\n"), &g, &why) && g.port == 0 && g.unknownLines.empty());
+  CHECK(DeserializeConfig(Sealed("M\t1\nP\t0\n"), &g, &why) && g.port == 0);
+  CHECK(DeserializeConfig(Sealed("P\t1444\nM\t1\n"), &g, &why) && g.port == 1444);
+  CHECK(DeserializeConfig(Sealed("P\t0\nM\t7\n"), &g, &why) && g.port == 0);  // a newer mode: still authoritative
+  CHECK(!DeserializeConfig(Sealed("M\tx\n"), &g, &why) && why == "bad-line");
+  CHECK(!DeserializeConfig(Sealed("M\t0\n"), &g, &why) && why == "bad-line");
+  CHECK(!DeserializeConfig(Sealed("M\t1\t2\n"), &g, &why) && why == "bad-line");
+  {
+    // an explicit automatic survives a save/load round trip
+    Config autoCfg;
+    autoCfg.port = 0;
+    Config back;
+    CHECK(DeserializeConfig(SerializeConfig(autoCfg), &back, &why) && back.port == 0);
+    CHECK(SerializeConfig(back) == SerializeConfig(autoCfg));
+    // and the fixed default survives too
+    Config fixedCfg;
+    CHECK(DeserializeConfig(SerializeConfig(fixedCfg), &back, &why) && back.port == 1443);
+  }
   CHECK(!DeserializeConfig(Sealed("P\t70000\n"), &g, &why) && why == "bad-line");
   CHECK(!DeserializeConfig(Sealed("P\tabc\n"), &g, &why) && why == "bad-line");
   CHECK(!DeserializeConfig(Sealed("E\tyes\n"), &g, &why) && why == "bad-line");

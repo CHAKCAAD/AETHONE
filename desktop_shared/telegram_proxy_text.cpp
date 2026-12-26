@@ -19,11 +19,13 @@ const char kHost[] = "127.0.0.1";
 const char kEventPrefix[] = "AETHONE-TGP ";
 
 const std::vector<std::string>& FixedFlags() {
-  // --no-cfproxy: never the Cloudflare-proxy fallback (it needs DNS, and its
-  // domains would not be pinned to a literal Telegram IP); --no-h2: no
-  // HTTP/2 media path through it. The launcher forces both as well; they
-  // are passed so a launcher that ever stops forcing them still gets them.
-  static const std::vector<std::string> kFlags = {"--no-cfproxy", "--no-h2"};
+  // Empty since the CF fallback addendum (2026-12-26): the launcher's
+  // Cloudflare-fronted fallback and its H2 media path are ON by default.
+  // Where Telegram's IPs are blocked they are the only route that works. The
+  // launcher's DialGuard still keeps them to upstream's baked CF domains,
+  // resolved to Cloudflare IPv4 only, on IP_UNICAST_IF-pinned sockets.
+  // `--no-cfproxy` / `--no-h2` remain real launcher switches (not passed).
+  static const std::vector<std::string> kFlags;
   return kFlags;
 }
 
@@ -656,6 +658,7 @@ std::string SerializeConfig(const Config& c) {
   o << "E\t" << (c.enabled ? 1 : 0) << "\n";
   o << "P\t" << (ValidPort(c.port) ? c.port : 0) << "\n";
   o << "A\t" << (ValidPort(c.lastAutoPort) ? c.lastAutoPort : 0) << "\n";
+  o << "M\t" << kPortModeFixedDefault << "\n";
   if (!c.secretBlob.empty() && HexBlob(c.secretBlob)) o << "S\t" << LowerHex(c.secretBlob) << "\n";
   for (const auto& d : c.dcIps) {
     if (ValidDcIp(d)) o << "D\t" << d << "\n";
@@ -703,6 +706,8 @@ bool DeserializeConfig(const std::string& text, Config* c, std::string* why) {
     return false;
   }
   Config n;
+  n.port = 0;        // a file always carries P; an absent P means 0 (legacy: auto)
+  int portMode = 0;  // 0 = file written before the fixed-port default (no M line)
   std::istringstream in(body.substr(nl + 1));
   std::string line;
   while (std::getline(in, line)) {
@@ -727,13 +732,21 @@ bool DeserializeConfig(const std::string& text, Config* c, std::string* why) {
       if (ValidDcIp(f[1])) n.dcIps.push_back(f[1]);  // an invalid one is dropped, never fatal
     } else if (t == "L" && f.size() == 2) {
       n.verbose = f[1] == "1";
-    } else if (t == "E" || t == "P" || t == "A" || t == "S" || t == "D" || t == "L") {
+    } else if (t == "M" && f.size() == 2) {
+      if (!ParseInt(f[1], &v) || v < 1) { *why = "bad-line"; return false; }
+      portMode = v;
+    } else if (t == "E" || t == "P" || t == "A" || t == "S" || t == "D" || t == "L" || t == "M") {
       *why = "bad-line";  // a known line with the wrong shape
       return false;
     } else {
       n.unknownLines.push_back(line);  // a newer minor build's line: kept and written back
     }
   }
+  // Fixed-port migration (2026-12-26): files written before the M line had
+  // "automatic" (P 0) as the untouched default, so P 0 there means "never
+  // chose" and becomes the new fixed default 1443. With an M line, P 0 is an
+  // explicit choice of automatic and is kept.
+  if (portMode < kPortModeFixedDefault && n.port == 0) n.port = kPreferredPort;
   *c = n;
   why->clear();
   return true;

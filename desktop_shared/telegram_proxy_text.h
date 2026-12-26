@@ -40,11 +40,16 @@ extern const char kExeName[];  // "aethone-tgproxy.exe"
 // The fixed guard / SDM kind name ("telegram-proxy").
 extern const char kKind[];
 extern const char kHost[];          // "127.0.0.1" — loopback only, always
-constexpr int kPreferredPort = 1443;  // upstream's default; port 0 prefers it
+// The default port, FIXED (2026-12-26): a fresh config listens on 1443; if it
+// is busy the state is port-conflict and the user picks another port. Port 0
+// ("automatic") is still accepted, but only as an explicit choice; it then
+// prefers the last automatic port, then 1443.
+constexpr int kPreferredPort = 1443;
 extern const char kEventPrefix[];   // "AETHONE-TGP "
 
-// Upstream v1.12.0 / launcher flags that keep the proxy DNS-free and
-// update-free (packaging decides the list; the launcher also forces them).
+// Extra launcher flags native always passes after the contract args. Empty
+// since the CF fallback addendum: CF fallback + H2 media are the launcher's
+// default, and update / GitHub-refresh paths are killed inside the launcher.
 const std::vector<std::string>& FixedFlags();
 
 // ---- the command line ----------------------------------------------------
@@ -202,10 +207,15 @@ class Supervisor {
 
 // ---- config.tsv ----------------------------------------------------------
 constexpr int kConfigVersion = 1;
+// "M" line value: P is authoritative (P 0 = explicitly automatic). A v1 file
+// without it predates the fixed default, and its P 0 loads as 1443. Older
+// builds keep the M line as an unknown line, so a round trip through them is
+// harmless.
+constexpr int kPortModeFixedDefault = 1;
 
 struct Config {
   bool enabled = false;
-  int port = 0;             // 0 = auto (prefer 1443)
+  int port = kPreferredPort;  // fixed 1443 by default; 0 = automatic (explicit only)
   int lastAutoPort = 0;     // the port auto chose last time (link stays stable)
   std::string secretBlob;   // hex of the DPAPI blob (opaque here); "" = none
   std::vector<std::string> dcIps;
