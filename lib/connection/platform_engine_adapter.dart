@@ -91,6 +91,7 @@ import 'revoke_notice.dart';
 import 'session_descriptor.dart';
 import 'shadow/shadow_hub.dart';
 import 'smart_scorecard.dart';
+import 'telegram_proxy_client.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
 import 'transport_modes.dart';
@@ -6367,6 +6368,12 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         if (call.method == 'onNetworkEvent') {
           final args = (call.arguments as Map?)?.cast<Object?, Object?>();
           if (args != null) _net.onPlatformEvent(args);
+          return;
+        }
+        // Telegram Proxy (Windows) — the supervisor's state change; only
+        // the Windows runner sends it (telegram_proxy_client.dart).
+        if (call.method == 'onTgProxyState') {
+          TelegramProxyClient.deliverPlatformEvent(call.arguments);
           return;
         }
         if (call.method == QuickConnectContract.pokeMethod) {
