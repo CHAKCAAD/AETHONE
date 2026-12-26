@@ -194,16 +194,34 @@ class StatusPill extends StatelessWidget {
     required this.state,
     required this.style,
     this.layered = false,
+    this.onTap,
   });
 
   final VpnState state;
   final MotionStyle style;
+
+  /// 2026-12-21 (owner) — opens the connection details (null = inert).
+  final VoidCallback? onTap;
 
   /// v6 — the LOOK-1 three-layer composition (see the class doc).
   final bool layered;
 
   @override
   Widget build(BuildContext context) {
+    final body = _body(context);
+    if (onTap == null) return body;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        key: const ValueKey('status-pill-tap'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: body,
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     final strings = AppStrings.of(context);
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     final duration = motionDuration(style, MotionDurations.quick);
@@ -555,12 +573,16 @@ class SpeedTestButton extends StatelessWidget {
     required this.connected,
     required this.style,
     required this.onTap,
+    this.circle = false,
   });
 
   final bool visible;
   final bool connected;
   final MotionStyle style;
   final VoidCallback onTap;
+
+  /// 2026-12-22 (owner) — look 3 draws every layer as a full circle.
+  final bool circle;
 
   @override
   Widget build(BuildContext context) {
@@ -615,21 +637,27 @@ class SpeedTestButton extends StatelessWidget {
                           LayerSpec(
                             width: AethGeometry.speedGroupSize,
                             height: AethGeometry.speedGroupSize,
-                            radius: AethRadius.speedHalo,
+                            radius: circle
+                                ? AethGeometry.speedGroupSize / 2
+                                : AethRadius.speedHalo,
                             opacity: AethColors.pillHaloOpacity,
                             color: layerInk,
                           ),
                           LayerSpec(
                             width: AethGeometry.speedMidSize,
                             height: AethGeometry.speedMidSize,
-                            radius: AethRadius.speedMid,
+                            radius: circle
+                                ? AethGeometry.speedMidSize / 2
+                                : AethRadius.speedMid,
                             opacity: AethColors.pillMidOpacity,
                             color: layerInk,
                           ),
                           LayerSpec(
                             width: AethGeometry.speedCoreSize,
                             height: AethGeometry.speedCoreSize,
-                            radius: AethRadius.speedCore,
+                            radius: circle
+                                ? AethGeometry.speedCoreSize / 2
+                                : AethRadius.speedCore,
                             opacity: 1,
                             // v5.3 — the FLAT core (the round-21 gradient is
                             // retired: «دکمه تست سرعت باید به رنگ قبلیش

@@ -11,6 +11,7 @@ import 'package:aethone/connection/app_catalog.dart';
 import 'package:aethone/connection/app_tunnel.dart';
 import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
+import 'package:aethone/features/settings/app_tunnel_page.dart';
 import 'package:aethone/features/settings/routing_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -152,7 +153,7 @@ void main() {
     });
   });
 
-  group('routing page — per-app tunnel list', () {
+  group('tunnel apps page — per-app tunnel list', () {
     late FakeAppChannel ch;
     setUp(() {
       debugShowAppTunnel = true;
@@ -167,7 +168,8 @@ void main() {
       AppCatalog.instance = AppCatalog();
     });
 
-    Future<ConnectionStore> mount(WidgetTester t, {String locale = 'en'}) async {
+    Future<ConnectionStore> mount(WidgetTester t,
+        {String locale = 'en', bool viaRouting = false}) async {
       t.view.physicalSize = const Size(402, 2400);
       t.view.devicePixelRatio = 1.0;
       addTearDown(t.view.reset);
@@ -182,7 +184,9 @@ void main() {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          home: RoutingSettingsPage(store: store),
+          home: viaRouting
+              ? RoutingSettingsPage(store: store)
+              : AppTunnelPage(store: store),
         ),
       );
       await t.pumpAndSettle();
@@ -216,6 +220,39 @@ void main() {
       await t.enterText(find.byKey(const ValueKey('tunnel-app-search')), 'zzz');
       await t.pumpAndSettle();
       expect(find.text('No app matches'), findsOneWidget);
+    });
+
+    testWidgets('2026-12-21: the routing page lists it as a row that '
+        'opens its own page; the mode cards commit', (t) async {
+      final store = await mount(t, viaRouting: true);
+      expect(find.byKey(const ValueKey('tunnel-app-list')), findsNothing);
+      expect(find.byKey(const ValueKey('nav-tunnel-apps')), findsOneWidget);
+      expect(find.text('Only selected apps · 0 selected'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('nav-tunnel-apps')));
+      await t.pumpAndSettle();
+      expect(find.byType(AppTunnelPage), findsOneWidget);
+      expect(find.byKey(const ValueKey('tunnel-app-list')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('tunnel-mode-disallow')));
+      await t.pumpAndSettle();
+      expect(store.appTunnelMode, AppTunnelMode.disallow);
+      await t.tap(find.byKey(const ValueKey('tunnel-mode-all')));
+      await t.pumpAndSettle();
+      expect(store.appTunnelMode, AppTunnelMode.all);
+      expect(find.byKey(const ValueKey('tunnel-app-list')), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('filters and clear all', (t) async {
+      final store = await mount(t);
+      await t.tap(find.byKey(const ValueKey('tunnel-app-com.example.app0')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('tunnel-filter-chosen')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tunnel-app-com.example.app0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tunnel-app-com.example.app2')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('tunnel-app-clear-all')));
+      await t.pumpAndSettle();
+      expect(store.appTunnelApps, isEmpty);
     });
 
     testWidgets('RTL (fa) renders without overflow', (t) async {

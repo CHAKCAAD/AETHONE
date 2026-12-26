@@ -80,7 +80,11 @@ Future<(ConnectionStore, _Scripted)> _pump(
   tester.view.devicePixelRatio = 3.0;
   addTearDown(tester.view.reset);
   final e = engine ?? _Scripted();
-  final s = store ?? ConnectionStore(engine: e);
+  // a one-name selection (the pre-S3.11 default): these lifecycle tests
+  // drive exactly one gated probe
+  final s = store ??
+      (ConnectionStore(engine: e)
+        ..coreSettings = CoreSettings(masqueSnis: [kDefaultMasqueSni]));
   await tester.pumpWidget(
     _booth(
       SniSettingsPage(
@@ -155,6 +159,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.state, VpnState.disconnected);
     expect(_k('sni-scan-vpn'), findsNothing);
+    // S3.10 (item 14): the «VPN active» message now sits at the TOP of the
+    // screen until it auto-dismisses — let it go before tapping under it.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await _startScan(tester);
     expect(probe.asked, ['chatgpt.com']);
     probe.pending['chatgpt.com']!.complete(

@@ -33,6 +33,7 @@ import '../analytics/traffic_analytics_page.dart' show AppIconBox;
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'dm_widgets.dart';
+import '../../core/app_message.dart';
 
 List<Widget> _dir(BuildContext context, List<Widget> blocks) {
   final d = appContentDirection(context);
@@ -51,11 +52,7 @@ String _label(BuildContext context, String app) {
 }
 
 void _toast(BuildContext context, String text) {
-  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    SnackBar(
-      content: Text(text, style: dmText(context, 12, color: Colors.white)),
-    ),
-  );
+  AppMessage.show(context, text);
 }
 
 /// Most constrained active status of an app (highest %), or null.
@@ -82,6 +79,9 @@ IconData _netIcon(DmNet? n) => switch (n) {
   DmNet.mobile => Icons.signal_cellular_alt_rounded,
   DmNet.roaming => Icons.public_rounded,
   DmNet.any => Icons.all_inclusive_rounded,
+  DmNet.ethernet => Icons.settings_ethernet_rounded,
+  DmNet.cellular => Icons.signal_cellular_alt_rounded,
+  DmNet.unknown => Icons.help_outline_rounded,
   null => Icons.signal_wifi_off_rounded,
 };
 
@@ -673,9 +673,9 @@ class _SearchField extends StatelessWidget {
 
 /// An app row: icon, name, month usage (Mobile/Wi-Fi), its tightest limit.
 Color _netColor(DmNet n) => switch (n) {
-  DmNet.mobile || DmNet.roaming => DmPalette.mobile,
+  DmNet.mobile || DmNet.roaming || DmNet.cellular => DmPalette.mobile,
   DmNet.wifi => DmPalette.wifi,
-  DmNet.any => AethColors.textSecondary,
+  DmNet.any || DmNet.ethernet || DmNet.unknown => AethColors.textSecondary,
 };
 
 class _UsageRow extends StatelessWidget {
@@ -1049,7 +1049,7 @@ Future<DmRule?> showRuleEditor(BuildContext context, {required DmRule initial, i
         final s = DmStrings.of(ctx);
         final sc = dmScale(ctx);
         final periods = more ? DmPeriod.values : simplePeriods;
-        final nets = more ? DmNet.values : simpleNets;
+        final nets = more ? kDmAndroidNets : simpleNets;
         final actions = more ? DmAction.values : simpleActions;
         return _sheet(ctx, [
           Text(initial.id.isEmpty ? s.g('addRule') : s.g('editRule'), style: dmText(ctx, 15, w: FontWeight.w700)),

@@ -1,0 +1,479 @@
+diff -ruN a/vpn/aethone_upstream.go b/vpn/aethone_upstream.go
+--- a/vpn/aethone_upstream.go	1970-01-01 00:00:00.000000000 +0000
++++ b/vpn/aethone_upstream.go	2026-12-16 13:46:33.296000000 +0000
+@@ -0,0 +1,274 @@
++package vpn
++
++// AETHONE «Lantern over WARP» (scripts/radiance-upstream-chain.patch).
++//
++// When the AETHONE sidecar is started with --upstream-socks it sets
++// AETHONE_UPSTREAM_SOCKS (a LOOPBACK host:port — the Aether core's WARP
++// SOCKS5 listener, 127.0.0.1:1819) and, under the Family Shield loopback
++// gate, AETHONE_UPSTREAM_USERNAME/PASSWORD (the session secret; Aether's
++// gate admits another process on its socks5 listener only with it). Every
++// dial sing-box makes is then chained through that listener:
++//
++//   - a SOCKS5 outbound tagged [AethoneUpstreamTag] is added; its own
++//     dialer is pinned to a 127.0.0.1 source address, which also disables
++//     the auto-detect-interface bind (a loopback dial must never be bound
++//     to the physical uplink);
++//   - every outbound and endpoint that dials (anything with a DialerOptions
++//     block: every Lantern server protocol, the proxyless outline outbound,
++//     user/personal servers) gets `detour` = that outbound, unless it
++//     already detours through another outbound (which is itself chained);
++//   - the "direct" outbound cannot carry a detour in sing-box ("`detour` is
++//     not supported in direct context"), so it is REPLACED by a second SOCKS5
++//     outbound to the same upstream under the same tag: private-IP, smart-
++//     routing and split-tunnel "direct" rules leave through WARP too;
++//   - every DNS server that dials (dns_local's DoH to the locale resolver)
++//     gets the same detour; dns_remote already detours through the Lantern
++//     auto group, which is chained.
++//
++// A malformed or non-loopback setting fails the build (fail closed): the
++// tunnel never starts with Lantern dialling around the chain it was asked
++// for. Without the variable nothing changes — standalone Lantern is the
++// stock Radiance build.
++
++import (
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"os"
++	"reflect"
++	"strconv"
++
++	C "github.com/sagernet/sing-box/constant"
++	O "github.com/sagernet/sing-box/option"
++	"github.com/sagernet/sing/common/json/badoption"
++
++	"github.com/getlantern/radiance/servers"
++)
++
++// AethoneUpstreamTag is the chained upstream outbound's tag.
++const AethoneUpstreamTag = "aethone-upstream"
++
++const (
++	envAethoneUpstream     = "AETHONE_UPSTREAM_SOCKS"
++	envAethoneUpstreamUser = "AETHONE_UPSTREAM_USERNAME"
++	envAethoneUpstreamPass = "AETHONE_UPSTREAM_PASSWORD"
++)
++
++type aethoneUpstreamConfig struct {
++	host     string
++	port     uint16
++	user     string
++	password string
++}
++
++// aethoneUpstream reads the chain setting. ok=false: no chain (standalone).
++// A setting that is present but unusable is an error, never "no chain".
++func aethoneUpstream() (cfg aethoneUpstreamConfig, ok bool, err error) {
++	raw := os.Getenv(envAethoneUpstream)
++	if raw == "" {
++		return cfg, false, nil
++	}
++	host, portText, err := net.SplitHostPort(raw)
++	if err != nil {
++		return cfg, true, fmt.Errorf("aethone upstream %q: %w", raw, err)
++	}
++	addr, err := netip.ParseAddr(host)
++	if err != nil || !addr.IsLoopback() {
++		return cfg, true, fmt.Errorf("aethone upstream %q must be a loopback IP address", raw)
++	}
++	port, err := strconv.ParseUint(portText, 10, 16)
++	if err != nil || port == 0 {
++		return cfg, true, fmt.Errorf("aethone upstream %q: bad port", raw)
++	}
++	user, pass := os.Getenv(envAethoneUpstreamUser), os.Getenv(envAethoneUpstreamPass)
++	if (user == "") != (pass == "") {
++		return cfg, true, errors.New("aethone upstream credentials must carry both user and password")
++	}
++	return aethoneUpstreamConfig{host: addr.String(), port: uint16(port), user: user, password: pass}, true, nil
++}
++
++func (c aethoneUpstreamConfig) outbound(tag string) O.Outbound {
++	source := netip.MustParseAddr("127.0.0.1")
++	if addr, err := netip.ParseAddr(c.host); err == nil && addr.Is6() {
++		source = netip.IPv6Loopback()
++	}
++	bind := badoption.Addr(source)
++	dialer := O.DialerOptions{}
++	if source.Is4() {
++		dialer.Inet4BindAddress = &bind
++	} else {
++		dialer.Inet6BindAddress = &bind
++	}
++	return O.Outbound{
++		Type: C.TypeSOCKS,
++		Tag:  tag,
++		Options: &O.SOCKSOutboundOptions{
++			DialerOptions: dialer,
++			ServerOptions: O.ServerOptions{Server: c.host, ServerPort: c.port},
++			Version:       "5",
++			Username:      c.user,
++			Password:      c.password,
++		},
++	}
++}
++
++var dialerOptionsType = reflect.TypeOf(O.DialerOptions{})
++
++// aethoneDetour returns options with every empty DialerOptions.Detour set to
++// detour, without modifying the input (the same copy rule as tlsidentity).
++// changed reports whether the options carry a dialer at all.
++func aethoneDetour(options any, detour string) (out any, changed bool) {
++	v := reflect.ValueOf(options)
++	if !v.IsValid() {
++		return options, false
++	}
++	isPointer := v.Kind() == reflect.Pointer
++	if isPointer {
++		if v.IsNil() {
++			return options, false
++		}
++		v = v.Elem()
++	}
++	if v.Kind() != reflect.Struct {
++		return options, false
++	}
++	cp := reflect.New(v.Type())
++	cp.Elem().Set(v)
++	if !setDetour(cp.Elem(), detour) {
++		return options, false
++	}
++	if isPointer {
++		return cp.Interface(), true
++	}
++	return cp.Elem().Interface(), true
++}
++
++// setDetour walks the struct (and its embedded structs) for DialerOptions
++// blocks and sets their Detour when empty. True when one was found.
++func setDetour(v reflect.Value, detour string) bool {
++	found := false
++	t := v.Type()
++	for i := 0; i < t.NumField(); i++ {
++		f := t.Field(i)
++		fv := v.Field(i)
++		if !fv.CanSet() {
++			continue
++		}
++		if f.Type == dialerOptionsType {
++			d := fv.Addr().Interface().(*O.DialerOptions)
++			if d.Detour == "" {
++				d.Detour = detour
++			}
++			found = true
++			continue
++		}
++		if f.Anonymous && f.Type.Kind() == reflect.Struct {
++			if setDetour(fv, detour) {
++				found = true
++			}
++		}
++	}
++	return found
++}
++
++func aethoneChainOutbound(out O.Outbound) O.Outbound {
++	if out.Tag == AethoneUpstreamTag {
++		return out
++	}
++	if opts, ok := aethoneDetour(out.Options, AethoneUpstreamTag); ok {
++		out.Options = opts
++	}
++	return out
++}
++
++func aethoneChainEndpoint(ep O.Endpoint) O.Endpoint {
++	if opts, ok := aethoneDetour(ep.Options, AethoneUpstreamTag); ok {
++		ep.Options = opts
++	}
++	return ep
++}
++
++// aethoneChainOptions chains a full box configuration (buildOptions).
++func aethoneChainOptions(opts *O.Options) error {
++	cfg, ok, err := aethoneUpstream()
++	if !ok {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	hasUpstream := false
++	for i, out := range opts.Outbounds {
++		switch {
++		case out.Tag == AethoneUpstreamTag:
++			hasUpstream = true
++		case out.Type == C.TypeDirect:
++			// sing-box refuses a detour on a direct outbound: the tag stays,
++			// the road becomes the chained upstream.
++			opts.Outbounds[i] = cfg.outbound(out.Tag)
++		default:
++			opts.Outbounds[i] = aethoneChainOutbound(out)
++		}
++	}
++	if !hasUpstream {
++		opts.Outbounds = append(opts.Outbounds, cfg.outbound(AethoneUpstreamTag))
++	}
++	for i, ep := range opts.Endpoints {
++		opts.Endpoints[i] = aethoneChainEndpoint(ep)
++	}
++	if opts.DNS != nil {
++		for i, server := range opts.DNS.Servers {
++			if detoured, ok := aethoneDetour(server.Options, AethoneUpstreamTag); ok {
++				opts.DNS.Servers[i].Options = detoured
++			}
++		}
++	}
++	return nil
++}
++
++// aethoneChainServers chains the servers a running tunnel adds later
++// (config updates, helpers, non-selectable servers): the box they join
++// already holds the upstream outbound from aethoneChainOptions.
++func aethoneChainServers(list servers.ServerList) servers.ServerList {
++	if _, ok, err := aethoneUpstream(); !ok || err != nil {
++		// err: the running box was built with the same setting and would
++		// have failed; leave the list to fail its own detour lookup.
++		return list
++	}
++	for i, srv := range list.Servers {
++		if srv == nil {
++			continue
++		}
++		cp := srv.Clone()
++		switch opts := cp.Options.(type) {
++		case O.Outbound:
++			cp.Options = aethoneChainOutbound(opts)
++		case O.Endpoint:
++			cp.Options = aethoneChainEndpoint(opts)
++		}
++		list.Servers[i] = cp
++	}
++	return list
++}
++
++// aethoneChainStandalone chains a list of outbounds that becomes its own
++// box (the offline URL tests): the upstream outbound joins the list.
++func aethoneChainStandalone(outbounds []O.Outbound) ([]O.Outbound, error) {
++	cfg, ok, err := aethoneUpstream()
++	if !ok {
++		return outbounds, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	out := make([]O.Outbound, 0, len(outbounds)+1)
++	for _, o := range outbounds {
++		if o.Type == C.TypeDirect {
++			out = append(out, cfg.outbound(o.Tag))
++			continue
++		}
++		out = append(out, aethoneChainOutbound(o))
++	}
++	return append(out, cfg.outbound(AethoneUpstreamTag)), nil
++}
+diff -ruN a/vpn/aethone_upstream_test.go b/vpn/aethone_upstream_test.go
+--- a/vpn/aethone_upstream_test.go	1970-01-01 00:00:00.000000000 +0000
++++ b/vpn/aethone_upstream_test.go	2026-12-16 13:47:20.620000000 +0000
+@@ -0,0 +1,150 @@
++package vpn
++
++import (
++	"testing"
++
++	lbC "github.com/getlantern/lantern-box/constant"
++	lbO "github.com/getlantern/lantern-box/option"
++	C "github.com/sagernet/sing-box/constant"
++	O "github.com/sagernet/sing-box/option"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/getlantern/radiance/servers"
++)
++
++func chainEnv(t *testing.T, addr, user, pass string) {
++	t.Setenv(envAethoneUpstream, addr)
++	t.Setenv(envAethoneUpstreamUser, user)
++	t.Setenv(envAethoneUpstreamPass, pass)
++}
++
++func ssOutbound(tag string) O.Outbound {
++	return O.Outbound{
++		Type: C.TypeShadowsocks,
++		Tag:  tag,
++		Options: &O.ShadowsocksOutboundOptions{
++			ServerOptions: O.ServerOptions{Server: "203.0.113.7", ServerPort: 443},
++			Method:        "chacha20-ietf-poly1305",
++			Password:      "x",
++		},
++	}
++}
++
++func detourOf(t *testing.T, options any) string {
++	t.Helper()
++	switch o := options.(type) {
++	case *O.ShadowsocksOutboundOptions:
++		return o.Detour
++	case *lbO.OutboundOutlineOptions:
++		return o.Detour
++	case *O.RemoteHTTPSDNSServerOptions:
++		return o.Detour
++	case *O.SOCKSOutboundOptions:
++		return o.Detour
++	}
++	t.Fatalf("unexpected options %T", options)
++	return ""
++}
++
++func TestAethoneChainOffWithoutSetting(t *testing.T) {
++	chainEnv(t, "", "", "")
++	opts := baseOpts(t.TempDir())
++	opts.Outbounds = append(opts.Outbounds, ssOutbound("lantern-1"))
++	before := len(opts.Outbounds)
++	require.NoError(t, aethoneChainOptions(&opts))
++	assert.Len(t, opts.Outbounds, before, "standalone Lantern: nothing added")
++	assert.Equal(t, C.TypeDirect, opts.Outbounds[0].Type, "standalone Lantern keeps its direct outbound")
++	assert.Equal(t, "", detourOf(t, opts.Outbounds[before-1].Options))
++}
++
++func TestAethoneChainDetoursEveryDialer(t *testing.T) {
++	chainEnv(t, "127.0.0.1:1819", "aethone", "s3cret")
++	opts := baseOpts(t.TempDir())
++	server := ssOutbound("lantern-1")
++	proxyless := O.Outbound{Type: lbC.TypeOutline, Tag: ProxylessTag, Options: &lbO.OutboundOutlineOptions{}}
++	opts.Outbounds = append(opts.Outbounds, server, proxyless,
++		selectorOutbound(ManualSelectTag, []string{"lantern-1"}))
++	require.NoError(t, aethoneChainOptions(&opts))
++
++	byTag := map[string]O.Outbound{}
++	for _, o := range opts.Outbounds {
++		byTag[o.Tag] = o
++	}
++	up, ok := byTag[AethoneUpstreamTag]
++	require.True(t, ok, "the upstream outbound is added")
++	upOpts := up.Options.(*O.SOCKSOutboundOptions)
++	assert.Equal(t, "127.0.0.1", upOpts.Server)
++	assert.EqualValues(t, 1819, upOpts.ServerPort)
++	assert.Equal(t, "aethone", upOpts.Username)
++	assert.Equal(t, "s3cret", upOpts.Password)
++	assert.Equal(t, "", upOpts.Detour, "the upstream itself dials loopback directly")
++	require.NotNil(t, upOpts.Inet4BindAddress, "loopback source pin disables the interface auto-bind")
++
++	direct := byTag["direct"]
++	assert.Equal(t, C.TypeSOCKS, direct.Type, "direct is replaced by the chained upstream")
++	assert.Equal(t, "aethone", direct.Options.(*O.SOCKSOutboundOptions).Username)
++	assert.Equal(t, AethoneUpstreamTag, detourOf(t, byTag["lantern-1"].Options))
++	assert.Equal(t, AethoneUpstreamTag, detourOf(t, byTag[ProxylessTag].Options))
++	assert.Equal(t, C.TypeBlock, byTag["block"].Type, "block has no dialer and stays")
++
++	// the server's input options are not modified (copy semantics)
++	assert.Equal(t, "", server.Options.(*O.ShadowsocksOutboundOptions).Detour)
++
++	for _, s := range opts.DNS.Servers {
++		switch s.Tag {
++		case "dns_local":
++			assert.Equal(t, AethoneUpstreamTag, detourOf(t, s.Options), "the locale DoH resolver is chained")
++		case "dns_remote":
++			assert.Equal(t, "auto", detourOf(t, s.Options), "an existing detour (through Lantern) is kept")
++		}
++	}
++}
++
++func TestAethoneChainFailsClosed(t *testing.T) {
++	for _, bad := range []string{"192.168.1.2:1819", "localhost:1819", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999"} {
++		chainEnv(t, bad, "", "")
++		opts := baseOpts(t.TempDir())
++		assert.Error(t, aethoneChainOptions(&opts), bad)
++		_, err := aethoneChainStandalone(nil)
++		assert.Error(t, err, bad)
++	}
++	chainEnv(t, "127.0.0.1:1819", "aethone", "")
++	opts := baseOpts(t.TempDir())
++	assert.Error(t, aethoneChainOptions(&opts), "half a credential is refused")
++}
++
++func TestAethoneChainBuildOptionsEndToEnd(t *testing.T) {
++	chainEnv(t, "127.0.0.1:1819", "aethone", "s3cret")
++	opts, _, err := buildOptions(BoxOptions{
++		BasePath: t.TempDir(),
++		Options:  O.Options{Outbounds: []O.Outbound{ssOutbound("lantern-1")}},
++	})
++	require.NoError(t, err, "sing-box accepts the chained options")
++	found := false
++	for _, o := range opts.Outbounds {
++		if o.Tag == "lantern-1" {
++			found = true
++			assert.Equal(t, AethoneUpstreamTag, detourOf(t, o.Options))
++		}
++		if o.Tag == "direct" {
++			assert.Equal(t, C.TypeSOCKS, o.Type)
++		}
++	}
++	assert.True(t, found)
++}
++
++func TestAethoneChainServersAndStandalone(t *testing.T) {
++	chainEnv(t, "127.0.0.1:1819", "", "")
++	srv := &servers.Server{Tag: "late", Type: C.TypeShadowsocks, Options: ssOutbound("late")}
++	got := aethoneChainServers(servers.ServerList{Servers: []*servers.Server{srv}})
++	assert.Equal(t, AethoneUpstreamTag, detourOf(t, got.Servers[0].Options.(O.Outbound).Options))
++	assert.Equal(t, "", detourOf(t, srv.Options.(O.Outbound).Options), "input server untouched")
++
++	outs, err := aethoneChainStandalone([]O.Outbound{ssOutbound("a")})
++	require.NoError(t, err)
++	require.Len(t, outs, 2)
++	assert.Equal(t, AethoneUpstreamTag, detourOf(t, outs[0].Options))
++	assert.Equal(t, AethoneUpstreamTag, outs[1].Tag)
++	assert.Equal(t, "", outs[1].Options.(*O.SOCKSOutboundOptions).Username, "no gate: no credentials")
++}
+diff -ruN a/vpn/boxoptions.go b/vpn/boxoptions.go
+--- a/vpn/boxoptions.go	2026-12-16 13:45:55.980000000 +0000
++++ b/vpn/boxoptions.go	2026-12-16 13:46:49.712000000 +0000
+@@ -461,6 +461,12 @@
+ 	opts.Route.Rules = append(opts.Route.Rules, catchAllBlockerRule())
+ 	slog.Debug("Finished building options", "env", common.Env())
+ 
++	// AETHONE «Lantern over WARP» (radiance-upstream-chain.patch): with
++	// AETHONE_UPSTREAM_SOCKS set, every dial is chained through it.
++	if chainErr := aethoneChainOptions(&opts); chainErr != nil {
++		return O.Options{}, "", fmt.Errorf("aethone upstream chain: %w", chainErr)
++	}
++
+ 	opts, err := jsonRoundTrip(bOptions.BasePath, opts)
+ 	if err != nil {
+ 		return opts, "", fmt.Errorf("validating options: %w", err)
+diff -ruN a/vpn/hostaccess.go b/vpn/hostaccess.go
+--- a/vpn/hostaccess.go	2026-12-16 13:45:55.980000000 +0000
++++ b/vpn/hostaccess.go	2026-12-16 13:46:49.712000000 +0000
+@@ -44,7 +44,9 @@
+ 	for i, srv := range list.Servers {
+ 		list.Servers[i] = srv.WithTLSVerification()
+ 	}
+-	return list
++	// AETHONE «Lantern over WARP»: servers a running tunnel adds are chained
++	// through the upstream like those it started with.
++	return aethoneChainServers(list)
+ }
+ 
+ func dropDenied(kind, tag string, err error) bool {
+diff -ruN a/vpn/vpn.go b/vpn/vpn.go
+--- a/vpn/vpn.go	2026-12-16 13:45:55.980000000 +0000
++++ b/vpn/vpn.go	2026-12-16 13:46:55.428000000 +0000
+@@ -1100,6 +1100,13 @@
+ 	for _, ob := range outbounds {
+ 		tags = append(tags, ob.Tag)
+ 	}
++	// AETHONE «Lantern over WARP»: the probes take the chained road too
++	// (the upstream outbound joins this standalone box, not the tags).
++	chained, chainErr := aethoneChainStandalone(outbounds)
++	if chainErr != nil {
++		return nil, chainErr
++	}
++	outbounds = chained
+ 	outbounds = append(outbounds, urlTestOutbound("offline-test", tags, banditURLs, autoSelect))
+ 	// CacheFile must stay disabled: enabling it holds an exclusive flock on
+ 	// a file in the iOS App Group container, which the OS kills across

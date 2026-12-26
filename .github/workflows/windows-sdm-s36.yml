@@ -1,0 +1,356 @@
+# Smart Data Manager (Windows) — stages S3.6 (integration & field validation)
+# and S3.8 (production closure: selective enforcement, D5/D6 approval gate,
+# hook/re-Init race fix, UI hardening, the whole Flutter suite).
+# Test-only: nothing is published, tagged or released here; no installer.
+#   host     : every SDM suite (S1..S3.6) + ledger + routing under ASan/UBSan,
+#              the controller under TSan, the adaptive-flush simulation
+#   msvc     : the runner's flags (/W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0
+#              /D_CRT_SECURE_NO_WARNINGS) on the SDM tests + every Windows SDM
+#              source; the heavy-load bench (300 apps / 123,840 buckets / 100
+#              rules) and the strict-owner bench on a real Windows runner
+#   probe    : the S2 measuring probe (E1..E12 incl. the E2 / E11 fixes) with
+#              the real ETW service on the runner (admin, ephemeral)
+#   flutter  : flutter analyze + the SDM channel contract tests (ubuntu)
+#   desktop  : flutter build windows --debug — the Win32 runner incl.
+#              engine_channel_windows.cpp built by CMake with MSVC
+#   flutter-full (S3.8): flutter test — every test file, with exact
+#              pass / fail / skip counts, and ping_readout_test x5
+#   e2e (S3.9.1): the production quota chain end to end on a real Windows
+#              runner (admin): real traffic of a test app -> ETW -> Meter /
+#              CapWatch -> service wake -> early flush -> store -> flush
+#              listener -> planner -> plan -> System Proxy front hook refuses
+#              the app's NEW connection; an out-of-scope app runs alongside
+#              unaffected. Production engine entry points (desktop_engine.h)
+#              + the production front / relay; no system setting is changed
+#              (the System Proxy is not set; test apps name the front).
+name: Windows SDM S3.6-S3.9.1 (integration)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "desktop_shared/**"
+      - "windows/runner/**"
+      - "lib/datamanager/**"
+      - "lib/features/datamanager/**"
+      - "test/sdm_win_*"
+      - "test/ping_readout_test.dart"
+      - ".github/workflows/windows-sdm-s36.yml"
+  push:
+    branches:
+      - feature/windows-parity
+      - feature/sdm-s3.9
+      - feature/ui-s3.10
+    paths:
+      # S3.10 (UI/UX): the whole Flutter app + the Windows runner + the
+      # shared desktop engine run the suite on feature/ui-s3.10 pushes.
+      - "lib/**"
+      - "test/**"
+      - "windows/**"
+      - "desktop_shared/**"
+      - "pubspec.yaml"
+      - "native/lanternbridge/**"
+      - "scripts/build_lantern_windows.sh"
+      - "desktop_shared/sdm_*"
+      - "desktop_shared/owner_match.*"
+      - "desktop_shared/flow_owner_windows.*"
+      - "desktop_shared/desktop_engine.*"
+      - "desktop_shared/usage_store.*"
+      - "desktop_shared/tests/sdm_*"
+      - "desktop_shared/tests/sdm_e2e/**"
+      - "desktop_shared/tests/owner_match_test.cpp"
+      - "windows/runner/engine_channel_windows.cpp"
+      - "lib/datamanager/sdm_win_client.dart"
+      - "test/sdm_win_*"
+      - "test/ping_readout_test.dart"
+      - "docs/windows-sdm-s38.md"
+      - "docs/windows-sdm-s39.md"
+      - "docs/sdm-hardware-test-template.md"
+      - ".github/workflows/windows-sdm-s36.yml"
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.47.9"
+  LANTERN_GO_VERSION: "1.26.10"   # native/lanternbridge go.mod
+
+jobs:
+  host:
+    name: S1..S3.6 suites (ASan/UBSan, TSan) + flush simulation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: tests
+        working-directory: desktop_shared/tests
+        run: |
+          set -e
+          F="-std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. -pthread"
+          g++ $F sdm_model_test.cpp ../sdm_model.cpp -o /tmp/t1 && /tmp/t1
+          g++ $F usage_store_test.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t2 && /tmp/t2
+          g++ $F sdm_s2_test.cpp ../sdm_meter.cpp ../sdm_net.cpp ../sdm_tz.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t3 && /tmp/t3
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I.. traffic_ledger_test.cpp ../traffic_ledger.cpp ../route_policy.cpp ../proxy_text.cpp -o /tmp/t4 && /tmp/t4
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I.. route_policy_test.cpp ../route_policy.cpp ../desktop_routing.cpp ../proxy_text.cpp -o /tmp/t5 && /tmp/t5
+          g++ $F sdm_policy_test.cpp ../sdm_policy.cpp ../sdm_model.cpp -o /tmp/s1 && /tmp/s1
+          g++ $F sdm_direct_test.cpp ../sdm_direct.cpp ../sdm_model.cpp -o /tmp/s2 && /tmp/s2
+          g++ $F sdm_config_test.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s3 && /tmp/s3
+          g++ $F sdm_insights_test.cpp ../sdm_insights.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s4 && /tmp/s4
+          g++ $F sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s5 && /tmp/s5
+          g++ $F owner_match_test.cpp ../owner_match.cpp -o /tmp/s6 && /tmp/s6
+          # S3.10 (item 5) — the app-icon PNG encoder + an independent decode
+          g++ $F icon_png_test.cpp ../icon_png.cpp -o /tmp/s7 && /tmp/s7
+          # S3.10 (item 16) — the lantern.exe argv (loopback upstream only)
+          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. lantern_text_test.cpp ../lantern_text.cpp -o /tmp/s8 && /tmp/s8
+          python3 -c "import zlib,struct;d=open('/tmp/icon_png_test.png','rb').read();i=8;z=b''
+          while i<len(d):
+              n=struct.unpack('>I',d[i:i+4])[0];t=d[i+4:i+8]
+              if t==b'IDAT': z+=d[i+8:i+8+n]
+              i+=12+n
+          r=zlib.decompress(z);assert len(r)==200*(200*4+1),len(r);print('icon png decodes:',len(r),'bytes')"
+      - name: controller under ThreadSanitizer
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=thread -I.. -pthread sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/tsan && /tmp/tsan
+      - name: adaptive flush simulation + host bench (numbers, not pass/fail)
+        working-directory: desktop_shared/tests
+        run: |
+          set -e
+          g++ -std=c++17 -O2 -I.. sdm_flush_sim.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/sim && /tmp/sim
+          g++ -std=c++17 -O2 -I.. sdm_overshoot_sim.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp ../sdm_meter.cpp -o /tmp/osim && /tmp/osim 40
+          g++ -std=c++17 -O2 -I.. sdm_controller_bench.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/bench && /tmp/bench
+
+  msvc:
+    name: MSVC /W4 /WX (runner flags) + Windows benches
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build and run
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          set CF=/nologo /std:c++17 /EHsc /W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
+          cl %CF% desktop_shared\tests\sdm_controller_test.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c1.exe || exit /b 1
+          cl %CF% desktop_shared\tests\owner_match_test.cpp desktop_shared\owner_match.cpp /Feout\c2.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_policy_test.cpp desktop_shared\sdm_policy.cpp desktop_shared\sdm_model.cpp /Feout\c3.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_config_test.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c4.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_model_test.cpp desktop_shared\sdm_model.cpp /Feout\c5.exe || exit /b 1
+          cl %CF% desktop_shared\tests\usage_store_test.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c6.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_insights_test.cpp desktop_shared\sdm_insights.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c7.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_direct_test.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_model.cpp /Feout\c8.exe || exit /b 1
+          cl %CF% /O2 desktop_shared\tests\sdm_controller_bench.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp psapi.lib /Feout\bench.exe || exit /b 1
+          cl %CF% /O2 desktop_shared\tests\sdm_flush_sim.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sim.exe || exit /b 1
+          cl %CF% /O2 desktop_shared\tests\sdm_overshoot_sim.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp desktop_shared\sdm_meter.cpp /Feout\osim.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_s2_test.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c9.exe || exit /b 1
+          cl %CF% /c desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ /c desktop_shared\flow_owner_windows.cpp desktop_shared\windows_net.cpp desktop_shared\desktop_engine.cpp || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foout\ desktop_shared\tests\sdm_owner_bench_win.cpp desktop_shared\flow_owner_windows.cpp desktop_shared\owner_match.cpp ws2_32.lib iphlpapi.lib psapi.lib version.lib shell32.lib ole32.lib user32.lib advapi32.lib /Feout\ownerbench.exe || exit /b 1
+          for %%t in (c1 c2 c3 c4 c5 c6 c7 c8 c9) do out\%%t.exe || exit /b 1
+      - name: heavy-load bench (300 apps / 123,840 buckets / 100 BLOCK rules) — Windows runner
+        shell: cmd
+        run: out\bench.exe
+      - name: adaptive flush simulation — Windows runner
+        shell: cmd
+        run: out\sim.exe
+      - name: S3.9 overshoot benchmark (decomposed; S3.8 vs S3.9 cadence) — Windows runner
+        shell: cmd
+        run: out\osim.exe 40
+      - name: strict owner lookup (exact / unknown / cost) — Windows runner
+        shell: cmd
+        run: out\ownerbench.exe
+
+  probe:
+    name: S2 measuring probe (E1..E12, real ETW, admin runner)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build probe
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\ desktop_shared\tests\sdm_s2\sdm_s2_probe.cpp desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\sdm_s2_probe.exe || exit /b 1
+      - name: run probe
+        shell: pwsh
+        run: |
+          & .\out\sdm_s2_probe.exe 2>&1 | Tee-Object -FilePath sdm_s2_probe.log
+          $rc = $LASTEXITCODE
+          Get-Content sdm_s2_probe.log | Select-String '^(RESULT|INFO|SUMMARY)'
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sdm-s36-probe-log
+          path: sdm_s2_probe.log
+
+  flutter:
+    name: flutter analyze + SDM channel contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: analyze
+        run: flutter analyze
+      # S3.12 item 1 — the Windows Limits view (win_quota_view.dart) and its
+      # widget test were removed with the Limits tab; the channel contract
+      # test stays in full.
+      - name: SDM Windows channel contract tests
+        run: flutter test test/sdm_win_channel_contract_test.dart
+
+  desktop:
+    name: Windows desktop build (MSVC, runner incl. engine_channel_windows.cpp)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Ensure unzip for flutter-action
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+            echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          fi
+      - uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: flutter build windows --debug (no installer, nothing published)
+        run: flutter build windows --debug
+
+  flutter-full:
+    name: flutter test — whole suite (S3.8) + ping_readout_test x5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: flutter test (every file; exact counts)
+        run: |
+          set +e
+          flutter test --reporter json > /tmp/all.json
+          rc=$?
+          python3 - <<'PY'
+          import json
+          ok = fail = skip = 0
+          names = {}
+          failed = []
+          for line in open('/tmp/all.json'):
+              line = line.strip()
+              if not line.startswith('{'):
+                  continue
+              e = json.loads(line)
+              if e.get('type') == 'testStart':
+                  names[e['test']['id']] = e['test']['name']
+              if e.get('type') == 'testDone' and not e.get('hidden'):
+                  if e.get('skipped'):
+                      skip += 1
+                  elif e.get('result') == 'success':
+                      ok += 1
+                  else:
+                      fail += 1
+                      failed.append(names.get(e['testID'], str(e['testID'])))
+          print(f'SUMMARY flutter test: PASS={ok} FAIL={fail} SKIP={skip}')
+          for n in failed:
+              print('FAILED:', n)
+          PY
+          exit $rc
+      - name: ping_readout_test x5 (S3.8 flake fix — fake clock)
+        run: |
+          set -e
+          for i in 1 2 3 4 5; do flutter test test/ping_readout_test.dart; done
+
+  e2e:
+    name: S3.9.1 end-to-end quota chain (ETW -> CapWatch -> flush -> planner -> front refuse), real Windows runner
+    runs-on: windows-latest
+    # up to 15 min waiting for the bucket boundary the rules must precede (S3.9.1)
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build harness (production engine sources, runner flags) + traffic generator
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          mkdir tgen
+          set S=desktop_shared
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fotgen\ %S%\tests\sdm_e2e\sdm_e2e_tgen.cpp ws2_32.lib /Fetgen\sdm_e2e_tgen.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ %S%\tests\sdm_e2e\sdm_e2e_win.cpp %S%\desktop_engine.cpp %S%\core_log_text.cpp %S%\windows_net.cpp %S%\proxy_text.cpp %S%\lantern_text.cpp %S%\lantern_windows.cpp %S%\route_policy.cpp %S%\desktop_routing.cpp %S%\flow_owner_windows.cpp %S%\env_text.cpp %S%\socks_udp.cpp %S%\traffic_ledger.cpp %S%\net_watch_text.cpp %S%\windows_net_watch.cpp %S%\windows_env.cpp %S%\guard_plan.cpp %S%\windows_guard.cpp %S%\guard_lifecycle.cpp %S%\sdm_model.cpp %S%\usage_store.cpp %S%\sdm_net.cpp %S%\sdm_tz.cpp %S%\sdm_meter.cpp %S%\sdm_windows.cpp %S%\sdm_policy.cpp %S%\sdm_config.cpp %S%\sdm_direct.cpp %S%\sdm_insights.cpp %S%\sdm_controller.cpp %S%\owner_match.cpp ws2_32.lib iphlpapi.lib bcrypt.lib version.lib ole32.lib oleaut32.lib comdlg32.lib fwpuclnt.lib advapi32.lib tdh.lib psapi.lib shell32.lib user32.lib wininet.lib dwmapi.lib shlwapi.lib /Feout\sdm_e2e_win.exe || exit /b 1
+      - name: run (admin runner; isolated under C:\sdm-e2e; cleaned up by the harness)
+        shell: pwsh
+        run: |
+          & .\out\sdm_e2e_win.exe .\tgen\sdm_e2e_tgen.exe 4 2>&1 | Tee-Object -FilePath sdm_e2e.log
+          $rc = $LASTEXITCODE
+          Get-Content sdm_e2e.log | Select-String '^(RESULT|SAMPLE|STAT|INFO|SUMMARY)'
+          if (Test-Path C:\sdm-e2e) { Write-Host "leftover C:\sdm-e2e"; exit 1 }
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sdm-s391-e2e-log
+          path: sdm_e2e.log
+
+  # S3.10 (item 16) — the Lantern ⇄ WARP hybrids on Windows: the sidecar
+  # (patched Radiance, the installer's own script) — linux tests + windows
+  # vet + lantern.exe cross-build (ubuntu), and the sidecar tests NATIVELY on
+  # a Windows runner (the owner-pid own-process check + the chained relay).
+  lantern-sidecar:
+    name: Lantern sidecar — tests + windows/amd64 build (S3.10)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+      - name: build_lantern_windows.sh (go test linux, go vet windows, lantern.exe)
+        shell: bash
+        run: bash scripts/build_lantern_windows.sh --out out/lantern-windows
+
+  lantern-sidecar-windows:
+    name: Lantern sidecar tests on Windows (own-process check, S3.10)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.LANTERN_GO_VERSION }}
+          cache-dependency-path: native/lanternbridge/go.sum
+      - run: go env -w GOTOOLCHAIN=local
+      - name: go test (patched Radiance, native windows)
+        shell: bash
+        env:
+          LANTERN_TEST_ONLY: "1"
+        run: bash scripts/build_lantern_windows.sh --out out/lantern-windows

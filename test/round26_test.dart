@@ -21,6 +21,7 @@ import 'package:aethone/features/settings/subpage_frame.dart' show SettingsIconB
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:aethone/connection/lantern_platform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -55,6 +56,16 @@ void _phone(WidgetTester t, {double h = 874}) {
 }
 
 void main() {
+  // Audit D8 — these suites pin the Android tile set (every Lantern tile
+  // runs); the desktop capability gate has its own tests.
+  setUpAll(() {
+    LanternPlatform.debugSupported = true;
+    LanternPlatform.debugHybridSupported = true;
+  });
+  tearDownAll(() {
+    LanternPlatform.debugSupported = null;
+    LanternPlatform.debugHybridSupported = null;
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('ProtocolPickerStyle.button — persistence', () {
@@ -86,7 +97,9 @@ void main() {
           protocolCycleOrder[(i + 1) % protocolCycleOrder.length],
         );
       }
-      expect(nextProtocolInCycle(ProtocolId.lantern), ProtocolId.auto);
+      // v1.2 — the Lantern ⇄ WARP pair follows Lantern; the last one wraps
+      expect(nextProtocolInCycle(ProtocolId.lantern), ProtocolId.lanternChain);
+      expect(nextProtocolInCycle(ProtocolId.lanternReverse), ProtocolId.auto);
     });
 
     test('cycleProtocol commits through selectProtocol (notifies once)', () {
@@ -274,7 +287,7 @@ void main() {
       }
       expect(find.byType(ProtocolStylePreview), findsNWidgets(3));
       expect(find.byType(ThemeModePreview), findsNWidgets(3));
-      expect(find.byType(HomeLookStylePreview), findsNWidgets(2));
+      expect(find.byType(HomeLookStylePreview), findsNWidgets(3));
     });
 
     testWidgets('Button option selects (label tap and preview tap)', (t) async {

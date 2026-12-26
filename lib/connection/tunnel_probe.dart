@@ -151,6 +151,13 @@ class TunnelProbe {
       port,
       timeout: timeout,
     );
+    // A write to a peer that already reset the connection completes the
+    // sink's `done` future with that error; nothing else ever awaits it, so
+    // it used to surface as an UNHANDLED async error (attributed to this
+    // connect) in whichever zone was current — the intermittent failure of
+    // security_phase1_2 test 13. Every real failure still surfaces through
+    // the reads below.
+    unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
     try {
       final reader = SocksReader(socket, timeout);
 
@@ -353,7 +360,11 @@ class SocksReader {
   /// `moveNext` raced against the probe timeout (this SDK's StreamIterator
   /// has no timeout parameter of its own).
   Future<bool> _next() {
-    return _iterator.moveNext().timeout(_timeout, onTimeout: () {
+    final next = _iterator.moveNext();
+    return next.timeout(_timeout, onTimeout: () {
+      // The abandoned moveNext may still complete with an error (reset /
+      // closed) after the timeout fired; nobody awaits it any more.
+      next.ignore();
       throw const SocketException('probe read timeout');
     });
   }

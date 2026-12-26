@@ -6,6 +6,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// AHRE Device Acceptance «Build B» switch (debug build type only).
+val ahreTest: Boolean = (project.findProperty("ahreTest") as String?) == "true"
+
 android {
     namespace = "com.chakcaad.aethone"
     compileSdk = flutter.compileSdkVersion
@@ -130,11 +133,28 @@ android {
             // ".dam", a second test package that installs BESIDE .da with its
             // own data (same code). The only authority is
             // ${applicationId}.updater.fileprovider, so it stays unique.
+            //
+            // AHRE Device Acceptance «Build B» (owner decision 2026-12-18):
+            // `flutter build apk --debug -P ahreTest=true` (with the
+            // AHRE_* dart-defines) installs as its OWN package beside both
+            // the main app and DA — com.chakcaad.aethone.ahretest, label
+            // «AETHONE AHRE TEST», version suffix -ahre-NOT-A-RELEASE. Same
+            // suffix-safety review as DA above; debug-signed; release builds
+            // never read the property (and refuse it, see below).
+            // M4.1 sync: ahreTest and a non-default aethoneDaSuffix are
+            // mutually exclusive (one package identity per build).
             val daSuffix = (project.findProperty("aethoneDaSuffix") as String?)?.trim().takeUnless { it.isNullOrEmpty() } ?: ".da"
             require(daSuffix == ".da" || daSuffix == ".dam") { "aethoneDaSuffix must be .da or .dam (got $daSuffix)" }
-            applicationIdSuffix = daSuffix
-            versionNameSuffix = "-" + daSuffix.removePrefix(".")
-            resValue("string", "app_name", if (daSuffix == ".da") "AETHONE DA" else "AETHONE DAM")
+            if (ahreTest) {
+                require(daSuffix == ".da") { "ahreTest=true cannot be combined with aethoneDaSuffix=$daSuffix" }
+                applicationIdSuffix = ".ahretest"
+                versionNameSuffix = "-ahre-NOT-A-RELEASE"
+                resValue("string", "app_name", "AETHONE AHRE TEST")
+            } else {
+                applicationIdSuffix = daSuffix
+                versionNameSuffix = "-" + daSuffix.removePrefix(".")
+                resValue("string", "app_name", if (daSuffix == ".da") "AETHONE DA" else "AETHONE DAM")
+            }
             signingConfig = signingConfigs.findByName("daDebug") ?: signingConfigs.getByName("debug")
         }
     }
@@ -157,6 +177,15 @@ android {
             // default stripping. Do not widen this pattern.
             keepDebugSymbols += "**/libfoxcore.so"
         }
+    }
+}
+
+// AHRE Build B guard: a release task with -P ahreTest is a mistake — fail
+// the build instead of producing anything (the Dart side is release-proof
+// on its own; this keeps the package id / label separation honest too).
+gradle.taskGraph.whenReady {
+    if (ahreTest && allTasks.any { it.project == project && Regex("^(assemble|bundle|package)Release$").matches(it.name) }) {
+        throw GradleException("ahreTest=true is debug-only: refusing a release build (AHRE Build B is NOT-A-RELEASE)")
     }
 }
 

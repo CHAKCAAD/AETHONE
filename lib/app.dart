@@ -3,11 +3,15 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoLocalizations;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'connection/ahre/ahre_build_config.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
 import 'connection/platform_engine_adapter.dart';
+import 'connection/quick_connect.dart';
+import 'connection/shadow/shadow_lifecycle.dart';
 import 'core/accent.dart';
 import 'core/app_activity.dart';
 import 'core/app_theme.dart';
@@ -34,6 +38,47 @@ import 'updater/update_controller.dart';
 /// surface — Flutter widgets and CustomPaint canvases alike — cross-fades
 /// together («تغیر بین دوحالت باید با انیمیشن و به نرمی اتفاق بیفته»).
 /// The master animation kill-switch collapses the tween to a jump.
+/// AHRE Device Acceptance «Build B» — a test build can never be mistaken
+/// for the stable app: a permanent NOT-A-RELEASE ribbon with its flag set.
+/// [AhreBuildConfig.testBuild] is a compile-time false in release mode and
+/// in every build without AHRE_TEST_BUILD, so this is the identity there.
+Widget _ahreTestBanner(Widget child) {
+  if (!AhreBuildConfig.testBuild) return child;
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: Stack(
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: Material(
+              color: const Color(0xCCB00020),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    AhreBuildConfig.label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFFFFFFF),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class AethoneApp extends StatefulWidget {
   AethoneApp({super.key, ConnectionStore? store})
       : store = store ?? ConnectionStore();
@@ -119,11 +164,31 @@ class _AethoneAppState extends State<AethoneApp>
     // with the loops parked.
     final life = WidgetsBinding.instance.lifecycleState;
     if (life != null) AppActivity.onLifecycle(life);
+    // The live activity's poke (singleTop relaunch from the tile/widget)
+    // runs the SAME pull — the native test-and-clear lets one pull win.
+    _quickConnect = QuickConnectConsumer(
+      store: widget.store,
+      take: PlatformEngineAdapter.takeQuickConnect,
+    );
+    PlatformEngineAdapter.onQuickConnect = _onQuickConnectPoke;
     unawaited(_consumeQuickConnect());
     // Issue #16 item 3 — the optional start-up update prompt: Android
     // only, at most once per 24 h (UpdateService.autoCheckDue), one small
     // ETag-cached GET; no background service, no WorkManager.
-    if (Platform.isAndroid) unawaited(_maybePromptUpdate());
+    // S3.11 item 5 — Windows too: the same once-a-day prompt, and after the
+    // installer starts the app quits (window.quit: tunnel + OS proxy down
+    // first) so the installer can replace its files.
+    if (Platform.isAndroid || Platform.isWindows) unawaited(_maybePromptUpdate());
+    if (Platform.isWindows) {
+      UpdateController.instance.onInstallerStarted = () async {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        try {
+          await const MethodChannel('aethone/engine').invokeMethod<void>('window.quit');
+        } on Object catch (e) {
+          debugPrint('updater: quit after installer start failed: $e');
+        }
+      };
+    }
   }
 
   Future<void> _maybePromptUpdate() async {
@@ -175,6 +240,9 @@ class _AethoneAppState extends State<AethoneApp>
 
   @override
   void dispose() {
+    if (PlatformEngineAdapter.onQuickConnect == _onQuickConnectPoke) {
+      PlatformEngineAdapter.onQuickConnect = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _autoThemeTick?.cancel();
     widget.store.removeListener(_onStoreChanged);
@@ -186,19 +254,25 @@ class _AethoneAppState extends State<AethoneApp>
   /// v1.0.1 — the widget/tile connect delegation. The flag is CONSUMED
   /// unconditionally (a wizard-owned first run must not leave an armed
   /// surprise for the next resume); the connect itself runs the store's
-  /// normal single-flight path — exactly the in-app button's flow.
-  Future<void> _consumeQuickConnect() async {
-    final asked = await PlatformEngineAdapter.takeQuickConnect();
-    if (!asked) return;
-    if (!widget.store.onboardingComplete) return; // consumed, not armed
-    unawaited(widget.store.connect());
-  }
+  /// normal single-flight path — exactly the in-app button's flow — and
+  /// only from disconnected/failed (never a second walk). The single
+  /// consumer of the cold start, every resume and the live poke.
+  late final QuickConnectConsumer _quickConnect;
+
+  Future<void> _consumeQuickConnect() => _quickConnect.consume();
+
+  void _onQuickConnectPoke() => unawaited(_consumeQuickConnect());
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // r33 — the desktop foreground truth (decorative loops + the steady-
     // state trace cadence follow it; a no-op on Android).
     AppActivity.onLifecycle(state);
+    // docs/shadow-mode.md §17.9 — write what Shadow/IAPE learned before
+    // the OS may kill the process (it used to wait up to 5 min / 3 s).
+    if (ShadowLifecycle.isExitEdge(state)) {
+      unawaited(ShadowLifecycle.flushAll());
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_consumeQuickConnect());
       if (widget.store.themePick == AethThemePick.auto) {
@@ -355,7 +429,7 @@ class _AethoneAppState extends State<AethoneApp>
           // r31 — the desktop phone frame: any window size the user drags
           // to is letterboxed to the design aspect (no page overflows);
           // inert on Android, on the test hosts and at the default window.
-          builder: (context, child) => DesktopFrame(
+          builder: (context, child) => _ahreTestBanner(DesktopFrame(
             // r32 — the Windows title bar's hover washes follow the
             // animations-off switch (and the platform reduce-motion).
             motionStyleOf: () => widget.store.effectiveMotionStyle(context),
@@ -365,7 +439,7 @@ class _AethoneAppState extends State<AethoneApp>
                 child: child ?? const SizedBox.shrink(),
               ),
             ),
-          ),
+          )),
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,

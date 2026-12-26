@@ -3,7 +3,7 @@ description: >-
   AETHONE — cross-platform VPN client. Flutter UI layer; network engines are
   Aether (Rust, WARP client) and zeptun (Zig, userspace TUN router).
 publish_to: none
-version: 1.0.6+8
+version: 1.0.7+9
 
 environment:
   sdk: ^3.13.0
@@ -122,6 +122,10 @@ flutter:
     - assets/protocols/warp-over-psiphon.svg
     - assets/protocols/tor-over-warp.svg
     - assets/protocols/warp-over-tor.svg
+    - assets/protocols/lantern-over-warp-light.svg
+    - assets/protocols/lantern-over-warp-dark.svg
+    - assets/protocols/warp-over-lantern-light.svg
+    - assets/protocols/warp-over-lantern-dark.svg
     # --- background patterns: pre-rendered PNGs (v4.10 — the SVGs carry
     # feGaussianBlur which flutter_svg cannot rasterize; rendered via
     # headless Chromium with filters intact; SVG sources stay committed).

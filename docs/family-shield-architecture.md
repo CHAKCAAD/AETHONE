@@ -106,8 +106,9 @@ while the shield is on, restart only when the shield is toggled.
 * `[dns] hijack = true` — UDP/53 to *any* address is answered by the shielded fake-IP resolver
   (apps with a hard-coded 8.8.8.8 are filtered too).
 * IPv6: `addAddress("fdfe:dcba:9876::1", 126)`, `addRoute("::", 0)`, `addDnsServer("fdfe:dcba:9876::2")`
-  (zeptun's own preset addresses; zeptun is built with IPv6). If the Builder refuses, the start continues
-  but the status is **Degraded: ipv6-not-captured** (explicit warning in logcat and status).
+  (zeptun's own preset addresses; zeptun is built with IPv6). If the Builder refuses any of the three, the
+  builder is rebuilt IPv4-only (Security Phase 1, `net/TunPlan.kt`) so IPv6 is BLOCKED, never half-applied;
+  the status is **Degraded: ipv6-not-captured** (explicit warning in logcat and status).
 * Shield off: byte-for-byte the previous start (IPv4-only TUN, no hijack, plain `nativeStart` unless
   hybrid/analytics need the routed start).
 * Proxy mode: no TUN → the shield can not filter (status Off: `no-tunnel`).

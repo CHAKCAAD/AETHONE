@@ -108,4 +108,21 @@ const Map<String, String> _sni3Zh = {
   'sni3ScanAllNote': '逐个测试全部域名，仅在您操作时运行，可能需要几分钟。',
 };
 
-const Map<String, String> _sni3Tk = _sni3En;
+const Map<String, String> _sni3Tk = {
+  'sni3ScanAll': 'Ähli domenleri barla',
+  'sni3SelectTop': 'Iň gowy {n} saýla',
+  'sni3ScanningAll': 'Barlanýar: {i} / {n}',
+  'sni3Done': 'Barlag tamamlandy — {n} domen barlandy — {ok} tassyklandy',
+  'sni3DoneFailures': 'Barlag ýalňyşlyklar bilen tamamlandy — {n} domen barlandy — {ok} tassyklandy',
+  'sni3Breakdown': '{ok} ýadro tassyklady • {tls} diňe TLS • {to} jogap ýok • {fail} başa barmady',
+  'sni3Errors': '{n} domeni barlap bolmady (tor, ýadro ýalňyşlygy ýa-da jogap ýok).',
+  'sni3Cancelled': 'Barlag ýatyryldy — {done} / {n} barlandy. Iň gowy domenleri saýlamak üçin doly barlag gerek.',
+  'sni3Failed': 'Barlag togtadyldy: birikme başlandy ýa-da barlamaga zat ýokdy.',
+  'sni3TopApplied': 'Iň gowy {n} domen saýlandy (iň gowusy birinji).',
+  'sni3TopNone': 'Hiç bir domen ýadro tarapyndan tassyklanmady; öňki saýlawyňyz üýtgemedi.',
+  'sni3TopNeedsScan': 'Ilki «Ähli domenleri barla» ahyryna çenli geçiriň.',
+  'sni3TopStale': 'Barlag netijeleri köneldi; täzeden barlaň.',
+  'sni3Replaced': '{old} aýryldy we {new} goşuldy.',
+  'sni3FifoNote': 'Ähli 6 orun doly; täze saýlaw iň köne saýlawyň ornuny tutýar.',
+  'sni3ScanAllNote': 'Ähli domenleri barlamak birin-birin, diňe siz soranyňyzda geçirilýär we birnäçe minut dowam edip biler.',
+};

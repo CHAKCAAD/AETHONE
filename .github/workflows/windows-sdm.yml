@@ -1,0 +1,57 @@
+# Smart Data Manager (Windows) — stage S1: the pure quota model and the usage
+# store. Host tests under ASan/UBSan on Linux, and the same tests built with
+# MSVC (/W4 /WX) and run on windows-latest (the real MoveFileEx / _commit
+# path of the atomic store). Nothing here touches the network stack.
+name: Windows SDM (model + usage store)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+    paths:
+      - "desktop_shared/sdm_model.*"
+      - "desktop_shared/usage_store.*"
+      - "desktop_shared/tests/sdm_model_test.cpp"
+      - "desktop_shared/tests/usage_store_test.cpp"
+      - ".github/workflows/windows-sdm.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: sdm_model + usage_store host tests (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: sdm_model_test
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined \
+            -fno-sanitize-recover=all -I.. sdm_model_test.cpp ../sdm_model.cpp -o /tmp/sdm_model_test
+          /tmp/sdm_model_test
+      - name: usage_store_test
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined \
+            -fno-sanitize-recover=all -I.. usage_store_test.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/usage_store_test
+          /tmp/usage_store_test
+
+  msvc:
+    name: MSVC /W4 /WX build + run (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build and run
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS desktop_shared\tests\sdm_model_test.cpp desktop_shared\sdm_model.cpp /Foout\ /Feout\sdm_model_test.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS desktop_shared\tests\usage_store_test.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Foout\ /Feout\usage_store_test.exe || exit /b 1
+          out\sdm_model_test.exe || exit /b 1
+          out\usage_store_test.exe || exit /b 1

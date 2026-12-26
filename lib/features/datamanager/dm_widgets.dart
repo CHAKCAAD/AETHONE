@@ -65,6 +65,9 @@ String dmNetName(DmStrings s, DmNet n) => switch (n) {
   DmNet.mobile => s.g('mobile'),
   DmNet.wifi => s.g('wifi'),
   DmNet.roaming => s.g('roaming'),
+  DmNet.ethernet => s.g('ethernet'),
+  DmNet.cellular => s.g('cellular'),
+  DmNet.unknown => s.g('netUnsupported'),
 };
 
 String dmActionName(DmStrings s, DmAction a) => switch (a) {

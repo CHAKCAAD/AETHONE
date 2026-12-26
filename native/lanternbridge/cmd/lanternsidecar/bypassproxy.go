@@ -73,13 +73,27 @@ var directResolve = func(ctx context.Context, host string) ([]net.IP, error) {
 
 // bypassProxy is the loopback SOCKS5 server radiance/bypass dials.
 type bypassProxy struct {
-	ln net.Listener
-	wg sync.WaitGroup
+	ln  net.Listener
+	wg  sync.WaitGroup
+	cfg bypassConfig
+}
+
+// bypassConfig — AETHONE «Lantern over WARP» (upstream.go): with an
+// upstream every CONNECT is relayed through it and UDP ASSOCIATE is
+// refused; admit (when set) decides per accepted connection, before any
+// byte is read (the chain admits only this process's own sockets).
+type bypassConfig struct {
+	upstream *upstreamSOCKS
+	admit    func(net.Conn) bool
 }
 
 // startBypassProxy listens on address (loopback only). A busy port is not
 // fatal: Radiance then dials directly (or through whoever owns the port).
 func startBypassProxy(ctx context.Context, address string) (*bypassProxy, error) {
+	return startBypassProxyWith(ctx, address, bypassConfig{})
+}
+
+func startBypassProxyWith(ctx context.Context, address string, cfg bypassConfig) (*bypassProxy, error) {
 	if !isLoopbackAddress(address) {
 		return nil, errors.New("the bypass proxy must bind to loopback only")
 	}
@@ -87,7 +101,7 @@ func startBypassProxy(ctx context.Context, address string) (*bypassProxy, error)
 	if err != nil {
 		return nil, err
 	}
-	p := &bypassProxy{ln: ln}
+	p := &bypassProxy{ln: ln, cfg: cfg}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -120,6 +134,10 @@ func (p *bypassProxy) close() {
 
 func (p *bypassProxy) handle(ctx context.Context, c net.Conn) {
 	defer c.Close()
+	if p.cfg.admit != nil && !p.cfg.admit(c) {
+		log.Printf("LANTERN_CHAIN bypass relay refused %s: not a socket of this process", c.RemoteAddr())
+		return
+	}
 	_ = c.SetDeadline(time.Now().Add(frontHandshakeTimeout))
 	br := bufio.NewReader(c)
 	req, err := readSOCKSRequest(br, c)
@@ -129,7 +147,14 @@ func (p *bypassProxy) handle(ctx context.Context, c net.Conn) {
 	switch req.cmd {
 	case 0x01: // CONNECT
 		dctx, cancel := context.WithTimeout(ctx, bypassDialTimeout)
-		up, err := directDial(dctx, "tcp", net.JoinHostPort(req.host, strconv.Itoa(int(req.port))))
+		var up net.Conn
+		var err error
+		if p.cfg.upstream != nil {
+			// the chain: through the upstream, the name resolved behind it
+			up, err = p.cfg.upstream.dial(dctx, req.host, req.port)
+		} else {
+			up, err = directDial(dctx, "tcp", net.JoinHostPort(req.host, strconv.Itoa(int(req.port))))
+		}
 		cancel()
 		if err != nil {
 			socksReply(c, 0x05) // connection refused / unreachable
@@ -139,6 +164,12 @@ func (p *bypassProxy) handle(ctx context.Context, c net.Conn) {
 		_ = c.SetDeadline(time.Time{})
 		relayPair(c, br, up)
 	case 0x03: // UDP ASSOCIATE
+		if p.cfg.upstream != nil {
+			// the chain never opens a direct UDP socket; the transport that
+			// asked fails instead of leaving around the upstream
+			socksReply(c, 0x07)
+			return
+		}
 		p.associate(ctx, c)
 	default:
 		socksReply(c, 0x07) // command not supported

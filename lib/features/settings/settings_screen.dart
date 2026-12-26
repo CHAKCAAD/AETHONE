@@ -23,6 +23,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -60,6 +61,7 @@ import 'routing_page.dart';
 import 'subpage_frame.dart';
 import 'tor_page.dart';
 import 'updates_page.dart';
+import '../../core/app_message.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -253,7 +255,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         t.coreLogTitle,
         gn,
         AppAssets.iconInformationCircle,
-        () => CoreLogPage(style: store.effectiveMotionStyle(context)),
+        () => CoreLogPage(
+          style: store.effectiveMotionStyle(context),
+          store: store,
+        ),
       ),
     ];
   }
@@ -347,7 +352,9 @@ class _SettingsTopBar extends StatelessWidget {
           height: tile,
           decoration: BoxDecoration(
             color: AethColors.topTile,
-            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            borderRadius: BorderRadius.circular(
+              AethGeometry.topTileRadius * s,
+            ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
           alignment: Alignment.center,
@@ -760,6 +767,11 @@ class _CategoryList extends StatelessWidget {
         // r31 — Android only: the meter (TrafficMeter.kt) has no desktop
         // twin, so the entry is hidden on Windows/Linux (owner: remove
         // traffic analysis from the Windows build completely).
+        // Windows parity phase 2 (2026-12-21): the meter HAS a desktop twin
+        // now (desktop_shared/traffic_ledger.cpp), so the entry is back on
+        // Windows (the owner's phase-2 brief asks for per-app usage); Linux
+        // stays hidden. The Data Manager limits inside stay Android-only (S3.12:
+        // Windows has no Limits tab).
         // Smart Data Manager (docs/data-manager.md) — the same entry (same
         // key) now opens the Data Manager; the tunnel dashboard above is one
         // tap away inside it («Tunnel analytics»).
@@ -768,8 +780,12 @@ class _CategoryList extends StatelessWidget {
             keyId: 'settings-cat-traffic',
             icon: AppAssets.iconGraphUp,
             title: DmStrings.of(context).g('hubTitle'),
-            summary: DmStrings.of(context).g('hubSubtitle'),
-            // one page for usage AND limits (docs/data-manager.md §14)
+            // S3.12 — the Limits tab is Android-only, so Windows gets
+            // wording without plan/limits/alerts.
+            summary: DmStrings.of(context).g(
+                defaultTargetPlatform == TargetPlatform.android ? 'hubSubtitle' : 'hubSubtitleDesktop'),
+            // one page for usage AND limits on Android (docs/data-manager.md §14);
+            // usage only on Windows (S3.12)
             onTap: () => onOpen(TrafficAnalyticsPage(store: store)),
           ),
         // Family Shield (phase 3) — Android only (the VpnService + zeptun
@@ -990,7 +1006,15 @@ class _ProtocolTile extends StatelessWidget {
 /// open, supports copy (share sheet is out of scope — Clipboard + a toast
 /// is honest) and clear.
 class CoreLogPage extends StatefulWidget {
-  const CoreLogPage({super.key, this.style = MotionStyle.standard});
+  const CoreLogPage({
+    super.key,
+    this.style = MotionStyle.standard,
+    this.store,
+  });
+
+  /// The capture switch's owner (2026-12-19). Null (older callers/tests):
+  /// the page only reads.
+  final ConnectionStore? store;
 
   /// v4.25 — the effective motion style (the page's own controls).
   /// v5.3 — the pattern params (showPatterns/connected/alive) are retired:
@@ -1051,6 +1075,8 @@ class _CoreLogPageState extends State<CoreLogPage> {
     // r33 — no re-read while the desktop window is in the background (the
     // page is not on screen) and never two reads in flight.
     if (!force && !_loading && !AppActivity.uiOnScreen) return;
+    // 2026-12-19 — capture off: nothing is being written, nothing to poll.
+    if (!force && !_loading && widget.store?.coreLogCapture == false) return;
     if (_reading) return;
     _reading = true;
     final CoreLogSnapshot snapshot;
@@ -1082,11 +1108,11 @@ class _CoreLogPageState extends State<CoreLogPage> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _snapshot.text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppStrings.of(context).coreLogCopied),
-        duration: const Duration(seconds: 2),
-      ),
+    AppMessage.show(
+      context,
+      AppStrings.of(context).coreLogCopied,
+      tone: AppMessageTone.success,
+      duration: const Duration(seconds: 3),
     );
   }
 
@@ -1170,6 +1196,49 @@ class _CoreLogPageState extends State<CoreLogPage> {
                       ],
                     ),
                   ),
+                  if (widget.store case final store?)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  strings.coreLogCapture,
+                                  style: TextStyle(
+                                    fontFamily: 'IRANYekanX',
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                    color: AethColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  strings.coreLogCaptureDesc,
+                                  style: TextStyle(
+                                    fontFamily: 'IRANYekanX',
+                                    fontWeight: FontWeight.w400,
+                                    fontSize: 11,
+                                    color: AethColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            key: const ValueKey('core-log-capture-toggle'),
+                            value: store.coreLogCapture,
+                            onChanged: (v) {
+                              setState(() => store.setCoreLogCapture(v));
+                              _follow = true;
+                              _refresh(force: true);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Align(
@@ -1225,7 +1294,9 @@ class _CoreLogPageState extends State<CoreLogPage> {
                             : _snapshot.isEmpty
                             ? Center(
                                 child: Text(
-                                  strings.coreLogEmpty,
+                                  widget.store?.coreLogCapture == false
+                                      ? strings.coreLogCaptureOff
+                                      : strings.coreLogEmpty,
                                   style: TextStyle(
                                     fontFamily: 'IRANYekanX',
                                     fontWeight: FontWeight.w400,

@@ -24,6 +24,7 @@ import 'package:aethone/connection/core_settings.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/hybrid_routing.dart';
 import 'package:aethone/connection/lantern_platform.dart';
+import 'package:aethone/connection/network_recovery.dart';
 import 'package:aethone/connection/platform_engine_adapter.dart';
 import 'package:aethone/connection/smart_scorecard.dart';
 import 'package:aethone/connection/tunnel_probe.dart';
@@ -33,14 +34,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/test_ports.dart';
+
 const _channelName = 'aethone/engine';
 
 /// v4.34 — the displaced port the SMART TOUR test binds exclusively
 /// (1819 + 41000; nothing else in the suite ever binds 42819).
-const int _tourPortOffset = 41000;
+late final int _tourPortOffset; // drawn in main(): see test_ports.dart
 
 void main() {
+  setUpAll(() async {
+    _tourPortOffset = await reservePortOffset();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
+  _lanternHybridWalks();
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -408,8 +415,12 @@ void main() {
     });
 
     test('masque SNI: always explicit, app default chatgpt.com', () {
+      // S3.11 item 3 — the default selection is the first six presets
+      // (chatgpt.com first); a single explicit name is passed as before.
+      expect(defaultSniSelection().first, 'chatgpt.com');
+      expect(defaultSniSelection(), hasLength(kMaxMasqueSnis));
       expect(
-        build(core: CoreSettings()),
+        build(core: CoreSettings()..masqueSnis = ['chatgpt.com']),
         containsAllInOrder(['--masque-sni', 'chatgpt.com']),
       );
       expect(
@@ -475,18 +486,19 @@ void main() {
       );
     });
 
-    test('upstream: plain modes only', () {
+    test('upstream: every Aether mode dials through it (audit D9)', () {
       final core = CoreSettings()
         ..upstreamProxy = 'socks5://10.0.0.5:1080';
       expect(
         build(core: core),
         containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
-      // The family modes own AETHER_UPSTREAM internally — a user value
-      // there would fight the chain itself.
+      // Aether v2.5.0: the chain's WARP leg dials through it, and the
+      // reverse/only modes bring Tor/Psiphon up through it before lib.rs
+      // re-points AETHER_UPSTREAM at their carrier — never dropped.
       expect(
         build(chain: ProtocolId.psiphonChain, core: core),
-        isNot(contains('--upstream')),
+        containsAllInOrder(['--upstream', 'socks5://10.0.0.5:1080']),
       );
     });
 
@@ -1276,12 +1288,156 @@ void main() {
       }
     });
 
+    // ---- Windows parity: the System Proxy mode --------------------------
+    test(
+      'Windows System Proxy mode: after the probe, setSystemProxy points the '
+      'OS proxy at the routing front with the session policy; disconnect '
+      'restores it before the core goes', () async {
+      final calls = <String>[];
+      final proxyArgs = <Map<Object?, Object?>>[];
+      mockChannel(
+        onCall: calls.add,
+        onOther: (call) {
+          if (call.method == 'setSystemProxy') {
+            proxyArgs.add((call.arguments as Map).cast<Object?, Object?>());
+          }
+          return null;
+        },
+      );
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(
+              systemProxy: true,
+              routeDirect: 'example.ir',
+            ),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(calls, isNot(contains('startVpn')));
+        final a = proxyArgs.single;
+        expect(a['routing'], isTrue);
+        expect(a['port'], 1819);
+        expect(a['directRoutes'] as String, contains('example.ir'));
+        expect(a['appTunnelMode'], 'all');
+        expect(a.containsKey('hybridRouting'), isFalse); // single-tunnel
+        // Connected only AFTER the OS proxy moved.
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, contains('clearSystemProxy'));
+        expect(calls.indexOf('clearSystemProxy'),
+            lessThan(calls.lastIndexOf('reapChildCores')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test(
+      'Windows System Proxy mode: a refused setSystemProxy fails the walk '
+      'honestly (systemProxyFailed), never a Connected that proxies nothing',
+      () async {
+      mockChannel(
+        onOther: (call) {
+          if (call.method == 'setSystemProxy') {
+            throw PlatformException(
+                code: 'systemProxyFailed',
+                message: 'cannot open the Internet Settings registry key');
+          }
+          return null;
+        },
+      );
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(systemProxy: true),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        final states = statesOf(events);
+        expect(states, isNot(contains(VpnState.connected)));
+        expect(states.last, VpnState.failed);
+        final failure = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failure.errorCode, 'systemProxyFailed');
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('plain proxy mode never touches the OS proxy (systemProxy off)',
+        () async {
+      final calls = <String>[];
+      mockChannel(onCall: calls.add);
+      PlatformEngineAdapter.debugWindowsRouting = true;
+      try {
+        final core = _FakeCore();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(
+          _FixedConfig(
+            selectedProtocol: ProtocolId.masque,
+            connectionMode: ConnectionMode.proxy,
+            coreSettings: CoreSettings(),
+          ),
+        );
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(calls, isNot(contains('setSystemProxy')));
+        expect(calls, isNot(contains('clearSystemProxy')));
+      } finally {
+        PlatformEngineAdapter.debugWindowsRouting = null;
+      }
+    });
+
+    test('systemProxyArgs carries the hybrid policy for a hybrid protocol',
+        () async {
+      final args = await PlatformEngineAdapter.systemProxyArgs(
+        _FixedConfig(
+          selectedProtocol: ProtocolId.psiphonChain,
+          connectionMode: ConnectionMode.proxy,
+          coreSettings: CoreSettings(systemProxy: true),
+        ),
+        ProtocolId.psiphonChain,
+        port: 1821,
+        loadAsset: (_) async => '',
+      );
+      expect(args['port'], 1821);
+      final policy = jsonDecode(args['hybridRouting'] as String) as Map;
+      expect(policy['profile'], 'psiphonChain');
+      expect((policy['tunnels'] as List).length, 2);
+    });
+
     // ---- Windows «Tor over WARP» (Se7en-Pro pattern, tor.exe) ----------
     test(
       'Windows torChain: aether runs WARP only (no --tor), tor.exe rides '
       'the WARP SOCKS port and serves the Tor port; disconnect kills it',
       () async {
-        const off = 43000; // displaced: 44819 = WARP, 44820 = Tor
+        final off = await reservePortOffset(); // displaced: 44819 = WARP, 44820 = Tor
         final warp = await _FakeSocks5Server().startOn(1819 + off);
         _FakeSocks5Server? torListener;
         final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
@@ -1380,7 +1536,7 @@ void main() {
       'Windows torChain: a tor.exe that never bootstraps fails the walk '
       'honestly (torBootstrapFailed) after its stall retry',
       () async {
-        const off = 43100;
+        final off = await reservePortOffset();
         final warp = await _FakeSocks5Server().startOn(1819 + off);
         final tmp = Directory.systemTemp.createTempSync('aethone_tor_');
         final torExe = File('${tmp.path}/tor.exe')..writeAsStringSync('');
@@ -2601,23 +2757,25 @@ void main() {
           1,
         );
         final attempts = events.whereType<EngineSmartAttempt>().toList();
-        // cold start: the ladder (masque-H3 first, then masque-H2) — the
-        // second attempt connects and the walk stops there.
+        // cold start: the ladder (the user's transport first — S3.11: the
+        // default is HTTP/2, so masque-H2, then masque-H3) — the second
+        // attempt connects and the walk stops there.
         expect(attempts.length, 2);
         expect(attempts.where((e) => e.measuring), isEmpty);
-        expect(attempts.first.total, 6);
+        // 2026-12-19 — standalone Psiphon joined the ladder (7 on Linux).
+        expect(attempts.first.total, 7);
         expect(events.whereType<EngineSmartResolved>().single.protocol,
             ProtocolId.masque);
         expect(core.startedArgs.length, 2,
             reason: 'one core per attempt — the winner is never restarted');
-        expect(core.startedArgs.first.contains('--h2'), isFalse);
-        expect(core.startedArgs[1], contains('--h2'));
+        expect(core.startedArgs.first, contains('--h2'));
+        expect(core.startedArgs[1].contains('--h2'), isFalse);
 
-        // Learned: one H3 failure, one H2 success (with its connect time).
+        // Learned: one H2 failure, one H3 success (with its connect time).
         final g = hub.store.contexts[IapeStore.globalKey]!;
-        expect(g.protocols['masque-h3']!.failures, greaterThan(0.9));
-        expect(g.protocols['masque-h2']!.successes, greaterThan(0.9));
-        expect(g.protocols['masque-h2']!.connectMs, isNotNull);
+        expect(g.protocols['masque-h2']!.failures, greaterThan(0.9));
+        expect(g.protocols['masque-h3']!.successes, greaterThan(0.9));
+        expect(g.protocols['masque-h3']!.connectMs, isNotNull);
         expect(hub.store.autoDecisions, 1);
         expect(hub.store.autoFirstTryWins, 0);
         expect(scorecard.scoreOf(ProtocolId.masque).attempts, 2);
@@ -2626,9 +2784,9 @@ void main() {
         await pumpEventQueue();
 
         // The next Auto connect starts with the learned winner.
-        hub.engine.candidates = IapeCandidates.ladder(h2First: false);
+        hub.engine.candidates = IapeCandidates.ladder(h2First: true);
         expect(hub.engine.plan(NetworkContext.unknown).entries.first
-            .candidate.key, 'masque-h2');
+            .candidate.key, 'masque-h3');
       } finally {
         await listener.dispose();
       }
@@ -2675,13 +2833,14 @@ void main() {
             lessThan(states.lastIndexOf(VpnState.connected)));
         expect(states, isNot(contains(VpnState.failed)));
         expect(core.startedArgs.length, 2);
-        // masque-H3 dropped → demoted: the recovery ran another candidate.
+        // masque-H2 (the S3.11 default transport, first on the ladder)
+        // dropped → demoted: the recovery ran another candidate.
         final second = core.startedArgs[1];
-        final sameAsDropped = second.contains('masque') && !second.contains('--h2');
+        final sameAsDropped = second.contains('masque') && second.contains('--h2');
         expect(sameAsDropped, isFalse,
             reason: 'the dropped candidate is not retried first: $second');
         final g = hub.store.contexts[IapeStore.globalKey]!;
-        expect(g.protocols['masque-h3']!.drops, greaterThan(0.9));
+        expect(g.protocols['masque-h2']!.drops, greaterThan(0.9));
 
         await adapter.disconnect();
         await pumpEventQueue();
@@ -2721,9 +2880,10 @@ void main() {
         // spec §7.2), then the honest exhaustion failure — no hidden
         // fallback, no fake connected.
         final attempts = events.whereType<EngineSmartAttempt>().toList();
+        // 2026-12-19 — standalone Psiphon is the 7th candidate.
         expect(
           attempts.where((e) => !e.measuring).length,
-          6,
+          7,
         );
         expect(attempts.where((e) => e.measuring), isEmpty,
             reason: 'nothing ever connected');
@@ -2731,7 +2891,8 @@ void main() {
         final fail = events.whereType<EngineStateChanged>().last;
         expect(fail.errorCode, 'smartExhausted');
         expect(fail.message, contains('coreExited'));
-        expect(core.startedArgs.length, 6);
+        expect(core.startedArgs.length, 7);
+        expect(core.startedArgs.last, contains('--psiphon-only'));
       } finally {
         await listener.dispose();
       }
@@ -2852,7 +3013,250 @@ void main() {
       }
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Security Phase 1 — stop reasons, protection hold, network events
+  // -------------------------------------------------------------------------
+  group('Security Phase 1', () {
+    test('a resumed tunnel disconnected by the USER stops with reason user '
+        '(the one stop that tears the protection hold down)', () async {
+      final reasons = <Object?>[];
+      mockChannel(
+        vpnStatus: () => <String, Object?>{'running': true, 'port': 1819},
+        getCoreJob: () => 42,
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        await adapter.debugResync();
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(reasons, ['user']);
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('resync: a protection hold is reported as failed(killSwitchBlocking), '
+        'never adopted as Connected and never stopped behind the user', () async {
+      var stops = 0;
+      mockChannel(
+        vpnStatus: () => <String, Object?>{
+          'running': false,
+          'port': null,
+          'blocking': true,
+          'holdReason': 'always-on-start',
+        },
+        onStopVpn: () => stops++,
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      final failed = events.whereType<EngineStateChanged>().last;
+      expect(failed.state, VpnState.failed);
+      expect(failed.errorCode, 'killSwitchBlocking');
+      expect(stops, 0);
+      expect(statesOf(events), isNot(contains(VpnState.connected)));
+    });
+
+    test('resync: a zombie tunnel (core gone) is stopped as a FAILURE — the '
+        'kill switch decides natively whether traffic stays blocked', () async {
+      final reasons = <Object?>[];
+      var statusCalls = 0;
+      mockChannel(
+        // port 9 (discard) has no listener in the test host
+        vpnStatus: () {
+          statusCalls++;
+          return statusCalls == 1
+              ? <String, Object?>{'running': true, 'port': 9}
+              : <String, Object?>{'running': false, 'port': null, 'blocking': true};
+        },
+        onStopVpnArgs: (a) => reasons.add(a?['reason']),
+      );
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      final events = <EngineEvent>[];
+      adapter.events.listen(events.add);
+      adapter.bind(_FixedConfig(connectionMode: ConnectionMode.tunnel));
+      await adapter.debugResync();
+      await pumpEventQueue();
+      expect(reasons, ['failure']);
+      expect(events.whereType<EngineStateChanged>().last.errorCode,
+          'killSwitchBlocking');
+    });
+
+    test('a tunnel walk replacing a tunnel session stops with reason '
+        'reconnect (protection hold, no gap); a PROXY walk after it stops '
+        'with reason user (no hold left blocking proxy mode)', () async {
+      final reasons = <Object?>[];
+      mockChannel(onStopVpnArgs: (a) => reasons.add(a?['reason']));
+      final server = await _FakeSocks5Server().startOn(1819);
+      try {
+        final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.tunnel,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(statesOf(events).last, VpnState.connected);
+        expect(reasons, isEmpty);
+
+        // the same tunnel again (e.g. a protocol switch): reconnect
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'reconnect');
+        expect(statesOf(events).last, VpnState.connected);
+
+        // now the user picks PROXY mode and connects
+        reasons.clear();
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.masque,
+          connectionMode: ConnectionMode.proxy,
+        ));
+        unawaited(adapter.connect());
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        await pumpEventQueue();
+        expect(reasons.first, 'user');
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        await server.dispose();
+      }
+    });
+
+    test('onNetworkEvent reaches the recovery policy (no MissingPlugin)', () async {
+      mockChannel();
+      final adapter = PlatformEngineAdapter(coreFactory: _FakeCore.new);
+      adapter.bind(_FixedConfig());
+      expect(adapter.networkPolicy.usable, isTrue);
+      final data = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('onNetworkEvent', <String, Object?>{
+          'change': 'captive',
+          'present': true,
+          'captive': true,
+          'validated': false,
+          'transport': 'wifi',
+        }),
+      );
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(_channelName, data, (ByteData? _) {});
+      expect(adapter.networkPolicy.captive, isTrue);
+      expect(adapter.networkPolicy.usable, isFalse);
+      expect(adapter.networkPolicy.unusableReason, 'captivePortal');
+    });
+  });
+  group('Security Phase 1.1 x IAPE phase 2 (integration)', () {
+    test('a captive portal before the Auto walk: no candidate is attempted '
+        '(or learned as failed) until the network is usable', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        final core = _FlakySmartCore(failFirstN: 99);
+        final hub = IapeHub.memory();
+        final adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        adapter.networkPolicy.onEvent(NetChange.captive, present: true, captive: true);
+        final done = adapter.connect();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(events.whereType<EngineSmartAttempt>(), isEmpty,
+            reason: 'no protocol is tried behind a portal');
+        expect(core.startedArgs, isEmpty);
+        expect(hub.diagnostics.current?.events.join('|'), contains('captivePortal'));
+        adapter.networkPolicy.onEvent(NetChange.validated,
+            present: true, captive: false, validated: true);
+        await done;
+        await pumpEventQueue();
+        expect(events.whereType<EngineSmartAttempt>().where((e) => !e.measuring).length, 7);
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a network loss DURING an attempt: that failure is not learned and '
+        'the same candidate is retried', () async {
+      mockChannel();
+      final listener = await _FakeSocks5Server(refuseConnect: true).startOn(1819);
+      try {
+        late PlatformEngineAdapter adapter;
+        final core = _HookedSmartCore(failFirstN: 99, onStart: (n) {
+          if (n == 1) {
+            adapter.networkPolicy.onEvent(NetChange.lost, present: false, captive: false);
+            Timer(const Duration(milliseconds: 50), () {
+              adapter.networkPolicy.onEvent(NetChange.available,
+                  present: true, captive: false, validated: true);
+            });
+          }
+        });
+        final hub = IapeHub.memory();
+        adapter = PlatformEngineAdapter(coreFactory: () => core, iape: hub);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.auto,
+          connectionMode: ConnectionMode.proxy,
+          protocolModeSmart: true,
+        ));
+        await adapter.connect();
+        await pumpEventQueue();
+        final attempts = hub.diagnostics.current!.attempts;
+        expect(attempts.first.failCode, 'networkChanged');
+        expect(attempts[1].candidate, attempts.first.candidate,
+            reason: 'the interrupted candidate is retried, not skipped');
+        expect(core.startedArgs.length, 8,
+            reason: '7 candidates (standalone Psiphon included) + 1 retry');
+        expect(statesOf(events).last, VpnState.failed);
+      } finally {
+        await listener.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('NetworkRecoveryPolicy.disruptions counts lost / switched / captive only', () {
+      final p = NetworkRecoveryPolicy();
+      p.onEvent(NetChange.available, present: true, captive: false);
+      p.onEvent(NetChange.validated, present: true, captive: false, validated: true);
+      expect(p.disruptions, 0);
+      p.onEvent(NetChange.lost, present: false, captive: false);
+      p.onEvent(NetChange.switched, present: true, captive: false);
+      p.onEvent(NetChange.captive, present: true, captive: true);
+      expect(p.disruptions, 3);
+    });
+  });
 }
+
+class _HookedSmartCore extends _FlakySmartCore {
+  _HookedSmartCore({required super.failFirstN, required this.onStart});
+  final void Function(int n) onStart;
+  @override
+  int coreStart(List<String> args) {
+    final r = super.coreStart(args);
+    onStart(startedArgs.length);
+    return r;
+  }
+}
+
 
 /// The mocked `aethone/engine` channel (v4.26: hoisted to top level — the
 /// round-4 groups share it; it captures nothing group-local).
@@ -2863,6 +3267,8 @@ void mockChannel({
   // rides here): the port-only callback stays for the older tests.
   void Function(Map<Object?, Object?> args)? onStartVpnArgs,
   void Function()? onStopVpn,
+  // Security Phase 1 — the stopVpn ARGUMENTS (the stop reason rides here).
+  void Function(Map<Object?, Object?>? args)? onStopVpnArgs,
   Map<Object?, Object?> Function()? counters,
   Map<Object?, Object?> Function()? vpnStatus,
   Map<Object?, Object?> Function()? coreHoldStatus,
@@ -2911,6 +3317,7 @@ void mockChannel({
             return null;
           case 'stopVpn':
             onStopVpn?.call();
+            onStopVpnArgs?.call((call.arguments as Map?)?.cast<Object?, Object?>());
             return null;
           // v4.26 — the process-durable job-id seam.
           case 'setCoreJob':
@@ -3286,4 +3693,334 @@ class _FixedConfig implements EngineConfigSource {
   /// walk tests may inject their own — e.g. the v4.31c per-family legs).
   @override
   final CoreSettings coreSettings;
+}
+
+// ---- v1.2 Lantern ⇄ WARP hybrids: the engine walk with fakes ----------
+// (test items 2, 3, 4, 5, 13, 15). The fake core logs into the SAME
+// ordered list as the platform channel, so «who started first» and «who
+// stopped first» are read off one timeline.
+class _OrderedCore extends _FakeCore {
+  _OrderedCore(this.log);
+  final List<String> log;
+  final List<String?> upstreamAtStart = [];
+
+  @override
+  int coreStart(List<String> args) {
+    log.add('coreStart');
+    upstreamAtStart.add(aetherEnvVar('AETHER_UPSTREAM'));
+    return super.coreStart(args);
+  }
+
+  @override
+  bool jobCancel(int id) {
+    log.add('jobCancel');
+    return super.jobCancel(id);
+  }
+}
+
+void _lanternHybridWalks() {
+  group('v1.2 Lantern hybrid walks (fakes)', () {
+    setUp(() => LanternPlatform.debugHybridSupported = true);
+    tearDown(() {
+      LanternPlatform.debugHybridSupported = null;
+      unsetAetherEnvVar('AETHER_UPSTREAM');
+    });
+
+    /// A fake sidecar on the channel: lanternStart serves the requested
+    /// port (unless [dies]); lanternStatus follows it; lanternStop frees it.
+    ({List<Map<Object?, Object?>> starts, Future<void> Function() dispose,
+        void Function() kill})
+        sidecar(List<String> log, {bool dies = false,
+            Map<Object?, Object?>? Function(bool)? gate}) {
+      final starts = <Map<Object?, Object?>>[];
+      _FakeSocks5Server? server;
+      var running = false;
+      mockChannel(
+        onCall: log.add,
+        loopbackGate: gate,
+        onOther: (call) async {
+          switch (call.method) {
+            case 'lanternStart':
+              final a = ((call.arguments as Map?) ?? const {})
+                  .cast<Object?, Object?>();
+              starts.add(a);
+              if (!dies) {
+                server = await _FakeSocks5Server().startOn(a['port'] as int);
+                running = true;
+              }
+              return null;
+            case 'lanternStatus':
+              return running
+                  ? <String, Object?>{'running': true}
+                  : <String, Object?>{
+                      'running': false,
+                      'exitCode': 1,
+                      'lastLine': 'lantern: no servers',
+                    };
+            case 'lanternStop':
+              running = false;
+              await server?.dispose();
+              server = null;
+              return null;
+          }
+          return null;
+        },
+      );
+      return (
+        starts: starts,
+        dispose: () async => server?.dispose(),
+        kill: () {
+          running = false;
+          unawaited(server?.dispose());
+          server = null;
+        },
+      );
+    }
+
+    Future<void> until(List<EngineEvent> events, VpnState s,
+        {int tries = 80}) async {
+      for (var i = 0; i < tries; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (statesOf(events).contains(s)) return;
+      }
+    }
+
+    test('Lantern over WARP: WARP job first and proven, THEN the sidecar '
+        'with --upstream 127.0.0.1:1819; connected on 1822; disconnect '
+        'stops the sidecar BEFORE the WARP job', () async {
+      final off = await reservePortOffset();
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.lanternChain,
+          coreSettings: CoreSettings(
+            lanternLegProtocol: AetherLegProtocol.wireguard,
+            psiphonLegProtocol: AetherLegProtocol.gool,
+            upstreamProxy: 'socks5://10.0.0.1:1080',
+          ),
+        ));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        expect(log.indexOf('coreStart'), greaterThanOrEqualTo(0));
+        expect(log.indexOf('coreStart'), lessThan(log.indexOf('lanternStart')),
+            reason: 'WARP (the bottom of the chain) starts first');
+        expect(warp.lastConnectTarget, isNotNull,
+            reason: 'WARP carried a probe before Lantern was started');
+        final a = fake.starts.single;
+        expect(a['upstream'], '127.0.0.1:${1819 + off}');
+        expect(a['port'], 1822 + off);
+        final args = core.startedArgs.single;
+        // the Lantern family's own leg, verbatim (WireGuard), never the
+        // psiphon pick; no user upstream / handshake-via in the chain
+        expect(args.join(' '), contains('--protocol wg'));
+        expect(args, isNot(contains('--upstream')));
+        expect(core.upstreamAtStart.single, isNull,
+            reason: 'LOW: the core dials Cloudflare itself');
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(log.indexOf('lanternStop'), greaterThanOrEqualTo(0));
+        expect(log.indexOf('lanternStop'), lessThan(log.indexOf('jobCancel')),
+            reason: 'top of the chain (Lantern) stops first');
+        expect(statesOf(events).last, VpnState.disconnected);
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern: the sidecar first (standalone, proven), THEN '
+        'the core with AETHER_UPSTREAM → 1822 and MASQUE for a WireGuard '
+        'pick; disconnect stops the core first and clears the env', () async {
+      final off = await reservePortOffset();
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(
+          selectedProtocol: ProtocolId.lanternReverse,
+          // v1.2.1 — a stale WARP wheel pick must NOT pin WARP's exit.
+          selectedCountryCode: 'ir',
+          coreSettings: CoreSettings(
+            lanternLegProtocol: AetherLegProtocol.wireguard,
+          ),
+        ));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        expect(log.indexOf('lanternStart'), lessThan(log.indexOf('coreStart')),
+            reason: 'Lantern (the carrier) is up before WARP starts');
+        expect(fake.starts.single['upstream'], '',
+            reason: 'the carrier is a standalone Lantern');
+        expect(core.upstreamAtStart.single, 'socks5://127.0.0.1:${1822 + off}');
+        final args = core.startedArgs.single;
+        expect(args.join(' '), contains('--protocol masque'),
+            reason: 'WireGuard needs UDP to Cloudflare: mapped to MASQUE');
+        expect(args.join(' '), isNot(contains('1822')),
+            reason: 'the upstream never rides argv');
+        expect(args, isNot(contains('--exit-loc')),
+            reason: 'v1.2.1 owner log: WARP over Lantern exits where the '
+                'Lantern server is; a WARP pin dropped every tunnel');
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(log.indexOf('jobCancel'), lessThan(log.lastIndexOf('lanternStop')),
+            reason: 'WARP (top) stops before its carrier');
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull,
+            reason: 'the upstream (and any secret) leaves the env');
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern under the Family Shield gate: the upstream '
+        'carries the session secret in the ENV only', () async {
+      final off = await reservePortOffset();
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log, gate: (_) => <Object?, Object?>{
+            'file': '/f/nobackup/loopback-gate/secret',
+            'user': 'aethone',
+            'secret': 'ab' * 32,
+          });
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternReverse));
+        unawaited(adapter.connect());
+        for (var i = 0; i < 80 && core.upstreamAtStart.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(fake.starts.single['socksAuthFile'],
+            '/f/nobackup/loopback-gate/secret');
+        expect(core.upstreamAtStart.single,
+            'socks5://aethone:${'ab' * 32}@127.0.0.1:${1822 + off}');
+        expect(core.startedArgs.single.join(' '), isNot(contains('ab' * 32)));
+        await adapter.disconnect();
+        await pumpEventQueue();
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull);
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('WARP over Lantern: a Lantern that dies fails the walk and the '
+        'core is NEVER started (no direct WARP fallback)', () async {
+      final off = await reservePortOffset();
+      final log = <String>[];
+      final fake = sidecar(log, dies: true);
+      try {
+        final core = _OrderedCore(log);
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternReverse));
+        unawaited(adapter.connect());
+        await until(events, VpnState.failed, tries: 120);
+        expect(statesOf(events), contains(VpnState.failed));
+        expect(statesOf(events), isNot(contains(VpnState.connected)));
+        expect(core.startedArgs, isEmpty);
+        expect(aetherEnvVar('AETHER_UPSTREAM'), isNull);
+        expect(log, contains('lanternStop'));
+      } finally {
+        await fake.dispose();
+      }
+    });
+
+    test('Lantern over WARP: a WARP core that fails never starts Lantern',
+        () async {
+      final off = await reservePortOffset();
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log)
+          ..pollState = 'error'
+          ..pollError = 'warp: handshake failed';
+        final adapter =
+            PlatformEngineAdapter(coreFactory: () => core, portOffset: off);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternChain));
+        unawaited(adapter.connect());
+        await until(events, VpnState.failed, tries: 120);
+        expect(statesOf(events), contains(VpnState.failed));
+        expect(statesOf(events), isNot(contains(VpnState.connected)));
+        expect(log, isNot(contains('lanternStart')));
+      } finally {
+        await fake.dispose();
+      }
+    });
+
+    test('Lantern over WARP: the sidecar dying mid-session takes the WARP '
+        'job down too (no half chain left running)', () async {
+      final off = await reservePortOffset();
+      final warp = await _FakeSocks5Server().startOn(1819 + off);
+      final log = <String>[];
+      final fake = sidecar(log);
+      try {
+        final core = _OrderedCore(log);
+        final adapter = PlatformEngineAdapter(
+          coreFactory: () => core,
+          portOffset: off,
+          statsInterval: const Duration(milliseconds: 200),
+        );
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: ProtocolId.lanternChain));
+        unawaited(adapter.connect());
+        await until(events, VpnState.connected);
+        expect(statesOf(events).last, VpnState.connected);
+        fake.kill();
+        for (var i = 0; i < 60 && !log.contains('jobCancel'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(log, contains('jobCancel'),
+            reason: 'the WARP job under a dead Lantern is stopped');
+        await adapter.disconnect();
+        await pumpEventQueue();
+      } finally {
+        await fake.dispose();
+        await warp.dispose();
+      }
+    });
+
+    test('no hybrid build: platformLimit before any engine work', () async {
+      LanternPlatform.debugHybridSupported = false;
+      for (final id in [ProtocolId.lanternChain, ProtocolId.lanternReverse]) {
+        final log = <String>[];
+        final fake = sidecar(log);
+        final core = _OrderedCore(log);
+        final adapter = PlatformEngineAdapter(coreFactory: () => core);
+        final events = <EngineEvent>[];
+        adapter.events.listen(events.add);
+        adapter.bind(_FixedConfig(selectedProtocol: id));
+        await adapter.connect();
+        await pumpEventQueue();
+        final failed = events
+            .whereType<EngineStateChanged>()
+            .lastWhere((e) => e.state == VpnState.failed);
+        expect(failed.errorCode, 'platformLimit', reason: '$id');
+        expect(log, isNot(contains('lanternStart')));
+        expect(core.startedArgs, isEmpty);
+        await fake.dispose();
+      }
+    });
+  });
 }

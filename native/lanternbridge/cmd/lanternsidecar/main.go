@@ -79,6 +79,11 @@ func run() error {
 	// (bypassproxy.go / physical_windows.go). Windows has no per-process
 	// route; Android/Linux exclude the uid instead and refuse the flag.
 	bypassPhysical := flag.Bool("bypass-physical", false, "Windows: serve radiance/bypass on 127.0.0.1:14985 and pin the sidecar's own sockets to the physical interface")
+	// AETHONE «Lantern over WARP» (upstream.go): every Radiance dial is
+	// chained through this loopback SOCKS5 listener (the Aether core's WARP
+	// listener). The credentials are the --socks-auth-file session secret
+	// (the gate's own secret) — nothing secret reaches argv.
+	upstreamSocks := flag.String("upstream-socks", "", "Lantern over WARP: chain every Radiance dial through this loopback SOCKS5 listener (fail closed)")
 	flag.Parse()
 	// Family Shield 2.1 x round 28: the routed front (routefront.go) serves
 	// --socks-address when a routes file holds rules, so it must demand the
@@ -98,6 +103,20 @@ func run() error {
 	} else {
 		_ = os.Unsetenv("AETHONE_SOCKS_USERNAME")
 		_ = os.Unsetenv("AETHONE_SOCKS_PASSWORD")
+	}
+
+	// «Lantern over WARP»: validate the chain before anything listens.
+	var upstream *upstreamSOCKS
+	clearUpstreamEnv()
+	if *upstreamSocks != "" {
+		if *bypassPhysical {
+			return errors.New("--upstream-socks and --bypass-physical exclude each other")
+		}
+		up, err := newUpstream(*upstreamSocks, frontUser, frontPass)
+		if err != nil {
+			return fmt.Errorf("upstream socks: %w", err)
+		}
+		upstream = up
 	}
 
 	if *dataDir == "" || *logDir == "" || *controlSocket == "" || *controlToken == "" {
@@ -164,6 +183,29 @@ func run() error {
 		if bp := enableBypass(signalCtx); bp != nil {
 			defer bp.close()
 		}
+	}
+
+	// «Lantern over WARP»: the upstream must answer (with the session
+	// credentials) and radiance/bypass's port must be ours BEFORE Radiance's
+	// first config fetch; either failing ends the sidecar (fail closed).
+	if upstream != nil {
+		checkCtx, cancelCheck := context.WithTimeout(signalCtx, upstreamHandshakeTimeout)
+		err := upstream.check(checkCtx)
+		cancelCheck()
+		if err != nil {
+			_ = listener.Close()
+			_ = os.Remove(*controlSocket)
+			return fmt.Errorf("LANTERN_CHAIN upstream not ready: %w", err)
+		}
+		bp, err := startChainedBypass(signalCtx, radianceBypassAddress, upstream)
+		if err != nil {
+			_ = listener.Close()
+			_ = os.Remove(*controlSocket)
+			return err
+		}
+		defer bp.close()
+		upstream.env()
+		log.Printf("LANTERN_CHAIN on: every Radiance dial goes through %s (auth %s)", upstream.addr, map[bool]string{true: "session secret", false: "none"}[upstream.user != ""])
 	}
 
 	serverErr := make(chan error, 1)

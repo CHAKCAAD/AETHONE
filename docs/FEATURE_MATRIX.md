@@ -272,7 +272,7 @@ UI is frozen this phase; nothing here upgrades UI work.
 | 9.15 | Exit Location Check | §6.10 | Phase-1 report v2 | CLI attested | designed, frozen | `NOT TESTED` |
 | 9.16 | Statistics & Logging | §6.11 (CLI) + app screens | Phase-1 report v2 | CLI attested / app-level | designed, frozen | `NOT TESTED` |
 | 9.17 | Speed Test & Diagnostics | SOCKS5-native measurement (N3, frozen) | Phase-1 report v2 + N3 | `NOT IMPLEMENTED` in bundle scope | designed, frozen | `NOT TESTED` |
-| 9.18 | Kill Switch | none in pinned CLI surface (app-level, Android VpnService semantics) | Phase-1 report v2 | no Aether-core surface (app-level) | designed, frozen | `NOT TESTED` |
+| 9.18 | Kill Switch | none in pinned CLI surface (app-level, Android VpnService semantics) | Phase-1 report v2; docs/security-network-reliability.md | no Aether-core surface (app-level) | Android: implemented (protection hold + Always-on/lockdown status, JVM-tested); desktop: not enforced | `NOT TESTED` (device) |
 | 9.19 | Security & Privacy | app-level + §7 where applicable | Phase-1 report v2 | mixed | designed, frozen | `NOT TESTED` |
 | 9.20 | Motion Settings & Reduce Motion | none (UI-only) | Phase-1 report v2 | no Aether-core surface | designed, frozen | `NOT TESTED` |
 | 9.21 | Appearance | none (UI-only) | Phase-1 report v2 | no Aether-core surface | designed, frozen | `NOT TESTED` |

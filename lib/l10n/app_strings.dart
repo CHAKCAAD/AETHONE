@@ -10,9 +10,11 @@
 /// where CI verifies codegen. Replacing this class is mechanical.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../connection/core_settings.dart';
+import '../connection/engine_failure.dart';
 import '../core/app_assets.dart';
 
 part 'app_strings_shield.dart';
@@ -24,6 +26,16 @@ part 'app_strings_iape.dart';
 part 'app_strings_updater.dart';
 part 'app_strings_sni2.dart';
 part 'app_strings_sni3.dart';
+part 'app_strings_cdnscan.dart';
+part 'app_strings_corepro.dart';
+part 'app_strings_protection.dart';
+part 'app_strings_revoke_notice.dart';
+part 'app_strings_lantern_hybrid.dart';
+part 'app_strings_ahre.dart';
+part 'app_strings_windows_parity.dart';
+part 'app_strings_conn_details.dart';
+part 'app_strings_shadow.dart';
+part 'app_strings_shadow_v4.dart';
 
 class AppStrings {
   const AppStrings._(this._v);
@@ -295,7 +307,9 @@ class AppStrings {
   /// v1.0.0 (round 18) — the Instagram link row (the About card).
   String get instagramRow => _v['instagramRow']!;
   String get secNotifications => _v['secNotifications']!;
-  String get notificationsComing => _v['notificationsComing']!;
+  // S3.11 item 10 — Windows has no Android notification: its own wording
+  String get notificationsComing =>
+      _v[defaultTargetPlatform == TargetPlatform.windows ? 'notificationsWindows' : 'notificationsComing']!;
 
   /// v4.41 (round 17, item 12) — the notifications section's row + value.
   String get notificationsRow => _v['notificationsRow']!;
@@ -344,7 +358,9 @@ class AppStrings {
   String get hybridAppUnsupported => _v['hybridAppUnsupported']!;
   String get hybridWildcardNote => _v['hybridWildcardNote']!;
   String get hybridPriority => _v['hybridPriority']!;
-  String get hybridLimits => _v['hybridLimits']!;
+  // S3.11 item 10 — Windows routes in TUN and System Proxy alike
+  String get hybridLimits =>
+      _v[defaultTargetPlatform == TargetPlatform.windows ? 'hybridLimitsWin' : 'hybridLimits']!;
   String get hybridPickTunnel => _v['hybridPickTunnel']!;
   String get hybridFlows => _v['hybridFlows']!;
   String get tunnelAppsLoadFailed => _v['tunnelAppsLoadFailed']!;
@@ -395,6 +411,11 @@ class AppStrings {
   String get secHomeLook => _v['secHomeLook']!;
   String get lookOne => _v['lookOne']!;
   String get lookTwo => _v['lookTwo']!;
+  String get lookThree => _v['lookThree']!;
+  String get swipeToConnect => _v['swipeToConnect']!;
+  String get swipeStop => _v['swipeStop']!;
+  String get swipeDisconnect => _v['swipeDisconnect']!;
+  String get swipeHint => _v['swipeHint']!;
 
   // v4.40 — the display mode (night / light / AUTO — owner round 15)
   String get secThemeMode => _v['secThemeMode']!;
@@ -439,6 +460,11 @@ class AppStrings {
   String get mapUnavailable => _v['mapUnavailable']!;
   String get mapExitUnknown => _v['mapExitUnknown']!;
   String get tunnelAppsNoMatch => _v['tunnelAppsNoMatch']!;
+  String get tunnelAppsModeAllDesc => _v['tunnelAppsModeAllDesc']!;
+  String get tunnelAppsModeAllowDesc => _v['tunnelAppsModeAllowDesc']!;
+  String get tunnelAppsModeDisallowDesc => _v['tunnelAppsModeDisallowDesc']!;
+  String get tunnelAppsChooseHint => _v['tunnelAppsChooseHint']!;
+  String get nat64PrefixActive => _v['nat64PrefixActive']!;
   String get tunnelAppsSelected => _v['tunnelAppsSelected']!;
   String get protoStyleGalleryDesc => _v['protoStyleGalleryDesc']!;
   String get protoStyleTilesDesc => _v['protoStyleTilesDesc']!;
@@ -644,18 +670,30 @@ class AppStrings {
       ProtocolId.psiphonReverse => 'protoWarpOverPsiphon',
       ProtocolId.psiphonOnly => 'protoPsiphon',
       ProtocolId.lantern => 'protoLantern',
+      ProtocolId.lanternChain => 'protoLanternOverWarp',
+      ProtocolId.lanternReverse => 'protoWarpOverLantern',
     };
     return _v[key] ?? _v['protoMasque']!;
   }
 
   static const Map<String, Map<String, String>> _table = {
     'fa': {
+      ..._lhFa,
       ..._shieldFa,
       ..._coreFa,
       ..._a250Fa,
+      ..._proFa,
       ..._sni2Fa,
       ..._sni3Fa,
+      ..._cdnScanFa,
+      ..._protFa,
+      ..._revokeNoticeFa,
+      ..._windowsParityFa,
+      ..._cdFa,
       ..._iapeFa,
+      ..._shadowFa,
+      ..._shadowV4Fa,
+      ..._ahreFa,
       ..._polishFa,
       ..._updFa,
       'offline': 'آفلاین',
@@ -882,6 +920,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com فقط خود همین دامنه را می‌گیرد؛ *.example.com فقط زیردامنه‌ها (مثل www.example.com) را، نه خود example.com.",
       'hybridPriority': "اولویت: برنامه ← دامنهٔ دقیق ← دامنهٔ wildcard (دقیق‌ترین) ← IP/CIDR (کوچک‌ترین محدوده) ← مسیر پیش‌فرض. قانون برنامه بر قوانین دامنه و IP همان برنامه مقدم است.",
       'hybridLimits': "محدودیت‌ها: دامنه از DNS خود تونل تشخیص داده می‌شود؛ برنامه‌هایی که DNS رمزگذاری‌شدهٔ خودشان (DoH/DoT) را دارند یا مستقیم به IP وصل می‌شوند فقط با قانون برنامه یا IP مسیریابی می‌شوند. قوانین IP فقط روی اتصال‌های مستقیم به IP اعمال می‌شوند. اگر تونل انتخاب‌شده در دسترس نباشد، ترافیک آن قانون مسدود می‌شود و هرگز مستقیم نمی‌رود. در این پروتکل‌ها UDP (به‌جز DNS) منتقل نمی‌شود. فقط در حالت «تونل» روی اندروید.",
+      'hybridLimitsWin': "محدودیت‌ها: دامنه از DNS خود تونل تشخیص داده می‌شود؛ برنامه‌هایی که DNS رمزگذاری‌شدهٔ خودشان (DoH/DoT) را دارند یا مستقیم به IP وصل می‌شوند فقط با قانون برنامه یا IP مسیریابی می‌شوند. قوانین IP فقط روی اتصال‌های مستقیم به IP اعمال می‌شوند. اگر تونل انتخاب‌شده در دسترس نباشد، ترافیک آن قانون مسدود می‌شود و هرگز مستقیم نمی‌رود. در این پروتکل‌ها UDP (به‌جز DNS) منتقل نمی‌شود. روی ویندوز در هر دو حالت TUN و پراکسی سیستم.",
       'hybridPickTunnel': "مسیر",
       'hybridFlows': "{n} اتصال",
       'secProtocolMode': 'حالت پروتکل',
@@ -897,7 +936,8 @@ class AppStrings {
       'githubRow': 'مخزن گیت‌هاب',
       'instagramRow': 'اینستاگرام',
       'secNotifications': 'اعلان و رویداد',
-      'notificationsComing': 'اعلان اندروید هنگام اتصال نمایش داده می‌شود و دکمهٔ «قطع اتصال» همان‌جا در دسترس است؛ در دسکتاپ از منوی آیکون سینی سیستم قطع و وصل کنید.',
+      'notificationsWindows': 'هنگام اتصال، منوی آیکون ایتن در سینی سیستم اتصال را قطع و وصل می‌کند؛ هشدارهای سهمیهٔ داده در برنامه و، وقتی ایتن در سینی است، به‌صورت اعلان ویندوز نمایش داده می‌شوند.',
+      'notificationsComing': 'اعلان اندروید هنگام اتصال نمایش داده می‌شود و دکمهٔ «قطع اتصال» همان‌جا در دسترس است.',
       'notificationsRow': 'اعلان اتصال',
       'notificationsOn': 'روشن',
       'secCloseBehavior': 'رفتار دکمهٔ بستن',
@@ -967,6 +1007,11 @@ class AppStrings {
       'secHomeLook': 'نمای صفحهٔ اصلی',
       'lookOne': 'نمای ۱',
       'lookTwo': 'نمای ۲',
+      'lookThree': 'سایفون',
+      'swipeToConnect': 'برای اتصال بکشید',
+      'swipeStop': 'توقف',
+      'swipeDisconnect': 'قطع اتصال',
+      'swipeHint': 'بکشید',
       'secMotion': 'انیمیشن',
       'motionStandard': 'استاندارد',
       'motionSmooth': 'نرم',
@@ -975,7 +1020,7 @@ class AppStrings {
       'animationsOffTitle': 'خاموش کردن همهٔ انیمیشن‌ها',
       'animationsOffDesc': 'همهٔ انیمیشن‌های برنامه فوراً متوقف می‌شوند',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'جلوگیری از نشت ترافیک هنگام قطع اتصال — یکپارچه‌سازی کامل با سیستم‌عامل در گام بعدی',
+      'killSwitchDesc': 'اگر تونل ناگهان قطع شود، تا وقتی AETHONE باز است ترافیک برنامه‌ها مسدود می‌ماند.',
       'secDiagnostics': 'تشخیص خطا',
       'secExitLocation': 'لوکیشن خروجی',
       'psiphonLocationDesc': 'برای حالت‌های سایفون‌خروج اعمال می‌شود؛ «خودکار» یعنی انتخاب خودِ هسته',
@@ -1069,6 +1114,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'سه ستون، کاشی‌های بزرگ',
       'tunnelAppsSelected': '{n} برنامه انتخاب شده',
       'tunnelAppsNoMatch': 'برنامه‌ای پیدا نشد',
+      'tunnelAppsModeAllDesc': 'همهٔ برنامه‌ها از تونل عبور می‌کنند.',
+      'tunnelAppsModeAllowDesc': 'فقط برنامه‌هایی که انتخاب می‌کنید از تونل عبور می‌کنند.',
+      'tunnelAppsModeDisallowDesc': 'همه از تونل عبور می‌کنند، جز برنامه‌هایی که انتخاب می‌کنید.',
+      'tunnelAppsChooseHint': 'برنامه‌ها را انتخاب کنید',
+      'nat64PrefixActive': 'پیشوند دلخواه به‌جای کشور چرخ استفاده می‌شود؛ برای برگشت، خانه را خالی کنید یا کشوری را انتخاب کنید.',
       'protoStyleButton': 'دکمه',
       'protocolCycleHint': 'برای رفتن به پروتکل بعدی لمس کنید',
       'protocolCurrent': 'پروتکل فعلی: {name}',
@@ -1080,12 +1130,22 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — قطع',
     },
     'en': {
+      ..._lhEn,
       ..._shieldEn,
       ..._coreEn,
       ..._a250En,
+      ..._proEn,
       ..._sni2En,
       ..._sni3En,
+      ..._cdnScanEn,
+      ..._protEn,
+      ..._revokeNoticeEn,
+      ..._windowsParityEn,
+      ..._cdEn,
       ..._iapeEn,
+      ..._shadowEn,
+      ..._shadowV4En,
+      ..._ahreEn,
       ..._polishEn,
       ..._updEn,
       'offline': 'Offline',
@@ -1298,6 +1358,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com matches only that exact name; *.example.com matches its subdomains (like www.example.com), not example.com itself.",
       'hybridPriority': "Priority: app → exact domain → wildcard domain (most specific) → IP/CIDR (smallest range) → default route. An app rule beats domain and IP rules for that app.",
       'hybridLimits': "Limits: domains are recognised from the tunnel's own DNS; apps with their own encrypted DNS (DoH/DoT) or that connect straight to an IP are routed only by app or IP rules. IP rules apply only to direct-to-IP connections. If the chosen tunnel is down, that rule's traffic is blocked — it never goes direct. UDP (except DNS) is not carried in these protocols. Tunnel mode on Android only.",
+      'hybridLimitsWin': "Limits: domains are recognised from the tunnel's own DNS; apps with their own encrypted DNS (DoH/DoT) or that connect straight to an IP are routed only by app or IP rules. IP rules apply only to direct-to-IP connections. If the chosen tunnel is down, that rule's traffic is blocked — it never goes direct. UDP (except DNS) is not carried in these protocols. On Windows it applies in both TUN and System Proxy modes.",
       'hybridPickTunnel': "Route",
       'hybridFlows': "{n} connections",
       'secProtocolMode': 'Protocol mode',
@@ -1313,8 +1374,9 @@ class AppStrings {
       'githubRow': 'GitHub repository',
       'instagramRow': 'Instagram',
       'secNotifications': 'Notifications & events',
+      'notificationsWindows': "While connected, the menu of AETHONE's tray icon toggles the connection; data-limit alerts show in the app and, while AETHONE sits in the tray, as Windows notifications.",
       'notificationsComing':
-          "While connected, Android's notification carries a Disconnect action right on it; on the desktop the system-tray menu toggles the connection.",
+          "While connected, Android's notification carries a Disconnect action right on it.",
       'notificationsRow': 'Connection notification',
       'notificationsOn': 'On',
       'secCloseBehavior': 'Close-button behavior',
@@ -1384,6 +1446,11 @@ class AppStrings {
       'secHomeLook': 'Home screen look',
       'lookOne': 'Look 1',
       'lookTwo': 'Look 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Slide to connect',
+      'swipeStop': 'Stop',
+      'swipeDisconnect': 'Disconnect',
+      'swipeHint': 'Slide',
       'secMotion': 'Animation',
       'motionStandard': 'Standard',
       'motionSmooth': 'Smooth',
@@ -1392,7 +1459,7 @@ class AppStrings {
       'animationsOffTitle': 'Turn off all animations',
       'animationsOffDesc': 'Stops every animation in the app instantly',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Stops traffic leaking when the connection drops — full OS integration lands in the next step',
+      'killSwitchDesc': 'If the tunnel drops unexpectedly, app traffic stays blocked while AETHONE runs.',
       'secDiagnostics': 'Diagnostics',
       'secExitLocation': 'Exit location',
       'psiphonLocationDesc': 'Applies to the psiphon-exit modes; Auto means the core’s own choice',
@@ -1486,6 +1553,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Three columns, large tiles',
       'tunnelAppsSelected': '{n} selected',
       'tunnelAppsNoMatch': 'No app matches',
+      'tunnelAppsModeAllDesc': 'Every app goes through the tunnel.',
+      'tunnelAppsModeAllowDesc': 'Only the apps you pick go through the tunnel.',
+      'tunnelAppsModeDisallowDesc': 'Everything goes through the tunnel except the apps you pick.',
+      'tunnelAppsChooseHint': 'Pick apps',
+      'nat64PrefixActive': 'Your prefixes are used instead of the wheel\'s country; clear the field or pick a country to go back.',
       'protoStyleButton': 'Button',
       'protocolCycleHint': 'Tap to switch to the next protocol',
       'protocolCurrent': 'Current protocol: {name}',
@@ -1497,12 +1569,22 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — disconnected',
     },
     'ru': {
+      ..._lhRu,
       ..._shieldRu,
       ..._coreRu,
       ..._a250Ru,
+      ..._proRu,
       ..._sni2Ru,
       ..._sni3Ru,
+      ..._cdnScanRu,
+      ..._protRu,
+      ..._revokeNoticeRu,
+      ..._windowsParityRu,
+      ..._cdRu,
       ..._iapeRu,
+      ..._shadowRu,
+      ..._shadowV4Ru,
+      ..._ahreRu,
       ..._polishRu,
       ..._updRu,
       'offline': 'Офлайн',
@@ -1712,6 +1794,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com — только это имя; *.example.com — только поддомены (www.example.com), но не сам example.com.",
       'hybridPriority': "Приоритет: приложение → точный домен → wildcard (самый точный) → IP/CIDR (самый узкий) → маршрут по умолчанию.",
       'hybridLimits': "Ограничения: домены определяются по DNS туннеля; приложения со своим шифрованным DNS (DoH/DoT) или прямым подключением к IP маршрутизируются только правилами приложений или IP. Правила IP действуют только для прямых подключений к IP. Если выбранный туннель недоступен, трафик правила блокируется и никогда не идёт напрямую. UDP (кроме DNS) не передаётся. Только режим туннеля на Android.",
+      'hybridLimitsWin': "Ограничения: домены определяются по DNS туннеля; приложения со своим шифрованным DNS (DoH/DoT) или прямым подключением к IP маршрутизируются только правилами приложений или IP. Правила IP действуют только для прямых подключений к IP. Если выбранный туннель недоступен, трафик правила блокируется и никогда не идёт напрямую. UDP (кроме DNS) не передаётся. В Windows действует в режимах TUN и системного прокси.",
       'hybridPickTunnel': "Маршрут",
       'hybridFlows': "{n} соединений",
       'secProtocolMode': 'Режим протокола',
@@ -1727,7 +1810,8 @@ class AppStrings {
       'githubRow': 'Репозиторий GitHub',
       'instagramRow': 'Instagram',
       'secNotifications': 'Уведомления и события',
-      'notificationsComing': 'Во время подключения уведомление Android несёт действие «Отключить» прямо в себе; на десктопе соединением управляет меню значка в трее.',
+      'notificationsWindows': 'Во время подключения меню значка AETHONE в трее включает и отключает соединение; предупреждения о лимитах данных показываются в приложении, а когда AETHONE свёрнут в трей — как уведомления Windows.',
+      'notificationsComing': 'Во время подключения уведомление Android несёт действие «Отключить» прямо в себе.',
       'notificationsRow': 'Уведомление о подключении',
       'notificationsOn': 'Вкл',
       'secCloseBehavior': 'Поведение кнопки закрытия',
@@ -1797,6 +1881,11 @@ class AppStrings {
       'secHomeLook': 'Вид главного экрана',
       'lookOne': 'Вид 1',
       'lookTwo': 'Вид 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Сдвиньте для подключения',
+      'swipeStop': 'Стоп',
+      'swipeDisconnect': 'Отключить',
+      'swipeHint': 'Сдвиньте',
       'secMotion': 'Анимация',
       'motionStandard': 'Стандартная',
       'motionSmooth': 'Плавная',
@@ -1805,7 +1894,7 @@ class AppStrings {
       'animationsOffTitle': 'Отключить все анимации',
       'animationsOffDesc': 'Мгновенно останавливает все анимации приложения',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Не пропускает трафик при разрыве — полная интеграция с ОС в следующем шаге',
+      'killSwitchDesc': 'При внезапном разрыве туннеля трафик приложений блокируется, пока AETHONE работает.',
       'secDiagnostics': 'Диагностика',
       'secExitLocation': 'Локация выхода',
       'psiphonLocationDesc': 'Действует в режимах выхода через Psiphon; «Авто» — выбор самого ядра',
@@ -1899,6 +1988,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Три столбца, крупные плитки',
       'tunnelAppsSelected': 'Выбрано: {n}',
       'tunnelAppsNoMatch': 'Приложения не найдены',
+      'tunnelAppsModeAllDesc': 'Все приложения идут через туннель.',
+      'tunnelAppsModeAllowDesc': 'Через туннель идут только выбранные приложения.',
+      'tunnelAppsModeDisallowDesc': 'Через туннель идёт всё, кроме выбранных приложений.',
+      'tunnelAppsChooseHint': 'Выберите приложения',
+      'nat64PrefixActive': 'Вместо страны на колесе используются ваши префиксы; очистите поле или выберите страну, чтобы вернуться.',
       'protoStyleButton': 'Кнопка',
       'protocolCycleHint': 'Нажмите, чтобы переключиться на следующий протокол',
       'protocolCurrent': 'Текущий протокол: {name}',
@@ -1910,12 +2004,22 @@ class AppStrings {
       'trayTipDisconnected': 'AETHONE — отключено',
     },
     'zh': {
+      ..._lhZh,
       ..._shieldZh,
       ..._coreZh,
       ..._a250Zh,
+      ..._proZh,
       ..._sni2Zh,
       ..._sni3Zh,
+      ..._cdnScanZh,
+      ..._protZh,
+      ..._revokeNoticeZh,
+      ..._windowsParityZh,
+      ..._cdZh,
       ..._iapeZh,
+      ..._shadowZh,
+      ..._shadowV4Zh,
+      ..._ahreZh,
       ..._polishZh,
       ..._updZh,
       'offline': '离线',
@@ -2125,6 +2229,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com 只匹配该名称本身；*.example.com 只匹配子域名（如 www.example.com），不含 example.com 本身。",
       'hybridPriority': "优先级：应用 → 精确域名 → 通配域名（最具体）→ IP/CIDR（最小范围）→ 默认路由。",
       'hybridLimits': "限制：域名通过隧道自身的 DNS 识别；使用自带加密 DNS（DoH/DoT）或直连 IP 的应用只能按应用或 IP 规则路由。IP 规则仅作用于直连 IP 的连接。所选隧道不可用时，该规则的流量会被阻止，绝不直连。这些协议不传输 UDP（DNS 除外）。仅限 Android 隧道模式。",
+      'hybridLimitsWin': "限制：域名通过隧道自身的 DNS 识别；使用自带加密 DNS（DoH/DoT）或直连 IP 的应用只能按应用或 IP 规则路由。IP 规则仅作用于直连 IP 的连接。所选隧道不可用时，该规则的流量会被阻止，绝不直连。这些协议不传输 UDP（DNS 除外）。在 Windows 上适用于 TUN 和系统代理两种模式。",
       'hybridPickTunnel': "路由",
       'hybridFlows': "{n} 个连接",
       'secProtocolMode': '协议模式',
@@ -2140,7 +2245,8 @@ class AppStrings {
       'githubRow': 'GitHub 仓库',
       'instagramRow': 'Instagram',
       'secNotifications': '通知与事件',
-      'notificationsComing': '连接时，Android 通知栏内即带有「断开连接」按钮；桌面端可通过系统托盘菜单切换连接。',
+      'notificationsWindows': '连接时，可通过 AETHONE 系统托盘图标的菜单切换连接；流量限额提醒显示在应用内，AETHONE 位于托盘时以 Windows 通知显示。',
+      'notificationsComing': '连接时，Android 通知栏内即带有「断开连接」按钮。',
       'notificationsRow': '连接通知',
       'notificationsOn': '开启',
       'secCloseBehavior': '关闭按钮行为',
@@ -2210,6 +2316,11 @@ class AppStrings {
       'secHomeLook': '主屏样式',
       'lookOne': '样式一',
       'lookTwo': '样式二',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': '滑动以连接',
+      'swipeStop': '停止',
+      'swipeDisconnect': '断开连接',
+      'swipeHint': '滑动',
       'secMotion': '动画',
       'motionStandard': '标准',
       'motionSmooth': '柔和',
@@ -2218,7 +2329,7 @@ class AppStrings {
       'animationsOffTitle': '关闭所有动画',
       'animationsOffDesc': '立即停止应用中的所有动画',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': '断线时防止流量泄漏 — 与操作系统的完整集成在下一步实现',
+      'killSwitchDesc': '隧道意外断开时，在 AETHONE 运行期间应用流量保持阻止。',
       'secDiagnostics': '诊断',
       'secExitLocation': '出口位置',
       'psiphonLocationDesc': '作用于 Psiphon 出口模式；「自动」即内核自行选择',
@@ -2312,6 +2423,11 @@ class AppStrings {
       'protoStyleGalleryDesc': '三列，大卡片',
       'tunnelAppsSelected': '已选择 {n} 个',
       'tunnelAppsNoMatch': '没有匹配的应用',
+      'tunnelAppsModeAllDesc': '所有应用都通过隧道。',
+      'tunnelAppsModeAllowDesc': '只有你选择的应用通过隧道。',
+      'tunnelAppsModeDisallowDesc': '除你选择的应用外，全部通过隧道。',
+      'tunnelAppsChooseHint': '选择应用',
+      'nat64PrefixActive': '正在使用你的前缀代替转轮上的国家；清空此栏或选择一个国家即可恢复。',
       'protoStyleButton': '按钮',
       'protocolCycleHint': '轻点切换到下一个协议',
       'protocolCurrent': '当前协议：{name}',
@@ -2329,12 +2445,22 @@ class AppStrings {
     // stays 'en' (flutter_localizations ships no tk) while AppStrings
     // resolves tk natively now.
     'tk': {
+      ..._lhTk,
       ..._shieldTk,
       ..._coreTk,
       ..._a250Tk,
+      ..._proTk,
       ..._sni2Tk,
       ..._sni3Tk,
+      ..._cdnScanTk,
+      ..._protTk,
+      ..._revokeNoticeTk,
+      ..._windowsParityTk,
+      ..._cdTk,
       ..._iapeTk,
+      ..._shadowTk,
+      ..._shadowV4Tk,
+      ..._ahreTk,
       ..._polishTk,
       ..._updTk,
       'offline': 'Oflaýn',
@@ -2547,6 +2673,7 @@ class AppStrings {
       'hybridWildcardNote': "example.com diňe şol ady; *.example.com diňe subdomenleri (www.example.com) tutýar, example.com-yň özüni däl.",
       'hybridPriority': "Ileri tutma: programma → takyk domen → wildcard → IP/CIDR → esasy ugur.",
       'hybridLimits': "Çäkler: domenler tuneliň öz DNS-i arkaly tanalýar; öz şifrlenen DNS-i (DoH/DoT) bar ýa-da göni IP-ä birikýän programmalar diňe programma ýa-da IP düzgünleri bilen ugrukdyrylýar. Saýlanan tunel elýeterli bolmasa, düzgüniň traffigi petiklenýär we hiç haçan göni gitmeýär. Bu protokollarda UDP (DNS-den başga) geçirilmeýär. Diňe Android-da tunel tertibi.",
+      'hybridLimitsWin': "Çäkler: domenler tuneliň öz DNS-i arkaly tanalýar; öz şifrlenen DNS-i (DoH/DoT) bar ýa-da göni IP-ä birikýän programmalar diňe programma ýa-da IP düzgünleri bilen ugrukdyrylýar. Saýlanan tunel elýeterli bolmasa, düzgüniň traffigi petiklenýär we hiç haçan göni gitmeýär. Bu protokollarda UDP (DNS-den başga) geçirilmeýär. Windows-da TUN we ulgam proksi tertipleriniň ikisinde-de işleýär.",
       'hybridPickTunnel': "Ugur",
       'hybridFlows': "{n} birikme",
       'secProtocolMode': 'Protokol režimi',
@@ -2563,7 +2690,8 @@ class AppStrings {
       'githubRow': 'GitHub repozitoriýasy',
       'instagramRow': 'Instagram',
       'secNotifications': 'Bildirişler we wakalar',
-      'notificationsComing': 'Birikdirilen wagty Android-iň bildirişinda «Birikmegi kes» düwmesi bar; iş stolynda sistema treý menyusy birikmäni dolandyrýar.',
+      'notificationsWindows': 'Birikdirilen wagty AETHONE-iň treý nyşanynyň menýusy birikmäni açýar we ýapýar; maglumat çägi duýduryşlary programmada, AETHONE treýde bolanda bolsa Windows bildirişi hökmünde görkezilýär.',
+      'notificationsComing': 'Birikdirilen wagty Android-iň bildirişinda «Birikmegi kes» düwmesi bar.',
       'notificationsRow': 'Birikme bildirişi',
       'notificationsOn': 'Açyk',
       'secCloseBehavior': 'Ýapma düwmesiniň hereketi',
@@ -2633,6 +2761,11 @@ class AppStrings {
       'secHomeLook': 'Esasy ekranyň görnüşi',
       'lookOne': 'Görnüş 1',
       'lookTwo': 'Görnüş 2',
+      'lookThree': 'Psiphon',
+      'swipeToConnect': 'Birikmek üçin süýşüriň',
+      'swipeStop': 'Bes et',
+      'swipeDisconnect': 'Birikmäni kes',
+      'swipeHint': 'Süýşüriň',
       'secMotion': 'Animasiýa',
       'motionStandard': 'Standart',
       'motionSmooth': 'Ýumşak',
@@ -2641,7 +2774,7 @@ class AppStrings {
       'animationsOffTitle': 'Ähli animasiýalary öçür',
       'animationsOffDesc': 'Programmadaky ähli animasiýalary derrew bes edýär',
       'secKillSwitch': 'Kill Switch',
-      'killSwitchDesc': 'Birikme ýykylanda trafigiň sizmegini bes edýär — ulgam bilen doly birleşdiriş indiki ädimde',
+      'killSwitchDesc': 'Tunel garaşylmadyk kesilse, AETHONE işleýärkä programmalaryň trafigi petikli galýar.',
       'secDiagnostics': 'Diagnostika',
       'secExitLocation': 'Çykyş ýeri',
       'psiphonLocationDesc': 'Psiphon-çykyş režimlerine degişlidir; Awtomatiki — çekirdegiň öz saýlawy',
@@ -2735,6 +2868,11 @@ class AppStrings {
       'protoStyleGalleryDesc': 'Üç sütün, uly kaşylar',
       'tunnelAppsSelected': '{n} saýlandy',
       'tunnelAppsNoMatch': 'Gabat gelýän programma ýok',
+      'tunnelAppsModeAllDesc': 'Ähli programmalar tunelden geçýär.',
+      'tunnelAppsModeAllowDesc': 'Diňe saýlan programmalaryňyz tunelden geçýär.',
+      'tunnelAppsModeDisallowDesc': 'Saýlan programmalaryňyzdan başga hemme zat tunelden geçýär.',
+      'tunnelAppsChooseHint': 'Programmalary saýlaň',
+      'nat64PrefixActive': 'Çarhdaky ýurduň ýerine siziň prefiksleriňiz ulanylýar; yzyna gaýtmak üçin meýdany arassalaň ýa-da ýurt saýlaň.',
       'protoStyleButton': 'Düwme',
       'protocolCycleHint': 'Indiki protokola geçmek üçin basyň',
       'protocolCurrent': 'Häzirki protokol: {name}',

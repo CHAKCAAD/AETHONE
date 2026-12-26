@@ -99,7 +99,11 @@ class AppearanceSettingsPage extends StatelessWidget {
             for (final l in HomeLook.values)
               PreviewOption(
                 value: l,
-                label: l == HomeLook.one ? strings.lookOne : strings.lookTwo,
+                label: switch (l) {
+                  HomeLook.one => strings.lookOne,
+                  HomeLook.two => strings.lookTwo,
+                  HomeLook.psiphon => strings.lookThree,
+                },
                 preview: (u) => HomeLookStylePreview(look: l, u: u),
               ),
           ],
@@ -180,6 +184,25 @@ class AppearanceSettingsPage extends StatelessWidget {
                 onChanged: (off) => store.setAnimationsEnabled(!off),
               ),
             ],
+          ),
+        ),
+
+        // ---- 7. Connection details (S3.10 item 8 — moved here from
+        // General: how the connected home presents the session) ----
+        SizedBox(height: 24 * s),
+        SubSectionHeading(
+          icon: AppAssets.iconInformationCircle,
+          title: strings.cdTitle,
+        ),
+        const SubSectionGap.headingToCard(),
+        SubSectionCard(
+          child: SettingToggleRow(
+            keyId: 'connection-details-on-connect',
+            icon: AppAssets.iconInformationCircle,
+            title: strings.cdAutoShowTitle,
+            description: strings.cdAutoShowDesc,
+            value: store.showConnectionDetailsOnConnect,
+            onChanged: store.setShowConnectionDetailsOnConnect,
           ),
         ),
       ],

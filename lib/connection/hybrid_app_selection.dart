@@ -12,6 +12,8 @@
 /// | psiphonReverse (WOP)  | Psiphon → WARP :1819   | Psiphon :1821              |
 /// | torChain (TOW)        | WARP → Tor     :1820   | WARP    :1819              |
 /// | torReverse (WOT)      | Tor → WARP     :1819   | Tor     :1820              |
+/// | lanternChain (LOW)    | WARP → Lantern :1822   | WARP    :1819              |
+/// | lanternReverse (WOL)  | Lantern → WARP :1819   | Lantern :1822              |
 ///
 /// «Choosing an app» = an ENABLED app rule of that package on the second
 /// route — exactly the rule the old per-app route picker wrote when the
@@ -33,13 +35,16 @@ import '../core/app_assets.dart';
 import 'hybrid_routing.dart';
 
 abstract final class HybridAppSelection {
-  /// The four hybrid protocols, in the order the settings show them
-  /// (the Psiphon pair, then the Tor pair; chain before reverse).
+  /// The six hybrid protocols, in the order the settings show them
+  /// (the Psiphon pair, the Tor pair, then — v1.2 — the Lantern pair;
+  /// chain before reverse).
   static const List<ProtocolId> profiles = [
     ProtocolId.psiphonChain,
     ProtocolId.psiphonReverse,
     ProtocolId.torChain,
     ProtocolId.torReverse,
+    ProtocolId.lanternChain,
+    ProtocolId.lanternReverse,
   ];
 
   /// The protocol's main route — the one every app takes by default.

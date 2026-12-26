@@ -423,8 +423,8 @@ void main() {
       await tester.pump();
       engine.emit(const EngineStateChanged(VpnState.connected));
       await tester.pump();
-      // The burst is IN FLIGHT right after the edge (SILK: 950 × 1.5 =
-      // 1425 ms — the round-24 tempo stretch) — the spark field paints
+      // The burst is IN FLIGHT right after the edge (SILK: 950 × 2.4 =
+      // 2280 ms — the S3.10 tempo stretch) — the spark field paints
       // behind the button.
       expect(
         find.descendant(
@@ -437,7 +437,9 @@ void main() {
       // ... and it runs out. (Round 24 — look 1's connected logo BOBS
       // forever now, so the clear-ride uses BOUNDED pumps, not
       // pumpAndSettle: the one-shot's 1425 ms + a settle frame.)
-      await tester.pump(const Duration(milliseconds: 1600));
+      // S3.10 item 17 — the burst lives longer now (SILK 950 × 2.4 =
+      // 2280 ms); ride past it.
+      await tester.pump(const Duration(milliseconds: 2400));
       await tester.pump(const Duration(milliseconds: 50));
       expect(
         find.descendant(

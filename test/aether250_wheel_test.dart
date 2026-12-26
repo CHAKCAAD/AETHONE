@@ -51,8 +51,12 @@ void main() {
     test('locked on HTTP/2, and on HTTP/3 unless the mode is country', () {
       final store = ConnectionStore(engine: _Engine());
       expect(store.selectedProtocol, ProtocolId.masque);
-      // 1.0.5 — the fresh default is HTTP/3 (handshake still «off»).
-      expect(store.coreSettings.h2Transport, isFalse);
+      // S3.11 item 4 — the fresh default is HTTP/2 → locked (needs H3)
+      expect(store.coreSettings.h2Transport, isTrue);
+      expect(store.wheelSelectable, isFalse);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsHttp3);
+
+      store.updateCore((c) => c.h2Transport = false);
       expect(store.wheelSelectable, isFalse);
       expect(store.masqueWheelLock, MasqueWheelLock.needsCountryMode);
 
@@ -96,6 +100,8 @@ void main() {
     test('MIM follows the MASQUE wheel rule exactly', () {
       final store = ConnectionStore(engine: _Engine());
       store.selectProtocol(ProtocolId.mim);
+      // S3.11: the default is HTTP/2 → pick HTTP/3 (the user's choice)
+      store.updateCore((c) => c.h2Transport = false);
       // HTTP/3 but «handshake via» off → locked
       expect(store.wheelSelectable, isFalse);
       store.updateCore((c) => c.handshakeViaMode = HandshakeViaMode.country);

@@ -65,6 +65,23 @@ std::vector<std::string> PacDirectSuffixes();
 // connection), forwarding every request to the core's SOCKS5 listener at
 // `corePort` with the client's own target (names stay names). Idempotent;
 // a second start re-targets. Resets its byte counters on a fresh start.
+// Phase 2 — Traffic Analytics hook for the system-proxy front: called on
+// the request's own thread with byte DELTAS (app = the attributed exe path,
+// "" unknown; route = the policy tunnel id or "direct"; newFlow on the
+// first report of a request). nullptr = no metering (and no extra owner
+// lookups).
+using FrontMeterFn = void (*)(const std::string& app, const std::string& route,
+                              const std::string& domain, uint64_t up, uint64_t down,
+                              bool newFlow);
+void SetFrontMeter(FrontMeterFn fn);
+// SDM S3.5 — the data-quota check of the front: asked once per request
+// (CONNECT / absolute-form / SOCKS5) with the client's loopback port and the
+// front's port, BEFORE any routing decision or dial; true = refuse the
+// request (the client gets the front's normal failure answer). nullptr =
+// no check (and no extra owner lookup).
+using FrontQuotaFn = bool (*)(uint16_t clientPort, uint16_t serverPort);
+void SetFrontQuota(FrontQuotaFn fn);
+
 int ProxyFrontStart(int corePort, std::string* err);
 // Round 32 routing (Iran profile): the routing area's rules text (the
 // country profile + the user's [direct] list, proxy_text.h ParseRouteRules).
@@ -81,6 +98,12 @@ void ProxyFrontCounters(int64_t* up, int64_t* down);
 // ---- bypass relay ----
 // Starts the loopback SOCKS5 relay (idempotent). Returns its port, or 0 with
 // *err set.
+// Kill Switch: while on, the bypass relay accepts only this process's own
+// clients (zeptun's in-process direct dials); others are closed at accept.
+void SetRelayOwnProcessOnly(bool on);
+// Kill Switch stage 2 — the Wintun adapter's LUID (the fixed kTunGuid),
+// 0 when the adapter is not present.
+uint64_t TunAdapterLuid();
 int BypassRelayStart(std::string* err);
 void BypassRelayStop();
 int BypassRelayPort();

@@ -12,6 +12,7 @@ import '../../../core/design_tokens.dart';
 import '../../../core/motion.dart';
 import '../../../l10n/app_strings.dart';
 import 'settings_screen.dart';
+import 'protection_section.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
 
@@ -47,6 +48,10 @@ class SecuritySettingsPage extends StatelessWidget {
           ),
         ),
 
+        // ---- Security Phase 1: what is really enforced (Android) ----
+        SizedBox(height: 16 * s),
+        ProtectionSection(killSwitch: store.killSwitch),
+
         // ---- Section: diagnostics ----
         SizedBox(height: 24 * s),
         SubSectionHeading(
@@ -66,6 +71,7 @@ class SecuritySettingsPage extends StatelessWidget {
                 style: store.effectiveMotionStyle(context),
                 builder: (_) => CoreLogPage(
                   style: store.effectiveMotionStyle(context),
+                  store: store,
                 ),
               ),
             ),

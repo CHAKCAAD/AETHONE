@@ -361,7 +361,7 @@ void main() {
         // only its hybrid protocol tiles are checked)
         await tester.pumpWidget(_booth(RoutingSettingsPage(store: h.store), locale: locale));
         await tester.pump(const Duration(milliseconds: 600));
-        expect(find.byType(HxProfileTile), findsNWidgets(4));
+        expect(find.byType(HxProfileTile), findsNWidgets(6)); // v1.2: + the Lantern pair
         expect(_missingGlyphs(tester, font, within: find.byType(HxProfileTile)), isEmpty);
 
         // the app picker
@@ -509,8 +509,9 @@ void main() {
           final store = ConnectionStore(engine: EngineNotWiredAdapter());
           store.selectedProtocol = ProtocolId.psiphonChain;
           store.hybridRules = _seed();
-          // open on the LAST chip (the one furthest from the row's start)
-          await tester.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.torReverse), locale: locale));
+          // open on the LAST chip (the one furthest from the row's start;
+          // v1.2 — the Lantern pair now closes the row)
+          await tester.pumpWidget(_booth(HybridRoutingPage(store: store, profile: ProtocolId.lanternReverse), locale: locale));
           await tester.pumpAndSettle();
           final scroll = tester.state<ScrollableState>(find.descendant(
               of: find.byKey(const ValueKey('hx-switcher-scroll')), matching: find.byType(Scrollable)));
@@ -519,17 +520,25 @@ void main() {
           }
           expect(scroll.position.axisDirection,
               locale == 'fa' ? AxisDirection.left : AxisDirection.right, reason: 'row follows the reading direction');
-          expectInView(tester, ProtocolId.torReverse, 'on open');
+          expectInView(tester, ProtocolId.lanternReverse, 'on open');
           final top = tester.getTopLeft(find.byKey(const ValueKey('hx-switcher-scroll'))).dy;
 
-          // a real tap on a neighbour chip
-          await tester.tap(find.byKey(const ValueKey('hybrid-switch-torChain')), warnIfMissed: false);
+          // a real tap on a neighbour chip, on the part of it the row shows
+          // (with six chips the long English neighbour can sit half outside)
+          {
+            final v = viewport(tester);
+            final c = chip(tester, ProtocolId.lanternChain);
+            final l = c.left < v.left ? v.left : c.left;
+            final r = c.right > v.right ? v.right : c.right;
+            expect(r - l, greaterThan(24), reason: 'the neighbour chip is reachable on screen');
+            await tester.tapAt(Offset((l + r) / 2, c.center.dy));
+          }
           await tester.pumpAndSettle();
-          expect(tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).editing, ProtocolId.torChain);
-          expectInView(tester, ProtocolId.torChain, 'after tapping torChain');
+          expect(tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).editing, ProtocolId.lanternChain);
+          expectInView(tester, ProtocolId.lanternChain, 'after tapping lanternChain');
 
           // then every protocol in turn, through the switcher's own callback
-          for (final p in [ProtocolId.psiphonChain, ProtocolId.torReverse, ProtocolId.psiphonReverse]) {
+          for (final p in [ProtocolId.psiphonChain, ProtocolId.torReverse, ProtocolId.lanternReverse, ProtocolId.torChain, ProtocolId.psiphonReverse]) {
             tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).onSelect(p);
             await tester.pumpAndSettle();
             expect(tester.widget<HxProfileSwitcher>(find.byType(HxProfileSwitcher)).editing, p);

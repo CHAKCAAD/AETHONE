@@ -34,6 +34,7 @@ import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class SniSettingsPage extends StatefulWidget {
   const SniSettingsPage({
@@ -124,15 +125,7 @@ class _SniSettingsPageState extends State<SniSettingsPage> {
   CoreSettings get _core => widget.store.coreSettings;
 
   void _snack(String text) {
-    final m = ScaffoldMessenger.maybeOf(context);
-    m?.hideCurrentSnackBar();
-    m?.showSnackBar(
-      SnackBar(
-        content: Text(text, style: const TextStyle(fontFamily: 'IRANYekanX')),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    AppMessage.show(context, text);
   }
 
   void _toggle(String host, AppStrings t) {

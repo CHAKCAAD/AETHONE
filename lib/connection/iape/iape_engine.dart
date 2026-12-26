@@ -58,6 +58,24 @@ enum IapeReason {
   exploring,
 }
 
+/// Shadow Mode v2 (docs/shadow-mode.md §14.6) — WEAK external evidence for
+/// ONE plan. IAPE does not depend on Shadow: any source implementing this
+/// may be passed. An observation is a success share [p] worth [weight]
+/// pseudo-attempts; it is folded into the success posterior next to the
+/// prior (strength 2) and the real attempts (weight 1 each), capped at
+/// [maxWeight] — real experience always dominates. Never persisted.
+abstract interface class IapeExternalEvidence {
+  /// The network the evidence was measured on (IAPE's context key).
+  String get networkKey;
+
+  /// The observation for [c], or null.
+  ({double p, double weight})? observe(IapeCandidate c);
+
+  /// A fresh verdict that the NETWORK (not a protocol) failed: switching
+  /// protocols cannot help, so a degraded session retries the same one.
+  bool get networkWide;
+}
+
 class IapeWeights {
   const IapeWeights({
     required this.success,
@@ -123,8 +141,14 @@ class IapePlanEntry {
 }
 
 class IapePlan {
-  const IapePlan(this.entries, this.reason, this.context, this.decisionTime);
+  const IapePlan(this.entries, this.reason, this.context, this.decisionTime,
+      {this.budget = const Duration(seconds: 240)});
   final List<IapePlanEntry> entries;
+
+  /// Overall connection budget for the whole walk: an attempt's window is
+  /// clamped to what is left, and the walk stops when less than the next
+  /// candidate's floor remains.
+  final Duration budget;
   final IapeReason reason;
   final NetworkContext context;
 
@@ -157,7 +181,21 @@ class IapeTuning {
     this.switchWindow = const Duration(minutes: 10),
     this.maxSwitchesInWindow = 3,
     this.hysteresis = 0.12,
+    this.overallBudget = const Duration(seconds: 240),
+    this.slowFloor = const Duration(seconds: 30),
+    this.goodSuccessP = 0.7,
   });
+
+  /// Whole-walk budget (IapePlan.budget).
+  final Duration overallBudget;
+
+  /// A candidate whose family floor is at least this (Lantern's 30–120 s
+  /// cold start) is "slow": it is deferred behind faster candidates that
+  /// have good history here.
+  final Duration slowFloor;
+
+  /// "Good history": local evidence ≥ 2 (one success is not proof) and P(success) ≥ this.
+  final double goodSuccessP;
 
   final Duration halfLife;
   final int breakerThreshold;
@@ -209,6 +247,10 @@ class IntelligentProtocolEngine {
 
   final List<int> _recentSwitches = [];
 
+  /// docs §16 — `AETHONE_AHRE_HARDENING` (default on); off = v3 exactly.
+  static const bool _hardening =
+      bool.fromEnvironment('AETHONE_AHRE_HARDENING', defaultValue: true);
+
   int get _nowMs => _now().millisecondsSinceEpoch;
 
   IapeCandidate? candidateByKey(String key) {
@@ -237,7 +279,11 @@ class IntelligentProtocolEngine {
     return _View(local, cls, glob);
   }
 
-  IapeScore score(NetworkContext ctx, IapeCandidate cand, {double totalN = 0}) {
+  /// Cap on the pseudo-attempts one external observation may add.
+  static const double maxExternalWeight = 0.5;
+
+  IapeScore score(NetworkContext ctx, IapeCandidate cand,
+      {double totalN = 0, IapeExternalEvidence? external}) {
     final v = _view(ctx, cand);
     final w = IapeWeights.of(policy);
     final nowMs = _nowMs;
@@ -246,7 +292,16 @@ class IntelligentProtocolEngine {
     final priorP = v.broaderSuccessP() ?? 0.6;
     const priorStrength = 2.0;
     final ls = v.local?.successes ?? 0, lf = v.local?.failures ?? 0;
-    final successP = (ls + priorStrength * priorP) / (ls + lf + priorStrength);
+    // Shadow v2: a weak observation of THIS network only.
+    final ext = external != null && external.networkKey == ctx.key
+        ? external.observe(cand)
+        : null;
+    final xw = ext == null
+        ? 0.0
+        : ext.weight.clamp(0.0, maxExternalWeight).toDouble();
+    final xp = ext == null ? 0.0 : ext.p.clamp(0.0, 1.0).toDouble();
+    final successP = (ls + priorStrength * priorP + xw * xp) /
+        (ls + lf + priorStrength + xw);
 
     double? pick(double? Function(ProtocolStats s) f) => v.blend(f);
 
@@ -315,14 +370,24 @@ class IntelligentProtocolEngine {
   /// The ordered plan for a connect on [ctx]. [demote] puts one
   /// candidate (the one that just failed/dropped) right behind the best
   /// alternative.
-  IapePlan plan(NetworkContext ctx, {List<IapeCandidate>? only, String? demote}) {
+  /// [external] (Shadow v2): weak evidence for this plan only. It never
+  /// changes the COLD-START ladder (no history anywhere): with every other
+  /// candidate neutral, any nudge would reorder the whole ladder by its
+  /// energy priors instead of by evidence.
+  IapePlan plan(NetworkContext ctx,
+      {List<IapeCandidate>? only,
+      String? demote,
+      IapeExternalEvidence? external}) {
     final sw = Stopwatch()..start();
     final pool = only ?? candidates;
     final ctxStats = store.contexts[ctx.key];
     final totalN = ctxStats == null
         ? 0.0
         : ctxStats.protocols.values.fold<double>(0, (a, s) => a + s.evidence);
-    final scored = [for (final c in pool) score(ctx, c, totalN: totalN)];
+    final scored = [
+      for (final c in pool)
+        score(ctx, c, totalN: totalN, external: external),
+    ];
     final anyHistory = scored.any((s) =>
         _view(ctx, s.candidate).sum((x) => x.evidence) > 0);
 
@@ -367,12 +432,50 @@ class IntelligentProtocolEngine {
       reason = IapeReason.exploring;
     }
 
-    final entries = [
+    final entries = _scheduleSlow(ctx, [
       for (final s in scored)
         IapePlanEntry(s.candidate, timeoutFor(ctx, s.candidate), s),
-    ];
+    ]);
     sw.stop();
-    return IapePlan(entries, reason, ctx, sw.elapsed);
+    return IapePlan(entries, reason, ctx, sw.elapsed,
+        budget: tuning.overallBudget);
+  }
+
+  bool _isSlow(IapeCandidate c) =>
+      (_timeouts[c.key] ?? const IapeTimeouts()).floor >= tuning.slowFloor;
+
+  bool _viable(IapeScore s) => !s.breakerOpen && !s.demotedByWire;
+
+  bool _good(IapeScore s) =>
+      _viable(s) && s.localEvidence >= 2 && s.successP >= tuning.goodSuccessP;
+
+  /// Lantern scheduling (phase 2): a slow candidate keeps its history rank
+  /// unless a FASTER candidate with good local history sits behind it —
+  /// then it moves behind every such candidate. When it is the only
+  /// viable candidate left it gets its family ceiling (the full cold
+  /// start), not its learned window.
+  List<IapePlanEntry> _scheduleSlow(
+      NetworkContext ctx, List<IapePlanEntry> entries) {
+    final out = [...entries];
+    for (final slow in entries.where((e) => _isSlow(e.candidate))) {
+      final i = out.indexOf(slow);
+      var lastGood = -1;
+      for (var j = i + 1; j < out.length; j++) {
+        if (!_isSlow(out[j].candidate) && _good(out[j].score)) lastGood = j;
+      }
+      if (lastGood > i) {
+        out
+          ..removeAt(i)
+          ..insert(lastGood, slow);
+      }
+    }
+    final viable = out.where((e) => _viable(e.score)).toList();
+    if (viable.length == 1 && _isSlow(viable.single.candidate)) {
+      final e = viable.single;
+      final t = _timeouts[e.candidate.key] ?? const IapeTimeouts();
+      out[out.indexOf(e)] = IapePlanEntry(e.candidate, t.ceiling, e.score);
+    }
+    return out;
   }
 
   /// Adaptive per-candidate window: mean + 4·MAD + 3 s of its OWN connect
@@ -470,6 +573,16 @@ class IntelligentProtocolEngine {
 
   /// A finished session's real measurements (all optional — only what
   /// was actually observed is passed).
+  ///
+  /// Phase 1.2 × IAPE finalization (decision 3) — [endedByRevoke]: a
+  /// session that ended because Android took the VPN away (another VPN,
+  /// Settings › Disconnect, consent gone) is NOT a learning sample at all:
+  /// none of its length, drops, ping, throughput, CPU or recovery time
+  /// reaches the store (ranking, success-p, breaker, scorecard and every
+  /// adaptive weight read only the store). Its measurements belong to the
+  /// diagnostics ([IapeDiagnostics.revokedSession]). The adapter never
+  /// passes such a session here; this guard keeps the boundary in the
+  /// engine itself too.
   void recordSession(
     NetworkContext ctx,
     IapeCandidate cand, {
@@ -480,7 +593,9 @@ class IntelligentProtocolEngine {
     double? peakUpKbps,
     double? cpuMsPerMin,
     int? recoveryMs,
+    bool endedByRevoke = false,
   }) {
+    if (endedByRevoke) return; // decision 3: diagnostics only, no learning
     if (connected < const Duration(seconds: 5) && drops == 0) return;
     final now = _nowMs;
     _each(ctx, (c, _) {
@@ -528,15 +643,37 @@ class IntelligentProtocolEngine {
 
   /// The policy when a live Auto session degrades past the transient
   /// grace. [uptime] = how long it had been connected.
+  ///
+  /// [external] (Shadow v2): a fresh NETWORK-WIDE verdict on this network
+  /// turns a would-be switch into a retry of the same candidate — another
+  /// protocol cannot fix the network, and a needless switch costs the user
+  /// their working choice. It never ADDS an action: the switch budget and
+  /// give-up rule apply first, and the walk still falls through to the
+  /// other candidates if the retry fails.
   FailoverAction onDegraded(NetworkContext ctx, IapeCandidate current,
-      {required Duration uptime}) {
+      {required Duration uptime, IapeExternalEvidence? external}) {
     final now = _nowMs;
+    // docs §16 (B11): a wall clock set back left every stamp «in the
+    // future», so the budget stayed spent for the size of the jump (hours).
+    // A stamp more than 2 s ahead is clamped to now: the budget is still
+    // spent right after the jump (never loosened) and frees one window
+    // later. Same kill switch as the AHRE hardening.
+    if (_hardening) {
+      for (var i = 0; i < _recentSwitches.length; i++) {
+        if (_recentSwitches[i] - now > 2000) _recentSwitches[i] = now;
+      }
+    }
     _recentSwitches.removeWhere(
         (t) => now - t > tuning.switchWindow.inMilliseconds);
     if (_recentSwitches.length >= tuning.maxSwitchesInWindow) {
       return FailoverAction.giveUp;
     }
     _recentSwitches.add(now);
+    if (external != null &&
+        external.networkKey == ctx.key &&
+        external.networkWide) {
+      return FailoverAction.retrySame;
+    }
     // A session that held a while and is still the clear best gets one
     // reconnect on the same candidate before anything moves.
     if (uptime >= tuning.minStable) {

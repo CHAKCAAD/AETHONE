@@ -40,6 +40,8 @@ import 'core_settings.dart';
 import 'durable_prefs_store.dart';
 import 'egress_locations.dart';
 import 'transport_modes.dart';
+import 'protection_channel.dart';
+import 'ahre/route_policy.dart';
 
 abstract final class SettingsKeys {
   static const protocol = 'aethone.settings.protocol';
@@ -60,6 +62,13 @@ abstract final class SettingsKeys {
   static const torLocation = 'aethone.settings.torLocation';
   static const lanternLocation = 'aethone.settings.lanternLocation';
   static const protocolModeSmart = 'aethone.settings.protocolModeSmart';
+
+  /// AHRE (M4) — Auto scope + MASQUE transport-switch permission.
+  static const ahreScope = 'aethone.settings.ahreScope';
+  static const ahreTransportSwitch = 'aethone.settings.ahreTransportSwitch';
+  static const coreLogCapture = 'aethone.settings.coreLogCapture';
+  static const ahreTransportSwitchExplicit =
+      'aethone.settings.ahreTransportSwitch.explicit';
 
   /// IAPE one-time migration marker (protocolModeSmart → true).
   static const iapeMigrated = 'aethone.iape.migrated';
@@ -99,6 +108,10 @@ abstract final class SettingsKeys {
   /// v4.25 — the master animation kill-switch (default ON).
   static const animationsEnabled = 'aethone.settings.animationsEnabled';
 
+  /// Connection details — open the details sheet on every connect (default OFF).
+  static const showConnectionDetailsOnConnect =
+      'aethone.settings.showConnectionDetailsOnConnect';
+
   /// v4.34 — the app theme ('night' | 'light'; v6.1 default light). v4.40:
   /// the RESOLVED mode — the persisted PREFERENCE is [themePick]; this key
   /// stays written (the shell reads it before the store binds on cold
@@ -134,6 +147,11 @@ class SettingsPersistence {
   final Future<SharedPreferences> _prefsFuture;
   Timer? _saveDebounce;
   bool _restored = false;
+
+  /// Security Phase 1.1 — the native kill-switch reconciliation started by
+  /// [restore] (tests await it; the app does not need to).
+  @visibleForTesting
+  Future<void>? ksReconcile;
   ConnectionStore? _store;
 
   /// Applies the persisted values onto [store]. Missing keys keep the
@@ -198,6 +216,29 @@ class SettingsPersistence {
       if (prefs.containsKey(SettingsKeys.protocolModeSmart)) {
         store.protocolModeSmart = prefs.getBool(SettingsKeys.protocolModeSmart)!;
       }
+      // AHRE (M4): an unknown / corrupt value falls back to Fixed.
+      store.ahreAutoScope = AutoScope.fromName(
+        prefs.getString(SettingsKeys.ahreScope),
+      );
+      // Core-log capture: default OFF; the native marker is re-aligned with
+      // the saved choice at every start (idempotent, no restart).
+      store.coreLogCapture =
+          prefs.getBool(SettingsKeys.coreLogCapture) ?? false;
+      // Only a saved choice is pushed (a fresh install is already off on
+      // both sides — no channel traffic on platforms without the bridge).
+      if (prefs.containsKey(SettingsKeys.coreLogCapture)) {
+        unawaited(
+          ConnectionStore.coreLogBridge.setCapture(store.coreLogCapture),
+        );
+      }
+      // Smart Auto H2/H3 switching: default ON; a saved value counts only
+      // when the user set it explicitly (the marker) — every earlier save
+      // wrote the old implicit false.
+      store.ahreTransportSwitchExplicit =
+          prefs.getBool(SettingsKeys.ahreTransportSwitchExplicit) ?? false;
+      store.ahreAllowTransportSwitch = store.ahreTransportSwitchExplicit
+          ? (prefs.getBool(SettingsKeys.ahreTransportSwitch) ?? true)
+          : true;
       // IAPE (docs/iape.md) — the intelligent Auto replaces the core's
       // fixed default for EVERY install, once: the v4.40 decree removed the
       // AUTO/SMART picker, so a persisted `false` was never a choice the
@@ -241,14 +282,32 @@ class SettingsPersistence {
       store.hybridRules = HybridRouting.decodeAll(
         prefs.getString(SettingsKeys.hybridRules),
       );
-      if (prefs.containsKey(SettingsKeys.killSwitch)) {
-        store.killSwitch = prefs.getBool(SettingsKeys.killSwitch)!;
-      }
+      // Security Phase 1.1 (CRITICAL #2): a corrupt (non-bool) value no
+      // longer throws out of the restore; it counts as "not stored".
+      final ksRaw = prefs.get(SettingsKeys.killSwitch);
+      final ksStored = ksRaw is bool;
+      if (ksStored) store.killSwitch = ksRaw;
+      // Native is the single source of truth on Android (what the VPN
+      // service enforces, also on an Always-on start without this UI): the
+      // UI adopts native's resolved value; a stored Dart choice native
+      // lacks is written to native first. Awaited after the rest of the
+      // restore so a slow channel never delays the other settings.
+      final dartKs = store.killSwitch;
+      ksReconcile = ProtectionChannel.reconcileKillSwitch(
+        dartValue: dartKs,
+        dartStored: ksStored,
+      ).then((v) {
+        if (v != null && v != store.killSwitch && store.killSwitch == dartKs) {
+          store.applyNativeKillSwitch(v);
+        }
+      });
       final look = prefs.getString(SettingsKeys.homeLook);
       if (look == HomeLook.one.name) {
         store.homeLook = HomeLook.one;
       } else if (look == HomeLook.two.name) {
         store.homeLook = HomeLook.two;
+      } else if (look == HomeLook.psiphon.name) {
+        store.homeLook = HomeLook.psiphon;
       }
       store.protocolPickerStyle = ProtocolPickerStyle.fromName(
         prefs.get(SettingsKeys.protocolPickerStyle),
@@ -298,6 +357,10 @@ class SettingsPersistence {
       // v4.25 — the master animation kill-switch.
       if (prefs.containsKey(SettingsKeys.animationsEnabled)) {
         store.animationsEnabled = prefs.getBool(SettingsKeys.animationsEnabled)!;
+      }
+      if (prefs.containsKey(SettingsKeys.showConnectionDetailsOnConnect)) {
+        store.showConnectionDetailsOnConnect =
+            prefs.getBool(SettingsKeys.showConnectionDetailsOnConnect)!;
       }
       // v4.34 — the app theme (light mode, owner round 10).
       final themeName = prefs.getString(SettingsKeys.themeMode);
@@ -521,6 +584,16 @@ class SettingsPersistence {
         SettingsKeys.protocolModeSmart,
         store.protocolModeSmart,
       );
+      await prefs.setString(SettingsKeys.ahreScope, store.ahreAutoScope.name);
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitch,
+        store.ahreAllowTransportSwitch,
+      );
+      await prefs.setBool(
+        SettingsKeys.ahreTransportSwitchExplicit,
+        store.ahreTransportSwitchExplicit,
+      );
+      await prefs.setBool(SettingsKeys.coreLogCapture, store.coreLogCapture);
       await prefs.setString(
         SettingsKeys.routingRegion,
         store.routingRegion ?? SettingsKeys.routingNone,
@@ -560,6 +633,10 @@ class SettingsPersistence {
       await prefs.setBool(
         SettingsKeys.animationsEnabled,
         store.animationsEnabled,
+      );
+      await prefs.setBool(
+        SettingsKeys.showConnectionDetailsOnConnect,
+        store.showConnectionDetailsOnConnect,
       );
       // v4.34 — the app theme rides every snapshot (v4.40: the RESOLVED
       // mode + the pick that owns it).

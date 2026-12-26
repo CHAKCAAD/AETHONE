@@ -238,7 +238,7 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('r31 windows default window — settings (en, LTR, no traffic '
+  testWidgets('r31 windows default window — settings (en, LTR, traffic '
       'entry on Windows)', (t) async {
     _size(t, 781, 359);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -248,7 +248,8 @@ void main() {
       await t.pumpWidget(_booth(SettingsScreen(store: store), 'en'));
       await t.runAsync(_fonts);
       await _save(t, 'r31_win_default_settings_en');
-      expect(find.byKey(const ValueKey('settings-cat-traffic')), findsNothing);
+      // Windows parity phase 2: the analytics entry is back on Windows.
+      expect(find.byKey(const ValueKey('settings-cat-traffic')), findsOneWidget);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

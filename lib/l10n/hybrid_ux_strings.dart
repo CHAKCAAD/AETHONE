@@ -136,6 +136,7 @@ class HybridUxStrings {
     'hop_warp': 'WARP',
     'hop_psiphon': 'Psiphon',
     'hop_tor': 'Tor',
+    'hop_lantern': 'Lantern',
     'sectionIntro':
         'A hybrid protocol has two routes. Every app uses the protocol\'s main route; you can send chosen apps through its second route instead. Each protocol keeps its own list.',
     'active': 'Active',
@@ -219,6 +220,7 @@ class HybridUxStrings {
     'hop_warp': 'وارپ',
     'hop_psiphon': 'سایفون',
     'hop_tor': 'تور',
+    'hop_lantern': 'لنترن',
     'sectionIntro':
         'هر پروتکل ترکیبی دو مسیر دارد. همهٔ برنامه‌ها از مسیر اصلی پروتکل می‌روند؛ می‌توانید برنامه‌های دلخواه را از مسیر دوم بفرستید. هر پروتکل فهرست جداگانهٔ خودش را دارد.',
     'active': 'فعال',
@@ -301,6 +303,7 @@ class HybridUxStrings {
     'hop_warp': 'WARP',
     'hop_psiphon': 'Psiphon',
     'hop_tor': 'Tor',
+    'hop_lantern': 'Lantern',
     'sectionIntro':
         'У гибридного протокола два маршрута. Все приложения идут по основному маршруту протокола; выбранные приложения можно направить по второму. У каждого протокола свой список.',
     'active': 'Активен',
@@ -383,6 +386,7 @@ class HybridUxStrings {
     'hop_warp': 'WARP',
     'hop_psiphon': 'Psiphon',
     'hop_tor': 'Tor',
+    'hop_lantern': 'Lantern',
     'sectionIntro': '混合协议有两条路由。所有应用默认走协议的主路由；你可以让选中的应用改走第二条路由。每个协议各自保存自己的列表。',
     'active': '使用中',
     'notActive': '未使用',
@@ -460,6 +464,7 @@ class HybridUxStrings {
     'hop_warp': 'WARP',
     'hop_psiphon': 'Psiphon',
     'hop_tor': 'Tor',
+    'hop_lantern': 'Lantern',
     'sectionIntro':
         'Gibrid protokolyň iki ýoly bar. Ähli programmalar protokolyň esasy ýolundan geçýär; saýlanan programmalary ikinji ýoldan iberip bilersiňiz. Her protokol öz sanawyny saklaýar.',
     'active': 'Işjeň',

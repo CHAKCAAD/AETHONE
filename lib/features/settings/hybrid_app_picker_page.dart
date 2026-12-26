@@ -20,6 +20,8 @@ import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../l10n/app_strings.dart';
 import '../../l10n/hybrid_ux_strings.dart';
+import '../../l10n/s310_strings.dart';
+import 'add_app_button.dart';
 import 'app_icon_image.dart';
 import 'hybrid_route_widgets.dart';
 import 'settings_controls.dart';
@@ -34,7 +36,9 @@ class HybridPickResult {
   final Map<String, String> labels;
 }
 
-enum HxFilter { all, chosen, user, system }
+/// S3.10 (item 6): [running] — programs running now (Windows); its chip
+/// is shown only when the list has any.
+enum HxFilter { all, chosen, user, system, running }
 
 class HybridAppPickerPage extends StatefulWidget {
   const HybridAppPickerPage({
@@ -65,10 +69,27 @@ class _HybridAppPickerPageState extends State<HybridAppPickerPage> {
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  void _load() {
     AppCatalog.instance.apps().then((a) {
       if (mounted) setState(() => _apps = a);
     }, onError: (_) {
       if (mounted) setState(() => _failed = true);
+    });
+  }
+
+  /// S3.10 (item 6) — a program added through «Add app…»: listed and
+  /// chosen at once (the user picked it to route it).
+  void _added(InstalledApp app) {
+    setState(() {
+      _draft.add(app.packageName);
+      final list = [...?_apps];
+      if (!list.any((a) => a.packageName.toLowerCase() == app.packageName.toLowerCase())) {
+        list.add(app);
+      }
+      _apps = list;
     });
   }
 
@@ -93,6 +114,7 @@ class _HybridAppPickerPageState extends State<HybridAppPickerPage> {
         HxFilter.chosen => _draft.contains(a.packageName),
         HxFilter.user => !a.isSystem,
         HxFilter.system => a.isSystem,
+        HxFilter.running => a.isRunning,
       };
     }).toList();
     list.sort((a, b) {
@@ -234,8 +256,16 @@ class _HybridAppPickerPageState extends State<HybridAppPickerPage> {
                   _FilterChips(
                     selected: _filter,
                     chosenCount: _draft.length,
+                    showRunning: (apps ?? const <InstalledApp>[]).any((a) => a.isRunning),
                     onSelect: (f) => setState(() => _filter = f),
                   ),
+                  if (AppCatalog.canPickExecutable) ...[
+                    SizedBox(height: 10 * s),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: AddAppButton(onAdded: _added),
+                    ),
+                  ],
                   SizedBox(height: 10 * s),
                   if (apps == null)
                     SettingInfoText(_failed ? strings.tunnelAppsLoadFailed : strings.tunnelAppsLoading)
@@ -313,10 +343,16 @@ class _HybridAppPickerPageState extends State<HybridAppPickerPage> {
 }
 
 class _FilterChips extends StatelessWidget {
-  const _FilterChips({required this.selected, required this.chosenCount, required this.onSelect});
+  const _FilterChips({
+    required this.selected,
+    required this.chosenCount,
+    required this.onSelect,
+    this.showRunning = false,
+  });
 
   final HxFilter selected;
   final int chosenCount;
+  final bool showRunning;
   final ValueChanged<HxFilter> onSelect;
 
   @override
@@ -329,12 +365,14 @@ class _FilterChips extends StatelessWidget {
           HxFilter.chosen => '${hx.filterChosen} ($chosenCount)',
           HxFilter.user => hx.filterUser,
           HxFilter.system => hx.filterSystem,
+          HxFilter.running => S310Strings.of(context).filterRunning,
         };
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          for (final f in HxFilter.values) ...[
+          for (final f in HxFilter.values)
+            if (f != HxFilter.running || showRunning || selected == HxFilter.running) ...[
             Semantics(
               button: true,
               selected: f == selected,
@@ -430,6 +468,19 @@ class _PickRow extends StatelessWidget {
                               child: Text(app.label,
                                   maxLines: 1, overflow: TextOverflow.ellipsis, style: hxText(s, size: 13)),
                             ),
+                            if (app.isCustom) ...[
+                              SizedBox(width: 6 * s),
+                              Container(
+                                key: ValueKey('app-custom-badge-${app.packageName}'),
+                                padding: EdgeInsets.symmetric(horizontal: 5 * s, vertical: 1 * s),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(6 * s),
+                                  border: Border.all(color: AethColors.accentBorder),
+                                ),
+                                child: Text(S310Strings.of(context).customBadge,
+                                    style: hxText(s, size: 9, w: FontWeight.w600, color: AethColors.accentInk)),
+                              ),
+                            ],
                             if (app.isSystem) ...[
                               SizedBox(width: 6 * s),
                               Container(

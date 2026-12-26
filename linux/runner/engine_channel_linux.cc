@@ -306,6 +306,19 @@ void HandleMethodCall(FlMethodChannel* channel, FlMethodCall* call,
     g_autoptr(FlValue) result = fl_value_new_map();
     fl_value_set_string_take(result, "text", fl_value_new_string(text.c_str()));
     fl_value_set_string_take(result, "totalBytes", fl_value_new_int(total));
+    fl_value_set_string_take(result, "capture",
+                             fl_value_new_bool(aethone::CoreLogCaptureEnabled()));
+    const std::string egress = aethone::CoreLogEgressLine();
+    fl_value_set_string_take(result, "egress",
+                             fl_value_new_string(egress.c_str()));
+    RespondSuccess(call, result);
+    return;
+  }
+  // 2026-12-19 — the core-log capture switch (default off; no restart).
+  if (g_strcmp0(name, "setCoreLogCapture") == 0) {
+    const bool on =
+        aethone::SetCoreLogCapture(ArgBool(args, "enabled", false));
+    g_autoptr(FlValue) result = fl_value_new_bool(on);
     RespondSuccess(call, result);
     return;
   }

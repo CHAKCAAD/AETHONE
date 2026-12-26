@@ -1,0 +1,13 @@
+# core-log redaction vectors: input<TAB>expected (shared by Dart, Kotlin, C++)
+upstream socks5://alice:s3cr3t@10.0.0.9:1080 ready	upstream socks5://***@10.0.0.9:1080 ready
+via http://u:p@proxy.example:8080/x	via http://***@proxy.example:8080/x
+Socks5ProxyPassword hunter2	Socks5ProxyPassword ***
+Socks5ProxyUsername bob	Socks5ProxyUsername ***
+license=ABCD-1234 next	license=*** next
+token: abc.def.ghi	token: ***
+{"password":"pw1","x":1}	{"password":"***","x":1}
+Authorization: Bearer eyJhbGciOi.x-y_z	Authorization: Bearer ***
+api_key=K123&b=2	api_key=***&b=2
+-----BEGIN PRIVATE KEY-----MIIE...-----END PRIVATE KEY----- after	[private key redacted] after
+[*] psiphon can leave from: AT, CA, DE	[*] psiphon can leave from: AT, CA, DE
+connected to 162.159.198.1:443 via masque	connected to 162.159.198.1:443 via masque

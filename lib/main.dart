@@ -13,22 +13,11 @@ import 'connection/egress_locations.dart';
 import 'connection/platform_engine_adapter.dart';
 import 'connection/settings_persistence.dart';
 import 'connection/iape/iape_hub.dart';
+import 'connection/shadow/shadow_environment.dart';
+import 'connection/shadow/shadow_hub.dart';
+import 'connection/shadow/shadow_lifecycle.dart';
 import 'connection/smart_scorecard.dart';
 import 'features/shared/splash_gate.dart';
-
-/// v2.1.0 — the cold-start half of the tile/widget quick-connect: asks
-/// the activity once whether the launch intent carried the flag (the
-/// method clears it natively as it answers — a stale ask never re-fires).
-/// No method / no activity (the test hosts) stays silent.
-Future<void> _takeQuickConnectAsk(ConnectionStore store) async {
-  final asked = await DesktopWindowChannel.invokeRawBool('takeQuickConnect');
-  if (asked == true) {
-    if (store.state == VpnState.disconnected ||
-        store.state == VpnState.failed) {
-      unawaited(store.connect());
-    }
-  }
-}
 
 Future<void> main() async {
   // r33 — the splash's minimum-visible clock (2 s, load time included):
@@ -69,6 +58,23 @@ Future<void> main() async {
   // key, engine truth like the scorecard). Never blocks the first frame
   // for long: a missing/corrupt store loads empty.
   await IapeHub.instance.load();
+  // Shadow Mode (docs/shadow-mode.md) — background, read-only evaluation of
+  // the routes the live session exposes. OFF unless the user turned it on;
+  // bound to the adapter's read-only session view and the IAPE sensors.
+  // 2026-12: withdrawn until its performance is improved — a normal build
+  // (AETHONE_SHADOW_UI off) neither binds nor loads it; a user who had
+  // turned it on in an earlier build keeps the stored value, ignored.
+  if (ShadowRelease.enabled) {
+    final shadowEngine = store.engineAdapter;
+    if (shadowEngine is PlatformEngineAdapter) {
+      ShadowHub.instance.bind(
+        session: shadowEngine.shadowSnapshot,
+        environment: readShadowEnvironment,
+        failoverDecisions: () => shadowEngine.ahreFailoverDecisions,
+      );
+    }
+    await ShadowHub.instance.load();
+  }
   final cachedScorecard = await loadCachedScorecard();
   if (cachedScorecard != null) {
     store.smartScorecard.loadFrom(cachedScorecard.toJson());
@@ -86,7 +92,15 @@ Future<void> main() async {
   // v4.40 — the desktop window/tray bridge (owner round 15): the close
   // button's ask-dialog, the remembered pick, and the tray menu's toggle
   // entry. No-op on Android.
-  DesktopWindowBridge(store, beforeQuit: persistence.flush).bind();
+  DesktopWindowBridge(
+    store,
+    beforeQuit: () async {
+      await persistence.flush();
+      // docs/shadow-mode.md §17.9 — Shadow history/memory/calibration and
+      // the IAPE posteriors are written on quit too (bounded, 2 s).
+      await ShadowLifecycle.flushAll();
+    },
+  ).bind();
   // r31 — the Windows tray menu follows the app's palette, language and
   // connection state (owner: the tray colours were wrong). No-op elsewhere.
   DesktopTraySync(store).bind();
@@ -108,16 +122,12 @@ Future<void> main() async {
 
   // v2.1.0 (the owner's decree, 2026-11-17: «برای بخش کنترل سنتر گوشی هم
   // ویجت اضافه کن») — the quick-settings tile / home widget quick-connect:
-  // the tile's connect tap launches the app with the QUICK_CONNECT flag;
-  // the activity hands it over as a `quickConnect` method call (live
-  // activity) or a one-shot `takeQuickConnect` poll (cold start). The
-  // store's own connect() runs the walk — no second engine channel.
-  PlatformEngineAdapter.onQuickConnect = () {
-    if (store.state == VpnState.disconnected || store.state == VpnState.failed) {
-      unawaited(store.connect());
-    }
-  };
-  unawaited(_takeQuickConnectAsk(store));
+  // the tile's connect tap launches the app with the QUICK_CONNECT flag.
+  // ONE consumer owns it — the app shell (AethoneApp): it pulls
+  // `takeQuickConnect` at start, on every resume and on the live
+  // activity's `quickConnect` poke (lib/connection/quick_connect.dart).
+  // The second, pre-runApp cold-start pull that used to live here read
+  // the wrong shape and lost the request (fix/quick-connect-cold-start).
 
   await splashIcon;
   runApp(AethoneApp(store: store));

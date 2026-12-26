@@ -31,6 +31,22 @@ enum ProtocolId {
   /// process (native/lanternbridge), serving SOCKS on 127.0.0.1:1822.
   /// Not an Aether mode: it never starts the in-process Aether core.
   lantern,
+
+  /// v1.2 «Lantern over WARP» (LOW) — Device → zeptun → Lantern → WARP →
+  /// Internet: the Aether core brings WARP up FIRST on 1819, then the
+  /// Lantern sidecar starts with `--upstream-socks 127.0.0.1:1819` and every
+  /// Radiance dial (server protocols, DNS, config fetch) is chained through
+  /// WARP. zeptun's default target is Lantern's 1822; the exit is Lantern.
+  /// Same naming as [psiphonChain] («Psiphon over WARP»).
+  lanternChain,
+
+  /// v1.2 «WARP over Lantern» (WOL) — Device → zeptun → WARP → Lantern →
+  /// Internet: the Lantern sidecar comes up FIRST (1822, proven end to
+  /// end), then the Aether core starts with AETHER_UPSTREAM pointing at
+  /// it — the WARP leg (MASQUE over HTTP/2) is dialled through Lantern.
+  /// zeptun's default target is Aether's 1819; the exit is WARP. Same
+  /// naming as [psiphonReverse] («WARP over Psiphon»).
+  lanternReverse,
 }
 
 extension ProtocolIdX on ProtocolId {
@@ -46,8 +62,27 @@ extension ProtocolIdX on ProtocolId {
       this == ProtocolId.psiphonReverse ||
       this == ProtocolId.psiphonOnly;
 
-  /// The Lantern sidecar core (no Aether job, no WARP leg).
+  /// The STANDALONE Lantern sidecar core (no Aether job, no WARP leg).
   bool get isLantern => this == ProtocolId.lantern;
+
+  /// v1.2 — the two Lantern ⇄ WARP hybrids (sidecar AND Aether core).
+  bool get isLanternHybrid =>
+      this == ProtocolId.lanternChain || this == ProtocolId.lanternReverse;
+
+  /// v1.2 — every mode that runs the Lantern sidecar.
+  bool get usesLantern => isLantern || isLanternHybrid;
+
+  /// v1.2 — the modes whose EXIT is a Lantern server (the Lantern location
+  /// pick is the exit country): standalone Lantern and «Lantern over WARP».
+  /// «WARP over Lantern» exits through WARP.
+  bool get isLanternExit =>
+      this == ProtocolId.lantern || this == ProtocolId.lanternChain;
+
+  /// v1.2.1 — the modes whose home wheel picks the Lantern location: every
+  /// sidecar mode. Under «WARP over Lantern» the pick is the Lantern
+  /// server that CARRIES WARP (the exit stays WARP), so it applies on the
+  /// next connect there, never as a live server switch.
+  bool get usesLanternLocation => usesLantern;
 }
 
 abstract final class AppAssets {
@@ -363,6 +398,13 @@ abstract final class AppAssets {
         ProtocolId.psiphonReverse => _protoWarpOverPsiphon,
         ProtocolId.psiphonOnly => _protoPsiphonBoth,
         ProtocolId.lantern => protocolLanternLogo(light: light),
+        // v1.2.2 — the owner's own combined artwork (2026-12-20), one file
+        // per theme, rendered exactly as delivered: «لنترن اور وارپ»
+        // (لایت مود / نایت مود) and «وارپ اور لنترن» (لایت مود / نایت مود).
+        ProtocolId.lanternChain =>
+          '$_protocols/lantern-over-warp-${light ? 'light' : 'dark'}.svg',
+        ProtocolId.lanternReverse =>
+          '$_protocols/warp-over-lantern-${light ? 'light' : 'dark'}.svg',
       };
 
   /// Country flag by ISO code (lowercase), e.g. `ir` → ir.png.

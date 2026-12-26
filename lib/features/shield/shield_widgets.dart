@@ -17,6 +17,7 @@ import '../../shield/shield_models.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'shield_pin_page.dart';
+import '../../core/app_message.dart';
 
 /// Pushes a shield page with the app's one page-route factory.
 Future<T?> shieldPush<T>(BuildContext context, ConnectionStore store, Widget page) {
@@ -51,9 +52,7 @@ String shieldAnswerText(AppStrings t, ShieldAnswer a) {
 }
 
 void shieldToast(BuildContext context, String text) {
-  ScaffoldMessenger.maybeOf(context)
-    ?..removeCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
+  AppMessage.show(context, text);
 }
 
 /// State → glyph + accent + words.

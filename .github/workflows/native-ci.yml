@@ -473,7 +473,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -985,7 +993,10 @@ jobs:
             echo "EXEC PASS: ${name} ran on-device (rc=${rc} — a config/usage error exit IS an execution proof)"
           }
           check_exec psiphon-tunnel-core runtime-evidence/psiphon-tunnel-core-exec.txt error
-          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt warning
+          # v6 (fix/lyrebird-16kb-sigsegv): lyrebird is now linked with -R 0x4000
+          # on the x86_64 leg (pt-build-pin.patch v6 + build_native.sh 16KB LOAD
+          # gate), so a Go runtime crash here is a real failure again — fail-closed.
+          check_exec lyrebird            runtime-evidence/lyrebird-exec.txt error
           echo "NOTE: these runs prove ON-DEVICE EXECUTION only — no connection to the Psiphon/Tor networks is attempted (N2)."
 
       - name: Record runtime status (real result, uploaded even on failure)
@@ -1103,6 +1114,9 @@ jobs:
           # Round 34 — battery (psiphon.rs, wireguard.rs, tor.rs), so cargo test covers it.
           git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-battery.patch"
           echo "aether battery patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-battery.patch" | cut -c1-16)"
+          # Connection details (modes/*.rs), so cargo test covers connection_line.
+          git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/aether-connection-info.patch"
+          echo "aether connection-info patch applied: $(sha256sum "$GITHUB_WORKSPACE/scripts/aether-connection-info.patch" | cut -c1-16)"
 
       - name: Fetch locked sources and apply the boring-sys 5.3.0 patch (byte-identical to build_native.sh)
         run: |
@@ -1479,7 +1493,15 @@ jobs:
       - name: Install Zig toolchain (exact pin + sha256)
         run: |
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -1627,6 +1649,63 @@ jobs:
       - name: Unit + widget tests
         run: flutter test
 
+      # 2026-12-19 — host C++ tests of the desktop pure halves (proxy text,
+      # Lantern text, core-log redaction vectors shared with Dart/Kotlin).
+      - name: Desktop C++ host tests
+        run: sh scripts/check_proxy_text.sh
+
+      # Security Phase 1.2 × IAPE — the revocation-aware Auto suite (real
+      # adapter walks against an Android VPN-ownership model) is mandatory:
+      # present, every test passing, and at least its current test count
+      # (a file that silently loses tests fails closed).
+      - name: Phase 1.2 x IAPE revocation suites (mandatory, by name and count)
+        run: |
+          set -euo pipefail
+          # Finalization: the revocation suite (minimum raised 26 -> 38), the
+          # decision-3 learning suite and the decision-2 localization suite
+          # are mandatory by name and by minimum passing count, 0 failing or
+          # skipped (a file that silently loses tests fails closed).
+          for f in test/security_phase1_2_iape_revocation_test.dart \
+                   test/iape_revoked_learning_test.dart \
+                   test/vpn_consent_lost_l10n_test.dart \
+                   test/security_phase1_2_revoke_notice_test.dart \
+                   test/core_lifecycle_phase1_test.dart; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
+            flutter test --reporter json "$f" > "/tmp/$(basename "$f" .dart).json" || true
+          done
+          python3 - <<'PY'
+          import json, sys
+          need = {
+              'security_phase1_2_iape_revocation_test': 41,
+              'iape_revoked_learning_test': 9,
+              'vpn_consent_lost_l10n_test': 35,
+              # decision 4 (2026-12-15): the revoke-notice suite; v2
+              # (decision 3 channel + decision 4 matrix) raised 12 -> 24
+              'security_phase1_2_revoke_notice_test': 24,
+              # Core Lifecycle Phase 1 (2026-12-16): session identity /
+              # concurrency / cleanup / recovery / security suite
+              'core_lifecycle_phase1_test': 19,
+          }
+          failed = False
+          for name, least in need.items():
+              ok = bad = 0
+              for line in open(f'/tmp/{name}.json'):
+                  line = line.strip()
+                  if not line.startswith('{'):
+                      continue
+                  e = json.loads(line)
+                  if e.get('type') == 'testDone' and not e.get('hidden'):
+                      if e.get('result') == 'success' and not e.get('skipped'):
+                          ok += 1
+                      else:
+                          bad += 1
+              print(f"{name}: passed={ok} not passed={bad} (need >= {least}, 0 failing)")
+              if bad or ok < least:
+                  print(f"::error::{name}: {ok} passed, {bad} not passed (need >= {least}, 0 failing)")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
       # v4.38 — the psiphon tunnel data-path root cause, as a gate: the
       # byte-level replay of zeptun's handshake styles against a faithful
       # port of psiphon-tunnel-core's goptlib accept path (the
@@ -1727,6 +1806,11 @@ jobs:
         run: |
           [ "${NDK_INSTALLED_FULL}" = "${NDK_PKG_REVISION}" ] || { echo "::error::NDK ${NDK_INSTALLED_FULL} != ${NDK_PKG_REVISION}"; exit 1; }
 
+      # v1.2 — fail fast when the Radiance patches (socks-auth, then the
+      # «Lantern over WARP» upstream chain) stop applying to the pin.
+      - name: Radiance patches apply (guard)
+        run: bash scripts/check_radiance_patches.sh
+
       - name: Build liblantern.so for ${{ matrix.abi }}
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
@@ -1748,7 +1832,7 @@ jobs:
     name: "Android APK (release + preview-debug — M2: engines embedded)"
     needs: [flutter-ui, native-build, lantern-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75  # AHRE Build B (one APK) adds a few min on feature/ahre
     env:
       # Same exact Flutter pin as flutter-ui (single source: the env var).
       FLUTTER_VERSION: "3.47.9"
@@ -1763,6 +1847,9 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JDK_VERSION }}
+          # Phase 1.2 × IAPE finalization — Gradle dependency cache across
+          # runs (Maven Central answered HTTP 429 on 3 runs in a row).
+          cache: gradle
 
       - name: Install Flutter (exact pin)
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
@@ -1803,6 +1890,40 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # Phase 1.2 × IAPE finalization — pre-resolve the Gradle dependencies
+      # (build script, debug runtime, debug unit-test runtime incl.
+      # Robolectric) with a bounded back-off on NETWORK / HTTP 429 errors
+      # only. Runs no test and never fails the job; the build and test
+      # steps below run in full and decide (scripts/ci_gradle_resilience.sh).
+      - name: Pre-resolve Gradle dependencies (bounded retry on HTTP 429 only)
+        run: bash scripts/ci_gradle_resilience.sh prefetch
+
+      # Robolectric fetches its android-all-instrumented runtime jars ITSELF
+      # at test time (outside Gradle's cache, so `cache: gradle` and the
+      # prefetch above never see them); a cold runner then hit Maven Central
+      # HTTP 429 mid-test (run 49809533281: 69/354 failed). Restore them into
+      # Robolectric's local repo (~/.m2/repository), pre-fetch any missing
+      # one with back-off + SHA-512 check, and save once complete. Downloads
+      # only — no test is skipped or weakened (scripts/ci_robolectric_jars.sh).
+      - name: Restore Robolectric android-all jars (cache)
+        id: robo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-${{ runner.os }}-${{ hashFiles('android/app/build.gradle.kts', 'scripts/ci_robolectric_jars.sh') }}
+
+      - name: Pre-fetch Robolectric android-all jars (bounded retry, SHA-512 verified)
+        id: robo-prefetch
+        if: steps.robo-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci_robolectric_jars.sh
+
+      - name: Save Robolectric android-all jars (cache)
+        if: steps.robo-cache.outputs.cache-hit != 'true' && steps.robo-prefetch.outputs.complete == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robo-cache.outputs.cache-primary-key }}
 
       - name: Download native artifacts (per ABI — NO merge-multiple)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1902,7 +2023,9 @@ jobs:
           # lists, mandatory priority, uid match, invalid uid, unknown-domain
           # policy, conflicts, snapshot generation + golden, PIN verify /
           # backoff / recovery, profile switching, content sources, events.
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*'
+          # network/429 resolution errors only are retried (no test ran); a
+          # failing test is returned at once (scripts/ci_gradle_resilience.sh)
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.shield.*' --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.quickconnect.*'
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
           # Flutter relocates the gradle build dir to <repo>/build/app
           for d in app/build/test-results ../build/app/test-results; do [ -d "$d" ] && cp -r "$d" "$GITHUB_WORKSPACE/test-evidence/hybrid-routing-junit" || true; done
@@ -1952,6 +2075,75 @@ jobs:
               print(f"::error::Smart Data Manager unit tests: {bad} failures/errors"); sys.exit(1)
           PY
 
+      # Security Phase 1 — the net.* suites (TUN plan / IPv6 fail-closed,
+      # app scope + shared UID, kill-switch policy + hold, network change
+      # classifier) ran in the gradle call above; fail closed if they did not.
+      - name: Security Phase 1 (net) — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.net.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          total = bad = 0
+          for f in sorted(files):
+              head = open(f).read().split('<testcase', 1)[0]
+              n = int(re.search(r'tests="(\d+)"', head).group(1))
+              e = sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              total += n; bad += e
+              print(f"{f.rsplit('/',1)[-1]}: tests={n} failures+errors={e}")
+          print(f"Security Phase 1 net suites: {len(files)} files, {total} tests")
+          need = ['CoreLogSinkTest', 'TunPlanTest', 'AppScopePlannerTest', 'ProtectionPolicyTest', 'NetworkChangeClassifierTest', 'TunGuardTest', 'KillSwitchResolverTest', 'ProtectionStoreRobolectricTest', 'VpnConsentRaceTest', 'TunOwnershipPropertyTest', 'ProtectionStateTest', 'VpnRevokeRobolectricTest', 'VpnIntentRevocationTest', 'RevokeNoticeTest', 'RevokeNoticeRobolectricTest', 'SessionEndLatchTest', 'RevokeLifecycleRobolectricTest', 'StopGateTest', 'CoreLifecycleRobolectricTest', 'RecoveryKeepTest', 'NativeRetargetTest']
+          missing = [n for n in need if not any(n in f for f in files)]
+          if missing:
+              print(f"::error::Security Phase 1 suites missing: {missing}"); sys.exit(1)
+          # Security Phase 1.2 — the consent-race / revocation suites must
+          # really run (a suite that compiles to zero tests fails closed).
+          # Revoke lifecycle cleanup (2026-12-16): SessionEndLatchTest (JVM) and
+          # RevokeLifecycleRobolectricTest (service + NotificationManager) are
+          # pinned the same way — they live in the allowlisted net package.
+          # Core lifecycle Phase 1 (2026-12-16): StopGateTest (JVM) and
+          # CoreLifecycleRobolectricTest are pinned the same way.
+          floor = {'CoreLogSinkTest': 8, 'VpnConsentRaceTest': 22, 'TunOwnershipPropertyTest': 9, 'ProtectionStateTest': 12, 'VpnRevokeRobolectricTest': 4, 'TunGuardTest': 22, 'VpnIntentRevocationTest': 15, 'RevokeNoticeTest': 8, 'RevokeNoticeRobolectricTest': 8, 'SessionEndLatchTest': 16, 'RevokeLifecycleRobolectricTest': 15, 'StopGateTest': 15, 'CoreLifecycleRobolectricTest': 8}
+          for name, least in floor.items():
+              got = 0
+              for f in files:
+                  if f.endswith('.' + name + '.xml'):
+                      got = int(re.search(r'tests="(\d+)"', open(f).read().split('<testcase', 1)[0]).group(1))
+              if got < least:
+                  print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
+          if bad:
+              print(f"::error::Security Phase 1 unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
+      # fix/quick-connect-cold-start — the QS tile / home widget
+      # quick-connect hand-off suites (JVM + Robolectric) ran in the gradle
+      # call above; fail closed if they did not.
+      - name: Quick connect hand-off — Kotlin unit test evidence
+        run: |
+          set -euo pipefail
+          cd android
+          python3 - <<'PY'
+          import glob, re, sys
+          pat = 'test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.quickconnect.*.xml'
+          files = glob.glob('app/build/' + pat) + glob.glob('../build/app/' + pat)
+          floor = {'QuickConnectHandoffTest': 10, 'QuickConnectHandoffRobolectricTest': 7}
+          bad = 0
+          for name, least in floor.items():
+              got = 0
+              for f in files:
+                  if f.endswith('.' + name + '.xml'):
+                      head = open(f).read().split('<testcase', 1)[0]
+                      got = int(re.search(r'tests="(\d+)"', head).group(1))
+                      bad += sum(int(x) for x in re.findall(r'(?:failures|errors)="(\d+)"', head))
+              print(f"{name}: {got} tests")
+              if got < least:
+                  print(f"::error::{name}: {got} tests ran, expected at least {least}"); sys.exit(1)
+          if bad:
+              print(f"::error::quick-connect unit tests: {bad} failures/errors"); sys.exit(1)
+          PY
+
       # v4.35 (owner round 11, the beta-release decree: «نسخه های مختلف cpu
       # های مختلف و .. رو بیلد بگیریم») — one release APK per ABI on top of
       # the universal: arm64-v8a / armeabi-v7a / x86_64, each carrying only
@@ -1977,10 +2169,12 @@ jobs:
       # DeviceTestReceiver (DUMP-permission + debug.aethone.shieldtest gated);
       # release builds never contain it (gated in device-test-apk). Built
       # before the preview so app-debug.apk is not overwritten.
+      # AHRE is production (owner 2026-12-21): release turns it on by
+      # default; this debug build passes AHRE_PRODUCTION=true to match.
       - name: Build device-test DA APK (debuggable, arm64-only, real engines — NOT a release)
         run: |
           set -euo pipefail
-          flutter build apk --debug --target-platform android-arm64
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64 --dart-define=AHRE_PRODUCTION=true
           mkdir -p devtest
           cp build/app/outputs/flutter-apk/app-debug.apk devtest/app-da-debug-arm64.apk
           ls -la devtest/
@@ -1991,7 +2185,7 @@ jobs:
           # Owner: the DEBUG preview must be arm64-v8a ONLY, never universal
           # («بیلد دیباگ باید فقط arm64-v8a باشد، نه یونیورسال"). The release
           # APK above stays universal. jniLibs were re-staged arm64-only above.
-          flutter build apk --debug --dart-define=PREVIEW_MODE=true --target-platform android-arm64
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --dart-define=PREVIEW_MODE=true --target-platform android-arm64
           ls -la build/app/outputs/flutter-apk/
 
       - name: Packaging gates on every release APK (zipalign -P 16 + apksigner)
@@ -2068,6 +2262,82 @@ jobs:
           path: devtest/
           if-no-files-found: error
           retention-days: 7
+
+      # AHRE Device Acceptance «Build B» (owner decision 2026-12-18) —
+      # TEST-ONLY debug APKs, arm64-only, one per acceptance stage, each a
+      # separate package (com.chakcaad.aethone.ahretest, «AETHONE AHRE
+      # TEST», -ahre-NOT-A-RELEASE) so it installs beside the stable app.
+      # Flags come only from AHRE_* dart-defines and are honoured only in
+      # non-release mode with AHRE_TEST_BUILD=true (AhreBuildConfig). Built
+      # AFTER every release/DA/preview artifact above was copied and
+      # uploaded; never signed by release-signing, never published.
+      - name: AHRE Build B — test-only APK matrix (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
+          OUT=ahre-test
+          mkdir -p "$OUT"
+          R="${{ github.run_number }}"
+          build() {
+            local tag="$1"; shift
+            local defs=(--dart-define=AHRE_TEST_BUILD=true)
+            for f in "$@"; do defs+=("--dart-define=AHRE_${f}=true"); done
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+              flutter build apk --debug --target-platform android-arm64 -P ahreTest=true "${defs[@]}"
+            local apk="$OUT/aethone-AHRE-TEST-${tag}-arm64-r${R}-NOT-A-RELEASE.apk"
+            cp build/app/outputs/flutter-apk/app-debug.apk "$apk"
+            local pkg
+            pkg="$("$BT/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            [ "$pkg" = "com.chakcaad.aethone.ahretest" ] || { echo "::error::$apk package is '$pkg'"; exit 1; }
+            local cert
+            cert="$("$BT/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')"
+            [ -n "$cert" ] && [ "$cert" != "$OLD_COMPROMISED_CERT_SHA256" ] || { echo "::error::bad signer on $apk"; exit 1; }
+            echo "$tag | flags=$* | package=$pkg | signer=$cert (debug key) | debuggable=$("$BT/aapt2" dump badging "$apk" | grep -c application-debuggable)" >> "$OUT/MATRIX.txt"
+          }
+          # Connection-model redesign (owner 2026-12-18: «از ساخت چند APK
+          # آزمایشی غیرضروری خودداری کن»): ONE complete test APK with every
+          # AHRE capability; the per-milestone B1–B5 matrix is retired.
+          build B-ALL                 ORCHESTRATOR SUPERVISOR TUN_REUSE NATIVE_RETARGET PREFLIGHT
+          ( cd "$OUT" && sha256sum *.apk >> MATRIX.txt )
+          # Guard 1: -P ahreTest refuses a release build outright.
+          if flutter build apk --release --target-platform android-arm64 -P ahreTest=true > ahre-guard1.log 2>&1; then
+            echo "::error::a release build with -P ahreTest=true SUCCEEDED"; exit 1
+          fi
+          grep -q "ahreTest=true is debug-only" ahre-guard1.log || { echo "::error::guard 1 failed for another reason"; tail -40 ahre-guard1.log; exit 1; }
+          echo "guard 1 PASS: release + -P ahreTest refused" | tee -a "$OUT/MATRIX.txt"
+          # Guard 2: a release build WITH every AHRE define is still not a
+          # Build B (kReleaseMode folds testBuild to false): the Build B
+          # label string must not exist in the AOT snapshot. (AHRE itself is
+          # ON in release since 2026-12-21 — AhreBuildConfig.production.)
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+            flutter build apk --release --target-platform android-arm64 \
+              --dart-define=AHRE_TEST_BUILD=true --dart-define=AHRE_ORCHESTRATOR=true \
+              --dart-define=AHRE_SUPERVISOR=true --dart-define=AHRE_TUN_REUSE=true \
+              --dart-define=AHRE_NATIVE_RETARGET=true --dart-define=AHRE_PREFLIGHT=true
+          REL=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          [ -f "$REL" ] || REL=build/app/outputs/flutter-apk/app-release.apk
+          n="$(unzip -p "$REL" lib/arm64-v8a/libapp.so | grep -a -c 'AHRE TEST' || true)"
+          [ "$n" = "0" ] || { echo "::error::release AOT snapshot carries the Build B label ($n hits)"; exit 1; }
+          rpkg="$("$BT/aapt2" dump badging "$REL" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [ "$rpkg" = "com.chakcaad.aethone" ] || { echo "::error::release package is '$rpkg'"; exit 1; }
+          echo "guard 2 PASS: release with every AHRE define — label absent from libapp.so, package $rpkg" | tee -a "$OUT/MATRIX.txt"
+          rm -f "$REL" build/app/outputs/flutter-apk/app-*release*.apk
+          {
+            echo "AHRE Device Acceptance Build B — run ${{ github.run_id }} commit ${{ github.sha }}"
+            echo "TEST-ONLY. NOT A RELEASE. Debug-signed. Not device-tested by CI."
+          } > "$OUT/README.txt"
+          (cd "$OUT" && sha256sum *.apk | tee SHA256SUMS.txt)
+          cat "$OUT/MATRIX.txt"
+
+      - name: Upload AHRE Build B (NOT-A-RELEASE)
+        if: github.ref == 'refs/heads/feature/ahre'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aethone-ahre-test-arm64-r${{ github.run_number }}-NOT-A-RELEASE
+          path: ahre-test/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record packaging status (real result, uploaded even on failure)
         if: always()
@@ -2287,7 +2557,16 @@ jobs:
           # component-permission check in ActivityManager. The app, its
           # manifest and its security posture stay UNTOUCHED — only the test
           # harness rises, never the shipped APK.
-          adb root || { echo "::error::adb root rejected by this image"; exit 1; }
+          # `adb root` restarts adbd; the client can lose the socket mid-reply
+          # («adb: unable to connect for root: closed», run 49285265544) even
+          # when the elevation itself succeeds. Retry a bounded number of times;
+          # the uid==0 check below stays the only gate, unchanged.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           # adbd restarts on elevation; wait for it to come back as uid 0.
           adb wait-for-device
           elevated=0
@@ -2442,7 +2721,15 @@ jobs:
           set -euo pipefail
           ZIG_PREFIX="$RUNNER_TEMP/.tools/zig"
           url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          # Bounded download: a stalled ziglang.org transfer once hung this step until
+          # the job timeout (CI 50159348716). Timeouts + retries; sha256 still gates it.
+          ok=0
+          for i in 1 2 3 4; do
+            if curl -fsSL --connect-timeout 30 --max-time 420 --retry 3 --retry-all-errors \
+                 --retry-delay 10 "$url" -o /tmp/zig.tar.xz; then ok=1; break; fi
+            echo "::warning::zig download attempt $i failed; retrying"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::zig download failed after 4 attempts"; exit 1; }
           echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
           rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
           tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
@@ -3033,7 +3320,33 @@ jobs:
             exit 1
           fi
           LOG="$XDG_DATA_HOME/aethone/logs/core-log.txt"
-          [ -f "$LOG" ] || { echo "::error::core-log capture did not install"; exit 1; }
+          # 2026-12-19 — core-log capture is a user switch, default OFF
+          # (docs/core-logs.md): a fresh profile must write NO capture file.
+          if [ -s "$LOG" ]; then
+            echo "::error::capture is OFF by default but core-log.txt was written"; head -c 800 "$LOG"; exit 1
+          fi
+          echo "[core-log] default OFF: no capture written"
+          kill $APP 2>/dev/null || true; wait $APP 2>/dev/null || true
+          # Turn it ON the way the UI switch does (the persisted marker) and
+          # prove the capture installs on the next start.
+          mkdir -p "$XDG_DATA_HOME/aethone/logs"; : > "$XDG_DATA_HOME/aethone/logs/.capture-on"
+          # The saved UI choice is the source of truth: Dart re-pushes it at
+          # every start, so the switch is flipped in the saved prefs too.
+          find "$XDG_DATA_HOME" -name shared_preferences.json -print0 | while IFS= read -r -d '' P; do
+            python3 - "$P" <<'PY'
+          import json, sys
+          p = sys.argv[1]
+          d = json.load(open(p))
+          d["flutter.aethone.settings.coreLogCapture"] = True
+          json.dump(d, open(p, "w"))
+          print("[core-log] switch ON in", p)
+          PY
+          done
+          DISPLAY=:77 timeout 20 "$B/aethone" >/tmp/smoke1b.out 2>/tmp/smoke1b.err &
+          APP=$!
+          sleep 8
+          kill -0 $APP 2>/dev/null || { echo "::error::the desktop app died with capture ON"; head -c 1500 /tmp/smoke1b.err || true; exit 1; }
+          [ -f "$LOG" ] || { echo "::error::core-log capture did not install (switch ON)"; ls -la "$XDG_DATA_HOME/aethone/logs" || true; find "$XDG_DATA_HOME" -maxdepth 3 | head -40; exit 1; }
           grep -q "AETHONE session" "$LOG" || { echo "::error::session header missing from the capture"; cat "$LOG" 2>/dev/null || true; exit 1; }
           for lib in libaether.so libzeptun.so; do
             if ldd "$B/lib/$lib" 2>/dev/null | grep -q "not found"; then
@@ -3056,7 +3369,8 @@ jobs:
           tar -xzf smoke/aethone-linux-x86_64-*.tar.gz -C "$PB"
           [ -x "$PB/bundle/aethone" ] || { echo "::error::the Persian-path extract failed"; exit 1; }
           export XDG_DATA_HOME="/tmp/داده-آتون"
-          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME"
+          rm -rf "$XDG_DATA_HOME"; mkdir -p "$XDG_DATA_HOME/aethone/logs"
+          : > "$XDG_DATA_HOME/aethone/logs/.capture-on"   # switch ON (default OFF)
           DISPLAY=:77 timeout 20 "$PB/bundle/aethone" >/tmp/smoke2.out 2>/tmp/smoke2.err &
           PAPP=$!
           sleep 8
@@ -3413,7 +3727,14 @@ jobs:
           [ -n "$APK" ] || { echo "::error::universal release APK missing"; exit 1; }
           adb install -r "$APK"
           adb shell appops set com.chakcaad.aethone ACTIVATE_VPN allow
-          adb root
+          # Bounded retry: `adb root` may report «closed» while adbd restarts;
+          # the uid==0 assertion below remains the gate.
+          for attempt in 1 2 3 4 5; do
+            adb wait-for-device
+            if adb root; then break; fi
+            echo "::warning::adb root attempt ${attempt} failed; retrying"
+            sleep 5
+          done
           adb wait-for-device
           for i in $(seq 1 30); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "0" ] && break; sleep 2; done
           [ "$(adb shell id -u | tr -d '\r')" = "0" ] || { echo "::error::adb root failed"; exit 1; }

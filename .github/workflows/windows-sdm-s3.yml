@@ -1,0 +1,62 @@
+# Smart Data Manager (Windows) — stage S3: quota enforcement planner,
+# configuration store, direct-traffic explanations, insights.
+# Test-only: nothing is published, the app is not built or released here.
+#   host : the S3 pure layer + the S1/S2 suites under ASan/UBSan (g++)
+#   msvc : the same tests with the runner's flags (/W4 /WX /wd4100
+#          /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS)
+name: Windows SDM S3 (quota enforcement)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+    paths:
+      - "desktop_shared/sdm_*"
+      - "desktop_shared/usage_store.*"
+      - "desktop_shared/tests/sdm_*"
+      - ".github/workflows/windows-sdm-s3.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: S3 pure layer (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: tests
+        working-directory: desktop_shared/tests
+        run: |
+          set -e
+          F="-std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.."
+          g++ $F sdm_policy_test.cpp ../sdm_policy.cpp ../sdm_model.cpp -o /tmp/s1 && /tmp/s1
+          g++ $F sdm_direct_test.cpp ../sdm_direct.cpp ../sdm_model.cpp -o /tmp/s2 && /tmp/s2
+          g++ $F sdm_config_test.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s3 && /tmp/s3
+          g++ $F sdm_insights_test.cpp ../sdm_insights.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s4 && /tmp/s4
+          g++ $F sdm_model_test.cpp ../sdm_model.cpp -o /tmp/t1 && /tmp/t1
+          g++ $F usage_store_test.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t2 && /tmp/t2
+
+  msvc:
+    name: S3 MSVC /W4 /WX (runner flags)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build and run
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          set CF=/nologo /std:c++17 /EHsc /W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
+          cl %CF% desktop_shared\tests\sdm_policy_test.cpp desktop_shared\sdm_policy.cpp desktop_shared\sdm_model.cpp /Feout\s1.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_direct_test.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_model.cpp /Feout\s2.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_config_test.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\s3.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_insights_test.cpp desktop_shared\sdm_insights.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\s4.exe || exit /b 1
+          out\s1.exe || exit /b 1
+          out\s2.exe || exit /b 1
+          out\s3.exe || exit /b 1
+          out\s4.exe || exit /b 1

@@ -1,7 +1,8 @@
 /// Traffic Analytics — the Flutter side of the native contract
 /// (docs/traffic-analytics.md §5). Every call goes to the Android meter
-/// (TrafficMeter.kt / TrafficStore.kt) over the app's engine channel; on a
-/// platform without it (desktop, tests) every read answers «unavailable»,
+/// (TrafficMeter.kt / TrafficStore.kt) or the Windows engine
+/// (traffic_ledger.cpp) over the app's engine channel; on a platform
+/// without it (Linux, tests) every read answers «unavailable»,
 /// never a made-up figure.
 library;
 
@@ -11,6 +12,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../connection/app_catalog.dart';
 import 'traffic_models.dart';
 
 class TrafficClient {
@@ -20,7 +22,13 @@ class TrafficClient {
 
   static final TrafficClient instance = TrafficClient();
 
-  bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  /// Android (TrafficMeter.kt) and — Windows parity phase 2 — Windows
+  /// (desktop_shared/traffic_ledger.cpp: the patched zeptun meter for the
+  /// TUN, the routing front for the System Proxy mode). Same contract.
+  bool get supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   Future<TrafficSummary?> query(
     RangeWindow w, {
@@ -84,12 +92,19 @@ class TrafficClient {
     }
   }
 
-  /// The real launcher icon (the existing per-app tunneling icon call).
+  /// The real launcher icon. S3.10 (item 5): through the app-wide
+  /// [AppCatalog] — ONE cache and batched `appIcons` calls shared with the
+  /// routing pickers (Android: PackageManager; Windows: the executable's own
+  /// icon, an SDM app id resolved back to its folder). Null = no icon.
   Future<Uint8List?> iconOf(String app) {
     if (!supported || TrafficKeys.isSpecial(app) || app.startsWith('uid:')) return Future.value(null);
     return _icons.putIfAbsent(
       app,
-      () => _ch.invokeMethod<Uint8List>('appIcon', {'package': app}).catchError((_) => null),
+      () => (iconSource ?? AppCatalog.instance).icon(app).catchError((Object _) => null),
     );
   }
+
+  /// Test seam: the catalog icons come from (defaults to [AppCatalog.instance]).
+  @visibleForTesting
+  AppCatalog? iconSource;
 }

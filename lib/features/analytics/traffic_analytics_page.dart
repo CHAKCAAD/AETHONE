@@ -3,7 +3,8 @@
 /// Since the data-manager merge (docs/data-manager.md §14) this dashboard is
 /// THE one data page of the app: [TrafficAnalyticsPage] has two tabs —
 /// «مصرف» (the phone's usage card + the tunnel dashboard below) and
-/// «محدودیت‌ها» (the Smart Data Manager's plan and app limits).
+/// «محدودیت‌ها» (the Smart Data Manager's plan and app limits). S3.12 —
+/// the Limits tab is Android-only; Windows shows usage only (no tab).
 ///
 /// Four screens on the settings sub-page frame, each chart with ONE job
 /// (docs/traffic-analytics-design-research.md §7):
@@ -44,6 +45,7 @@ import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
 import 'traffic_charts.dart';
+import '../../core/app_message.dart';
 
 // ---------------------------------------------------------------------------
 // shared helpers
@@ -481,6 +483,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   late int _tab = widget.initialTab;
 
   bool get _dm => (widget.dmClient ?? DmClient.instance).supported;
+  // S3.12 — Windows has no «Limits» tab (its limits UI never shipped);
+  // the tab switch is Android-only (the Data Manager).
 
   @override
   Future<TrafficSummary?> fetch(RangeWindow w) => TrafficClient.instance.query(w, compare: true);
@@ -1271,7 +1275,7 @@ class _TrafficHistoryPageState extends State<TrafficHistoryPage> {
     if (mounted) setState(() => _cfg = c);
   }
 
-  void _toast(String m) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
+  void _toast(String m) => AppMessage.show(context, m);
 
   @override
   Widget build(BuildContext context) {

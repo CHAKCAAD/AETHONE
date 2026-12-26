@@ -148,7 +148,8 @@ void main() {
       expect(store.routingRegion, 'ir');
     });
 
-    testWidgets('step 4 — the two look previews commit live', (tester) async {
+    testWidgets('step 4 — the home-look picker (all three looks) commits live',
+        (tester) async {
       await _useReferenceSurface(tester);
       final store = makeStore();
       await tester.pumpWidget(_booth(LoginFlow(store: store)));
@@ -156,24 +157,26 @@ void main() {
       await _advance(tester, 3);
 
       expect(find.text('ضاهر برنامه'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('login-look-two')),
-        findsOneWidget,
-        reason: 'the look-2 glow preview is missing',
-      );
-      expect(
-        find.byKey(const ValueKey('login-look-one')),
-        findsOneWidget,
-        reason: 'the look-1 hero logo preview is missing',
-      );
+      // 2026-12-22 (owner) — the step carries the Settings picker:
+      // looks 1, 2 and 3 («سایفون»).
+      const one = ValueKey('preview-login-look-نمای ۱');
+      const two = ValueKey('preview-login-look-نمای ۲');
+      const three = ValueKey('preview-login-look-سایفون');
+      expect(find.byKey(one), findsOneWidget);
+      expect(find.byKey(two), findsOneWidget);
+      expect(find.byKey(three), findsOneWidget,
+          reason: 'the Psiphon look is missing from onboarding');
 
       // The pick commits the moment it lands (the store's own default is
       // look one).
       expect(store.homeLook, HomeLook.one);
-      await tester.tap(find.byKey(const ValueKey('login-look-two')));
+      await tester.tap(find.byKey(two));
       await tester.pumpAndSettle();
       expect(store.homeLook, HomeLook.two);
-      await tester.tap(find.byKey(const ValueKey('login-look-one')));
+      await tester.tap(find.byKey(three));
+      await tester.pumpAndSettle();
+      expect(store.homeLook, HomeLook.psiphon);
+      await tester.tap(find.byKey(one));
       await tester.pumpAndSettle();
       expect(store.homeLook, HomeLook.one);
     });

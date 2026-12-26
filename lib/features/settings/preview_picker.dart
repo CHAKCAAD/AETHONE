@@ -377,6 +377,23 @@ class HomeLookStylePreview extends StatelessWidget {
           ),
           _bar(u, x: 33, y: 200, w: 134, h: 24, fill: h),
         ],
+        // Look 3 («سایفون»): the round status orb, the round speed dot
+        // and the bottom row — the protocol disc beside the slide track.
+        HomeLook.psiphon => [
+          Positioned(
+            left: (99.5 - 38) * u,
+            top: 40 * u,
+            width: 76 * u,
+            height: 76 * u,
+            child: DecoratedBox(
+              decoration: BoxDecoration(gradient: v, shape: BoxShape.circle),
+            ),
+          ),
+          dot(99.5, 142, 16, accent.withValues(alpha: 0.55)),
+          dot(45, 206, 24, from),
+          _bar(u, x: 63, y: 194, w: 104, h: 24, fill: h, r: 12),
+          dot(155, 206, 20, accent.withValues(alpha: 0.55)),
+        ],
       },
     );
   }

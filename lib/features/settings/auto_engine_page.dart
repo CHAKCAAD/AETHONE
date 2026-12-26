@@ -16,6 +16,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../connection/ahre/ahre_coordinator.dart';
+import '../../../connection/ahre/route_policy.dart';
 import '../../../connection/connection_store.dart';
 import '../../../connection/iape/iape_hub.dart';
 import '../../../core/app_assets.dart';
@@ -23,6 +25,7 @@ import '../../../core/design_tokens.dart';
 import '../../../l10n/app_strings.dart';
 import 'settings_controls.dart';
 import 'subpage_frame.dart';
+import '../../core/app_message.dart';
 
 class AutoEngineSettingsPage extends StatefulWidget {
   const AutoEngineSettingsPage({super.key, required this.store, this.hub});
@@ -87,6 +90,7 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
     // view of the candidates; the walk sets its own the same way).
     engine.candidates = IapeCandidates.ladder(
       h2First: widget.store.coreSettings.h2Transport,
+      allowTransportSwitch: widget.store.ahreAllowTransportSwitch,
     );
 
     String policyDesc(AutoPolicy p) => switch (p) {
@@ -144,6 +148,58 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
             ],
           ),
         ),
+
+        // ---- Section: AHRE Auto scope (M4; behind AhreFlags.orchestrator) ----
+        if (AhreFlags.orchestrator) ...[
+          SizedBox(height: 24 * s),
+          SubSectionHeading(
+            icon: AppAssets.iconFilter5,
+            title: t.ahreSecScope,
+          ),
+          const SubSectionGap.headingToCard(),
+          SubSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingSegmented<AutoScope>(
+                  keyId: 'ahre-scope',
+                  options: [
+                    (AutoScope.fixed, t.ahreScopeFixed),
+                    (AutoScope.shape, t.ahreScopeShape),
+                    (AutoScope.compatible, t.ahreScopeCompatible),
+                    (AutoScope.extended, t.ahreScopeExtended),
+                  ],
+                  selected: widget.store.ahreAutoScope,
+                  onSelect: (v) => setState(
+                    () => widget.store.setAhreAutoScope(v),
+                  ),
+                  slotKeyOf: (v) => 'ahre-scope-${v.name}',
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(switch (widget.store.ahreAutoScope) {
+                  AutoScope.fixed => t.ahreScopeFixedDesc,
+                  AutoScope.shape => t.ahreScopeShapeDesc,
+                  AutoScope.compatible => t.ahreScopeCompatibleDesc,
+                  AutoScope.extended => t.ahreScopeExtendedDesc,
+                }),
+                const SubSectionDivider(),
+                SettingToggleRow(
+                  keyId: 'ahre-transport-switch',
+                  title: t.ahreTransportSwitch,
+                  description: t.ahreTransportSwitchDesc,
+                  value: widget.store.ahreAllowTransportSwitch,
+                  onChanged: (v) => setState(
+                    () => widget.store.setAhreAllowTransportSwitch(v),
+                  ),
+                ),
+                const SubSectionDivider(),
+                SettingInfoText(t.ahrePrivacyGuard),
+                const SubSectionDivider(),
+                SettingInfoText(t.ahreScopeAutoTileNote),
+              ],
+            ),
+          ),
+        ],
 
         // ---- Section: what Auto learned (real counters only) ----
         SizedBox(height: 24 * s),
@@ -213,10 +269,10 @@ class _AutoEngineSettingsPageState extends State<AutoEngineSettingsPage> {
                 keyId: 'auto-clear',
                 label: t.autoClear,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final done = t.autoClearDone;
                   await hub.clearHistory();
-                  messenger?.showSnackBar(SnackBar(content: Text(done)));
+                  if (!context.mounted) return;
+                  AppMessage.show(context, done, tone: AppMessageTone.success);
                 },
               ),
               const SubSectionDivider(),

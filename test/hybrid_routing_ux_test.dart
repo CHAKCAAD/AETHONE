@@ -47,6 +47,9 @@ const _expected = {
   ProtocolId.psiphonReverse: ('warp', 'Psiphon → WARP', 1819, 'psiphon', 'Psiphon', 1821),
   ProtocolId.torChain: ('tor', 'WARP → Tor', 1820, 'warp', 'WARP', 1819),
   ProtocolId.torReverse: ('warp', 'Tor → WARP', 1819, 'tor', 'Tor', 1820),
+  // v1.2 — the Lantern pair (six profiles).
+  ProtocolId.lanternChain: ('lantern', 'WARP → Lantern', 1822, 'warp', 'WARP', 1819),
+  ProtocolId.lanternReverse: ('warp', 'Lantern → WARP', 1819, 'lantern', 'Lantern', 1822),
 };
 
 class _Catalog implements AppCatalogChannel {
@@ -254,14 +257,14 @@ void main() {
     });
   });
 
-  group('store: four independent selections', () {
+  group('store: six independent selections', () {
     test('editing one protocol never changes another; switching loads its own set', () async {
       SharedPreferences.setMockInitialValues({});
       final store = ConnectionStore(engine: EngineNotWiredAdapter());
       store.selectedProtocol = ProtocolId.psiphonChain;
       for (final (i, p) in HybridAppSelection.profiles.indexed) {
         await store.setHybridRules(
-            p, HybridAppSelection.withChosen(p, store.hybridRulesFor(p), {[_tg, _ig, _wa, 'a.b'][i]}));
+            p, HybridAppSelection.withChosen(p, store.hybridRulesFor(p), {[_tg, _ig, _wa, 'a.b', 'c.d', 'e.f'][i]}));
       }
       final snapshot = {
         for (final p in HybridAppSelection.profiles) p: jsonEncode(store.hybridRulesFor(p).map((r) => r.toJson()).toList()),
@@ -281,7 +284,7 @@ void main() {
         final doc = _policy(store.selectedProtocol, store.hybridRulesFor(store.selectedProtocol));
         expect(doc['profile'], p.name);
         expect(HybridAppSelection.chosen(p, store.hybridRulesFor(p)),
-            p == ProtocolId.torReverse ? {_tg, _ig} : {[_tg, _ig, _wa, 'a.b'][HybridAppSelection.profiles.indexOf(p)]});
+            p == ProtocolId.torReverse ? {_tg, _ig} : {[_tg, _ig, _wa, 'a.b', 'c.d', 'e.f'][HybridAppSelection.profiles.indexOf(p)]});
       }
     });
 
@@ -472,7 +475,8 @@ void main() {
         expect(r?['ok'], isTrue);
         expect(jsonDecode(sent.last['policy'] as String), _policy(p, rules));
       }
-      expect(sent, hasLength(4));
+      expect(sent, hasLength(HybridAppSelection.profiles.length));
+      expect(sent, hasLength(6), reason: 'v1.2: six hybrid profiles');
     });
   });
 

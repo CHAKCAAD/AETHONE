@@ -95,7 +95,15 @@ PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 #         official Go-client (GOSUMDB) signed-record verification + zip
 #         identity check on the proxy path (employer review of v4.1, item 2).
 #         Pin fc105a03c0e0 unchanged (N8).
-PT_PATCHED_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
+#   v6:   pt-build-pin.patch v6 — optional $PT_LINUX_EXTRA_LDFLAGS on the
+#         GOOS=linux lyrebird build line (set to "-R 0x4000" on the x86_64
+#         leg below: 16 KB-page LOAD rounding; runtime smoke run 49780299305
+#         showed the 4 KB-rounded lyrebird SIGSEGV before main()). Pin unchanged.
+#   v7:   pt-build-pin.patch v7 — proxy-path cleanup of the Go-client
+#         verification dir makes the read-only Go module cache writable
+#         before 'rm -rf' (run 50127122222: "Permission denied" under set -e
+#         aborted a verified build). No verification step changed. Pin unchanged.
+PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
 
 ABI=""; RUST_TARGET=""; GOARCH=""; GOARM=""; API_LEVEL=""; SRC_CACHE=""; OUT=""
 while [ $# -gt 0 ]; do
@@ -230,7 +238,8 @@ AETHER_ROUTES_PATCH="$SCRIPT_DIR/aether-routes-reload.patch"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs \
   aether/src/cli.rs aether/src/exitloc.rs aether/src/lib.rs \
   aether/src/carrier.rs aether/src/handoff.rs aether/src/routing.rs \
-  aether/src/wireguard.rs aether/src/tor.rs
+  aether/src/wireguard.rs aether/src/tor.rs \
+  aether/src/modes/masque.rs aether/src/modes/mim.rs aether/src/modes/gool.rs
 rm -f "$AETHER_SRC/aether/src/loopback_gate.rs"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_ROUTES_PATCH" \
   || die "aether routes patch does not apply to $AETHER_SHA"
@@ -268,6 +277,15 @@ AETHER_BATTERY_PATCH="$SCRIPT_DIR/aether-battery.patch"
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_BATTERY_PATCH" \
   || die "aether battery patch does not apply to $AETHER_SHA"
 echo "[aether] battery patch applied ($(sha256sum "$AETHER_BATTERY_PATCH" | cut -c1-16))"
+# Connection details — every MASQUE hop logs one `[+] [connection] hop=… carrier=…
+# transport=… peer=… sni=…` line once its data plane answered (modes/masque.rs
+# connection_line). The app reads it from the captured core log to show the
+# gateway, port and SNI the session really uses. modes/*.rs are reset above.
+AETHER_CONNINFO_PATCH="$SCRIPT_DIR/aether-connection-info.patch"
+[ -f "$AETHER_CONNINFO_PATCH" ] || die "aether connection-info patch not found: $AETHER_CONNINFO_PATCH"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_CONNINFO_PATCH" \
+  || die "aether connection-info patch does not apply to $AETHER_SHA"
+echo "[aether] connection-info patch applied ($(sha256sum "$AETHER_CONNINFO_PATCH" | cut -c1-16))"
 (
   cd "$AETHER_SRC/aether"
   under=$(echo "$RUST_TARGET" | tr '-' '_')
@@ -447,6 +465,30 @@ PY_BORING_SYS
   cp "$cdylib" "$OUT/aether/libaether.so"
 )
 
+# --------------------------------------- Shadow v4 probe host (docs §17.3) ----
+# A ~10 KB C executable that dlopen()s the SAME libaether.so in its OWN
+# process, so a Shadow probe engine never shares the active core's process
+# state (settings table, runtime, job registry, logger). Built with the NDK's
+# own clang against bionic (no direct syscalls → the app seccomp allow-list
+# holds); 16 KB page alignment like every other jniLib. Staged by the APK
+# job as jniLibs/<abi>/libaethoneprobe.so (extractNativeLibs → executable).
+echo "== [2b/4] aethone probe host (NDK clang, API $API_LEVEL) =="
+case "$ABI" in
+  arm64-v8a)   PH_TRIPLE="aarch64-linux-android" ;;
+  armeabi-v7a) PH_TRIPLE="armv7a-linux-androideabi" ;;
+  x86_64)      PH_TRIPLE="x86_64-linux-android" ;;
+  *) echo "FATAL: probe host: unknown ABI $ABI" >&2; exit 1 ;;
+esac
+PH_CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/${PH_TRIPLE}${API_LEVEL}-clang"
+[ -x "$PH_CC" ] || { echo "FATAL: probe host compiler missing: $PH_CC" >&2; exit 1; }
+"$PH_CC" -std=c99 -O2 -fPIE -pie -Wall -Wextra -Werror \
+  -Wl,-z,max-page-size=16384 -s \
+  -o "$OUT/aether/aethone-probe-host" \
+  "$SCRIPT_DIR/../native/probe_host/aethone_probe_host.c" -ldl
+needed_ph=$(readelf -d "$OUT/aether/aethone-probe-host" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
+echo "[probe host $ABI] $(stat -c%s "$OUT/aether/aethone-probe-host") bytes, NEEDED: $needed_ph"
+grep -q 'libc++' <<<"$needed_ph" && { echo "ERROR: probe host must not need libc++"; exit 1; }
+
 # ------------------------------------------- lyrebird (Aether's frozen script, pin-hardened) ----
 echo "== [3/4] lyrebird via Aether pt-build.sh @ $AETHER_SHA (pin $LYREBIRD_PIN enforced) =="
 
@@ -480,17 +522,25 @@ fi
 PT_LYREBIRD_PROOF_FILE="$SRC_CACHE/lyrebird-source-proof.json"
 rm -f "$PT_LYREBIRD_PROOF_FILE"
 export PT_LYREBIRD_PROOF_FILE
-if grep -q "AETHONE (N8 pin hardening" "$AETHER_SRC/pt-build.sh"; then
-  echo "pt-build.sh already carries the pin-hardening patch (cached tree)"
-else
-  git -C "$AETHER_SRC" apply --whitespace=nowarn "$PT_PATCH"
-fi
+# v6: a restored source cache (srccache key unchanged) may carry an OLDER
+# patched pt-build.sh; skipping the apply then fails the sha pin below. Reset
+# the file to the pinned commit's bytes and apply the current patch every time.
+git -C "$AETHER_SRC" checkout -- pt-build.sh
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$PT_PATCH"
 patched_sha=$(sha256sum "$AETHER_SRC/pt-build.sh" | cut -d' ' -f1)
 [ "$patched_sha" = "$PT_PATCHED_SHA256" ] || die "patched pt-build.sh sha256 mismatch: $patched_sha"
 (
   cd "$AETHER_SRC"
   # Upstream android job replicates: GOOS=linux static transports (see release.yml
   # comment: android needs cgo, a CGO_ENABLED=0 linux ELF runs as-is under Android).
+  # v6 — 16 KB pages: Go's linux/amd64 linker rounds LOAD segments to 4 KB.
+  # On a 16 KB-page kernel (ps16k x86_64 emulator, 16 KB devices) lyrebird's
+  # R-only rodata LOAD (vaddr%16K=0x3000) is mapped over the last text page
+  # and the binary dies before main() with SIGSEGV code=2, pc == fault addr
+  # (runtime smoke run 49780299305: crypto/internal/fips140/tls12.init.0).
+  # -R 0x4000 makes every LOAD 16 KB-aligned — the same fix psiphon carries.
+  # arm64 already rounds to 64 KB; armv7 is a 4 KB arch (both unchanged).
+  if [ "$GOARCH" = "amd64" ]; then export PT_LINUX_EXTRA_LDFLAGS="-R 0x4000"; else unset PT_LINUX_EXTRA_LDFLAGS; fi
   bash pt-build.sh linux "$GOARCH" "$OUT/aether/pt" "$GOARM" ""
 )
 require_file "$OUT/aether/pt/lyrebird"
@@ -578,6 +628,23 @@ if [ "$GOARCH" = "amd64" ]; then
     [ "${n:-0}" -eq 0 ] || die "Go FMA gate FAILED: $f still contains $n vfmadd/vfmsub sites — the math.archExp floor did not apply"
     echo "[fma-gate x86_64] $f: 0 vfmadd/vfmsub sites (pre-FMA CPUs safe)"
   done
+  # v6 — 16 KB LOAD gate (fail-closed, static ELF fact): every PT_LOAD of both
+  # Go executables must have p_align >= 0x4000 and vaddr/offset 16 KB-aligned.
+  RE="$(command -v readelf || true)"
+  [ -n "$RE" ] || die "16KB LOAD gate: no readelf on this host — cannot prove 16 KB alignment"
+  for f in "$OUT/aether/pt/lyrebird" "$OUT/aether/pt/psiphon-tunnel-core"; do
+    n=0; bad=""
+    while read -r -a seg; do
+      [ "${seg[0]:-}" = "LOAD" ] || continue
+      n=$((n + 1)); al="${seg[${#seg[@]}-1]}"
+      if (( al < 16384 || ${seg[1]} % 16384 || ${seg[2]} % 16384 )); then
+        bad="$bad [LOAD off=${seg[1]} vaddr=${seg[2]} align=$al]"
+      fi
+    done < <("$RE" -lW "$f")
+    [ "$n" -gt 0 ] || die "16KB LOAD gate: no PT_LOAD found in $f"
+    [ -z "$bad" ] || die "16KB LOAD gate FAILED for $f:$bad"
+    echo "[16kb-gate x86_64] $f: every PT_LOAD p_align>=0x4000, vaddr/offset 16 KB-aligned"
+  done
 fi
 
 # ---------------------------------------------------------------- manifest ----
@@ -605,6 +672,7 @@ MANIFEST="$OUT/manifest.json"
     "zeptun/libzeptun.a|zeptun|zeptun-static" \
     "aether/aether|aether|aether" \
     "aether/libaether.so|aether|aether-cdylib" \
+    "aether/aethone-probe-host|aether|shadow-probe-host" \
     "aether/pt/lyrebird|aether/pt|lyrebird" \
     "aether/pt/psiphon-tunnel-core|aether/pt|psiphon-fork"; do
     IFS='|' read -r rel group component <<<"$spec"
@@ -624,6 +692,7 @@ MANIFEST="$OUT/manifest.json"
 # the manifest — nothing else. This is the build-time counterpart of the
 # hygiene check in scripts/inspect_elf.sh (employer fix #2).
 expected_files="aether/aether
+aether/aethone-probe-host
 aether/libaether.so
 aether/pt/lyrebird
 aether/pt/psiphon-tunnel-core

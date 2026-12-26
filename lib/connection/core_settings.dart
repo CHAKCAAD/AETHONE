@@ -30,6 +30,7 @@ library;
 import 'dart:convert';
 import 'dart:io' show InternetAddress, InternetAddressType;
 
+import 'core_pro_settings.dart';
 import 'sni_catalog.dart' show CustomSni;
 
 /// The core's own built-in MASQUE server name (consts.rs
@@ -40,6 +41,22 @@ const String kCoreDefaultMasqueSni = 'www.cloudflare.com';
 /// v1.1 — the APP default SNI (the first preset of the community list
 /// that carries masque-h2 on the networks that block the core default).
 const String kDefaultMasqueSni = 'chatgpt.com';
+
+/// S3.11 item 3 — kill switch (`--dart-define=AETHONE_SNI_FIRST6=false`):
+/// the default SELECTION is the first [kMaxMasqueSnis] presets (more names
+/// to try = a better first connection). Off = the pre-S3.11 single name.
+const bool kSniFirstSixDefault =
+    bool.fromEnvironment('AETHONE_SNI_FIRST6', defaultValue: true);
+
+/// S3.11 item 4 — kill switch (`--dart-define=AETHONE_H2_DEFAULT=false`):
+/// MASQUE over HTTP/2 is ON by default. Off = the 1.0.5 default (H3/QUIC).
+const bool kH2TransportDefault =
+    bool.fromEnvironment('AETHONE_H2_DEFAULT', defaultValue: true);
+
+/// The selection a fresh install (or a user who never touched it) gets.
+List<String> defaultSniSelection() => kSniFirstSixDefault
+    ? kMasqueSniPresets.take(kMaxMasqueSnis).toList()
+    : <String>[kDefaultMasqueSni];
 
 /// v1.1 — the SNI picker's preset list (owner's list, de-duplicated, the
 /// app default first and the core default last).
@@ -198,8 +215,10 @@ enum NoizeProfile {
 }
 
 /// Core log verbosity (`--log-level`; the app default stays `info`, the
-/// value every previous build shipped).
-enum CoreLogLevel { info, debug, trace }
+/// value every previous build shipped). Pro mode (Aether 2.5.0 lib.rs
+/// run_with accepts error | warn | info | debug | trace) adds the two
+/// quieter levels — appended so the persisted names never move.
+enum CoreLogLevel { info, debug, trace, warn, error }
 
 /// Psiphon fronting shape (`--psiphon-mode`).
 enum PsiphonFronting { auto, cdn, direct }
@@ -212,6 +231,19 @@ enum PsiphonFronting { auto, cdn, direct }
 enum TorBridgePolicy { auto, off, custom }
 
 enum AetherLegProtocol { wireguard, masque, gool, goolClassic, mim }
+
+/// AHRE — how a combined-mode family's base (its WARP leg) is chosen:
+/// [manual] = the family's [AetherLegProtocol] pick, exactly as before;
+/// [auto] = AHRE picks the leg per network (the structure — family and
+/// direction — never changes). The manual pick is KEPT while Auto is on,
+/// so switching back restores it. The default is [auto] (owner decision
+/// 2026-12-19): a fresh install, an unset value and a value that was only
+/// the earlier implicit default (manual, never chosen by the user) read as
+/// Auto; a value the user explicitly chose ([CoreSettings.legModeExplicit])
+/// is kept exactly. Auto is honored only where the AHRE orchestrator is
+/// compiled in (AhreFlags.orchestrator — test builds); elsewhere the manual
+/// pick runs and the UI shows no Auto.
+enum LegMode { manual, auto }
 
 /// v4.31 — the IP version the core dials with (`-4` default / `-6` /
 /// `--dual`, CLI_REFERENCE #11-13). Some Iranian mobile carriers carry
@@ -251,7 +283,6 @@ enum RoutingArea { iran, turkmenistan, russia, china, none }
 /// (and keys missing from a blob) take these.
 class CoreSettings {
   CoreSettings({
-    this.fragmentPreset = FragmentPreset.off,
     this.fragmentSize = '40-100',
     this.fragmentDelay = '10-20',
     this.tlsVerify = false,
@@ -268,11 +299,16 @@ class CoreSettings {
     // on every connect). Both are explicit, so the core never asks stdin.
     this.reuseLastScan = true,
     this.manualPeer = '',
-    this.chromeFingerprint = false,
+    bool chromeFingerprint = false,
+    CoreProSettings? pro,
     // v4.34 — MASQUE's default transport is HTTP/2 over TCP (owner
     // round 10: «راستی حالت دیفالت مسک رو بزار روی HTTP2»); H3/QUIC is
     // now the OPT-IN. Existing installs keep their persisted pick.
-    this.h2Transport = false,
+    // S3.11 item 4 — HTTP/2 is the default again (kill switch
+    // [kH2TransportDefault]); an explicit user pick ([h2Explicit]) is kept.
+    bool? h2Transport,
+    this.h2Explicit = false,
+    this.sniExplicit = false,
     this.quicV2 = true,
     // v2.1.0 — the custom-resolver field is RETIRED (the owner's
     // decree: DNS is gone from the app entirely). The core's own
@@ -299,11 +335,20 @@ class CoreSettings {
     this.lanternConnectSecs = 180,
     this.lanternUdp = true,
     this.lanternStrictSocks = true,
+    this.systemProxy = false,
     // v1.0.1 — the combined Tor and Psiphon modes' AETHER leg defaults to
     // MASQUE (owner decree: «پروتکل دیفالت حالت های ترکیبی سایفون و تور
     // رو هم ماسک قرار بده») — the v4.31c WireGuard leg default retired.
     this.torLegProtocol = AetherLegProtocol.masque,
     this.psiphonLegProtocol = AetherLegProtocol.masque,
+    // v1.2 — the Lantern hybrids' own Aether leg, MASQUE like the other
+    // combined families (owner brief: «default consistent with current
+    // hybrid families (MASQUE)»).
+    this.lanternLegProtocol = AetherLegProtocol.masque,
+    this.torLegMode = LegMode.auto,
+    this.psiphonLegMode = LegMode.auto,
+    this.lanternLegMode = LegMode.auto,
+    Set<String>? legModeExplicit,
     this.ipVersion = IpVersion.v4,
     this.upstreamProxy = '',
     this.echMode = EchMode.off,
@@ -316,12 +361,32 @@ class CoreSettings {
     this.handshakeViaCountry = kDefaultHandshakeCountry,
     this.handshakeViaProxy = '',
     this.nat64Exit = Nat64Exit.auto,
-  })  : masqueSnis = masqueSnis ?? <String>[kDefaultMasqueSni],
+  })  : masqueSnis = masqueSnis ?? defaultSniSelection(),
+        h2Transport = h2Transport ?? kH2TransportDefault,
         customSnis = customSnis ?? <CustomSni>[],
-        masqueSniOrder = masqueSniOrder ?? <String>[];
+        masqueSniOrder = masqueSniOrder ?? <String>[],
+        legModeExplicit = legModeExplicit ?? <String>{},
+        pro = pro ?? CoreProSettings() {
+    if (chromeFingerprint) this.chromeFingerprint = true;
+  }
 
-  // ---- TLS ClientHello fragmentation (the owner's headline section) ----
-  FragmentPreset fragmentPreset;
+  /// Pro mode (blob schema 4) — every remaining option of the pinned core
+  /// (see core_pro_settings.dart). Its defaults are the core's own, so a
+  /// fresh object folds nothing.
+  CoreProSettings pro;
+
+  // ---- TLS ClientHello fragmentation — REMOVED (S3.10, item 15) ----
+  // The owner: «TLS Fragment … پیش‌فرض خاموش و کلاً از اپ حذف بشه». The
+  // option is gone from the UI and the engine: the preset is ALWAYS off,
+  // a stored «on» value from an older build is read as off (and written
+  // back as off on the next save), and neither the core's argument list
+  // (`--fragment*`) nor the SNI probe's environment
+  // (`AETHER_MASQUE_H2_FRAGMENT*`) ever carries it again. The getter
+  // stays so the older readers keep finding the key ('off').
+  FragmentPreset get fragmentPreset => FragmentPreset.off;
+
+  /// Ignored — the fragment option no longer exists (S3.10, item 15).
+  set fragmentPreset(FragmentPreset _) {}
 
   /// Custom-mode shard size, `n` or `a-b` bytes (cli.rs `--fragment-size`).
   String fragmentSize;
@@ -408,7 +473,23 @@ class CoreSettings {
   /// v1.1 — true ⇒ `--tls-cert-compression brotli --tls-alps new`: the two
   /// extensions real Chrome sends that the core leaves out by default, so
   /// the ClientHello reads closer to a real browser.
-  bool chromeFingerprint;
+  ///
+  /// Pro mode (schema 4) — the switch is now a VIEW of the TLS fingerprint
+  /// lab ([CoreProSettings]): on ⇔ the lab offers brotli + ALPS «new»
+  /// (any other lab field may be set on top). Setting it writes those two
+  /// lab fields, so the argument bytes are exactly the v1.1 ones.
+  bool get chromeFingerprint =>
+      pro.tlsCertCompression.trim() == 'brotli' &&
+      pro.tlsAlps == TlsAlps.current;
+  set chromeFingerprint(bool on) {
+    if (on) {
+      pro.tlsCertCompression = 'brotli';
+      pro.tlsAlps = TlsAlps.current;
+    } else if (chromeFingerprint) {
+      pro.tlsCertCompression = '';
+      pro.tlsAlps = TlsAlps.none;
+    }
+  }
 
   // ---- scan / endpoint ----
 
@@ -422,6 +503,17 @@ class CoreSettings {
 
   // ---- transport ----
   bool h2Transport; // true ⇒ `--h2` (HTTP/2 over TCP); false = H3/QUIC
+
+  /// S3.11 item 4 — true once the USER moved the HTTP/2 switch. Only then
+  /// is a saved [h2Transport] restored as saved; otherwise the current
+  /// default applies (same rule as [legModeExplicit]).
+  bool h2Explicit;
+
+  /// S3.11 item 3 — true once the USER changed the SNI selection (pick,
+  /// unpick, «Select top 6», rename / delete of a selected name). Without
+  /// it a saved selection equal to the old one-name default migrates to
+  /// [defaultSniSelection].
+  bool sniExplicit;
   bool quicV2; // false ⇒ `--no-quic-v2`
 
   // ---- engine-wide ----
@@ -479,6 +571,13 @@ class CoreSettings {
   /// at once instead of waiting on a UDP path.
   bool lanternUdp;
 
+  /// Windows parity (2026-12-21) — the System Proxy connection mode: with
+  /// [ConnectionMode.proxy] on Windows, the OS proxy points at AETHONE's
+  /// routing front (never at a core's raw port) for the session, and the
+  /// previous Windows proxy state is restored on disconnect / exit. Off
+  /// (default) keeps the plain local-SOCKS proxy mode. Ignored elsewhere.
+  bool systemProxy;
+
   /// Lantern tunnel — zeptun speaks strictly sequential SOCKS5 to the
   /// sidecar (`pipeline = false` + `optimistic_data = false`), the same
   /// shape Telegram's own SOCKS client uses on 1822 (owner round: the
@@ -490,13 +589,52 @@ class CoreSettings {
 
   /// v4.31c — the Aether protocol under the TOR family's combined modes
   /// (chain + reverse; the owner's deferred «انتخاب پروتکل هسته ایتر»
-  /// option, per family since round 8). Default = the v4.19 fixed
-  /// WireGuard leg.
+  /// option, per family since round 8). Default MASQUE (v1.0.1 decree;
+  /// the v4.19 WireGuard default is retired).
   AetherLegProtocol torLegProtocol;
 
   /// v4.31c — the Aether protocol under the PSIPHON family's combined
-  /// modes. Default = the v4.19 fixed WireGuard leg.
+  /// modes. Default MASQUE (v1.0.1).
   AetherLegProtocol psiphonLegProtocol;
+
+  /// v1.2 — the Aether protocol under BOTH Lantern combined modes («Lantern
+  /// over WARP» + «WARP over Lantern»), the Lantern family's own pick on the
+  /// Lantern settings page — independent of [torLegProtocol] and
+  /// [psiphonLegProtocol] (its own JSON key; an older blob has no key and
+  /// takes the default, MASQUE — never another family's value: the legacy
+  /// single `aetherLegProtocol` predates the Lantern hybrids and is NOT
+  /// migrated into it). In «WARP over Lantern» the UDP-needing legs
+  /// (WireGuard, GOOL Classic) map to MASQUE and MASQUE runs over HTTP/2
+  /// (AetherArguments.protocolArgs / lanternHybridCore).
+  AetherLegProtocol lanternLegProtocol;
+
+  /// AHRE — Manual/Auto per family for the combined-mode base (see
+  /// [LegMode]); default Auto.
+  LegMode torLegMode;
+  LegMode psiphonLegMode;
+  LegMode lanternLegMode;
+
+  /// The families ('tor' / 'psiphon' / 'lantern') whose base mode the user
+  /// explicitly chose on its settings page: only those survive a load as
+  /// saved; any other saved mode was the old implicit default and reads as
+  /// the current default (Auto).
+  final Set<String> legModeExplicit;
+
+  /// The user's explicit base-mode choice for [family] (the settings pages
+  /// call this; it records the choice as explicit).
+  void setLegMode(String family, LegMode mode) {
+    switch (family) {
+      case 'tor':
+        torLegMode = mode;
+      case 'psiphon':
+        psiphonLegMode = mode;
+      case 'lantern':
+        lanternLegMode = mode;
+      default:
+        return;
+    }
+    legModeExplicit.add(family);
+  }
 
   /// The IP version of the dial (`-4`/`-6`/`--dual`); default = the
   /// core's own v4.
@@ -593,10 +731,21 @@ class CoreSettings {
   /// v3 (Aether 2.5.0) — [masqueSnis] (a list) replaces the single
   /// `masqueSni`, plus the handshake-via and NAT64 keys. A v2 blob's
   /// `masqueSni` seeds the list; v1 keeps its own migration.
-  static const int blobVersion = 3;
+  ///
+  /// v4 (Pro mode) — the `pro` map ([CoreProSettings]) and the two quieter
+  /// log levels. The schema number lives under `schema`; the `v` key stays
+  /// [legacyReaderVersion] (3) on purpose: a 1.0.6 build accepts only
+  /// v ∈ {1,2,3} and would reset EVERY setting on an unknown `v`, while
+  /// with `v: 3` it reads all its own keys (they are all still written,
+  /// `chromeFingerprint` included) and simply ignores `pro`/`schema`.
+  static const int blobVersion = 4;
+
+  /// The `v` a schema-4 blob carries for the older readers (see above).
+  static const int legacyReaderVersion = 3;
 
   Map<String, dynamic> toJson() => {
-        'v': blobVersion,
+        'v': legacyReaderVersion,
+        'schema': blobVersion,
         'fragmentPreset': fragmentPreset.name,
         'fragmentSize': fragmentSize,
         'fragmentDelay': fragmentDelay,
@@ -614,6 +763,13 @@ class CoreSettings {
         // Kept for a downgrade to a pre-2.5.0 build (it reads this key).
         'masqueSni': masqueSni,
         'h2Transport': h2Transport,
+        // S3.11 items 3 + 4 — explicit-choice markers (older builds ignore)
+        // A value that differs from the current default was chosen (by
+        // the user, or migrated from a choice): it is written as explicit,
+        // so a reload never swaps it for the default (round-trip stable).
+        'h2Explicit': h2Explicit || h2Transport != kH2TransportDefault,
+        'sniExplicit': sniExplicit ||
+            !_sameList(sniSelectionOrder, defaultSniSelection()),
         'quicV2': quicV2,
         'noize': noize.name,
         'logLevel': logLevel.name,
@@ -630,9 +786,15 @@ class CoreSettings {
         'torLog': torLog.name,
         'lanternConnectSecs': lanternConnectSecs,
         'lanternUdp': lanternUdp,
+        'systemProxy': systemProxy,
         'lanternStrictSocks': lanternStrictSocks,
         'torLegProtocol': torLegProtocol.name,
         'psiphonLegProtocol': psiphonLegProtocol.name,
+        'lanternLegProtocol': lanternLegProtocol.name,
+        'torLegMode': torLegMode.name,
+        'psiphonLegMode': psiphonLegMode.name,
+        'lanternLegMode': lanternLegMode.name,
+        'legModeExplicit': (legModeExplicit.toList()..sort()),
         'ipVersion': ipVersion.name,
         'upstreamProxy': upstreamProxy,
         'echMode': echMode.name,
@@ -645,6 +807,8 @@ class CoreSettings {
         'handshakeViaCountry': handshakeViaCountry,
         'handshakeViaProxy': handshakeViaProxy,
         'nat64Exit': nat64Exit.name,
+        // Schema 4 — Pro mode (older builds ignore the key).
+        'pro': pro.toJson(),
       };
 
   /// Parses a persisted blob; a malformed/old blob returns the built-in
@@ -653,9 +817,14 @@ class CoreSettings {
     if (raw is! Map) return CoreSettings();
     final m = raw.cast<String, dynamic>();
     final version = m['v'];
-    if (version != 1 && version != 2 && version != blobVersion) {
+    if (version != 1 &&
+        version != 2 &&
+        version != legacyReaderVersion &&
+        version != blobVersion) {
       return CoreSettings();
     }
+    // v3 and later share the list-shaped SNI keys (schema 4 writes v: 3).
+    final modern = version == legacyReaderVersion || version == blobVersion;
     final s = CoreSettings();
     T? pickEnum<T extends Enum>(Iterable<T> values, Object? v) {
       if (v is! String) return null;
@@ -665,16 +834,22 @@ class CoreSettings {
       return null;
     }
 
-    s.fragmentPreset =
-        pickEnum(FragmentPreset.values, m['fragmentPreset']) ?? s.fragmentPreset;
+    // S3.10 (item 15) — migration: a stored fragment preset (any value,
+    // «on» included) is dropped; the setting is always off now.
     if (m['fragmentSize'] is String) s.fragmentSize = m['fragmentSize'];
     if (m['fragmentDelay'] is String) s.fragmentDelay = m['fragmentDelay'];
     // v1.1 — the retired fingerprint keys (tlsCustom, disableGrease,
     // greaseSigalgs, echGrease, sessionTicket, ocsp, sct, extPermutation,
     // tlsGroups, keyShares, ciphers12/13), perf and keepalive are ignored.
     if (m['tlsVerify'] is bool) s.tlsVerify = m['tlsVerify'];
-    if (m['chromeFingerprint'] is bool) {
-      s.chromeFingerprint = m['chromeFingerprint'];
+    // Schema 4 — the Pro map. A blob without it (every pre-Pro install, or
+    // one an older build re-wrote) migrates the v1.1 switch into the TLS
+    // lab, so its argument bytes stay exactly what they were.
+    final rawPro = m['pro'];
+    if (rawPro is Map) {
+      s.pro = CoreProSettings.fromJson(rawPro);
+    } else if (m['chromeFingerprint'] == true) {
+      s.chromeFingerprint = true;
     }
     if (m['reuseLastScan'] is bool) s.reuseLastScan = m['reuseLastScan'];
     if (m['manualPeer'] is String &&
@@ -690,13 +865,13 @@ class CoreSettings {
     // result falls back to the v2 single key, then to the app default.
     final rawList = m['masqueSnis'];
     final fromList = <String>[
-      if (version == blobVersion && rawList is List)
+      if (modern && rawList is List)
         for (final e in rawList)
           if (e is String && isValidSni(e)) normalizeSni(e),
     ];
     // SNI Manager 2.0 — a blob that carries `customSnis` was written by
     // the manager, whose selection may legitimately be empty (0/6).
-    final managerBlob = version == blobVersion && m['customSnis'] is List;
+    final managerBlob = modern && m['customSnis'] is List;
     if (fromList.isNotEmpty) {
       s.masqueSnis = fromList.toSet().take(kMaxMasqueSnis).toList();
     } else if (managerBlob && rawList is List && rawList.isEmpty) {
@@ -743,7 +918,33 @@ class CoreSettings {
           if (e is String && isValidSni(e)) normalizeSni(e),
     ];
     s.masqueSniOrder = s.sniSelectionOrder;
-    if (m['h2Transport'] is bool) s.h2Transport = m['h2Transport'];
+    // S3.11 item 4 — a saved transport is restored only when the user
+    // chose it (h2Explicit) or the new default is switched off; a blob
+    // from before the marker (the user never moved it, as far as the app
+    // can tell) takes the current default.
+    s.h2Explicit = m['h2Explicit'] == true;
+    if (m['h2Transport'] is bool && (s.h2Explicit || !kH2TransportDefault)) {
+      s.h2Transport = m['h2Transport'];
+    }
+    // S3.11 item 3 — SNI selection migration: a blob without the marker
+    // whose selection is still the old one-name default ([chatgpt.com], or
+    // nothing saved at all) takes [defaultSniSelection]; any other
+    // selection (the user's own picks, or an explicitly emptied list) is
+    // the user's choice: kept, and marked explicit from now on.
+    s.sniExplicit = m['sniExplicit'] == true;
+    if (!s.sniExplicit && kSniFirstSixDefault) {
+      final sel = s.sniSelectionOrder;
+      final untouched = sel.length == 1 && sel.single == kDefaultMasqueSni;
+      final emptiedByUser = managerBlob && rawList is List && rawList.isEmpty;
+      if (untouched) {
+        s.masqueSnis = defaultSniSelection();
+        s.masqueSniOrder = s.sniSelectionOrder;
+      } else if (_sameList(sel, defaultSniSelection())) {
+        // already the current default: keeps following it (unmarked)
+      } else if (sel.isNotEmpty || emptiedByUser) {
+        s.sniExplicit = true;
+      }
+    }
     if (m['quicV2'] is bool) s.quicV2 = m['quicV2'];
     // v2.1.0 — the retired custom-resolver key ('dns') is deliberately
     // ignored: a legacy blob carrying a poisoned resolver must NOT keep
@@ -774,6 +975,7 @@ class CoreSettings {
       s.lanternConnectSecs = (m['lanternConnectSecs'] as int).clamp(30, 300);
     }
     if (m['lanternUdp'] is bool) s.lanternUdp = m['lanternUdp'];
+    if (m['systemProxy'] is bool) s.systemProxy = m['systemProxy'];
     if (m['lanternStrictSocks'] is bool) {
       s.lanternStrictSocks = m['lanternStrictSocks'];
     }
@@ -790,6 +992,28 @@ class CoreSettings {
         pickEnum(AetherLegProtocol.values, m['psiphonLegProtocol']) ??
         legacyLeg ??
         s.psiphonLegProtocol;
+    // v1.2 — the Lantern family's own leg. Absent (every pre-1.2 blob) or
+    // unknown → the default MASQUE; deliberately NOT seeded from the legacy
+    // aetherLegProtocol nor from the tor/psiphon picks (independent family).
+    s.lanternLegProtocol =
+        pickEnum(AetherLegProtocol.values, m['lanternLegProtocol']) ??
+        s.lanternLegProtocol;
+    // AHRE — only an EXPLICIT user choice is restored as saved; an absent,
+    // unknown or merely implicit (pre-2026-12-19 default) value takes the
+    // current default, Auto.
+    final explicit = m['legModeExplicit'];
+    if (explicit is List) {
+      for (final f in explicit) {
+        if (f == 'tor' || f == 'psiphon' || f == 'lantern') {
+          s.legModeExplicit.add(f as String);
+        }
+      }
+    }
+    LegMode mode(String f, Object? v, LegMode d) =>
+        s.legModeExplicit.contains(f) ? (pickEnum(LegMode.values, v) ?? d) : d;
+    s.torLegMode = mode('tor', m['torLegMode'], s.torLegMode);
+    s.psiphonLegMode = mode('psiphon', m['psiphonLegMode'], s.psiphonLegMode);
+    s.lanternLegMode = mode('lantern', m['lanternLegMode'], s.lanternLegMode);
     s.ipVersion = pickEnum(IpVersion.values, m['ipVersion']) ?? s.ipVersion;
     if (m['upstreamProxy'] is String) s.upstreamProxy = m['upstreamProxy'];
     s.echMode = pickEnum(EchMode.values, m['echMode']) ?? s.echMode;
@@ -825,3 +1049,7 @@ class CoreSettings {
   @override
   int get hashCode => encode().hashCode;
 }
+
+/// S3.11 items 3 + 4 — order-insensitive equality of two SNI selections.
+bool _sameList(List<String> a, List<String> b) =>
+    a.length == b.length && a.toSet().containsAll(b);

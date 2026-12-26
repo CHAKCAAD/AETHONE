@@ -21,6 +21,7 @@ import '../core/app_assets.dart';
 import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'connection_state.dart';
+import 'connection_details.dart';
 import 'core_settings.dart';
 import 'exit_location.dart';
 
@@ -119,6 +120,20 @@ class EngineExitLocationResolved extends EngineEvent {
   final ExitLocation location;
 }
 
+/// Connection details — the entry hops (gateway IP, port, SNI, carrier)
+/// the session really uses and the exit the probe measured, read once
+/// after Connected (see [ConnectionDetailsParser]). The store keeps it
+/// only while connected.
+class EngineConnectionDetails extends EngineEvent {
+  const EngineConnectionDetails(this.details, {this.announce = true});
+  final ConnectionDetails details;
+
+  /// False for a quiet re-send of a session the user did not just connect
+  /// (an adopted session after a restart, a transient recovery): the store
+  /// keeps the details but the «show on connect» sheet does not open.
+  final bool announce;
+}
+
 class EngineExitCountryResolved extends EngineEvent {
   const EngineExitCountryResolved(this.code);
   final String code;
@@ -148,8 +163,18 @@ class EngineSmartAttempt extends EngineEvent {
 /// generic AUTO). Emitted once per successful smart connect, right after
 /// the Connected state.
 class EngineSmartResolved extends EngineEvent {
-  const EngineSmartResolved(this.protocol);
+  const EngineSmartResolved(this.protocol, {this.leg, this.tile});
   final ProtocolId protocol;
+
+  /// Audit D5 — the tile the session was started with, sent only when a
+  /// reopened app restores a session it adopted (the store learns which
+  /// tile the running session belongs to); null on a live resolution.
+  final ProtocolId? tile;
+
+  /// AHRE — the WARP leg (MASQUE / WireGuard / gool / gool classic / mim
+  /// tile) a combined-mode session really runs; null for every single-leg
+  /// session. Lets the UI say «Tor over WARP · gool» when the base is Auto.
+  final ProtocolId? leg;
 }
 
 /// Structured log line (level + message; secrets already stripped upstream).
@@ -169,8 +194,10 @@ abstract class EngineConfigSource {
   /// («حالت جدید که برای انتخاب پروتکل AETHER در حالت اور وارپ ایجاد کردی
   /// از لحاظ تجربه کاربری جالب نیست لطفا به حالت قبل برشگردون بعدا یک
   /// گزینه برای انتخاب پروتکل هسته AETHER در پروتکل های اور وارپ اضافه
-  /// میکنیم») — the WARP leg under a family mode is fixed WireGuard (the
-  /// v4.19 decree) until that dedicated option lands.
+  /// میکنیم»). That option landed (v4.31c per family, v1.2 Lantern): the
+  /// WARP leg is CoreSettings.torLegProtocol / psiphonLegProtocol /
+  /// lanternLegProtocol (default MASQUE), or AHRE's pick when the family's
+  /// LegMode is auto (test builds).
   ProtocolId get selectedProtocol;
 
   /// تونل (whole-device VpnService + zeptun) or پروکسی (local SOCKS only).

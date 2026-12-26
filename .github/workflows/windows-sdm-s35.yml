@@ -1,0 +1,77 @@
+# Smart Data Manager (Windows) — stage S3.5: quotas wired into the engine
+# (controller, strict IPv4/IPv6 owner match, TUN REJECT / front refuse).
+# Test-only: nothing is published, the app is not released here.
+#   host : every SDM suite (S1..S3.5) + ledger + routing under ASan/UBSan
+#   msvc : the same tests with the runner's flags (/W4 /WX /wd4100
+#          /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS) + the Windows-only
+#          SDM / owner / front sources compiled with /W4 /WX
+# Written while the GitHub connector was disconnected: NOT RUN yet.
+name: Windows SDM S3.5 (quota integration)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+    paths:
+      - "desktop_shared/sdm_*"
+      - "desktop_shared/owner_match.*"
+      - "desktop_shared/flow_owner_windows.*"
+      - "desktop_shared/usage_store.*"
+      - "desktop_shared/tests/sdm_*"
+      - "desktop_shared/tests/owner_match_test.cpp"
+      - ".github/workflows/windows-sdm-s35.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: S1..S3.5 suites (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: tests
+        working-directory: desktop_shared/tests
+        run: |
+          set -e
+          F="-std=c++17 -Wall -Wextra -Wconversion -Wshadow -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. -pthread"
+          g++ $F sdm_model_test.cpp ../sdm_model.cpp -o /tmp/t1 && /tmp/t1
+          g++ $F usage_store_test.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t2 && /tmp/t2
+          g++ $F sdm_s2_test.cpp ../sdm_meter.cpp ../sdm_net.cpp ../sdm_tz.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/t3 && /tmp/t3
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I.. traffic_ledger_test.cpp ../traffic_ledger.cpp ../route_policy.cpp ../proxy_text.cpp -o /tmp/t4 && /tmp/t4
+          g++ $F sdm_policy_test.cpp ../sdm_policy.cpp ../sdm_model.cpp -o /tmp/s1 && /tmp/s1
+          g++ $F sdm_direct_test.cpp ../sdm_direct.cpp ../sdm_model.cpp -o /tmp/s2 && /tmp/s2
+          g++ $F sdm_config_test.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s3 && /tmp/s3
+          g++ $F sdm_insights_test.cpp ../sdm_insights.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s4 && /tmp/s4
+          g++ $F sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/s5 && /tmp/s5
+          g++ $F owner_match_test.cpp ../owner_match.cpp -o /tmp/s6 && /tmp/s6
+      - name: controller under ThreadSanitizer
+        working-directory: desktop_shared/tests
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=thread -I.. -pthread sdm_controller_test.cpp ../sdm_controller.cpp ../sdm_config.cpp ../sdm_policy.cpp ../usage_store.cpp ../sdm_model.cpp -o /tmp/tsan && /tmp/tsan
+
+  msvc:
+    name: S3.5 MSVC /W4 /WX (runner flags)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: build and run
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          set CF=/nologo /std:c++17 /EHsc /W4 /WX /wd4100 /D_HAS_EXCEPTIONS=0 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Foout\
+          cl %CF% desktop_shared\tests\sdm_controller_test.cpp desktop_shared\sdm_controller.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c1.exe || exit /b 1
+          cl %CF% desktop_shared\tests\owner_match_test.cpp desktop_shared\owner_match.cpp /Feout\c2.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_policy_test.cpp desktop_shared\sdm_policy.cpp desktop_shared\sdm_model.cpp /Feout\c3.exe || exit /b 1
+          cl %CF% desktop_shared\tests\sdm_config_test.cpp desktop_shared\sdm_config.cpp desktop_shared\sdm_policy.cpp desktop_shared\usage_store.cpp desktop_shared\sdm_model.cpp /Feout\c4.exe || exit /b 1
+          cl %CF% /c desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_direct.cpp || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ /c desktop_shared\flow_owner_windows.cpp desktop_shared\windows_net.cpp desktop_shared\desktop_engine.cpp || exit /b 1
+          out\c1.exe || exit /b 1
+          out\c2.exe || exit /b 1
+          out\c3.exe || exit /b 1
+          out\c4.exe || exit /b 1

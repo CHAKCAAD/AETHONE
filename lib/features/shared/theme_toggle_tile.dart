@@ -28,7 +28,13 @@ class ThemeToggleTile extends StatelessWidget {
     required this.size,
     required this.iconSize,
     this.tileKey,
+    this.homeShape = false,
   });
+
+  /// 2026-12-22 (owner) — only the HOME screen's tile follows look 3's
+  /// round shape language; the settings / sub-pages keep the standard
+  /// corner of the other looks.
+  final bool homeShape;
 
   final ConnectionStore store;
 
@@ -67,7 +73,11 @@ class ThemeToggleTile extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: AethColors.topTile,
-            borderRadius: BorderRadius.circular(AethGeometry.topTileRadius * s),
+            borderRadius: BorderRadius.circular(
+              homeShape
+                  ? AethShape.tile(size, AethGeometry.topTileRadius * s)
+                  : AethGeometry.topTileRadius * s,
+            ),
             // Owner: the round top buttons carry NO shadow, light or night.
           ),
           child: Center(

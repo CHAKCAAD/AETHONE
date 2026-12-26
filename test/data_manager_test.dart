@@ -260,6 +260,30 @@ void main() {
       expect(r.copyWith(startDay: 32).problem(), 'startDay');
     });
 
+    test('a network value this build does not know is never widened to any', () {
+      for (final raw in ['SATELLITE', '', null, 7]) {
+        final r = DmRule.fromJson({'id': 'x', 'app': 'a', 'limit': 5, 'period': 'DAILY', 'net': raw});
+        expect(r.net, DmNet.unknown, reason: '$raw');
+        expect(r.net == DmNet.any, isFalse);
+        expect(r.problem(), 'net');
+      }
+      // the Windows contract values round-trip
+      for (final n in [DmNet.ethernet, DmNet.cellular]) {
+        final j = DmRule(app: 'a', limitBytes: 5, net: n).toJson();
+        expect(DmRule.fromJson(jsonDecode(jsonEncode(j)) as Map<String, dynamic>).net, n);
+      }
+      // the Android editor never offers Windows values
+      expect(kDmAndroidNets, [DmNet.any, DmNet.mobile, DmNet.wifi, DmNet.roaming]);
+      // a budget on an unknown network is dropped, not shown as mobile
+      final fx = stateFixture();
+      fx['budgetConfig'] = [
+        {'net': 'SATELLITE', 'limit': 9, 'startDay': 1},
+        {'net': 'MOBILE', 'limit': 8, 'startDay': 1},
+      ];
+      final st = DmState.fromJson(jsonDecode(jsonEncode(fx)) as Map<String, dynamic>);
+      expect(st.budgetConfig.map((b) => b.net), [DmNet.mobile]);
+    });
+
     test('state parses the native document', () {
       final st = DmState.fromJson(jsonDecode(jsonEncode(stateFixture())) as Map<String, dynamic>);
       expect(st.rules, hasLength(3));

@@ -32,7 +32,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PT_PATCH="$SCRIPT_DIR/pt-build-pin.patch"
 # The pin the employer accepted for the PATCHED pt-build.sh content (LF).
-PT_PATCHED_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
+# v6 (pt-build-pin.patch v6): optional $PT_LINUX_EXTRA_LDFLAGS hook on the
+# GOOS=linux lyrebird build line — UNSET on the desktop legs, so the desktop
+# lyrebird command is the v5 one byte-for-byte (4 KB-page desktops unaffected).
+# v7: proxy-path cleanup fix (read-only Go module cache, run 50127122222).
+PT_PATCHED_SHA256="6a64fc87923d9c1a4d225624625fe8d730e12b6d0dc84b08e8b885b7af43aa0d"
+# The v6 patched content — what a restored source cache may still hold.
+# Recognized and replaced from the blob; never trusted.
+PT_PATCHED_V6_SHA256="2b04d26f683c7528f0801277b22246debb2100e455381ade9d064696fbf47b5f"
+# The v5 patched content — what a source cache restored under the unchanged
+# srccache key may still hold. Recognized and replaced from the blob; never trusted.
+PT_PATCHED_V5_SHA256="a0644b5068ec9bfb93d954ff61480864064760a77b84653e0184eb7e95faff83"
 # v4.36e: the pristine pt-build.sh @ AETHER d58f9d56 — the exact derivation
 # base of pt-build-pin.patch. The desktop legs verify the clone against this
 # pin before installing the vendored patched copy (fail-closed on drift).
@@ -196,12 +206,31 @@ clone_pin() { # repo sha dir
 echo "== [1/4] zeptun @ $ZEPTUN_SHA (desktop shared library) =="
 ZEPTUN_SRC="$SRC_CACHE/zeptun"
 clone_pin "$ZEPTUN_REPO" "$ZEPTUN_SHA" "$ZEPTUN_SRC"
-# v1.1.0 — desktop ships the PRISTINE pin: a restored source cache may hold
-# the Android hybrid-routing patch (build_native.sh); reset it.
+# v1.1.0 — the tree is reset to the PRISTINE pin first: a restored source
+# cache may hold the Android hybrid-routing patch (build_native.sh).
 git -C "$ZEPTUN_SRC" checkout -- .
 # Also drop files the patch ADDS (untracked, e.g. src/flow/shield.zig): a
 # cache saved after a successful apply keeps them and the re-apply fails.
 git -C "$ZEPTUN_SRC" clean -fdq -e zig-out
+# Windows parity (2026-12-21) — the WINDOWS leg now ships the routing patch
+# too: the per-flow route callback + the extra SOCKS5 route servers are what
+# the Windows routing engine (desktop_shared/desktop_routing.h) drives —
+# per-app tunneling, hybrid main/alternate routes, [direct] domains in the
+# TUN. Its Android-only parts (the JNI bridge) are compiled out off Android;
+# Family Shield stays inert (no snapshot is ever installed on desktop).
+# Linux keeps the pristine pin (its tunnel exempts the app uid instead).
+if [ "$OS" = "windows" ]; then
+  ZEPTUN_PATCH="$SCRIPT_DIR/zeptun-hybrid-routing.patch"
+  [ -f "$ZEPTUN_PATCH" ] || die "zeptun routing patch not found: $ZEPTUN_PATCH"
+  # actions/checkout leaves autocrlf=true on the Windows runner: the .patch
+  # lands with CRLF while the pinned clone is raw LF (same as the aether
+  # patches below) — apply an LF-normalised copy.
+  ZEPTUN_PATCH_TMP="$(mktemp -d)"
+  tr -d '\r' < "$ZEPTUN_PATCH" > "$ZEPTUN_PATCH_TMP/zeptun-hybrid-routing.patch"
+  git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH_TMP/zeptun-hybrid-routing.patch" \
+    || die "zeptun routing patch does not apply to $ZEPTUN_SHA"
+  echo "[zeptun] windows: routing patch applied ($(sha256_of "$ZEPTUN_PATCH" | cut -c1-16))"
+fi
 (
   cd "$ZEPTUN_SRC"
   rm -rf zig-out
@@ -252,7 +281,8 @@ clone_pin "$AETHER_REPO" "$AETHER_SHA" "$AETHER_SRC"
 # socks.rs is reset first, so a restored source cache never double-applies.
 [ -f "$SCRIPT_DIR/aether-routes-reload.patch" ] || die "aether patch not found: $SCRIPT_DIR/aether-routes-reload.patch"
 git -C "$AETHER_SRC" checkout -- aether/src/socks.rs aether/src/psiphon.rs aether/src/routing.rs \
-  aether/src/wireguard.rs aether/src/tor.rs
+  aether/src/wireguard.rs aether/src/tor.rs \
+  aether/src/modes/masque.rs aether/src/modes/mim.rs aether/src/modes/gool.rs
 # On the Windows runner actions/checkout leaves autocrlf=true, so the committed
 # .patch files land with CRLF while the pinned clone is raw LF (clone_pin):
 # git apply then rejects every hunk. Feed an LF-normalised copy instead.
@@ -273,6 +303,12 @@ tr -d '\r' < "$SCRIPT_DIR/aether-battery.patch" > "$AETHER_PATCH_TMP/aether-batt
 git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-battery.patch" \
   || die "aether battery patch does not apply to $AETHER_SHA"
 echo "[aether] battery patch applied"
+# Connection details — the `[+] [connection]` line per MASQUE hop, as build_native.sh.
+[ -f "$SCRIPT_DIR/aether-connection-info.patch" ] || die "aether patch not found: $SCRIPT_DIR/aether-connection-info.patch"
+tr -d '\r' < "$SCRIPT_DIR/aether-connection-info.patch" > "$AETHER_PATCH_TMP/aether-connection-info.patch"
+git -C "$AETHER_SRC" apply --whitespace=nowarn "$AETHER_PATCH_TMP/aether-connection-info.patch" \
+  || die "aether connection-info patch does not apply to $AETHER_SHA"
+echo "[aether] connection-info patch applied"
 (
   cd "$AETHER_SRC/aether"
   # The boring-sys 5.3.0 enum-name fix (identical to build_native.sh — the
@@ -590,8 +626,12 @@ elif [ "$cur_sha" = "$PT_PRISTINE_SHA256" ]; then
   echo "pt-build.sh: verified against the pristine derivation base (sha256 $PT_PRISTINE_SHA256)"
 elif [ "$cur_sha" = "$PT_PATCHED_CRLF_SHA256" ]; then
   echo "pt-build.sh: recognized as the CRLF variant the git-apply era could leave in a cache — replacing from the blob"
+elif [ "$cur_sha" = "$PT_PATCHED_V6_SHA256" ]; then
+  echo "pt-build.sh: recognized as the v6 patched copy a restored cache can hold — replacing from the v7 blob"
+elif [ "$cur_sha" = "$PT_PATCHED_V5_SHA256" ]; then
+  echo "pt-build.sh: recognized as the v5 patched copy a restored cache can hold — replacing from the v7 blob"
 else
-  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
+  die "pt-build.sh in the clone matches none of the pinned states (pristine $PT_PRISTINE_SHA256 / patched $PT_PATCHED_SHA256 / legacy-v6 $PT_PATCHED_V6_SHA256 / legacy-v5 $PT_PATCHED_V5_SHA256 / legacy-CRLF $PT_PATCHED_CRLF_SHA256): $cur_sha"
 fi
 if [ "$cur_sha" = "$PT_PATCHED_SHA256" ]; then
   echo "pt-build.sh: keeping the installed copy (byte-identical to the blob)"

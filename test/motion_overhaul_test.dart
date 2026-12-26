@@ -177,7 +177,9 @@ void main() {
   // connect action.
   // ---------------------------------------------------------------------
   group('axis 2 — both looks agree', () {
-    for (final look in HomeLook.values) {
+    // Look 3 («سایفون», 2026-12-21) has no central button — its slide is
+    // covered by test/zz_look3_shots_test.dart.
+    for (final look in const [HomeLook.one, HomeLook.two]) {
       testWidgets('look ${look.name}: one halo, same words, same toggle',
           (tester) async {
         await useReferenceSurface(tester);

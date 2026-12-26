@@ -17,9 +17,14 @@ import 'package:flutter/material.dart';
 import '../core/app_assets.dart';
 import '../core/accent.dart';
 import '../core/app_theme.dart';
+import '../core/design_tokens.dart' show AethShape;
 import '../core/motion.dart';
+import 'connection_details.dart';
 import 'connection_state.dart';
+import 'core_log.dart';
+import 'core_pro_settings.dart' show Nat64ProMode;
 import 'core_settings.dart';
+import 'lantern_platform.dart';
 import 'session_clock.dart';
 import 'egress_locations.dart';
 import 'engine.dart';
@@ -27,11 +32,15 @@ import 'app_tunnel.dart';
 import 'hybrid_routing.dart';
 import 'platform_engine_adapter.dart';
 import 'smart_scorecard.dart';
+import 'ahre/ahre_coordinator.dart';
+import 'ahre/route_policy.dart';
 import 'transport_modes.dart';
+import 'protection_channel.dart';
 
 /// The two selectable home-screen looks (owner: identical logic, different
 /// layout — report §11.2).
-enum HomeLook { one, two }
+/// 2026-12-21 — [psiphon] is «نمای ۳ (سایفون)» (persisted as `psiphon`).
+enum HomeLook { one, two, psiphon }
 
 /// Owner round 25 (item 7) — the protocol picker's layout: [tiles] is the
 /// standing 2-column compact tile grid (default); [gallery] the
@@ -72,13 +81,17 @@ const List<ProtocolId> protocolCycleOrder = [
   ProtocolId.psiphonChain,
   ProtocolId.psiphonReverse,
   ProtocolId.lantern,
+  ProtocolId.lanternChain,
+  ProtocolId.lanternReverse,
 ];
 
 /// The protocol after [current] in [protocolCycleOrder] (wraps; a
 /// protocol outside the order restarts at the first).
 ProtocolId nextProtocolInCycle(ProtocolId current) {
-  final i = protocolCycleOrder.indexOf(current);
-  return protocolCycleOrder[(i + 1) % protocolCycleOrder.length];
+  // Audit D8 — a tile this build cannot run is skipped (Android: none).
+  final order = protocolCycleOrder.where(LanternPlatform.runs).toList();
+  final i = order.indexOf(current);
+  return order[(i + 1) % order.length];
 }
 
 /// UI polish 12-11 — the home ping readout's lifecycle (owner: «پینگی که
@@ -103,7 +116,8 @@ enum PingReadout {
   unavailable,
 }
 
-class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
+class ConnectionStore extends ChangeNotifier
+    implements EngineConfigSource, AhreSettingsSource {
   /// v4.32 — [scorecard] defaults ONCE (the redirecting constructor) so the
   /// store and its platform adapter always share the SAME live instance —
   /// the async disk restore later merges into it in place.
@@ -195,6 +209,10 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
 
   // ---- state surface consumed by the UI ----
   VpnState get state => _machine.current;
+
+  /// Shadow Mode — the adapter, so the app can bind the read-only session
+  /// view (PlatformEngineAdapter.shadowSnapshot). Never used to drive it.
+  EngineAdapter get engineAdapter => _engine;
 
   bool get isConnected => state == VpnState.connected;
 
@@ -304,6 +322,41 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// connecting. Never persisted.
   ExitLocation? exitLocation;
 
+  /// Connection details — the live session's entry hops (gateway IP, port,
+  /// SNI, carrier) and exit, read once after Connected. Null until they
+  /// arrive; cleared with every other session field on disconnected /
+  /// connecting. Never persisted.
+  ConnectionDetails? connectionDetails;
+
+  /// Bumped each time a session's details arrive, so the home screen can
+  /// show them once per connect (the «show on connect» setting).
+  int connectionDetailsSerial = 0;
+
+  /// 2026-12-22 (owner) — the details panel never waits forever: when no
+  /// details arrive within [detailsFallbackWait] of landing (an adapter
+  /// that never harvests, a lost event), the store fills the exit part
+  /// from what it really measured (country, ping) and says the entry is
+  /// unknown. Never fabricated: only the store's own measured fields.
+  Timer? _detailsFallbackTimer;
+
+  @visibleForTesting
+  static Duration detailsFallbackWait = const Duration(seconds: 10);
+
+  void _armDetailsFallback() {
+    _detailsFallbackTimer?.cancel();
+    _detailsFallbackTimer = Timer(detailsFallbackWait, () {
+      if (_machine.current != VpnState.connected ||
+          connectionDetails != null) {
+        return;
+      }
+      connectionDetails = const ConnectionDetails(
+        hops: <ConnectionHop>[],
+        source: null,
+      ).withExit(exitCountryCode: exitCountryCode, pingMs: pingMs);
+      notifyListeners();
+    });
+  }
+
   /// v1.0.2 — set once the Lantern sidecar reported the country of the
   /// server it holds; later GeoIP stats then no longer override it.
   bool _lanternExitPinned = false;
@@ -313,6 +366,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// generic AUTO while connected; cleared on every disconnect/failed
   /// transition alongside the other session data.
   ProtocolId? smartResolvedProtocol;
+
+  /// AHRE — the base (WARP leg) the live combined-mode session really runs
+  /// (null = not reported / not a combined session). Cleared with
+  /// [smartResolvedProtocol].
+  ProtocolId? smartResolvedLeg;
 
   /// v4.32 — the in-flight SMART candidate (attempt i of n), surfaced by
   /// the connecting status card as the explicit fallback chain (spec
@@ -325,7 +383,47 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// v4.32 — the protocol the bottom panel shows: the SMART-resolved
   /// protocol while a SMART session is live, else the committed tile.
   ProtocolId get smartDisplayProtocol =>
-      smartResolvedProtocol ?? effectiveProtocol;
+      smartResolvedProtocol ?? sessionProtocol ?? effectiveProtocol;
+
+  /// Audit D4 — the tile the RUNNING session was started with (null = no
+  /// session). The engine freezes the protocol, base, transport and scope
+  /// choices at Connect; a change made while a session runs applies on the
+  /// next Connect, so the label keeps naming what really runs.
+  ProtocolId? sessionProtocol;
+  String? _sessionChoices;
+
+  /// The connection choices the engine freezes per session, as one value.
+  String _choicesKey() {
+    final c = coreSettings;
+    return [
+      selectedProtocol.name,
+      connectionMode.name,
+      c.h2Transport,
+      c.torLegProtocol.name,
+      c.psiphonLegProtocol.name,
+      c.lanternLegProtocol.name,
+      c.torLegMode.name,
+      c.psiphonLegMode.name,
+      c.lanternLegMode.name,
+      ahreAutoScope.name,
+      ahreAllowTransportSwitch,
+    ].join('|');
+  }
+
+  /// Audit D4 — true while a session runs with choices the user has since
+  /// changed (protocol, base, H2/H3, scope, tunnel/proxy): the home screen
+  /// says the change applies on the next connection and offers Reconnect.
+  bool get hasPendingSessionChange =>
+      _sessionChoices != null && _sessionChoices != _choicesKey();
+
+  /// Audit D4 — the explicit «apply now»: a user-ordered disconnect +
+  /// connect with the new choices (never automatic: a silent reconnect
+  /// would drop traffic and could switch Tor ⇄ WARP behind the user).
+  Future<void> reconnectWithNewChoices() async {
+    if (!hasPendingSessionChange) return;
+    await disconnect();
+    if (state == VpnState.disconnected) await connect();
+  }
 
   // ---- user preferences (settings main page, step 2) ----
   // These are USER-CHOSEN values rendered by the settings status cards
@@ -345,6 +443,9 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   String? routingRegion = 'ir';
 
   /// Kill switch preference — ON by default (design shows «ON»).
+  /// Security Phase 1: ENFORCED on Android by the VPN service (tunneled
+  /// apps stay blocked when the tunnel drops unexpectedly, while AETHONE
+  /// runs); not enforced on desktop yet (the settings caption says so).
   bool killSwitch = true;
 
   /// v4.41 (owner round 17, item 4) — per-app tunneling (Android, tunnel
@@ -358,6 +459,49 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// The selected packages ([AppTunnelMode.allow] / [AppTunnelMode.disallow]).
   @override
   Set<String> appTunnelApps = <String>{};
+
+  /// AHRE (M4) — how far Auto may move from the user's manual tile.
+  /// Fixed (default) = the manual walk exactly as before.
+  @override
+  AutoScope ahreAutoScope = AutoScope.fixed;
+
+  /// Smart Auto — permission to change MASQUE HTTP/2 ⇄ HTTP/3 (IAPE's
+  /// AUTO ladder and AHRE's Policy Gate both honor it). Default ON (owner
+  /// decision 2026-12-19); only a value the user explicitly set
+  /// ([ahreTransportSwitchExplicit]) is restored as saved.
+  @override
+  bool ahreAllowTransportSwitch = true;
+
+  /// Whether [ahreAllowTransportSwitch] is the user's own choice.
+  bool ahreTransportSwitchExplicit = false;
+
+  /// Core-log capture (owner decision 2026-12-19): default OFF. The native
+  /// reader keeps draining the core output either way; ON writes the
+  /// bounded, redacted capture (CoreLogPolicy). Never touches the session.
+  bool coreLogCapture = false;
+
+  /// The platform half of the switch (replaceable in tests).
+  static CoreLogReader coreLogBridge = CoreLogReader();
+
+  void setCoreLogCapture(bool v) {
+    if (coreLogCapture == v) return;
+    coreLogCapture = v;
+    unawaited(coreLogBridge.setCapture(v));
+    notifyListeners();
+  }
+
+  void setAhreAutoScope(AutoScope v) {
+    if (ahreAutoScope == v) return;
+    ahreAutoScope = v;
+    notifyListeners();
+  }
+
+  void setAhreAllowTransportSwitch(bool v) {
+    ahreTransportSwitchExplicit = true;
+    if (ahreAllowTransportSwitch == v) return;
+    ahreAllowTransportSwitch = v;
+    notifyListeners();
+  }
 
   /// Settings setters (notify; the settings page + status cards rebuild).
   void setProtocolModeSmart(bool smart) {
@@ -382,6 +526,25 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void setKillSwitch(bool on) {
     if (killSwitch == on) return;
     killSwitch = on;
+    notifyListeners();
+    // Security Phase 1 (B): the Android VPN service enforces it.
+    // Phase 1.1 (CRITICAL #2): native is the single source of truth — the
+    // value it reports back after the (synchronous) write is adopted, so
+    // the switch can never show a value native does not enforce.
+    unawaited(_syncKillSwitch(on));
+  }
+
+  Future<void> _syncKillSwitch(bool on) async {
+    final st = await ProtectionChannel.setConfig(killSwitch: on);
+    if (st == null) return; // no native layer (desktop / tests)
+    if (killSwitch == on && st.killSwitch != on) applyNativeKillSwitch(st.killSwitch);
+  }
+
+  /// Adopts the kill-switch value native holds (startup reconciliation /
+  /// a refused write) WITHOUT writing it back.
+  void applyNativeKillSwitch(bool v) {
+    if (killSwitch == v) return;
+    killSwitch = v;
     notifyListeners();
   }
 
@@ -429,9 +592,13 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
 
   /// True when a hybrid tunnel of [profile] is up right now (the rules
   /// apply live instead of at the next connect).
+  ///
+  /// Windows parity — the System Proxy mode routes through the same native
+  /// engine (the front), so its rules apply live too.
   bool hybridLive(ProtocolId profile) =>
       _machine.current == VpnState.connected &&
-      connectionMode == ConnectionMode.tunnel &&
+      (connectionMode == ConnectionMode.tunnel ||
+          (Platform.isWindows && coreSettings.systemProxy)) &&
       effectiveProtocol == profile;
 
   Future<void> pushHybridRules() async {
@@ -507,7 +674,11 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     final engine = _engine;
     if (engine is PlatformEngineAdapter &&
         _machine.current == VpnState.connected &&
-        effectiveProtocol.isLantern) {
+        // v1.2.1 — only where Lantern is the EXIT (Lantern, Lantern over
+        // WARP). Under «WARP over Lantern» a live server switch would cut
+        // the WARP carrier mid-session, so the pick applies on the next
+        // connect there.
+        effectiveProtocol.isLanternExit) {
       unawaited(engine.applyLanternLocation(pick));
     }
   }
@@ -594,7 +765,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       if (torLocation == code) return;
       torLocation = code;
       notifyListeners();
-    } else if (effective.isLantern) {
+    } else if (effective.usesLanternLocation) {
       setLanternLocation(code);
     } else {
       selectCountry(code);
@@ -614,7 +785,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     }
     if (effective.isPsiphon) return psiphonLocation;
     if (effective.isTor) return torLocation;
-    if (effective.isLantern) return lanternLocation;
+    if (effective.usesLanternLocation) return lanternLocation;
     return selectedCountryCode ?? 'ir';
   }
 
@@ -676,8 +847,15 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   /// Writes gool's NAT64 exit from a wheel code ('auto' | nl | gb | fi | us).
   void setNat64ExitCode(String code) {
     final next = nat64ExitFromCode(code);
-    if (next == null || coreSettings.nat64Exit == next) return;
-    updateCore((s) => s.nat64Exit = next);
+    if (next == null) return;
+    // Pro mode — a pick on the wheel (home or simple view) is the user
+    // taking the NAT64 choice back: the Pro override returns to «follow».
+    final overridden = coreSettings.pro.nat64Mode != Nat64ProMode.follow;
+    if (coreSettings.nat64Exit == next && !overridden) return;
+    updateCore((s) {
+      s.nat64Exit = next;
+      s.pro.nat64Mode = Nat64ProMode.follow;
+    });
   }
 
   /// The allowed wheel entries for the current protocol — family modes
@@ -746,6 +924,20 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     notifyListeners();
   }
 
+  /// Test seam: forces the «this is the Windows host» answer.
+  @visibleForTesting
+  static bool? debugWindowsHost;
+
+  static bool get _windowsHost =>
+      debugWindowsHost ?? (!kIsWeb && Platform.isWindows);
+
+  /// True when the picked mode is the Windows System Proxy mode (Proxy +
+  /// the system-proxy switch — the switch only exists on Windows).
+  bool get systemProxyModeActive =>
+      _windowsHost &&
+      connectionMode == ConnectionMode.proxy &&
+      coreSettings.systemProxy;
+
   /// r33 (owner, item 5) — the local proxy address the CURRENT session
   /// serves (set by the engine once the port is fixed — 127.0.0.1:1819,
   /// 1820 for Tor over WARP, …); null when no session holds one.
@@ -753,9 +945,16 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
 
   /// The «127.0.0.1:port» the home screen shows under the connect button:
   /// only in PROXY mode, only while connecting/connected with a known port.
+  ///
+  /// S3.10 (item 1) — NOT in the Windows SYSTEM PROXY mode: there the OS
+  /// proxy itself points at the routing front (the user configures
+  /// nothing by hand), so the core's raw address/port is not shown on the
+  /// home screen. The plain Proxy mode keeps it (the user copies it into
+  /// an app's settings).
   String? get visibleProxyAddress {
     final ep = proxyEndpoint;
     if (ep == null || connectionMode != ConnectionMode.proxy) return null;
+    if (systemProxyModeActive) return null;
     final st = state;
     if (st != VpnState.connected &&
         st != VpnState.connecting &&
@@ -806,7 +1005,14 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     notifyListeners();
   }
 
-  HomeLook homeLook = HomeLook.one;
+  HomeLook _homeLook = HomeLook.one;
+
+  /// The home look; look 3 also rounds the shape language ([AethShape]).
+  HomeLook get homeLook => _homeLook;
+  set homeLook(HomeLook look) {
+    _homeLook = look;
+    AethShape.rounder = look == HomeLook.psiphon;
+  }
   /// Round 27 — the fresh-install (and corrupt-value) default is Dynamic
   /// (پویا); a saved pick is restored untouched.
   MotionStyle animationStyle = MotionStyle.dynamic;
@@ -830,6 +1036,17 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void setAnimationsEnabled(bool on) {
     if (animationsEnabled == on) return;
     animationsEnabled = on;
+    notifyListeners();
+  }
+
+  /// Connection details — open the details sheet by itself each time a
+  /// connection is made (default OFF: the sheet is always one tap away on
+  /// the location header).
+  bool showConnectionDetailsOnConnect = false;
+
+  void setShowConnectionDetailsOnConnect(bool on) {
+    if (showConnectionDetailsOnConnect == on) return;
+    showConnectionDetailsOnConnect = on;
     notifyListeners();
   }
 
@@ -992,6 +1209,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     protocolPickerStyle = ProtocolPickerStyle.tiles;
     animationStyle = MotionStyle.dynamic;
     animationsEnabled = true;
+    showConnectionDetailsOnConnect = false;
     themePick = AethThemePick.light;
     themeMode = AethThemeMode.light;
     accent = AethAccent.brandDefault;
@@ -1004,6 +1222,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     connectionMode = ConnectionMode.tunnel;
     selectedCountryCode = null;
     coreSettings = CoreSettings();
+    ahreAllowTransportSwitch = true;
+    ahreTransportSwitchExplicit = false;
     notifyListeners();
   }
 
@@ -1049,6 +1269,8 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
     // A fresh user intent supersedes any cancelled-walk residue.
     _cancelledWalk = false;
     _operationInFlight = true;
+    sessionProtocol = selectedProtocol;
+    _sessionChoices = _choicesKey();
     notifyListeners();
     try {
       switch (state) {
@@ -1211,6 +1433,16 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
             _machine.current != VpnState.disconnecting) {
           exitLocation = location;
         }
+      case EngineConnectionDetails(:final details, :final announce):
+        // Same lifetime as the other post-connect resolutions: a late
+        // harvest from a superseded walk never parks stale details.
+        // 2026-12-22 — a quiet re-send (adopted session, transient
+        // recovery) fills the panel without re-opening it.
+        if (_machine.current == VpnState.connected) {
+          _detailsFallbackTimer?.cancel();
+          connectionDetails = details;
+          if (announce) connectionDetailsSerial++;
+        }
       case EngineExitCountryResolved(:final code):
         // v4.31 — the REAL country behind a Tor exit (the trace only says
         // T1): apply it while — and only while — a session is actually
@@ -1218,7 +1450,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
         // park a stale flag on the disconnected home screen.
         if (_machine.current == VpnState.connected) {
           exitCountryCode = code;
-          if (effectiveProtocol.isLantern) _lanternExitPinned = true;
+          if (effectiveProtocol.isLanternExit) _lanternExitPinned = true;
         }
       case EngineSmartAttempt(
           :final candidate,
@@ -1235,14 +1467,16 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
           total: total,
           measuring: measuring,
         );
-      case EngineSmartResolved(:final protocol):
+      case EngineSmartResolved(:final protocol, :final leg, :final tile):
         // v4.32 — a candidate's walk reached Connected: the session runs
         // THIS protocol (the status card shows it instead of the generic
         // AUTO). Applies only while connected — a late event from a
         // superseded walk never parks a stale resolution.
         if (_machine.current == VpnState.connected) {
           smartResolvedProtocol = protocol;
+          smartResolvedLeg = leg;
           smartAttempt = null;
+          if (tile != null) sessionProtocol ??= tile;
         }
       case EngineLogLine():
         break; // handled above (no state — no notify)
@@ -1269,19 +1503,31 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
       pingMs = null;
       exitCountryCode = null;
       exitLocation = null;
+      connectionDetails = null;
       _lanternExitPinned = false;
       downBytes = 0;
       upBytes = 0;
       // v4.32 — the SMART session residue clears with everything else.
       smartResolvedProtocol = null;
-      if (next == VpnState.disconnected) smartAttempt = null;
+      smartResolvedLeg = null;
+      if (next == VpnState.disconnected) {
+        smartAttempt = null;
+        sessionProtocol = null;
+        _sessionChoices = null;
+      }
     }
     final from = _machine.current;
     _machine.transition(next);
     sessionClock.onTransition(from, next);
     if (next == VpnState.connected) {
       _startPingSession();
+      // The real adapter only (preview / scripted engines in tests and
+      // the UI preview report their own details or none on purpose).
+      if (connectionDetails == null && _engine is PlatformEngineAdapter) {
+        _armDetailsFallback();
+      }
     } else if (from == VpnState.connected) {
+      _detailsFallbackTimer?.cancel();
       // reconnecting keeps the last value on record (the header hides it
       // anyway); every other exit already cleared it above.
       _stopPingSession(clear: next != VpnState.reconnecting);
@@ -1318,6 +1564,7 @@ class ConnectionStore extends ChangeNotifier implements EngineConfigSource {
   void dispose() {
     _subscription.cancel();
     _pingTimer?.cancel();
+    _detailsFallbackTimer?.cancel();
     super.dispose();
   }
 }

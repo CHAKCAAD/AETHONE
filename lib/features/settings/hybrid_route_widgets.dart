@@ -443,7 +443,7 @@ class HxRouteMap extends StatelessWidget {
   }
 }
 
-/// The four hybrid protocols as chips — «whose settings am I editing».
+/// The six hybrid protocols (v1.2: + the Lantern pair) as chips — «whose settings am I editing».
 /// The active protocol carries a dot. Choosing a chip only changes the
 /// page being edited; it never activates a protocol. The chip being
 /// edited is always scrolled into view — when the page opens on it and
