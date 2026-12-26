@@ -63,6 +63,19 @@ on:
         options:
           - da
           - dam
+      signing:
+        description: "M3.2: 'auto' = fixed test key when all four AETHONE_DA_* secrets exist, else the per-runner key (old behaviour); 'fixed-required' = FAIL early unless the fixed key is configured (use for every upgrade-chain build)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - fixed-required
+      expected_signer_sha256:
+        description: "M3.2: optional SHA-256 of the signing certificate (apksigner, lowercase hex, no colons); the build FAILS if the APK is signed by any other certificate"
+        required: false
+        default: ""
+        type: string
   push:
     branches:
       - fix/owner-round-2
@@ -87,7 +100,9 @@ env:
   DA_PACKAGE_ID:        ${{ inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
   DA_LABEL:             ${{ inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
   # M2.0b: which key signed the debug APK (recorded in the build report only)
-  DA_KEY_SOURCE:        ${{ secrets.AETHONE_DA_KEYSTORE_B64 != '' && 'fixed (repo secret AETHONE_DA_KEYSTORE_B64)' || 'ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)' }}
+  # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four;
+  # with one missing it silently used the per-runner key while this said "fixed").
+  DA_KEY_SOURCE:        ${{ (secrets.AETHONE_DA_KEYSTORE_B64 != '' && secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && secrets.AETHONE_DA_KEY_ALIAS != '' && secrets.AETHONE_DA_KEY_PASSWORD != '') && 'fixed (repo secrets AETHONE_DA_KEYSTORE_*)' || 'ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)' }}
 
   # ---------- native cores — the project's frozen pins (native-ci N1/N8) ----------
   AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
@@ -112,8 +127,42 @@ jobs:
   # Zig 0.16.0 / cargo-ndk 4.1.2) — the SAME sources that shipped in the
   # official v1.0.0.
   # ===========================================================================
+  # M3.2: seconds-long gate BEFORE the ~15 min native build. Reports only
+  # whether each signing secret is set (never a value) and, with
+  # signing=fixed-required, stops a build that would be signed by a throwaway
+  # per-runner key (such an APK can never be upgraded in place).
+  signing-preflight:
+    name: "Signing preflight (fixed test key present?)"
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Signing secrets — presence only
+        env:
+          S_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 != '' && 'set' || 'unset' }}
+          S_STOREPASS: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && 'set' || 'unset' }}
+          S_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS != '' && 'set' || 'unset' }}
+          S_KEYPASS: ${{ secrets.AETHONE_DA_KEY_PASSWORD != '' && 'set' || 'unset' }}
+          SIGNING: ${{ inputs.signing || 'auto' }}
+          EXPECTED: ${{ inputs.expected_signer_sha256 || '' }}
+        run: |
+          set -euo pipefail
+          echo "AETHONE_DA_KEYSTORE_B64=$S_B64"
+          echo "AETHONE_DA_KEYSTORE_PASSWORD=$S_STOREPASS"
+          echo "AETHONE_DA_KEY_ALIAS=$S_ALIAS"
+          echo "AETHONE_DA_KEY_PASSWORD=$S_KEYPASS"
+          echo "signing=$SIGNING expected_signer_sha256=${EXPECTED:-<none>}"
+          if [ -n "$EXPECTED" ] && ! [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::expected_signer_sha256 must be 64 lowercase hex characters (no colons)"; exit 1
+          fi
+          if [ "$SIGNING" = "fixed-required" ]; then
+            for v in "$S_B64" "$S_STOREPASS" "$S_ALIAS" "$S_KEYPASS"; do
+              [ "$v" = set ] || { echo "::error::signing=fixed-required but the fixed test key is not fully configured (all four AETHONE_DA_* secrets are needed)"; exit 1; }
+            done
+            echo "fixed test key: configured"
+          fi
+
   native-cores:
     name: "Native cores (${{ matrix.abi }} — the frozen native-ci recipe)"
+    needs: [signing-preflight]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -342,6 +391,9 @@ jobs:
           for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml; do [ -f "$x" ] && grep -oE '<testcase [^>]*>|<failure [^>]*>|<skipped' "$x" || true; done
 
       - name: Packaging gates (zipalign -P 16 + apksigner verify)
+        env:
+          EXPECTED_SIGNER: ${{ inputs.expected_signer_sha256 || '' }}
+          SIGNING_MODE: ${{ inputs.signing || 'auto' }}
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
@@ -350,6 +402,17 @@ jobs:
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > zipalign-debug.log 2>&1 \
             || { echo "::error::zipalign -c -P 16 FAILED on $APK"; tail -40 zipalign-debug.log; exit 1; }
           "$BT/apksigner" verify --print-certs "$APK" | sed -n '1,3p'
+          # M3.2: pin the signer when asked (upgrade chain): a different
+          # certificate can never install over the phone's existing APK.
+          GOT="$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          echo "signer_sha256=$GOT"
+          if [ -n "${EXPECTED_SIGNER:-}" ]; then
+            [ "$GOT" = "$EXPECTED_SIGNER" ] || { echo "::error::APK signer $GOT != expected_signer_sha256 $EXPECTED_SIGNER"; exit 1; }
+            echo "gate PASS: signer = expected_signer_sha256"
+          fi
+          if [ "${SIGNING_MODE:-auto}" = "fixed-required" ] && [ "${DA_KEY_SOURCE#fixed}" = "$DA_KEY_SOURCE" ]; then
+            echo "::error::signing=fixed-required but the APK was not signed with the fixed key"; exit 1
+          fi
           echo "gate PASS: zipalign -P 16 + apksigner (debug-signed — test install ONLY, not a release signature)"
 
       - name: Verify the APK (archive + package id + label + ABIs + engine hash)
