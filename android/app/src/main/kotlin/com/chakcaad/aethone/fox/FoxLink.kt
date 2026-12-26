@@ -37,6 +37,22 @@ class FoxLink {
     var coreApi: Int = 0
         private set
 
+    /// CORE-API-2 rev 2.1 (§9.1): the core in THIS :fox instance reported
+    /// capability `credential_ack` in its latest Status-shaped reply. Only
+    /// then may MSG_ACK_CREDENTIAL be sent and `guardian.credential_ack` set.
+    var credentialAck: Boolean = false
+        private set
+
+    /// §9.2 core instance (16 hex) from the latest Status-shaped reply.
+    var coreInstance: String? = null
+        private set
+
+    private fun forgetCore() {
+        coreApi = 0
+        credentialAck = false
+        coreInstance = null
+    }
+
     @Synchronized fun onBindRequested(): Boolean {
         if (state == State.BINDING || state == State.BOUND || state == State.LOADED || state == State.RUNNING) return false
         state = State.BINDING
@@ -50,7 +66,7 @@ class FoxLink {
         serviceInstance = instance
         outstanding = null
         listenerUp = false
-        coreApi = 0
+        forgetCore()
         state = State.BOUND
         return generation
     }
@@ -67,7 +83,7 @@ class FoxLink {
         val o = outstanding
         outstanding = null
         listenerUp = false
-        coreApi = 0
+        forgetCore()
         serviceInstance = null
         if (state != State.UNBOUND) state = State.DEAD
         return o
@@ -76,7 +92,7 @@ class FoxLink {
     @Synchronized fun onUnbound() {
         outstanding = null
         listenerUp = false
-        coreApi = 0
+        forgetCore()
         serviceInstance = null
         state = State.UNBOUND
     }
@@ -85,6 +101,10 @@ class FoxLink {
     /// would not refuse it for that reason). For the client's error text.
     @Synchronized fun guardianRefusal(op: String): String? =
         FoxBundledCore.guardianCallProblem(state == State.LOADED || state == State.RUNNING, coreApi, op)
+
+    /// Why MSG_ACK_CREDENTIAL would be refused now (null = allowed).
+    @Synchronized fun ackRefusal(): String? = guardianRefusal("ack-credential")
+        ?: if (!credentialAck) "${FoxFailurePolicy.E_UNSUPPORTED}: ack-credential needs core capability ${FoxCoreStatus.CAP_CREDENTIAL_ACK} (CORE-API-2 rev 2.1)" else null
 
     /// Reserves the single request slot. Null = refused (not bound, busy,
     /// unresponsive, or a request that the state does not allow).
@@ -99,8 +119,12 @@ class FoxLink {
             // M4 S2: REFRESH/TAKE_CREDENTIAL exist only in core_api >= 2 and
             // only once the core is loaded in this instance; refused locally
             // otherwise (never sent to an api-1 core).
-            State.LOADED, State.RUNNING ->
-                if (what == FoxIpc.MSG_REFRESH || what == FoxIpc.MSG_TAKE_CREDENTIAL) FoxBundledCore.guardianCapable(coreApi) else true
+            State.LOADED, State.RUNNING -> when (what) {
+                FoxIpc.MSG_REFRESH, FoxIpc.MSG_TAKE_CREDENTIAL -> FoxBundledCore.guardianCapable(coreApi)
+                // rev 2.1: only once the core in THIS instance reported the capability
+                FoxIpc.MSG_ACK_CREDENTIAL -> FoxBundledCore.guardianCapable(coreApi) && credentialAck
+                else -> true
+            }
             else -> false
         }
         if (!allowed) return null
@@ -124,6 +148,9 @@ class FoxLink {
     @Synchronized fun complete(o: Outstanding, ok: Boolean, json: String?) {
         if (outstanding != o) return
         outstanding = null
+        // rev 2.1: every Start/Stop/Status/Refresh reply (failed ones too)
+        // says which instance answered and what it can do (§9.4).
+        if (o.what == FoxIpc.MSG_START || o.what == FoxIpc.MSG_STOP || o.what == FoxIpc.MSG_STATUS || o.what == FoxIpc.MSG_REFRESH) observeCore(json)
         if (!ok) return
         when (o.what) {
             FoxIpc.MSG_LOAD -> {
@@ -142,10 +169,23 @@ class FoxLink {
             }
             FoxIpc.MSG_SHUTDOWN -> {
                 listenerUp = false
-                coreApi = 0
+                forgetCore()
                 state = State.UNBOUND
             }
         }
+    }
+
+    private fun observeCore(json: String?) {
+        if (coreApi < 2) return
+        val st = FoxCoreStatus.parse(json) ?: return
+        val inst = st.instance
+        if (inst != null && coreInstance != null && inst != coreInstance) {
+            // a different core process answered on this binding: never carry
+            // the previous instance's capability over
+            credentialAck = false
+        }
+        if (inst != null) coreInstance = inst
+        credentialAck = st.supportsCredentialAck && inst != null
     }
 
     @Synchronized fun onTimeout(o: Outstanding) {
@@ -173,6 +213,9 @@ object FoxIpc {
     const val MSG_REFRESH = 7
     /// M4 S2 (core_api 2): FoxTakeCredential() → the only reply with a secret.
     const val MSG_TAKE_CREDENTIAL = 8
+    /// CORE-API-2 rev 2.1 §9.6: FoxAckCredential(req) → Ack reply (no secret).
+    /// Sent only when the loaded core reported capability credential_ack.
+    const val MSG_ACK_CREDENTIAL = 9
 
     const val KEY_OK = "ok"
     const val KEY_JSON = "json"
@@ -188,8 +231,9 @@ object FoxIpc {
     /// a bound far below the Binder transaction limit. (api 1: 4096.)
     const val MAX_CONFIG_CHARS = 16_384
     const val MAX_REQUEST_CHARS = 16_384
+    const val MAX_ACK_CHARS = 256
 
-    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_TAKE_CREDENTIAL
+    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_ACK_CREDENTIAL
 
     /// core_api from a LOAD reply ({"version":..,"api":N,..}); 0 = unknown.
     fun loadedApi(json: String?): Int {
@@ -226,7 +270,7 @@ object FoxIpc {
         if (!isKnownRequest(what)) return "unknown request $what"
         val allowedKeys = when (what) {
             MSG_START -> setOf(KEY_CONFIG)
-            MSG_REFRESH -> setOf(KEY_REQUEST)
+            MSG_REFRESH, MSG_ACK_CREDENTIAL -> setOf(KEY_REQUEST)
             else -> emptySet()
         }
         if (!allowedKeys.containsAll(dataKeys)) return "unexpected request data"
@@ -241,6 +285,12 @@ object FoxIpc {
             if (c.length > MAX_REQUEST_CHARS) return "request too large"
             val m = parseObject(c) ?: return "request not a JSON object"
             return FoxConfigRules.refreshProblem(m)
+        }
+        if (what == MSG_ACK_CREDENTIAL) {
+            val c = config ?: return "no request"
+            if (c.length > MAX_ACK_CHARS) return "request too large"
+            val m = parseObject(c) ?: return "request not a JSON object"
+            return FoxAckRequest.problem(m)
         }
         return null
     }

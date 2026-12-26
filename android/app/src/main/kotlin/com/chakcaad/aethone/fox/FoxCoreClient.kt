@@ -321,6 +321,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     private fun coreError(ok: Boolean, what: Int, json: String?): String? {
         if (ok) return null
         if (what == FoxIpc.MSG_TAKE_CREDENTIAL) return FoxTakenCredential.parse(json).error
+        if (what == FoxIpc.MSG_ACK_CREDENTIAL) return FoxAckReply.parse(json).let { a -> a.errorCode?.let { "$it: ${a.detail ?: a.error ?: "failed"}" } }
         val st = FoxCoreStatus.parse(json) ?: return null
         val code = st.errorCode?.takeIf { it.startsWith("E_") && it.length <= 32 } ?: return null
         return "$code: ${FoxRedact.json(st.error ?: "failed")!!.take(300)}"
@@ -411,6 +412,22 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         if (r.json == null) return FoxTakenCredential.failed(r.error ?: "${FoxFailurePolicy.E_IPC}: no reply")
         return FoxTakenCredential.parse(r.json)
     }
+
+    /// CORE-API-2 rev 2.1 §9.6 — FoxAckCredential: tell the core the token of
+    /// ([instance], [gen]) (from a TAKE reply) is durable in the vault. Sent
+    /// ONLY after the vault commit returned, and only when the loaded core
+    /// reported capability credential_ack (else refused locally with
+    /// E_UNSUPPORTED, never sent). [drop] = sign-out (after STOP).
+    fun ackCredential(instance: String, gen: Long, drop: Boolean = false): FoxAckReply {
+        link.ackRefusal()?.let { return FoxAckReply.failed(it) }
+        val req = FoxAckRequest(instance, gen, drop)
+        val r = call(FoxIpc.MSG_ACK_CREDENTIAL, Bundle().apply { putString(FoxIpc.KEY_REQUEST, req.toJson()) }, 5_000)
+        if (r.json == null) return FoxAckReply.failed(r.error ?: "${FoxFailurePolicy.E_IPC}: no reply")
+        return FoxAckReply.parse(r.json)
+    }
+
+    /// The loaded core reported capability credential_ack (rev 2.1).
+    fun credentialAckSupported(): Boolean = link.credentialAck
 
     /// core_api of the core loaded in the current :fox (0 = none loaded).
     fun coreApi(): Int = link.coreApi

@@ -62,6 +62,10 @@ class FoxGuardianConfig(
     val doubledPathRetry: Boolean = false,
     val startTimeoutMs: Int? = null,
     val connectTimeoutMs: Int? = null,
+    /// CORE-API-2 rev 2.1 §9.7 rotation deferral. Set ONLY when the loaded
+    /// core reported capability credential_ack (a 2.0 core refuses the
+    /// unknown field with E_CONFIG); emitted only when true.
+    val credentialAck: Boolean = false,
 ) {
     init {
         // Same rules as the :fox-side validator, applied to the map we emit.
@@ -79,12 +83,13 @@ class FoxGuardianConfig(
         if (doubledPathRetry) put("doubled_path_retry", true)
         startTimeoutMs?.let { put("start_timeout_ms", it.toLong()) }
         connectTimeoutMs?.let { put("connect_timeout_ms", it.toLong()) }
+        if (credentialAck) put("credential_ack", true)
     }
 
     /// How long FoxStart may block in the core (§2: up to start_timeout_ms).
     fun effectiveStartTimeoutMs(): Long = (startTimeoutMs ?: FoxConfigRules.DEFAULT_START_TIMEOUT_MS).toLong()
 
-    override fun toString() = "FoxGuardianConfig(credential=$credential, server=${server ?: "auto"}, country=${country ?: "auto"}, transports=${transports ?: "default"})"
+    override fun toString() = "FoxGuardianConfig(credential=$credential, server=${server ?: "auto"}, country=${country ?: "auto"}, transports=${transports ?: "default"}, credentialAck=$credentialAck)"
 }
 
 /// FoxRefresh request (CORE-API-2 §5). At least one action.
@@ -127,6 +132,7 @@ object FoxConfigRules {
     val GUARDIAN_KEYS = setOf(
         "credential", "endpoint", "server", "country", "transports", "dns",
         "dns_system_fallback", "doubled_path_retry", "start_timeout_ms", "connect_timeout_ms",
+        "credential_ack",
     )
     val CREDENTIAL_KEYS = setOf("refresh_token", "session_token", "access_token", "access_expires_at")
     val REFRESH_KEYS = setOf("credential", "renew", "network_changed")
@@ -187,7 +193,7 @@ object FoxConfigRules {
             if (d.size > MAX_DNS) return "guardian.dns: too many"
             if (d.any { it !is String || it.isEmpty() || it.length > MAX_DNS_SPEC || it.any { ch -> ch.code !in 0x21..0x7e } }) return "guardian.dns: malformed entry"
         }
-        for (k in listOf("dns_system_fallback", "doubled_path_retry")) if (g.containsKey(k) && g[k] !is Boolean) return "guardian.$k"
+        for (k in listOf("dns_system_fallback", "doubled_path_retry", "credential_ack")) if (g.containsKey(k) && g[k] !is Boolean) return "guardian.$k"
         if (g.containsKey("start_timeout_ms")) {
             val v = g["start_timeout_ms"] as? Long ?: return "guardian.start_timeout_ms"
             if (v < 0 || v > MAX_START_TIMEOUT_MS) return "guardian.start_timeout_ms out of range (0..180000)"

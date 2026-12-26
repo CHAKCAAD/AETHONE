@@ -158,3 +158,20 @@ Covered: round trip (refresh/session), header layout, token never in clear on di
 4. A4 wiring (`FoxEngine`/`FoxAccount`, owned elsewhere): open the vault once via `AndroidVaultIo.open(context)` in the main process; pass the `:fox` instance nonce (`FoxIpc.KEY_INSTANCE`) to `FoxCredentialRotation`; follow §4.3; persist `expired`/`revoked` (A1's machine is in-memory: after a restart they come back as `authenticated` from the vault until the next E_AUTH re-checks — acceptable, but A4 should persist them in `account.json`).
 5. An FxA check path for `CheckWithFxa`: today core_api 2 has no non-secret session/token check (old doc U1). Until a core op exists, A4 can only issue `INCONCLUSIVE` or use a REFRESH/`renew` result; please route core recommendation C1–C5 (§4.4) and U1 to the core team.
 6. Lint: `AndroidKeystoreCredentialCipher` uses API 23 keystore classes (minSdk 24, fine); `AndroidVaultIo` uses `android.system.Os` (API 21).
+
+## 9. Cycle 2 (coordinator integration on `fox-m4.1-sync`)
+
+**Requests of §8:** 1 done (`scripts/fox-jvm-tests.sh` compiles/runs `fox/vault`), 2 done (`<exclude domain="root" path="no_backup/fox" />` in full-backup, cloud-backup and device-transfer; the vault dir is `noBackupFilesDir/fox/vault`, `AndroidVaultIo.RELATIVE_DIR`), 3 done (pinned `androidTestImplementation` + the dispatch-only emulator job, see `docs/M4-ENGINE-INTEGRATION.md`), 4–5 still A4 / core work.
+
+**Core rev 2.1 durable credential contract** (fox-core `m4.2-credential`, `docs/CORE-API-2.md` §9, read at `0777b97`; still `core_api 2`, discovered at runtime from `capabilities ∋ "credential_ack"`). App side, behind the existing api-version guard:
+
+| Piece | Where |
+|---|---|
+| `instance` (16 hex → `Long.parseUnsignedLong`), `capabilities`, `credential {held, gen, acked_gen, unacked, rotation_deferred}` | `FoxCoreStatus` (`instanceId()`, `supportsCredentialAck`, `credentialUnacked`) |
+| TAKE snapshot `instance`/`gen`/`acked` (half snapshot ⇒ refused) | `FoxTakenCredential` |
+| ACK `{instance, gen[, drop]}` / reply (`instance_mismatch`, `gen_unknown`, `gen_not_newest`) | `FoxAckRequest`, `FoxAckReply` |
+| IPC `MSG_ACK_CREDENTIAL = 9`, `:fox` shape check, link allows it only on api ≥ 2 **and** after a Status of THIS instance listed the capability (forgotten on new instance/death/shutdown/unbind) | `FoxIpc`, `FoxLink.ackRefusal()`, `FoxCoreService`, `FoxNative.ackCredential` (re-checks the capability via `nativeStatus()` before touching the lazily-resolved JNI symbol), `FoxCoreClient.ackCredential()` |
+| `guardian.credential_ack` (rotation deferral, §9.7) — emitted only when set; set it only with the capability | `FoxGuardianConfig(credentialAck = true)`, `FoxConfigRules` |
+| Protocol: after every reply `unacked` or new instance → TAKE → PENDING/COMMITTED (only if the token differs) → ACK strictly after `commit`; `afterStart` after every successful START; `beforeStop` before every STOP; vault failure ⇒ no ACK; already-stored token ⇒ ACK only (`Confirmed`); `instance_mismatch` ⇒ `STALE_INSTANCE` (token durable); `signOut` = drop-ACK + wipe; `mayStop()` (2.0: never STOP after a failed take/persist; 2.1: STOP keeps unacked tokens). 2.0 cores keep the seq-hint protocol, no ACK is ever sent | `FoxCredentialRotation` |
+
+Tests: `FoxCredentialAckContractTest` (12, parsing / IPC / link gating / config) and `vault/FoxCredentialAckRotationTest` (11, fake core implementing §9.3 with crash before persist, crash after pending rename, crash after persist before ACK, STOP with an unacked token, vault failure before STOP, instance change, death between TAKE and ACK, ACK failure retry, 2.0 core never acked, sign-out). Not wired into a live engine yet (A4); not tested against a real rev-2.1 `libfoxcore.so` (none is pinned: `fox-core.lock` still pins the core_api-1 PoC).

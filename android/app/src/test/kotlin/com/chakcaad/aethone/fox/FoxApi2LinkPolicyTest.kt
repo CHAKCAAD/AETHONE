@@ -34,7 +34,8 @@ class FoxApi2LinkPolicyTest {
         assertEquals(8, FoxIpc.MSG_TAKE_CREDENTIAL)
         assertTrue(FoxIpc.isKnownRequest(FoxIpc.MSG_REFRESH))
         assertTrue(FoxIpc.isKnownRequest(FoxIpc.MSG_TAKE_CREDENTIAL))
-        assertFalse(FoxIpc.isKnownRequest(9))
+        assertTrue(FoxIpc.isKnownRequest(FoxIpc.MSG_ACK_CREDENTIAL))
+        assertFalse(FoxIpc.isKnownRequest(10))
         assertEquals(FoxIpc.MSG_REFRESH, FoxCoreService.MSG_REFRESH)
         assertEquals(FoxIpc.MSG_TAKE_CREDENTIAL, FoxCoreService.MSG_TAKE_CREDENTIAL)
     }

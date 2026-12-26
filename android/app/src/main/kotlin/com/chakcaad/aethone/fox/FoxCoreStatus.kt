@@ -31,7 +31,26 @@ data class FoxCoreStatus(
     val pass: Pass? = null,
     val lastError: ErrorInfo? = null,
     val credentialSeq: Long? = null,
+    /// CORE-API-2 rev 2.1 (§9.4): the core instance (16 lowercase hex) of
+    /// the process that answered; null on 2.0/api-1 replies or when malformed.
+    val instance: String? = null,
+    /// §9.1: runtime-discovered capabilities (e.g. "credential_ack").
+    val capabilities: List<String>? = null,
+    /// §9.4 `credential` block (rev 2.1 only).
+    val credential: CredentialInfo? = null,
 ) {
+    /// §9.4 — never carries a token.
+    data class CredentialInfo(val held: Boolean, val gen: Long, val ackedGen: Long, val unacked: Boolean, val rotationDeferred: Boolean)
+
+    /// The core implements TAKE/ACK (§9.5/§9.6) and `guardian.credential_ack`.
+    val supportsCredentialAck: Boolean get() = capabilities?.contains(CAP_CREDENTIAL_ACK) == true
+
+    /// [instance] as the vault's 8-byte coreInstance (§9.2), null when absent.
+    fun instanceId(): Long? = instance?.let { instanceIdOf(it) }
+
+    /// §9.8 step 1: TAKE → persist → ACK is due (an unacked newest token).
+    val credentialUnacked: Boolean get() = credential?.let { it.held && it.unacked } == true
+
     data class Upstream(val kind: String, val transport: String, val server: String?, val country: String?, val accepting: Boolean?)
 
     /// limitBytes/remainingBytes are null when unknown or unlimited.
@@ -63,6 +82,15 @@ data class FoxCoreStatus(
     fun failure(): FoxFailure? = (errorCode ?: if (!ok) lastError?.code else null)?.let { FoxFailurePolicy.classifyCode(it) }
 
     companion object {
+        /// §9.1 capability name of the durable credential contract (rev 2.1).
+        const val CAP_CREDENTIAL_ACK = "credential_ack"
+
+        /// §9.2: exactly 16 lowercase hex chars.
+        fun validInstance(s: String?): Boolean = s != null && s.length == 16 && s.all { it in '0'..'9' || it in 'a'..'f' }
+
+        /// §9.2: `Long.parseUnsignedLong(instance, 16)`; null when malformed.
+        fun instanceIdOf(s: String): Long? = if (validInstance(s)) java.lang.Long.parseUnsignedLong(s, 16) else null
+
         const val MODE_DIRECT = "direct"
         const val MODE_GUARDIAN = "guardian"
         const val STATE_STOPPED = "stopped"
@@ -113,6 +141,17 @@ data class FoxCoreStatus(
                     pass = m.opt<Map<*, *>>("pass")?.let { p -> Pass(p.opt("expires_at"), p.opt("expires_in_s")) },
                     lastError = m.opt<Map<*, *>>("last_error")?.let { e -> ErrorInfo(e.req("code"), e.opt("detail"), e.opt("message"), e.opt("at")) },
                     credentialSeq = m.opt("credential_seq"),
+                    instance = m.opt<String>("instance")?.takeIf { validInstance(it) },
+                    capabilities = m.opt<List<*>>("capabilities")?.map { it as? String ?: bad() },
+                    credential = m.opt<Map<*, *>>("credential")?.let { c ->
+                        CredentialInfo(
+                            held = c.req("held"),
+                            gen = c.req<Long>("gen").also { if (it < 0) bad() },
+                            ackedGen = c.opt<Long>("acked_gen")?.also { if (it < 0) bad() } ?: 0L,
+                            unacked = c.req("unacked"),
+                            rotationDeferred = c.opt("rotation_deferred") ?: false,
+                        )
+                    },
                 )
             } catch (_: Bad) {
                 null
@@ -132,11 +171,20 @@ class FoxTakenCredential private constructor(
     val refreshToken: String?,
     /// "<E_CODE>: message" when !ok; never contains the token.
     val error: String?,
+    /// Rev 2.1 (§9.5): the same atomic snapshot as the token — the pair an
+    /// ACK must name. Null on a 2.0 core.
+    val instance: String? = null,
+    val gen: Long? = null,
+    /// §9.5 `acked`: the core already counts this gen as acknowledged.
+    val acked: Boolean? = null,
 ) {
-    override fun toString() = if (ok) "FoxTakenCredential(ok, seq=$seq, refresh_token=<redacted>)" else "FoxTakenCredential(failed, seq=$seq, error=$error)"
+    override fun toString() = if (ok) "FoxTakenCredential(ok, seq=$seq, instance=$instance, gen=$gen, acked=$acked, refresh_token=<redacted>)" else "FoxTakenCredential(failed, seq=$seq, instance=$instance, gen=$gen, error=$error)"
+
+    /// [instance] as the vault's coreInstance (§9.2), null when absent.
+    fun instanceId(): Long? = instance?.let { FoxCoreStatus.instanceIdOf(it) }
 
     companion object {
-        fun failed(error: String, seq: Long? = null) = FoxTakenCredential(false, seq, null, error)
+        fun failed(error: String, seq: Long? = null, instance: String? = null, gen: Long? = null) = FoxTakenCredential(false, seq, null, error, instance, gen)
 
         fun parse(json: String?): FoxTakenCredential {
             val m = try {
@@ -145,15 +193,99 @@ class FoxTakenCredential private constructor(
                 null
             } ?: return failed("${FoxFailurePolicy.E_IPC}: take-credential reply is not a JSON object")
             val seq = m["seq"] as? Long
+            val instance = (m["instance"] as? String)?.takeIf { FoxCoreStatus.validInstance(it) }
+            val gen = (m["gen"] as? Long)?.takeIf { it >= 0 }
             if (m["ok"] == true) {
                 val t = m["refresh_token"] as? String
-                if (!FoxConfigRules.validToken(t)) return failed("${FoxFailurePolicy.E_IPC}: take-credential reply has no well-formed token", seq)
-                return FoxTakenCredential(true, seq, t, null)
+                if (!FoxConfigRules.validToken(t)) return failed("${FoxFailurePolicy.E_IPC}: take-credential reply has no well-formed token", seq, instance, gen)
+                // rev 2.1: an instance without a gen (or the reverse) is a broken snapshot
+                if ((m["instance"] != null || m["gen"] != null) && (instance == null || gen == null || gen < 1)) {
+                    return failed("${FoxFailurePolicy.E_IPC}: take-credential reply has a malformed instance/gen", seq)
+                }
+                return FoxTakenCredential(true, seq, t, null, instance, gen, m["acked"] as? Boolean)
             }
             val code = (m["error_code"] as? String)?.takeIf { it.startsWith("E_") && it.length <= 32 } ?: FoxFailurePolicy.E_IPC
             // the core redacts its own messages; scrub again anyway
             val msg = FoxRedact.text(m["error"] as? String ?: "failed", listOf(m["refresh_token"] as? String))!!.take(300)
-            return failed("$code: $msg", seq)
+            return failed("$code: $msg", seq, instance, gen)
+        }
+    }
+}
+
+/// FoxAckCredential request (CORE-API-2 rev 2.1 §9.6). Never a secret.
+class FoxAckRequest(val instance: String, val gen: Long, val drop: Boolean = false) {
+    init {
+        require(FoxCoreStatus.validInstance(instance)) { "instance malformed" }
+        require(gen >= 1) { "gen must be >= 1" }
+    }
+
+    fun toJson(): String = MiniJson.write(
+        linkedMapOf<String, Any>("instance" to instance, "gen" to gen).apply { if (drop) put("drop", true) },
+    )
+
+    override fun toString() = "FoxAckRequest(instance=$instance, gen=$gen, drop=$drop)"
+
+    companion object {
+        val KEYS = setOf("instance", "gen", "drop")
+
+        /// :fox-side shape check ([FoxIpc.validate]); reasons name fields only.
+        fun problem(m: Map<*, *>): String? {
+            if (m.keys.any { it !in KEYS }) return "unknown ack key"
+            if (!validInstanceValue(m["instance"])) return "ack.instance"
+            val g = m["gen"] as? Long ?: return "ack.gen"
+            if (g < 1) return "ack.gen must be >= 1"
+            if (m.containsKey("drop") && m["drop"] !is Boolean) return "ack.drop"
+            return null
+        }
+
+        private fun validInstanceValue(v: Any?) = v is String && FoxCoreStatus.validInstance(v)
+    }
+}
+
+/// FoxAckCredential reply (§9.6). Never a secret.
+data class FoxAckReply(
+    val ok: Boolean,
+    val instance: String?,
+    val gen: Long?,
+    val ackedGen: Long?,
+    val unacked: Boolean?,
+    val held: Boolean?,
+    val errorCode: String?,
+    /// `instance_mismatch` | `gen_unknown` | `gen_not_newest` on E_STATE.
+    val detail: String?,
+    val error: String?,
+) {
+    val instanceMismatch: Boolean get() = !ok && errorCode == FoxFailurePolicy.E_STATE && detail == DETAIL_INSTANCE_MISMATCH
+
+    companion object {
+        const val DETAIL_INSTANCE_MISMATCH = "instance_mismatch"
+        const val DETAIL_GEN_UNKNOWN = "gen_unknown"
+        const val DETAIL_GEN_NOT_NEWEST = "gen_not_newest"
+
+        fun failed(error: String): FoxAckReply {
+            val code = error.substringBefore(':').takeIf { it.startsWith("E_") && it.length <= 32 } ?: FoxFailurePolicy.E_IPC
+            return FoxAckReply(false, null, null, null, null, null, code, null, error.take(300))
+        }
+
+        fun parse(json: String?): FoxAckReply {
+            val m = try {
+                json?.takeIf { it.length <= 4096 }?.let { MiniJson.parse(it, 2) as? Map<*, *> }
+            } catch (_: Exception) {
+                null
+            } ?: return failed("${FoxFailurePolicy.E_IPC}: ack reply is not a JSON object")
+            val ok = m["ok"] as? Boolean ?: return failed("${FoxFailurePolicy.E_IPC}: ack reply has no ok")
+            val code = (m["error_code"] as? String)?.takeIf { it.startsWith("E_") && it.length <= 32 }
+            return FoxAckReply(
+                ok = ok,
+                instance = (m["instance"] as? String)?.takeIf { FoxCoreStatus.validInstance(it) },
+                gen = m["gen"] as? Long,
+                ackedGen = m["acked_gen"] as? Long,
+                unacked = m["unacked"] as? Boolean,
+                held = m["held"] as? Boolean,
+                errorCode = if (ok) null else code ?: FoxFailurePolicy.E_IPC,
+                detail = (m["detail"] as? String)?.take(64),
+                error = if (ok) null else FoxRedact.text(m["error"] as? String ?: "failed", emptyList())!!.take(300),
+            )
         }
     }
 }

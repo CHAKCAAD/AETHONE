@@ -59,6 +59,11 @@ object FoxNative {
     /// (`refresh_token`): never log it, never put it in an error string.
     @JvmStatic external fun nativeTakeCredential(): String
 
+    /// CORE-API-2 rev 2.1 §9.6 FoxAckCredential(req) → Ack reply (no secret).
+    /// Absent from 2.0/api-1 libraries: JNI resolves it lazily, so declaring
+    /// it is safe; NEVER call it directly — use the guarded [ackCredential].
+    @JvmStatic external fun nativeAckCredential(requestJson: String): String
+
     /// Guarded FoxRefresh: throws IllegalStateException("E_UNSUPPORTED: …") on
     /// an api-1 core without touching the JNI symbol.
     fun refresh(requestJson: String): String {
@@ -70,5 +75,15 @@ object FoxNative {
     fun takeCredential(): String {
         FoxBundledCore.guardianCallProblem(loadedPath != null, loadedApi, "take-credential")?.let { throw IllegalStateException(it) }
         return nativeTakeCredential()
+    }
+
+    /// Guarded FoxAckCredential: refuses on core_api < 2 and, without touching
+    /// the possibly absent symbol, on a core whose own Status does not list
+    /// capability credential_ack (a 2.0 core).
+    fun ackCredential(requestJson: String): String {
+        FoxBundledCore.guardianCallProblem(loadedPath != null, loadedApi, "ack-credential")?.let { throw IllegalStateException(it) }
+        val st = FoxCoreStatus.parse(nativeStatus())
+        if (st?.supportsCredentialAck != true) throw IllegalStateException("${FoxFailurePolicy.E_UNSUPPORTED}: ack-credential needs core capability ${FoxCoreStatus.CAP_CREDENTIAL_ACK}")
+        return nativeAckCredential(requestJson)
     }
 }

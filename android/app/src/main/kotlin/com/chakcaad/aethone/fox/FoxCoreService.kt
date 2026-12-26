@@ -50,6 +50,7 @@ class FoxCoreService : Service() {
         const val MSG_PING = FoxIpc.MSG_PING
         const val MSG_REFRESH = FoxIpc.MSG_REFRESH
         const val MSG_TAKE_CREDENTIAL = FoxIpc.MSG_TAKE_CREDENTIAL
+        const val MSG_ACK_CREDENTIAL = FoxIpc.MSG_ACK_CREDENTIAL
         const val KEY_OK = FoxIpc.KEY_OK
         const val KEY_JSON = FoxIpc.KEY_JSON
         const val KEY_ERROR = FoxIpc.KEY_ERROR
@@ -124,7 +125,7 @@ class FoxCoreService : Service() {
         // passed to the core, NEVER logged (refusal reasons name fields only).
         val config = when (msg.what) {
             MSG_START -> data?.getString(KEY_CONFIG)
-            MSG_REFRESH -> data?.getString(FoxIpc.KEY_REQUEST)
+            MSG_REFRESH, MSG_ACK_CREDENTIAL -> data?.getString(FoxIpc.KEY_REQUEST)
             else -> null
         }
         val refusal = FoxIpc.validate(msg.what, msg.sendingUid, Process.myUid(), replyTo != null, keys, config)
@@ -175,6 +176,12 @@ class FoxCoreService : Service() {
                 MSG_REFRESH -> {
                     requireLoaded()
                     json(out, FoxNative.refresh(config!!))
+                }
+                // rev 2.1: no secret either way; allowed while Fox is OFF
+                // (a sign-out drop must still reach the core).
+                MSG_ACK_CREDENTIAL -> {
+                    requireLoaded()
+                    json(out, FoxNative.ackCredential(config!!))
                 }
                 MSG_TAKE_CREDENTIAL -> {
                     requireLoaded()
