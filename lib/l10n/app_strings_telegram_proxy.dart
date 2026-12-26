@@ -106,6 +106,75 @@ extension TelegramProxyStrings on AppStrings {
   String get tgpTotal => _tgp('tgpTotal');
   String get tgpOf => _tgp('tgpOf');
 
+  // UI redesign
+  String get tgpDescOff => _tgp('tgpDescOff');
+  String get tgpDescStarting => _tgp('tgpDescStarting');
+  String get tgpDescWaiting => _tgp('tgpDescWaiting');
+  String get tgpDescConnected => _tgp('tgpDescConnected');
+  String get tgpDescUpstream => _tgp('tgpDescUpstream');
+  String get tgpDescBlocked => _tgp('tgpDescBlocked');
+  String tgpDescPortConflict(int port) => _tgp('tgpDescPortConflict').replaceAll('{port}', '$port');
+  String get tgpDescCrashed => _tgp('tgpDescCrashed');
+  String get tgpDescUnknown => _tgp('tgpDescUnknown');
+  String get tgpActTurnOn => _tgp('tgpActTurnOn');
+  String get tgpActRestart => _tgp('tgpActRestart');
+  String get tgpActChangePort => _tgp('tgpActChangePort');
+  String get tgpActRaiseLimit => _tgp('tgpActRaiseLimit');
+  String get tgpActViewLog => _tgp('tgpActViewLog');
+  String get tgpActRefresh => _tgp('tgpActRefresh');
+  String tgpRetryIn(String time) => _tgp('tgpRetryIn').replaceAll('{time}', time);
+  String get tgpLoading => _tgp('tgpLoading');
+  String get tgpConnectLead => _tgp('tgpConnectLead');
+  String get tgpConnectOffNote => _tgp('tgpConnectOffNote');
+  String get tgpManualLead => _tgp('tgpManualLead');
+  String get tgpStep1 => _tgp('tgpStep1');
+  String get tgpStep2 => _tgp('tgpStep2');
+  String get tgpStep3 => _tgp('tgpStep3');
+  String get tgpServer => _tgp('tgpServer');
+  String get tgpPortName => _tgp('tgpPortName');
+  String get tgpCopy => _tgp('tgpCopy');
+  String get tgpCopied => _tgp('tgpCopied');
+  String get tgpPortDefault => _tgp('tgpPortDefault');
+  String tgpPortCustom(int port) => _tgp('tgpPortCustom').replaceAll('{port}', '$port');
+  String tgpPortAutoNow(int port) => _tgp('tgpPortAutoNow').replaceAll('{port}', '$port');
+  String get tgpPortChange => _tgp('tgpPortChange');
+  String tgpPortReset(int port) => _tgp('tgpPortReset').replaceAll('{port}', '$port');
+  String get tgpPortDialogTitle => _tgp('tgpPortDialogTitle');
+  String get tgpPortDialogBody => _tgp('tgpPortDialogBody');
+  String get tgpPortRange => _tgp('tgpPortRange');
+  String tgpPortBusy(int port) => _tgp('tgpPortBusy').replaceAll('{port}', '$port');
+  String tgpPortFree(int port) => _tgp('tgpPortFree').replaceAll('{port}', '$port');
+  String get tgpSave => _tgp('tgpSave');
+  String get tgpPortSaved => _tgp('tgpPortSaved');
+  String get tgpSecStartup => _tgp('tgpSecStartup');
+  String get tgpAutoStartHint => _tgp('tgpAutoStartHint');
+  String get tgpStartupNote => _tgp('tgpStartupNote');
+  String get tgpOpenDataManager => _tgp('tgpOpenDataManager');
+  String get tgpOpenDataManagerDesc => _tgp('tgpOpenDataManagerDesc');
+  String get tgpRelease1h => _tgp('tgpRelease1h');
+  String get tgpReleaseDay => _tgp('tgpReleaseDay');
+  String get tgpSecAdvanced => _tgp('tgpSecAdvanced');
+  String get tgpAdvancedDesc => _tgp('tgpAdvancedDesc');
+  String get tgpAutoRecovery => _tgp('tgpAutoRecovery');
+  String get tgpAutoRecoveryOn => _tgp('tgpAutoRecoveryOn');
+  String get tgpLogAll => _tgp('tgpLogAll');
+  String get tgpLogErrors => _tgp('tgpLogErrors');
+  String get tgpLogNoErrors => _tgp('tgpLogNoErrors');
+  String get tgpLogCopied => _tgp('tgpLogCopied');
+  String get tgpLogLoading => _tgp('tgpLogLoading');
+  String get tgpOpenSettings => _tgp('tgpOpenSettings');
+
+  /// A limit's period / action in words (an unknown value stays as sent).
+  String tgpPeriod(String p) {
+    final v = _tgp('tgpPeriod$p');
+    return v == 'tgpPeriod$p' ? p : v;
+  }
+
+  String tgpRuleAction(String a) {
+    final v = _tgp('tgpRule$a');
+    return v == 'tgpRule$a' ? a : v;
+  }
+
   /// «Reached N% of the limit».
   String tgpThreshold(int pct) => _tgp('tgpThreshold').replaceAll('{pct}', '$pct');
 }
@@ -137,7 +206,7 @@ const Map<String, String> _telegramProxyFa = {
   'tgpUpstreamDesc': 'پروکسی محلی کار می‌کند ولی اتصال به سرورهای تلگرام برقرار نمی‌شود. خودکار دوباره تلاش می‌کند.',
   'tgpBlockedDesc':
       'پروکسی تلگرام به سقف مصرفش رسیده و متوقف شده است. با آزادسازی سهمیه یا پایان دوره دوباره خودکار روشن می‌شود.',
-  'tgpPortConflictDesc': 'برنامهٔ دیگری از این پورت استفاده می‌کند. پورت دیگری یا حالت خودکار را انتخاب کنید.',
+  'tgpPortConflictDesc': 'برنامهٔ دیگری از این پورت استفاده می‌کند. پورت را تغییر دهید یا آن برنامه را ببندید.',
   'tgpMissingDesc': 'فایل‌های پروکسی تلگرام در پوشهٔ نصب نیستند. ایتن را دوباره نصب کنید.',
   'tgpAddress': 'نشانی محلی',
   'tgpRestart': 'راه‌اندازی دوبارهٔ پروکسی',
@@ -167,8 +236,8 @@ const Map<String, String> _telegramProxyFa = {
   'tgpPortAuto': 'خودکار',
   'tgpPortFixed': 'ثابت',
   'tgpPortAutoDesc': 'ایتن یک پورت محلی آزاد انتخاب می‌کند (اگر آزاد باشد ۱۴۴۳).',
-  'tgpPortLabel': 'پورت (۱ تا ۶۵۵۳۵)',
-  'tgpPortInvalid': 'پورتی بین ۱ و ۶۵۵۳۵ وارد کنید.',
+  'tgpPortLabel': 'پورت (۱۰۲۴ تا ۶۵۵۳۵)',
+  'tgpPortInvalid': 'پورتی بین ۱۰۲۴ و ۶۵۵۳۵ وارد کنید.',
   'tgpPortApply': 'اعمال پورت',
   'tgpSecDiag': 'عیب‌یابی',
   'tgpDiagNote': 'شمارنده‌های خود پروکسی از زمان شروع (برای عیب‌یابی). مصرف برای سهمیه‌ها از اندازه‌گیر خود ایتن (مصرف داده) می‌آید.',
@@ -202,6 +271,70 @@ const Map<String, String> _telegramProxyFa = {
   'tgpTotal': 'مجموع',
   'tgpOf': 'از',
   'tgpThreshold': 'به {pct}٪ سقف رسیده',
+  // UI redesign (fixed default port 1443, hero status, startup)
+  'tgpDescOff': 'روشنش کنید تا تلگرام دسکتاپ روی همین رایانه از طریق ایتن وصل شود — با VPN یا بدون آن.',
+  'tgpDescStarting': 'پروکسی محلی در حال آماده شدن است. چند ثانیه طول می‌کشد.',
+  'tgpDescWaiting': 'پروکسی روشن است. یک بار آن را به تلگرام اضافه کنید تا از این به بعد از آن استفاده کند.',
+  'tgpDescConnected': 'تلگرام دسکتاپ از پروکسی استفاده می‌کند. کار دیگری لازم نیست.',
+  'tgpDescUpstream': 'پروکسی محلی کار می‌کند ولی سرورهای تلگرام پاسخ نمی‌دهند. خودش دوباره تلاش می‌کند؛ راه‌اندازی دوباره هم می‌تواند کمک کند.',
+  'tgpDescBlocked': 'پروکسی به سقف مصرفش رسیده و متوقف شده است. با پایان دوره دوباره روشن می‌شود — یا همین حالا سقف را بالا ببرید.',
+  'tgpDescPortConflict': 'برنامهٔ دیگری از پورت {port} استفاده می‌کند و پروکسی نمی‌تواند شروع شود. پورت دیگری انتخاب کنید یا آن برنامه را ببندید.',
+  'tgpDescCrashed': 'پروکسی ناگهان متوقف شد. ایتن خودکار دوباره راهش می‌اندازد.',
+  'tgpDescUnknown': 'ایتن نتوانست وضعیت پروکسی را بخواند. برای تلاش دوباره «تازه‌سازی» را بزنید.',
+  'tgpActTurnOn': 'روشن کردن',
+  'tgpActRestart': 'راه‌اندازی دوباره',
+  'tgpActChangePort': 'تغییر پورت',
+  'tgpActRaiseLimit': 'افزایش سقف',
+  'tgpActViewLog': 'دیدن گزارش',
+  'tgpActRefresh': 'تازه‌سازی',
+  'tgpRetryIn': 'تلاش خودکار بعدی تا {time} دیگر',
+  'tgpLoading': 'در حال خواندن وضعیت پروکسی…',
+  'tgpConnectLead': 'با یک کلیک پروکسی به تلگرام دسکتاپ اضافه می‌شود.',
+  'tgpConnectOffNote': 'اول پروکسی را روشن کنید — تلگرام فقط وقتی روشن است می‌تواند از آن استفاده کند.',
+  'tgpManualLead': 'یا دستی تنظیمش کنید',
+  'tgpStep1': 'در تلگرام: Settings › Advanced › Connection type › Use custom proxy',
+  'tgpStep2': 'Add proxy › MTPROTO را بزنید و این‌ها را وارد کنید:',
+  'tgpStep3': 'ذخیره کنید و پروکسی را در فهرست انتخاب کنید.',
+  'tgpServer': 'سرور (Server)',
+  'tgpPortName': 'پورت (Port)',
+  'tgpCopy': 'کپی',
+  'tgpCopied': 'کپی شد',
+  'tgpPortDefault': 'پورت پیش‌فرض',
+  'tgpPortCustom': 'پورت انتخابی شما (پیش‌فرض {port})',
+  'tgpPortAutoNow': 'انتخاب خودکار (پیش‌فرض {port})',
+  'tgpPortChange': 'تغییر',
+  'tgpPortReset': 'بازگشت به {port}',
+  'tgpPortDialogTitle': 'پورت پروکسی',
+  'tgpPortDialogBody': 'تلگرام به این پورت روی 127.0.0.1 وصل می‌شود. بعد از تغییر، پروکسی را دوباره به تلگرام اضافه کنید.',
+  'tgpPortRange': 'عددی از ۱۰۲۴ تا ۶۵۵۳۵',
+  'tgpPortBusy': 'پورت {port} روی این رایانه اشغال به نظر می‌رسد — شاید برنامهٔ دیگری از آن استفاده کند.',
+  'tgpPortFree': 'پورت {port} آزاد است.',
+  'tgpSave': 'ذخیره',
+  'tgpPortSaved': 'پورت تغییر کرد — پروکسی را دوباره به تلگرام اضافه کنید.',
+  'tgpSecStartup': 'اجرای خودکار',
+  'tgpAutoStartHint': 'همان تنظیمِ «تنظیمات عمومی» است — تغییرش در اینجا، آنجا را هم تغییر می‌دهد.',
+  'tgpStartupNote': 'تا وقتی پروکسی تلگرام روشن است، همراه با ایتن شروع به کار می‌کند.',
+  'tgpOpenDataManager': 'باز کردن در مدیریت داده',
+  'tgpOpenDataManagerDesc': 'همهٔ برنامه‌ها، سقف‌ها و تاریخچه',
+  'tgpRelease1h': 'اجازه برای ۱ ساعت دیگر',
+  'tgpReleaseDay': 'اجازه تا فردا',
+  'tgpSecAdvanced': 'پیشرفته',
+  'tgpAdvancedDesc': 'راه‌اندازی دوباره، کلید جدید، بازیابی، عیب‌یابی و گزارش',
+  'tgpAutoRecovery': 'بازیابی خودکار',
+  'tgpAutoRecoveryOn': 'اگر پروکسی متوقف شود، ایتن خودش دوباره روشنش می‌کند.',
+  'tgpLogAll': 'همه',
+  'tgpLogErrors': 'خطاها',
+  'tgpLogNoErrors': 'خطایی در گزارش نیست.',
+  'tgpLogCopied': 'گزارش کپی شد',
+  'tgpLogLoading': 'در حال خواندن گزارش…',
+  'tgpOpenSettings': 'تنظیمات پروکسی',
+  'tgpPeriodDAILY': 'روزانه',
+  'tgpPeriodWEEKLY': 'هفتگی',
+  'tgpPeriodMONTHLY': 'ماهانه',
+  'tgpPeriodBILLING': 'دورهٔ صورت‌حساب',
+  'tgpPeriodCUSTOM': 'سفارشی',
+  'tgpRuleBLOCK': 'مسدود',
+  'tgpRuleNOTIFY': 'هشدار',
 };
 
 const Map<String, String> _telegramProxyEn = {
@@ -231,7 +364,7 @@ const Map<String, String> _telegramProxyEn = {
   'tgpUpstreamDesc': 'The local proxy works but cannot reach Telegram\'s servers. It keeps retrying on its own.',
   'tgpBlockedDesc':
       'Telegram Proxy reached its data limit and is stopped. It starts again on its own when the limit is released or its period ends.',
-  'tgpPortConflictDesc': 'Another program uses this port. Choose another port or Automatic.',
+  'tgpPortConflictDesc': 'Another program uses this port. Change the port or close that program.',
   'tgpMissingDesc': 'The Telegram Proxy files are not in the install folder. Reinstall AETHONE.',
   'tgpAddress': 'Local address',
   'tgpRestart': 'Restart proxy',
@@ -261,8 +394,8 @@ const Map<String, String> _telegramProxyEn = {
   'tgpPortAuto': 'Automatic',
   'tgpPortFixed': 'Fixed',
   'tgpPortAutoDesc': 'AETHONE picks a free local port (1443 when it is free).',
-  'tgpPortLabel': 'Port (1–65535)',
-  'tgpPortInvalid': 'Enter a port between 1 and 65535.',
+  'tgpPortLabel': 'Port (1024–65535)',
+  'tgpPortInvalid': 'Enter a port from 1024 to 65535.',
   'tgpPortApply': 'Apply port',
   'tgpSecDiag': 'Diagnostics',
   'tgpDiagNote':
@@ -297,6 +430,70 @@ const Map<String, String> _telegramProxyEn = {
   'tgpTotal': 'Total',
   'tgpOf': 'of',
   'tgpThreshold': 'Reached {pct}% of the limit',
+  // UI redesign (fixed default port 1443, hero status, startup)
+  'tgpDescOff': 'Turn it on so Telegram Desktop can connect through AETHONE on this computer — with or without the VPN.',
+  'tgpDescStarting': 'Getting the local proxy ready. This takes a few seconds.',
+  'tgpDescWaiting': 'The proxy is running. Add it to Telegram once and Telegram will use it from then on.',
+  'tgpDescConnected': 'Telegram Desktop is using the proxy. Nothing else to do.',
+  'tgpDescUpstream': 'The local proxy works, but Telegram\'s servers don\'t answer. It keeps retrying; a restart can help.',
+  'tgpDescBlocked': 'The proxy used up its data limit and is paused. It resumes when the period ends — or raise the limit now.',
+  'tgpDescPortConflict': 'Another program is using port {port}, so the proxy can\'t start. Choose another port or close that program.',
+  'tgpDescCrashed': 'The proxy stopped unexpectedly. AETHONE restarts it automatically.',
+  'tgpDescUnknown': 'AETHONE couldn\'t read the proxy\'s state. Refresh to try again.',
+  'tgpActTurnOn': 'Turn on',
+  'tgpActRestart': 'Restart',
+  'tgpActChangePort': 'Change port',
+  'tgpActRaiseLimit': 'Raise limit',
+  'tgpActViewLog': 'View log',
+  'tgpActRefresh': 'Refresh',
+  'tgpRetryIn': 'Next automatic try in {time}',
+  'tgpLoading': 'Loading the proxy status…',
+  'tgpConnectLead': 'One click adds the proxy to Telegram Desktop.',
+  'tgpConnectOffNote': 'Turn the proxy on first — Telegram can use it only while it runs.',
+  'tgpManualLead': 'Or set it up by hand',
+  'tgpStep1': 'In Telegram open Settings › Advanced › Connection type › Use custom proxy.',
+  'tgpStep2': 'Choose Add proxy › MTPROTO and fill in:',
+  'tgpStep3': 'Save, then select the proxy in the list.',
+  'tgpServer': 'Server',
+  'tgpPortName': 'Port',
+  'tgpCopy': 'Copy',
+  'tgpCopied': 'Copied',
+  'tgpPortDefault': 'Default port',
+  'tgpPortCustom': 'Your port (default {port})',
+  'tgpPortAutoNow': 'Chosen automatically (default {port})',
+  'tgpPortChange': 'Change',
+  'tgpPortReset': 'Reset to {port}',
+  'tgpPortDialogTitle': 'Proxy port',
+  'tgpPortDialogBody': 'Telegram connects to this port on 127.0.0.1. After a change, add the proxy to Telegram again.',
+  'tgpPortRange': 'A number from 1024 to 65535',
+  'tgpPortBusy': 'Port {port} looks busy on this computer — another program may be using it.',
+  'tgpPortFree': 'Port {port} is free.',
+  'tgpSave': 'Save',
+  'tgpPortSaved': 'Port changed — add the proxy to Telegram again.',
+  'tgpSecStartup': 'Startup',
+  'tgpAutoStartHint': 'The same setting as in General settings — changing it here changes it there too.',
+  'tgpStartupNote': 'While the Telegram Proxy is on, it starts together with AETHONE.',
+  'tgpOpenDataManager': 'Open in Data Manager',
+  'tgpOpenDataManagerDesc': 'All apps, limits and history',
+  'tgpRelease1h': 'Allow 1 more hour',
+  'tgpReleaseDay': 'Allow until tomorrow',
+  'tgpSecAdvanced': 'Advanced',
+  'tgpAdvancedDesc': 'Restart, new secret, recovery, diagnostics and log',
+  'tgpAutoRecovery': 'Automatic recovery',
+  'tgpAutoRecoveryOn': 'If the proxy stops, AETHONE starts it again by itself.',
+  'tgpLogAll': 'All',
+  'tgpLogErrors': 'Errors',
+  'tgpLogNoErrors': 'No errors in the log.',
+  'tgpLogCopied': 'Log copied',
+  'tgpLogLoading': 'Reading the log…',
+  'tgpOpenSettings': 'Proxy settings',
+  'tgpPeriodDAILY': 'Daily',
+  'tgpPeriodWEEKLY': 'Weekly',
+  'tgpPeriodMONTHLY': 'Monthly',
+  'tgpPeriodBILLING': 'Billing cycle',
+  'tgpPeriodCUSTOM': 'Custom',
+  'tgpRuleBLOCK': 'Block',
+  'tgpRuleNOTIFY': 'Notify',
 };
 
 const Map<String, String> _telegramProxyRu = {
@@ -326,7 +523,7 @@ const Map<String, String> _telegramProxyRu = {
   'tgpUpstreamDesc': 'Локальный прокси работает, но не может связаться с серверами Telegram. Повторные попытки идут автоматически.',
   'tgpBlockedDesc':
       'Прокси Telegram достиг лимита трафика и остановлен. Он запустится сам, когда лимит будет снят или закончится период.',
-  'tgpPortConflictDesc': 'Этот порт занят другой программой. Выберите другой порт или «Автоматически».',
+  'tgpPortConflictDesc': 'Этот порт занят другой программой. Смените порт или закройте ту программу.',
   'tgpMissingDesc': 'Файлы прокси Telegram отсутствуют в папке установки. Переустановите AETHONE.',
   'tgpAddress': 'Локальный адрес',
   'tgpRestart': 'Перезапустить прокси',
@@ -356,8 +553,8 @@ const Map<String, String> _telegramProxyRu = {
   'tgpPortAuto': 'Автоматически',
   'tgpPortFixed': 'Фиксированный',
   'tgpPortAutoDesc': 'AETHONE выбирает свободный локальный порт (1443, если он свободен).',
-  'tgpPortLabel': 'Порт (1–65535)',
-  'tgpPortInvalid': 'Введите порт от 1 до 65535.',
+  'tgpPortLabel': 'Порт (1024–65535)',
+  'tgpPortInvalid': 'Введите порт от 1024 до 65535.',
   'tgpPortApply': 'Применить порт',
   'tgpSecDiag': 'Диагностика',
   'tgpDiagNote':
@@ -392,6 +589,70 @@ const Map<String, String> _telegramProxyRu = {
   'tgpTotal': 'Всего',
   'tgpOf': 'из',
   'tgpThreshold': 'Достигнуто {pct}% лимита',
+  // UI redesign (fixed default port 1443, hero status, startup)
+  'tgpDescOff': 'Включите, чтобы Telegram Desktop на этом компьютере подключался через AETHONE — с VPN или без.',
+  'tgpDescStarting': 'Локальный прокси запускается. Это займёт несколько секунд.',
+  'tgpDescWaiting': 'Прокси работает. Добавьте его в Telegram один раз — дальше Telegram будет пользоваться им сам.',
+  'tgpDescConnected': 'Telegram Desktop пользуется прокси. Больше ничего делать не нужно.',
+  'tgpDescUpstream': 'Локальный прокси работает, но серверы Telegram не отвечают. Он продолжает попытки; перезапуск может помочь.',
+  'tgpDescBlocked': 'Прокси израсходовал лимит трафика и приостановлен. Он возобновится в конце периода — или увеличьте лимит сейчас.',
+  'tgpDescPortConflict': 'Порт {port} занят другой программой, поэтому прокси не может запуститься. Выберите другой порт или закройте ту программу.',
+  'tgpDescCrashed': 'Прокси неожиданно остановился. AETHONE перезапустит его автоматически.',
+  'tgpDescUnknown': 'AETHONE не удалось узнать состояние прокси. Обновите, чтобы попробовать снова.',
+  'tgpActTurnOn': 'Включить',
+  'tgpActRestart': 'Перезапустить',
+  'tgpActChangePort': 'Сменить порт',
+  'tgpActRaiseLimit': 'Увеличить лимит',
+  'tgpActViewLog': 'Открыть журнал',
+  'tgpActRefresh': 'Обновить',
+  'tgpRetryIn': 'Следующая автоматическая попытка через {time}',
+  'tgpLoading': 'Загружаем состояние прокси…',
+  'tgpConnectLead': 'Один клик — и прокси добавлен в Telegram Desktop.',
+  'tgpConnectOffNote': 'Сначала включите прокси — Telegram может пользоваться им, только пока он работает.',
+  'tgpManualLead': 'Или настройте вручную',
+  'tgpStep1': 'В Telegram откройте Settings › Advanced › Connection type › Use custom proxy.',
+  'tgpStep2': 'Выберите Add proxy › MTPROTO и заполните:',
+  'tgpStep3': 'Сохраните и выберите прокси в списке.',
+  'tgpServer': 'Сервер',
+  'tgpPortName': 'Порт',
+  'tgpCopy': 'Копировать',
+  'tgpCopied': 'Скопировано',
+  'tgpPortDefault': 'Порт по умолчанию',
+  'tgpPortCustom': 'Ваш порт (по умолчанию {port})',
+  'tgpPortAutoNow': 'Выбран автоматически (по умолчанию {port})',
+  'tgpPortChange': 'Изменить',
+  'tgpPortReset': 'Вернуть {port}',
+  'tgpPortDialogTitle': 'Порт прокси',
+  'tgpPortDialogBody': 'Telegram подключается к этому порту на 127.0.0.1. После изменения добавьте прокси в Telegram заново.',
+  'tgpPortRange': 'Число от 1024 до 65535',
+  'tgpPortBusy': 'Порт {port} на этом компьютере, похоже, занят — возможно, его использует другая программа.',
+  'tgpPortFree': 'Порт {port} свободен.',
+  'tgpSave': 'Сохранить',
+  'tgpPortSaved': 'Порт изменён — добавьте прокси в Telegram заново.',
+  'tgpSecStartup': 'Автозапуск',
+  'tgpAutoStartHint': 'Это та же настройка, что и в разделе «Общие»: меняете здесь — меняется и там.',
+  'tgpStartupNote': 'Пока прокси Telegram включён, он запускается вместе с AETHONE.',
+  'tgpOpenDataManager': 'Открыть в менеджере данных',
+  'tgpOpenDataManagerDesc': 'Все приложения, лимиты и история',
+  'tgpRelease1h': 'Разрешить ещё 1 час',
+  'tgpReleaseDay': 'Разрешить до завтра',
+  'tgpSecAdvanced': 'Дополнительно',
+  'tgpAdvancedDesc': 'Перезапуск, новый ключ, восстановление, диагностика и журнал',
+  'tgpAutoRecovery': 'Автовосстановление',
+  'tgpAutoRecoveryOn': 'Если прокси остановится, AETHONE сам запустит его снова.',
+  'tgpLogAll': 'Все',
+  'tgpLogErrors': 'Ошибки',
+  'tgpLogNoErrors': 'В журнале нет ошибок.',
+  'tgpLogCopied': 'Журнал скопирован',
+  'tgpLogLoading': 'Читаем журнал…',
+  'tgpOpenSettings': 'Настройки прокси',
+  'tgpPeriodDAILY': 'Ежедневно',
+  'tgpPeriodWEEKLY': 'Еженедельно',
+  'tgpPeriodMONTHLY': 'Ежемесячно',
+  'tgpPeriodBILLING': 'Расчётный период',
+  'tgpPeriodCUSTOM': 'Свой период',
+  'tgpRuleBLOCK': 'Блокировать',
+  'tgpRuleNOTIFY': 'Уведомить',
 };
 
 const Map<String, String> _telegramProxyZh = {
@@ -419,7 +680,7 @@ const Map<String, String> _telegramProxyZh = {
   'tgpRunningDesc': '代理已就绪，但 Telegram 尚未连接。请点击下方的“在 Telegram 中打开”。',
   'tgpUpstreamDesc': '本地代理正常，但无法连接 Telegram 服务器。它会自动重试。',
   'tgpBlockedDesc': 'Telegram 代理已达到流量限额并已停止。限额解除或周期结束后会自动重新启动。',
-  'tgpPortConflictDesc': '该端口被其他程序占用。请选择其他端口或“自动”。',
+  'tgpPortConflictDesc': '另一个程序正在使用此端口。请更换端口或关闭那个程序。',
   'tgpMissingDesc': '安装目录中没有 Telegram 代理文件。请重新安装 AETHONE。',
   'tgpAddress': '本地地址',
   'tgpRestart': '重启代理',
@@ -448,9 +709,9 @@ const Map<String, String> _telegramProxyZh = {
   'tgpSecPort': '端口',
   'tgpPortAuto': '自动',
   'tgpPortFixed': '固定',
-  'tgpPortAutoDesc': 'AETHONE 会选择一个空闲的本地端口（若空闲则为 1443）。',
-  'tgpPortLabel': '端口（1–65535）',
-  'tgpPortInvalid': '请输入 1 到 65535 之间的端口。',
+  'tgpPortAutoDesc': 'AETHONE 会选择一个空闲的本地端口（若 1443 空闲则用 1443）。',
+  'tgpPortLabel': '端口（1024–65535）',
+  'tgpPortInvalid': '请输入 1024 到 65535 之间的端口。',
   'tgpPortApply': '应用端口',
   'tgpSecDiag': '诊断',
   'tgpDiagNote': '代理自启动以来的自身计数（用于诊断）。流量限额所用的用量来自 AETHONE 自身的计量（流量使用）。',
@@ -483,6 +744,70 @@ const Map<String, String> _telegramProxyZh = {
   'tgpTotal': '合计',
   'tgpOf': '/',
   'tgpThreshold': '已达到限额的 {pct}%',
+  // UI redesign (fixed default port 1443, hero status, startup)
+  'tgpDescOff': '开启后，本机的 Telegram Desktop 即可通过 AETHONE 连接——无论是否开启 VPN。',
+  'tgpDescStarting': '正在准备本地代理，需要几秒钟。',
+  'tgpDescWaiting': '代理正在运行。只需在 Telegram 中添加一次，之后 Telegram 会一直使用它。',
+  'tgpDescConnected': 'Telegram Desktop 正在使用代理，无需其他操作。',
+  'tgpDescUpstream': '本地代理正常，但 Telegram 服务器没有响应。它会继续重试，重启也可能有帮助。',
+  'tgpDescBlocked': '代理已用完流量上限并暂停。周期结束时会自动恢复——也可以现在提高上限。',
+  'tgpDescPortConflict': '端口 {port} 被其他程序占用，代理无法启动。请换一个端口或关闭那个程序。',
+  'tgpDescCrashed': '代理意外停止。AETHONE 会自动重启它。',
+  'tgpDescUnknown': 'AETHONE 无法读取代理状态。请刷新重试。',
+  'tgpActTurnOn': '开启',
+  'tgpActRestart': '重启',
+  'tgpActChangePort': '更换端口',
+  'tgpActRaiseLimit': '提高上限',
+  'tgpActViewLog': '查看日志',
+  'tgpActRefresh': '刷新',
+  'tgpRetryIn': '{time} 后自动重试',
+  'tgpLoading': '正在读取代理状态…',
+  'tgpConnectLead': '一键把代理添加到 Telegram Desktop。',
+  'tgpConnectOffNote': '请先开启代理——只有代理运行时 Telegram 才能使用它。',
+  'tgpManualLead': '或者手动设置',
+  'tgpStep1': '在 Telegram 中打开 Settings › Advanced › Connection type › Use custom proxy。',
+  'tgpStep2': '选择 Add proxy › MTPROTO，然后填写：',
+  'tgpStep3': '保存，然后在列表中选择该代理。',
+  'tgpServer': '服务器',
+  'tgpPortName': '端口',
+  'tgpCopy': '复制',
+  'tgpCopied': '已复制',
+  'tgpPortDefault': '默认端口',
+  'tgpPortCustom': '自定义端口（默认 {port}）',
+  'tgpPortAutoNow': '自动选择（默认 {port}）',
+  'tgpPortChange': '更改',
+  'tgpPortReset': '恢复为 {port}',
+  'tgpPortDialogTitle': '代理端口',
+  'tgpPortDialogBody': 'Telegram 通过 127.0.0.1 上的这个端口连接。更改后，请在 Telegram 中重新添加代理。',
+  'tgpPortRange': '1024 到 65535 之间的数字',
+  'tgpPortBusy': '端口 {port} 在本机上似乎已被占用——可能有其他程序在使用。',
+  'tgpPortFree': '端口 {port} 可用。',
+  'tgpSave': '保存',
+  'tgpPortSaved': '端口已更改——请在 Telegram 中重新添加代理。',
+  'tgpSecStartup': '开机启动',
+  'tgpAutoStartHint': '与“通用设置”中的是同一个设置——在这里更改，那里也会同步更改。',
+  'tgpStartupNote': '只要 Telegram 代理处于开启状态，它就会随 AETHONE 一起启动。',
+  'tgpOpenDataManager': '在数据管理中打开',
+  'tgpOpenDataManagerDesc': '所有应用、上限和历史记录',
+  'tgpRelease1h': '再允许 1 小时',
+  'tgpReleaseDay': '允许到明天',
+  'tgpSecAdvanced': '高级',
+  'tgpAdvancedDesc': '重启、新密钥、恢复、诊断和日志',
+  'tgpAutoRecovery': '自动恢复',
+  'tgpAutoRecoveryOn': '如果代理停止，AETHONE 会自动再次启动它。',
+  'tgpLogAll': '全部',
+  'tgpLogErrors': '错误',
+  'tgpLogNoErrors': '日志中没有错误。',
+  'tgpLogCopied': '日志已复制',
+  'tgpLogLoading': '正在读取日志…',
+  'tgpOpenSettings': '代理设置',
+  'tgpPeriodDAILY': '每天',
+  'tgpPeriodWEEKLY': '每周',
+  'tgpPeriodMONTHLY': '每月',
+  'tgpPeriodBILLING': '计费周期',
+  'tgpPeriodCUSTOM': '自定义',
+  'tgpRuleBLOCK': '阻止',
+  'tgpRuleNOTIFY': '通知',
 };
 
 const Map<String, String> _telegramProxyTk = {
@@ -512,7 +837,7 @@ const Map<String, String> _telegramProxyTk = {
   'tgpUpstreamDesc': 'Ýerli proksi işleýär, ýöne Telegram serwerlerine birikip bilmeýär. Özbaşdak gaýtadan synanyşýar.',
   'tgpBlockedDesc':
       'Telegram proksisi maglumat çägine ýetdi we duruzyldy. Çäk boşadylanda ýa-da döwür gutaranda özbaşdak täzeden işe girýär.',
-  'tgpPortConflictDesc': 'Bu porty başga programma ulanýar. Başga port ýa-da «Awtomatik» saýlaň.',
+  'tgpPortConflictDesc': 'Bu porty başga programma ulanýar. Porty üýtgediň ýa-da şol programmany ýapyň.',
   'tgpMissingDesc': 'Telegram proksisiniň faýllary gurnama bukjasynda ýok. AETHONE-ni täzeden guruň.',
   'tgpAddress': 'Ýerli salgy',
   'tgpRestart': 'Proksini täzeden işe girizmek',
@@ -542,8 +867,8 @@ const Map<String, String> _telegramProxyTk = {
   'tgpPortAuto': 'Awtomatik',
   'tgpPortFixed': 'Kesgitli',
   'tgpPortAutoDesc': 'AETHONE boş ýerli port saýlaýar (boş bolsa 1443).',
-  'tgpPortLabel': 'Port (1–65535)',
-  'tgpPortInvalid': '1 bilen 65535 aralygynda port giriziň.',
+  'tgpPortLabel': 'Port (1024–65535)',
+  'tgpPortInvalid': '1024-den 65535-e çenli port giriziň.',
   'tgpPortApply': 'Porty ulan',
   'tgpSecDiag': 'Diagnostika',
   'tgpDiagNote':
@@ -578,4 +903,68 @@ const Map<String, String> _telegramProxyTk = {
   'tgpTotal': 'Jemi',
   'tgpOf': '/',
   'tgpThreshold': 'Çägiň {pct}%-ine ýetdi',
+  // UI redesign (fixed default port 1443, hero status, startup)
+  'tgpDescOff': 'Bu kompýuterdäki Telegram Desktop AETHONE arkaly birikip biler ýaly açyň — VPN bilen ýa-da onsuz.',
+  'tgpDescStarting': 'Ýerli proksi taýýarlanýar. Bu birnäçe sekunt alar.',
+  'tgpDescWaiting': 'Proksi işleýär. Ony Telegram-a bir gezek goşuň, şondan soň Telegram ony ulanar.',
+  'tgpDescConnected': 'Telegram Desktop proksini ulanýar. Başga zat etmek gerek däl.',
+  'tgpDescUpstream': 'Ýerli proksi işleýär, emma Telegram-yň serwerleri jogap bermeýär. Ol gaýtadan synanyşýar; täzeden işletmek kömek edip biler.',
+  'tgpDescBlocked': 'Proksi maglumat çägini doly ulandy we saklandy. Döwür gutaranda dowam eder — ýa-da çägi häzir ýokarlandyryň.',
+  'tgpDescPortConflict': '{port} portuny başga programma ulanýar, şonuň üçin proksi başlap bilmeýär. Başga port saýlaň ýa-da şol programmany ýapyň.',
+  'tgpDescCrashed': 'Proksi garaşylmadyk ýagdaýda saklandy. AETHONE ony awtomatik täzeden işledýär.',
+  'tgpDescUnknown': 'AETHONE proksiniň ýagdaýyny okap bilmedi. Gaýtadan synanyşmak üçin täzeläň.',
+  'tgpActTurnOn': 'Açmak',
+  'tgpActRestart': 'Täzeden işletmek',
+  'tgpActChangePort': 'Porty üýtgetmek',
+  'tgpActRaiseLimit': 'Çägi ýokarlandyrmak',
+  'tgpActViewLog': 'Žurnaly görmek',
+  'tgpActRefresh': 'Täzelemek',
+  'tgpRetryIn': 'Indiki awtomatik synanyşyk {time}-dan soň',
+  'tgpLoading': 'Proksiniň ýagdaýy okalýar…',
+  'tgpConnectLead': 'Bir basyşda proksi Telegram Desktop-a goşulýar.',
+  'tgpConnectOffNote': 'Ilki proksini açyň — Telegram ony diňe işleýän wagty ulanyp bilýär.',
+  'tgpManualLead': 'Ýa-da el bilen sazlaň',
+  'tgpStep1': 'Telegram-da Settings › Advanced › Connection type › Use custom proxy açyň.',
+  'tgpStep2': 'Add proxy › MTPROTO saýlaň we dolduryň:',
+  'tgpStep3': 'Ýatda saklaň we sanawda proksini saýlaň.',
+  'tgpServer': 'Serwer',
+  'tgpPortName': 'Port',
+  'tgpCopy': 'Göçürmek',
+  'tgpCopied': 'Göçürildi',
+  'tgpPortDefault': 'Adaty port',
+  'tgpPortCustom': 'Siziň portuňyz (adaty {port})',
+  'tgpPortAutoNow': 'Awtomatik saýlandy (adaty {port})',
+  'tgpPortChange': 'Üýtgetmek',
+  'tgpPortReset': '{port}-a gaýtarmak',
+  'tgpPortDialogTitle': 'Proksi porty',
+  'tgpPortDialogBody': 'Telegram 127.0.0.1-däki şu porta birikýär. Üýtgedeniňizden soň proksini Telegram-a täzeden goşuň.',
+  'tgpPortRange': '1024-den 65535-e çenli san',
+  'tgpPortBusy': '{port} porty bu kompýuterde eýelenen ýaly — ony başga programma ulanýan bolmagy mümkin.',
+  'tgpPortFree': '{port} porty boş.',
+  'tgpSave': 'Ýatda saklamak',
+  'tgpPortSaved': 'Port üýtgedildi — proksini Telegram-a täzeden goşuň.',
+  'tgpSecStartup': 'Awtomatik başlamak',
+  'tgpAutoStartHint': 'Bu «Umumy sazlamalardaky» şol bir sazlama — bu ýerde üýtgetseňiz, ol ýerde-de üýtgeýär.',
+  'tgpStartupNote': 'Telegram proksisi açyk wagty, ol AETHONE bilen bilelikde başlaýar.',
+  'tgpOpenDataManager': 'Maglumat dolandyryjysynda açmak',
+  'tgpOpenDataManagerDesc': 'Ähli programmalar, çäkler we taryh',
+  'tgpRelease1h': 'Ýene 1 sagat rugsat bermek',
+  'tgpReleaseDay': 'Ertire çenli rugsat bermek',
+  'tgpSecAdvanced': 'Giňişleýin',
+  'tgpAdvancedDesc': 'Täzeden işletmek, täze açar, dikeltmek, diagnostika we žurnal',
+  'tgpAutoRecovery': 'Awtomatik dikeltmek',
+  'tgpAutoRecoveryOn': 'Proksi saklansa, AETHONE ony özi täzeden işledýär.',
+  'tgpLogAll': 'Hemmesi',
+  'tgpLogErrors': 'Ýalňyşlar',
+  'tgpLogNoErrors': 'Žurnalda ýalňyş ýok.',
+  'tgpLogCopied': 'Žurnal göçürildi',
+  'tgpLogLoading': 'Žurnal okalýar…',
+  'tgpOpenSettings': 'Proksi sazlamalary',
+  'tgpPeriodDAILY': 'Gündelik',
+  'tgpPeriodWEEKLY': 'Hepdelik',
+  'tgpPeriodMONTHLY': 'Aýlyk',
+  'tgpPeriodBILLING': 'Hasap döwri',
+  'tgpPeriodCUSTOM': 'Öz döwri',
+  'tgpRuleBLOCK': 'Petiklemek',
+  'tgpRuleNOTIFY': 'Duýdurmak',
 };

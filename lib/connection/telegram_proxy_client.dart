@@ -150,6 +150,14 @@ class TgProxyStatus {
     return v is bool ? v : null;
   }
 
+  /// The port the user set: [configPort] when it is a fixed one, else the
+  /// port the proxy listens on, else [TgProxyPortInput.defaultPort].
+  int get displayPort {
+    final c = configPort;
+    if (c != null && c > 0) return c;
+    return port > 0 ? port : TgProxyPortInput.defaultPort;
+  }
+
   /// the local listening address, e.g. `127.0.0.1:1443` ('' while unknown)
   String get address => port > 0 ? '${TgProxyLinks.host}:$port' : '';
 
@@ -232,6 +240,21 @@ abstract final class TgProxyLinks {
 
 /// The port field: empty / «auto» = automatic (0), else 1..65535.
 abstract final class TgProxyPortInput {
+  /// The proxy's default port (a fixed port, not an automatic pick): the
+  /// page shows it, offers «Reset to 1443» and uses it while the runner
+  /// has not reported a configured port yet.
+  static const int defaultPort = 1443;
+
+  /// The lowest port the page lets a user pick (below are system ports).
+  static const int minUserPort = 1024;
+
+  /// A port the user typed in the «Change port» dialog: digits only,
+  /// [minUserPort]..65535; null otherwise.
+  static int? parseUser(String text) {
+    final v = parse(text);
+    return v == null || v < minUserPort ? null : v;
+  }
+
   /// The port to send (0 = automatic), or null when [text] is not a port.
   static int? parse(String text) {
     final t = text.trim();
