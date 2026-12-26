@@ -214,6 +214,19 @@ class TestPinner(unittest.TestCase):
             sock.close()
         self.assertEqual(p.unpinned, 1)
 
+    @unittest.skipUnless(sys.platform == "win32", "IP_UNICAST_IF is a Winsock option")
+    def test_windows_real_setsockopt_roundtrip(self):
+        # The real Winsock call the shipped exe makes: loopback interface 1,
+        # value in network byte order, read back with getsockopt.
+        p = L.Pinner(1)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.assertTrue(p.pin(sock))
+            got = sock.getsockopt(L.IPPROTO_IP, L.IP_UNICAST_IF, 4)
+            self.assertEqual(got, struct.pack("!I", 1))
+        finally:
+            sock.close()
+
     def test_pin_failure_fails_open(self):
         def boom(*_a):
             raise OSError(10022, "WSAEINVAL")
