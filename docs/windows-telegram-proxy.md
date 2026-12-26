@@ -39,10 +39,13 @@ switches for manual or diagnostic runs. The secret appears only on
 the child's command line, which is wiped from memory after `CreateProcessW`.
 It never appears in a log line, status, or event.
 
-**Control (stdin)**: `IFINDEX <n>` on start, on every change of the best
+**Control (stdin)**: `IFINDEX <n>` on start, on every REAL change of the best
 physical IPv4 interface (`winnet::PhysicalIfIndexV4()` = the same
-`BestPhysicalIndex` the bypass relay pins to), on a net-watcher event, and
-after a resume from sleep. Resume is detected when the gap between
+`BestPhysicalIndex` the bypass relay pins to), and after a resume from sleep.
+A net-watcher event (a VPN connect / disconnect / mode switch is one) only
+makes the supervisor re-read at once; unchanged values are not re-sent, and a
+transient index 0 never replaces a known index (`tgproxy::PlanPinUpdate`,
+§2b). Resume is detected when the gap between
 `GetTickCount64` and `QueryUnbiasedInterruptTime` grows. Each `IFINDEX` is
 followed by `DNS <ip> [<ip>...]`, the IPv4 DNS servers of that same
 interface (§2a, CF DNS); `DNS` is also sent when only the servers change.
@@ -215,28 +218,30 @@ What works where:
 | situation | physical DNS (UDP 53) | DoH 1.1.1.1/1.0.0.1 (TCP 443) |
 |---|---|---|
 | VPN off, no hold | yes | yes |
-| AETHONE VPN connected | **blocked**: zeptun's strict-route WFP sublayer blocks remote port 53 for every image it does not permit, and the proxy is deliberately not an `allow_app` (§3). Times out after 2 s, then UDP is skipped for 30 s | yes (pinned to the physical NIC; zeptun only blocks port 53 and IPv6) |
+| AETHONE VPN connected (system proxy) | yes (no zeptun filters) | yes |
+| AETHONE VPN connected (TUN) | yes since §2b: zeptun's `soft_allow_app` soft-permits the proxy image past its port-53 block (before: **blocked**, times out after 2 s, then UDP skipped for 30 s) | yes (pinned to the physical NIC; zeptun only blocks port 53 and IPv6) |
 | Kill Switch hold (no TUN, no zeptun) | yes (the guard's TGP permit is app-path only) | yes |
-| Kill Switch armed + VPN connected | blocked by zeptun as above | yes |
+| Kill Switch armed + VPN connected | yes (zeptun soft permit + guard permit) | yes |
 
-So with the VPN on, the CF fallback runs on DoH. The first cold lookup after
-connecting pays the 2 s UDP timeout once; later lookups go straight to DoH
-for 30 s at a time, and answers are cached.
+So the CF fallback resolves the same way with the VPN on or off (§2b). Before
+§2b, with a TUN up it ran on DoH alone.
 
 **Iran.** ISP resolvers poison blocked names (`10.10.34.x`). Such answers are
 refused and DoH is tried. If the ISP also blocks or resets `1.1.1.1` /
 `1.0.0.1` on 443, the CF fallback works only if the ISP's DNS answers the
 baked CF domains truthfully. Those domains are obscure `*.co.uk` names
-that may not be on a block list, but nothing guarantees it. With the VPN
-on, UDP 53 is blocked locally by zeptun (above), so in that state the only
-DNS path is DoH. The DC literal path needs no DNS and is unchanged.
+that may not be on a block list, but nothing guarantees it. Since §2b this
+holds with the VPN on as well (before, zeptun blocked UDP 53 locally and DoH
+was the only path: the reported total loss in TUN mode). The DC literal path
+needs no DNS and is unchanged.
 
 **Kill Switch and routing.** The guard's TGP permit is an `ALE_APP_ID`
 exact-path permit with no remote-address condition (`guard_plan.cpp`, rows
 of weight 14). It therefore already covers connections from the proxy image
 to Cloudflare destinations; no guard change is needed. Forced-direct
 (`routing::Policy`) is per image, so it also applies to CF flows that would
-enter the TUN. As before, no zeptun `allow_app` is added.
+enter the TUN. No zeptun `allow_app` is added; the proxy gets a zeptun SOFT
+permit instead (§2b).
 
 **Privacy.** With the CF fallback, Telegram traffic, which is still MTProto
 end-to-end encrypted, can pass through Cloudflare and through Workers or
@@ -256,6 +261,82 @@ degrades until the next upstream bump. That bump re-reviews the list,
 because the sha256 test fails. The Cloudflare ranges are also hard-coded.
 If Cloudflare adds a range, answers inside it are refused until the
 constant is updated.
+
+## 2b. VPN isolation (2026-12-26)
+
+**Requirement.** The Telegram Proxy is completely unaffected by the VPN:
+connect, disconnect and a mode switch never interrupt it (same process, same
+pid, established connections kept).
+
+**Report (Windows, Iran).** VPN off: perfect. System Proxy mode: when the VPN
+connected, the proxy connection dropped once and came back. TUN mode: when the
+VPN connected, Telegram lost connectivity completely.
+
+**Root cause 1 — the session reaper killed the proxy (both modes).** Every
+connect walk starts with `_hardCleanup` (`lib/connection/platform_engine_adapter.dart`,
+the "Stale-state hygiene" call before a session), which also runs after every
+failed candidate and on disconnect. Its last step is the channel's
+`reapChildCores` → `ReapChildCores()` (`desktop_engine.cpp`), whose list
+included `tgproxy\aethone-tgproxy.exe`. It `TerminateProcess(h, 1)`-ed the
+LIVE, supervised proxy. The supervisor read that as a crash (exit 1, not
+requested) and respawned after the 1 s back-off: every Telegram connection
+dropped, and the new process started with an empty CF-name cache.
+Fix: `ReapChildCores(bool includeTgProxy)`. The session reap passes `false`
+and never touches the proxy; app start (`SystemProxyHygiene`, before
+`TgProxyStartup`), quit (`ShutdownCleanup`, after `tgproxy::Shutdown`) and
+uninstall pass `true` for orphans, and skip the supervised pid even then
+(`tgproxy::ReapMayKillTgProxy`, `tgproxy::SupervisedPid`).
+
+**Root cause 2 — zeptun's strict filters blocked the proxy's own DNS (TUN
+mode).** zeptun's WFP sublayer (weight 0xFFFF, `native/zeptun/src/route/wfp.zig`
+`install`): weight 13 hard permits (`FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT`) for
+aethone.exe and `allow_app`, 12 block IPv6 (the TUN has none), 11 permit the
+TUN interface, 10 block remote port 53 (`[dns] hijack`). It has **no** IPv4
+block off the TUN: the proxy's pinned TCP 443 to DCs and Cloudflare always
+passed. But in Iran the DC IPs are blocked, so Telegram depends on the CF
+fallback, whose names the launcher resolves on pinned UDP/TCP 53 to the
+physical DNS, then DoH to `1.1.1.1` / `1.0.0.1`:443. The port-53 filter
+blocked the first, Iran blocks the second: no CF name resolved, no upstream at
+all. (`IP_UNICAST_IF` pinning itself is unaffected by the TUN's 0/1 + 128/1
+routes; loopback 127.0.0.1:1443 is never filtered by zeptun, the guard or the
+quota block.)
+Fix: `[route] soft_allow_app = ["<exeDir>\tgproxy\aethone-tgproxy.exe"]` in
+the zeptun TOML (`BuildZeptunToml`, whenever the binary is bundled; the
+subsystem can be enabled while the tunnel is up, and zeptun installs its
+filters once per session). `soft_allow_app` is AETHONE's zeptun patch
+`scripts/zeptun-windows-soft-permit.patch` (Windows leg, after the
+hybrid-routing patch): the same `ALE_APP_ID` permit at weight 13 as
+`allow_app`, v4 and v6, **without** clearing the action right.
+
+**Why not `allow_app`.** WFP arbitration (Microsoft, "Filter Arbitration"):
+sublayers are evaluated from the highest weight down; a block overrides a
+soft permit and is final; a hard permit can be overridden by a lower sublayer
+only through a CALLOUT veto. zeptun's sublayer (0xFFFF) outranks the TGP quota
+sublayer (0xFFFE), and the quota block is a static filter, so with the proxy
+in `allow_app` the quota block would silently lose. With the soft permit:
+zeptun's sublayer says "permit" (its own port-53 / IPv6 blocks are not
+reached), the quota sublayer says "block", block wins. The Kill Switch guard
+(0xFFFF, soft permits) is unchanged. Modelled and tested:
+`tgproxy::WfpArbitrate` / `TgpWfpPermits` (`telegram_proxy_text_test`:
+before = DNS blocked; after = permitted; quota block wins in either sublayer
+order; a hard permit would defeat it; other apps still meet zeptun's blocks;
+Kill Switch armed / hold; loopback untouched). The model is conservative: it
+treats a static block below a hard permit as losing.
+
+**Pin and DNS updates never touch live connections.** The supervisor sends
+`IFINDEX` / `DNS` only on spawn, on a real change and after a resume
+(`PlanPinUpdate`); a transient index 0 (a link flap, a tunnel coming up) keeps
+the known index, so dials never go unpinned into a TUN. The launcher applies
+both to new dials only; established upstream connections and the CF-name
+cache are kept (`TestControlKeepsLiveSessions`). Guard reconfigures stay
+add-new-before-delete-old in one transaction (`windows_guard.cpp`
+`Reconfigure` / `SetTun`); the TGP permit is in every plan while enabled.
+
+**Not changed (verified):** no Dart or native code restarts the proxy on a
+VPN event (`tgProxyRestart` / `tgProxySetEnabled` are user actions only); the
+SDM verdict refuses the proxy only for a real BLOCK rule in scope
+(`Controller::SidecarRefused`); forced-direct and the own-image guard permit
+apply only to flows that would otherwise be cut.
 
 ## 3. Kill Switch exemption
 
@@ -282,10 +363,10 @@ launcher's own CF DNS: UDP 53 (and TCP 53) to the physical DNS servers and
 TCP 443 to the DoH IPs. No guard change was needed. Consequences:
 
 - No zeptun `allow_app` is added. That would be a hard permit, which defeats
-  the quota block. It is also not needed for the Kill
-  Switch: there is no IPv6, and CF-fallback DNS is the proxy's own traffic.
-  The price: with the VPN connected, zeptun's strict-route filter blocks the
-  proxy's UDP 53 to the physical DNS, so CF DNS uses DoH on 443 then (§2a).
+  the quota block. Instead (§2b) the proxy is a zeptun `soft_allow_app`: a
+  soft permit past zeptun's own port-53 / IPv6 blocks, which the quota block
+  still overrides. The guard needs nothing new: its TGP permit already covers
+  the CF DNS.
 - The listener is 127.0.0.1 and requires the random per-install secret.
   Without the secret, a local program cannot use the proxy to get around the
   Kill Switch.
@@ -336,8 +417,10 @@ When a block is active:
    (ALE connect v4/v6, recv-accept v4/v6). Each filter has exactly one
    condition: the proxy's `ALE_APP_ID`. `BlockPlan` refuses anything but an
    absolute path, so the block is never unconditioned and never touches
-   another app id. The guard's permits are soft and zeptun's hard permits
-   cover only `aethone.exe`/`allow_app`, so this block wins. It is removed on
+   another app id. The guard's permits are soft, zeptun's hard permits
+   cover only `aethone.exe`/`allow_app`, and zeptun's permit for the proxy is
+   a SOFT one (`soft_allow_app`, §2b), so this block wins (sublayer 0xFFFE
+   under zeptun's 0xFFFF; `TgpWfpPermits` in `telegram_proxy_text_test`). It is removed on
    release and at shutdown, and BFE removes it with the process anyway.
 3. **TUN REJECT**: the proxy id is in the normal refuse set, so
    `RouteTunFlow` rejects its new TUN flows too.
@@ -353,6 +436,9 @@ add it to the scope (`sdmSetScope`, an explicit user act; Flutter side).
   This wires the hooks, loads the config, makes the secret on first run,
   applies forced-direct and the guard image when enabled, and auto-starts the
   proxy unless it is blocked.
+- **VPN connect / disconnect / mode switch**: nothing. The proxy keeps its
+  process and pid; the session cleanup's reaper skips it (§2b); a network
+  nudge re-sends `IFINDEX` / `DNS` only if they really changed.
 - **Enable / disable / config**: the channel calls run off the platform
   thread and return the status at once. The supervisor thread does the
   spawn / stop and emits `onTgProxyState` on every visible change (state,
@@ -391,7 +477,7 @@ Pure parts, host-tested with the CI flags (ASan/UBSan, `-Wconversion
 
 | suite | before → after |
 |---|---|
-| `telegram_proxy_text_test` (new) | 259 → 286 (CF addendum: no fixed flags, fixed-1443 default + `M` migration) → 329 (CF DNS: `--dns`, `DNS` line, server filter) |
+| `telegram_proxy_text_test` (new) | 259 → 286 (CF addendum: no fixed flags, fixed-1443 default + `M` migration) → 329 (CF DNS: `--dns`, `DNS` line, server filter) → 689 (VPN isolation: reap scope, pin updates, a 10-min VPN on/off/mode-switch run of the supervisor, WFP arbitration model) |
 | `sdm_policy_test` (kSidecar any path, gates, release) | 73 → 140 |
 | `sdm_controller_test` (VPN off, restart, v1 file, concurrent) | 228 → 259 |
 | `route_policy_test` (forced-direct first, others unchanged, live) | 111 → 140 |
@@ -400,10 +486,18 @@ Pure parts, host-tested with the CI flags (ASan/UBSan, `-Wconversion
 `telegram_proxy_text_test` runs in `scripts/check_proxy_text.sh` and the SDM
 S3.6–S3.8 workflow (g++ and MSVC).
 
-Launcher (Python, `native/tgproxy/tests`): 44 → 78 (`test_cf_dns.py`: DNS
+Launcher (Python, `native/tgproxy/tests`): 44 → 78 → 80 (VPN isolation:
+`TestControlKeepsLiveSessions`, IFINDEX / DNS lines keep established
+connections and the CF cache) (`test_cf_dns.py`: DNS
 wire format, ID/RCODE/QR/question checks, fake-ip and poisoned answers,
 physical DNS before the OS resolver, DoH on UDP timeout, certificate
 checks, TCP retry on TC, TTL cache, pinning, `DNS` line, `--dns`).
+
+zeptun soft-permit patch: `config_json` / `config_toml` (`soft_allow_app`) and
+`wfp.permitFlags` (hard = CLEAR_ACTION_RIGHT, soft = 0) tests; the patched
+tree (pin + hybrid + soft-permit) runs 132 passed / 8 skipped / 0 failed with
+Zig 0.16.0 (129 before the patch), and `wfp.install` / `windows.zig` pass
+semantic analysis for `x86_64-windows-gnu`.
 
 The Win32 half cannot be run off Windows. It was syntax-checked with
 mingw-w64 (`-Wall -Wextra -Wconversion -Wshadow -Werror`). MSVC `/W4 /WX`
@@ -431,14 +525,20 @@ compiled with zig's mingw target (`-target x86_64-windows-gnu -Wall -Wextra
   taken starts in `port-conflict` until the user changes the port (or picks
   auto).
 - **CF fallback** (§2a): its DNS no longer depends on the OS resolver, so
-  it works with the VPN on (via DoH: zeptun blocks the proxy's UDP 53) and
-  during a Kill Switch hold. Residual risk: where `1.1.1.1` / `1.0.0.1`
+  it works with the VPN on (physical DNS through zeptun's soft permit, §2b,
+  then DoH) and during a Kill Switch hold. Residual risk: where `1.1.1.1` / `1.0.0.1`
   on 443 are blocked **and** the ISP's DNS poisons the baked CF domains,
-  the CF fallback has no DNS and is unavailable (with the VPN on, only
-  DoH is possible, so a DoH block alone is enough). It also relies on
+  the CF fallback has no DNS and is unavailable. It also relies on
   third-party domains frozen at the pin, and on hard-coded Cloudflare ranges.
   The runtime path (Windows sockets, `IP_UNICAST_IF` on UDP, zeptun's port
   53 block) is not proven on a real host.
+- **VPN isolation (§2b) is not proven on a real host**: the soft-permit
+  arbitration is modelled from Microsoft's documentation, not observed. WFP
+  leaves the order of the two 0xFFFF sublayers (zeptun, guard) undefined; the
+  tests cover both orders. The soft permit also lets the proxy image past
+  zeptun's IPv6 block; the launcher dials IPv4 only. A Windows build without
+  the zeptun soft-permit patch would reject the TOML key (zeptun refuses
+  unknown keys): the patch and the TOML change ship together.
 - **The Kill Switch exemption is deliberate**: while TGP is enabled, Telegram
   traffic leaves through the physical NIC even during a Kill Switch hold. Only
   Telegram DCs and the allow-listed CF hosts that resolve to Cloudflare are
