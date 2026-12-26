@@ -148,6 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _seenDetailsSerial = store.connectionDetailsSerial;
+    _lastLandState = store.state;
     store.addListener(_maybeShowDetailsOnConnect);
     widget.store.addListener(_onPendingChange);
   }
@@ -181,14 +182,87 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
 
+  /// S3.12 item 2 — the landing sequence: the spark burst FIRST, then the
+  /// details sheet (only with «show on connect» ON).
+  ///
+  /// Root cause of the old protocol split: the sheet opened on the frame
+  /// after the session's details arrived. Every core-log protocol has its
+  /// details within milliseconds of Connected, so the sheet opened while
+  /// the burst had just started — and opening it re-parents the home
+  /// subtree (ProtocolSheetHost wraps it in Transform/ClipRRect once the
+  /// slide leaves 0), which re-mounts [GitHubSparkBurst] already in
+  /// `connected`: no edge, no sparks. Lantern looked right only because
+  /// its first harvest finds no core-log entry and retries 2 s later,
+  /// after most of the burst. UI sequencing only — the store, the engine
+  /// and the details' timing are untouched.
+  VpnState _lastLandState = VpnState.disconnected;
+
+  /// Runs for the length of the landing burst; while it is active a
+  /// details announcement waits ([_detailsPending]).
+  Timer? _sparkTimer;
+  bool _detailsPending = false;
+
+  /// The burst [GitHubSparkBurst] plays on this landing (zero = none: the
+  /// motion style is off or the OS asks for no animations).
+  Duration _landingBurst() {
+    final style = store.effectiveMotionStyle(context);
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return Duration.zero;
+    }
+    return GitHubSparkBurst.durationFor(style);
+  }
+
+  void _trackLanding() {
+    final st = store.state;
+    final prev = _lastLandState;
+    if (st == prev) return;
+    _lastLandState = st;
+    if (st != VpnState.connected) {
+      // Left the session (or never landed): nothing waits any more.
+      _sparkTimer?.cancel();
+      _sparkTimer = null;
+      _detailsPending = false;
+      return;
+    }
+    // The burst's own edge (github_spark.dart didUpdateWidget).
+    final landed = prev == VpnState.connecting ||
+        prev == VpnState.reconnecting ||
+        prev == VpnState.starting ||
+        prev == VpnState.waitingForPermissions;
+    if (!landed || !mounted) return;
+    final burst = _landingBurst();
+    _sparkTimer?.cancel();
+    _sparkTimer = null;
+    if (burst <= Duration.zero) return;
+    _sparkTimer = Timer(burst, () {
+      _sparkTimer = null;
+      if (!_detailsPending) return;
+      _detailsPending = false;
+      _openDetailsNow();
+    });
+  }
+
   void _maybeShowDetailsOnConnect() {
+    _trackLanding();
     if (store.connectionDetailsSerial == _seenDetailsSerial) return;
     _seenDetailsSerial = store.connectionDetailsSerial;
     if (!store.showConnectionDetailsOnConnect || !mounted) return;
+    if (_sparkTimer?.isActive ?? false) {
+      // The burst is playing: the sheet follows it.
+      _detailsPending = true;
+      return;
+    }
+    _openDetailsNow();
+  }
+
+  void _openDetailsNow() {
+    if (!mounted || !store.showConnectionDetailsOnConnect) return;
+    if (store.state != VpnState.connected) return;
     // Only over the home screen itself, never over a page the user opened.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || store.connectionDetails == null) return;
+      if (!store.showConnectionDetailsOnConnect) return;
       _protocolSheet.openDetails();
     });
   }
@@ -201,6 +275,10 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.store.addListener(_onPendingChange);
       old.store.removeListener(_maybeShowDetailsOnConnect);
       _seenDetailsSerial = widget.store.connectionDetailsSerial;
+      _lastLandState = widget.store.state;
+      _sparkTimer?.cancel();
+      _sparkTimer = null;
+      _detailsPending = false;
       widget.store.addListener(_maybeShowDetailsOnConnect);
     }
     if (old.store != widget.store ||
@@ -215,6 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     widget.store.removeListener(_onPendingChange);
     store.removeListener(_maybeShowDetailsOnConnect);
+    _sparkTimer?.cancel();
     _protocolSheet.detach();
     _map?.dispose();
     super.dispose();
