@@ -1,9 +1,11 @@
 /// «تحلیل ترافیک» — Traffic Analytics (docs/traffic-analytics.md).
 ///
 /// Since the data-manager merge (docs/data-manager.md §14) this dashboard is
-/// THE one data page of the app: [TrafficAnalyticsPage] has two tabs —
-/// «مصرف» (the phone's usage card + the tunnel dashboard below) and
-/// «محدودیت‌ها» (the Smart Data Manager's plan and app limits).
+/// THE one data page of the app: [TrafficAnalyticsPage] shows the phone's
+/// usage card (Android) above the tunnel dashboard. S3.12 item 1 — the
+/// «محدودیت‌ها» (Limits) tab is gone (owner: it did not work); nothing here
+/// reads or writes limit settings any more, and persisted limit keys are
+/// simply ignored by the UI.
 ///
 /// Four screens on the settings sub-page frame, each chart with ONE job
 /// (docs/traffic-analytics-design-research.md §7):
@@ -37,11 +39,8 @@ import '../../core/motion.dart';
 import '../../core/visible_periodic.dart';
 import '../../connection/app_catalog.dart';
 import '../../datamanager/dm_client.dart';
-import '../../datamanager/dm_models.dart';
 import '../../datamanager/dm_strings.dart';
-import '../../datamanager/sdm_win_client.dart';
-import '../datamanager/data_manager_page.dart' show DmAppDetailPage, DmDeviceCard, DmLimitsView;
-import '../datamanager/win_quota_view.dart';
+import '../datamanager/data_manager_page.dart' show DmDeviceCard;
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
 import '../settings/subpage_frame.dart';
@@ -462,11 +461,8 @@ List<Widget> _statusBlocks(BuildContext context, {required bool loading, require
 // ---------------------------------------------------------------------------
 
 class TrafficAnalyticsPage extends StatefulWidget {
-  const TrafficAnalyticsPage({super.key, required this.store, this.initialTab = 0, this.dmClient, this.catalog});
+  const TrafficAnalyticsPage({super.key, required this.store, this.dmClient, this.catalog});
   final ConnectionStore store;
-
-  /// 0 = «Usage», 1 = «Limits».
-  final int initialTab;
 
   /// Test seams for the Data Manager parts (null = the real channels).
   final DmClient? dmClient;
@@ -481,11 +477,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   LiveTraffic _live = LiveTraffic.stopped;
   int? _selRoute;
   int _liveTicks = 0;
-  late int _tab = widget.initialTab;
 
   bool get _dm => (widget.dmClient ?? DmClient.instance).supported;
-  // Windows (SDM S3.5): the same two tabs; «Limits» is the desktop quota view
-  bool get _win => !_dm && SdmWinClient.instance.supported;
 
   @override
   Future<TrafficSummary?> fetch(RangeWindow w) => TrafficClient.instance.query(w, compare: true);
@@ -502,9 +495,8 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   }
 
   Future<void> _pollLive() async {
-    // Battery audit — no channel read while the UI is off screen (or while
-    // the «Limits» tab, which shows no live figure, is open).
-    if (!AppActivity.uiOnScreen || _tab != 0) return;
+    // Battery audit — no channel read while the UI is off screen.
+    if (!AppActivity.uiOnScreen) return;
     try {
       final l = await TrafficClient.instance.live();
       if (!mounted) return;
@@ -537,35 +529,9 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
       children: () {
         final w = range.window;
         final x = sum;
-        final tabs = <Widget>[
-          if (_dm || _win) ...[
-            SettingSegmented<int>(
-              keyId: 'hub-tab',
-              options: [(0, dms.g('tabUsage')), (1, dms.g('tabLimits'))],
-              selected: _tab,
-              onSelect: (t) => setState(() => _tab = t),
-            ),
-            SizedBox(height: 14 * s),
-          ],
-        ];
-        if (_win && _tab == 1) {
-          return _dir(context, [
-            ...tabs,
-            const WinQuotaView(key: ValueKey('hub-win-quotas')),
-            SizedBox(height: 24 * s),
-          ]);
-        }
-        if (_dm && _tab == 1) {
-          return _dir(context, [
-            ...tabs,
-            DmLimitsView(key: const ValueKey('hub-limits'), store: store, client: widget.dmClient, catalog: widget.catalog),
-            SizedBox(height: 24 * s),
-          ]);
-        }
         return _dir(context, [
-          ...tabs,
           if (_dm) ...[
-            DmDeviceCard(key: const ValueKey('hub-device'), client: widget.dmClient, onOpenLimits: () => setState(() => _tab = 1)),
+            DmDeviceCard(key: const ValueKey('hub-device'), client: widget.dmClient),
             const SubSectionGap.cardToHeading(),
             SubSectionHeading(icon: AppAssets.iconShield1, title: dms.g('tunnelSection'), subtitle: dms.g('tunnelSectionDesc')),
             const SubSectionGap.headingToCard(),
@@ -1104,23 +1070,6 @@ class _TrafficAppDetailPageState extends State<TrafficAppDetailPage> with _Loade
               const SubSectionGap.headingToCard(),
               _SplitTable(rows: [for (final d in x.domains.take(10)) (d.domain, d.down, d.up, null)]),
             ],
-          ],
-          // the same app's data limit, one tap away (merged Data Manager)
-          if (!special && !widget.app.startsWith('uid:') && DmClient.instance.supported) ...[
-            const SubSectionGap.cardToHeading(),
-            SubSectionCard(
-              child: SettingNavRow(
-                keyId: 'traffic-app-limit',
-                icon: AppAssets.iconNotification,
-                title: DmStrings.of(context).g('appLimitNav'),
-                description: DmStrings.of(context).g('appLimitNavDesc'),
-                onTap: () => _push(
-                  context,
-                  widget.store,
-                  DmAppDetailPage(store: widget.store, app: widget.app, client: DmClient.instance, initial: DmState.empty, onChanged: (_) {}),
-                ),
-              ),
-            ),
           ],
           SizedBox(height: 24 * s),
         ]);

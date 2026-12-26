@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'analytics/traffic_client.dart';
 import 'connection/ahre/ahre_build_config.dart';
 import 'connection/connection_store.dart';
 import 'connection/desktop_window.dart';
@@ -14,10 +13,7 @@ import 'connection/platform_engine_adapter.dart';
 import 'connection/quick_connect.dart';
 import 'connection/shadow/shadow_lifecycle.dart';
 import 'core/accent.dart';
-import 'datamanager/sdm_alert_watcher.dart';
-import 'datamanager/sdm_win_client.dart';
 import 'core/app_activity.dart';
-import 'core/app_message.dart';
 import 'core/app_theme.dart';
 import 'core/palette_scope.dart';
 import 'core/design_tokens.dart';
@@ -193,30 +189,6 @@ class _AethoneAppState extends State<AethoneApp>
         }
       };
     }
-    // S3.11 item 1 — Windows: a «Notify» limit really notifies (the
-    // engine's alert events were never read). In-app message, plus a
-    // notification-area balloon while the window sits in the tray.
-    if (SdmWinClient.instance.supported) {
-      _sdmAlerts = SdmAlertWatcher(onAlert: _onSdmAlert)..start();
-    }
-  }
-
-  SdmAlertWatcher? _sdmAlerts;
-
-  void _onSdmAlert(SdmAlert a) {
-    final ctx = appNavigatorKey.currentContext;
-    final code = (ctx != null && ctx.mounted
-            ? Localizations.maybeLocaleOf(ctx)?.languageCode
-            : null) ??
-        WidgetsBinding.instance.platformDispatcher.locale.languageCode;
-    final label = TrafficClient.instance.labelOf(a.app) ?? a.app.split(r'\').last;
-    final (title, body) = sdmAlertText(code, a, label);
-    if (ctx != null && ctx.mounted) {
-      AppMessage.show(ctx, '$title\n$body', key: const ValueKey('sdm-alert'), tone: AppMessageTone.warning);
-    }
-    unawaited(const MethodChannel('aethone/engine')
-        .invokeMethod<bool>('window.notify', {'title': title, 'body': body})
-        .catchError((Object _) => false));
   }
 
   Future<void> _maybePromptUpdate() async {
@@ -268,7 +240,6 @@ class _AethoneAppState extends State<AethoneApp>
 
   @override
   void dispose() {
-    _sdmAlerts?.stop();
     if (PlatformEngineAdapter.onQuickConnect == _onQuickConnectPoke) {
       PlatformEngineAdapter.onQuickConnect = null;
     }

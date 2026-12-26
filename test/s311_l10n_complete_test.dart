@@ -4,8 +4,6 @@
 // five entries per key.
 import 'dart:io';
 
-import 'package:aethone/datamanager/sdm_alert_watcher.dart';
-import 'package:aethone/features/datamanager/win_quota_view.dart';
 import 'package:aethone/features/settings/updates_page.dart';
 import 'package:aethone/l10n/s310_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,25 +104,7 @@ void main() {
     }
   });
 
-  test('Windows Limits screen wording: five non-empty entries per key', () {
-    final t = winQuotaStringTables();
-    expect(t.length, greaterThan(150));
-    for (final e in t.entries) {
-      expect(e.value.length, 5, reason: e.key);
-      for (final v in e.value) {
-        expect(v.trim(), isNotEmpty, reason: e.key);
-      }
-    }
-  });
-
-  test('data-limit alert + Windows updater wording: all five locales', () {
-    for (final loc in _locales) {
-      expect(
-        kSdmAlertWords[loc]?.keys.toSet(),
-        kSdmAlertWords['en']!.keys.toSet(),
-        reason: loc,
-      );
-    }
+  test('Windows updater wording: all five locales', () {
     for (final e in windowsUpdaterStrings.entries) {
       expect(e.value.keys.toSet(), _locales.toSet(), reason: e.key);
     }
@@ -138,19 +118,6 @@ void main() {
       for (final loc in _locales) {
         expect(
           ph.allMatches(s310[loc]![k]!).map((m) => m[0]).toSet(),
-          want,
-          reason: '$k/$loc',
-        );
-      }
-    }
-    for (final k in kSdmAlertWords['en']!.keys) {
-      final want = ph
-          .allMatches(kSdmAlertWords['en']![k]!)
-          .map((m) => m[0])
-          .toSet();
-      for (final loc in _locales) {
-        expect(
-          ph.allMatches(kSdmAlertWords[loc]![k]!).map((m) => m[0]).toSet(),
           want,
           reason: '$k/$loc',
         );

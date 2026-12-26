@@ -1,16 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/core/app_activity.dart';
 import 'package:aethone/core/visible_periodic.dart';
-import 'package:aethone/datamanager/dm_client.dart';
 import 'package:aethone/datamanager/dm_models.dart';
 import 'package:aethone/datamanager/dm_strings.dart';
-import 'package:aethone/features/datamanager/data_manager_page.dart';
-import 'package:aethone/features/datamanager/dm_widgets.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'data_manager_test.dart' as base;
@@ -69,81 +63,6 @@ void main() {
         expect(en[k]!.isNotEmpty, isTrue);
       }
       expect(DmStrings.forCode('fa').f('partialEnforcement', {'n': 4}), contains('4'));
-    });
-  });
-
-  group('phase 2 screens', () {
-    for (final locale in ['en', 'fa', 'ru', 'zh', 'tk']) {
-      testWidgets('real enforcement state is shown: $locale', (t) async {
-        t.view.physicalSize = const Size(402, 3000);
-        t.view.devicePixelRatio = 1.0;
-        addTearDown(t.view.reset);
-        base.installMock(t, access: false);
-        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('aethone/engine'), (call) async {
-          if (call.method == 'dmState') return jsonEncode(_phase2State());
-          if (call.method == 'dmOverview') return jsonEncode({'usageAccess': false});
-          if (call.method == 'dmSetStrings') return '{}';
-          if (call.method == 'trafficLabels') return <String, String>{};
-          if (call.method == 'dmHistory') return '[]';
-          if (call.method == 'dmAppSeries') return jsonEncode({'source': 'tunnel', 'series': [], 'sharedUid': []});
-          return null;
-        });
-        final st = DmState.fromJson(jsonDecode(jsonEncode(_phase2State())) as Map<String, dynamic>);
-        final s = DmStrings.forCode(locale);
-        // overview: partial enforcement + fail-open + analytics-off
-        await t.pumpWidget(base.booth(DataManagerPage(store: ConnectionStore(engine: base.Engine0()), client: DmClient(), catalog: base.Catalog0()), locale));
-        await base.settle(t);
-        expect(find.text(s.f('partialEnforcement', {'n': 4})), findsOneWidget);
-        expect(find.text(s.g('enforcementError')), findsOneWidget);
-        expect(find.text(s.g('um_analytics-off')), findsOneWidget);
-        base.noError(t);
-        // the unmeasured rule says why and is never shown as blocked
-        await t.pumpWidget(base.booth(
-          DmAppDetailPage(store: ConnectionStore(engine: base.Engine0()), app: 'org.telegram.messenger', client: DmClient(), initial: st, onChanged: (_) {}),
-          locale,
-        ));
-        await base.settle(t);
-        expect(find.text(s.g('um_analytics-off')), findsOneWidget);
-        expect(find.widgetWithText(DmChip, s.g('stBLOCKED')), findsNothing);
-        base.noError(t);
-        // shared uid: the reason and the other apps; lower bound
-        await t.pumpWidget(base.booth(
-          DmAppDetailPage(store: ConnectionStore(engine: base.Engine0()), app: 'com.google.android.youtube', client: DmClient(), initial: st, onChanged: (_) {}),
-          locale,
-        ));
-        await base.settle(t);
-        expect(find.text(s.g('cap_shared-uid')), findsOneWidget);
-        expect(find.text(s.f('sharedUid', {'apps': 'com.google.android.yt.helper'})), findsOneWidget);
-        expect(find.text(s.g('lowerBound')), findsOneWidget);
-        base.noError(t);
-        // over its limit on another network: candidate, not "blocked"
-        await t.pumpWidget(base.booth(
-          DmAppDetailPage(store: ConnectionStore(engine: base.Engine0()), app: 'com.whatsapp', client: DmClient(), initial: st, onChanged: (_) {}),
-          locale,
-        ));
-        await base.settle(t);
-        expect(find.text(s.g('candidateNote')), findsOneWidget);
-        expect(find.widgetWithText(DmChip, s.g('stBLOCKED')), findsNothing);
-        base.noError(t);
-      });
-    }
-
-    testWidgets('opening and closing the Data Manager many times leaves nothing running', (t) async {
-      t.view.physicalSize = const Size(402, 2600);
-      t.view.devicePixelRatio = 1.0;
-      addTearDown(t.view.reset);
-      base.installMock(t);
-      for (var i = 0; i < 10; i++) {
-        await t.pumpWidget(base.booth(DataManagerPage(store: ConnectionStore(engine: base.Engine0()), client: DmClient(), catalog: base.Catalog0()), 'en'));
-        await base.settle(t);
-        await t.pumpWidget(const SizedBox());
-        await t.pump();
-      }
-      final reads = base.calls.where((c) => c.method == 'dmState').length;
-      // exactly one state read per open: no background polling
-      expect(reads, 10);
-      expect(VisiblePeriodic.activeTimers, 0);
-      // flutter_test also fails here if any Timer outlived the page
     });
   });
 
