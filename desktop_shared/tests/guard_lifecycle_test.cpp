@@ -295,9 +295,120 @@ void TestLost() {
   }
 }
 
+// ---- TGP: the fixed own-image "telegram-proxy" (exact bundled path) ----------
+const char* kTgp = "C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe";
+
+guard::Config TgpCfg(bool enabled, bool exists = true) {
+  ConfigInputs in = Inputs();
+  in.coresDeclared = true;
+  in.cores = {"lantern"};
+  in.bundled[kTelegramProxyCore] = {kTgp, exists};
+  in.telegramProxy = enabled;
+  return BuildConfig(in).config;
+}
+
+bool HasImage(const guard::Config& c, const std::string& p) {
+  for (const auto& i : c.ownImages) {
+    if (i == p) return true;
+  }
+  return false;
+}
+
+void TestTelegramProxyImage() {
+  Check(std::string(kTelegramProxyCore) == "telegram-proxy", "fixed name");
+  const guard::Config on = TgpCfg(true);
+  Check(HasImage(on, kTgp) && on.ownImages.back() == kTgp, "enabled: the exact bundled path is an own image (after the cores)");
+  Check(HasImage(on, kExe) && HasImage(on, "C:\\Program Files\\AETHONE\\lantern.exe"), "the session's own images stay");
+  Check(on.ownImages.size() == 3, "nothing else is added");
+  const guard::Config off = TgpCfg(false);
+  Check(!HasImage(off, kTgp) && off.ownImages.size() == 2, "disabled: no permit");
+  // missing binary: skipped, never a refused connection
+  ConfigInputs miss = Inputs();
+  miss.coresDeclared = true;
+  miss.bundled[kTelegramProxyCore] = {kTgp, false};
+  miss.telegramProxy = true;
+  const ConfigResult mr = BuildConfig(miss);
+  Check(mr.error.empty() && !HasImage(mr.config, kTgp), "enabled but missing: skipped, connect not refused");
+  // Dart can never declare it as a core
+  ConfigInputs dart = Inputs();
+  dart.coresDeclared = true;
+  dart.cores = {"telegram-proxy"};
+  dart.bundled[kTelegramProxyCore] = {kTgp, true};
+  Check(!BuildConfig(dart).error.empty(), "telegram-proxy is not a declarable core (native only)");
+  // undeclared (older Dart): every present core, plus the proxy ONLY by its own flag
+  ConfigInputs legacy = Inputs();
+  legacy.bundled[kTelegramProxyCore] = {kTgp, true};
+  Check(!HasImage(BuildConfig(legacy).config, kTgp), "undeclared cores never pull the proxy in");
+  legacy.telegramProxy = true;
+  Check(HasImage(BuildConfig(legacy).config, kTgp), "undeclared + enabled: permitted");
+  // the plan carries it as an exact app-path permit row
+  const guard::Plan plan = guard::Build(on);
+  bool row = false;
+  for (const auto& r : plan.rows) {
+    for (const auto& c : r.conditions) {
+      if (c.kind == guard::Condition::Kind::kAppPath && c.path == kTgp && r.action == guard::Action::kPermit) row = true;
+    }
+  }
+  Check(plan.errors.empty() && row, "the plan has the exact-path permit");
+}
+
+void TestTelegramProxyLive() {
+  const guard::Config off = TgpCfg(false);
+  const guard::Config on = TgpCfg(true);
+  {
+    // connected + armed: enabling reconfigures without a gap, TUN permit kept
+    Lifecycle l = Connected(off);
+    const Step s = l.OnSidecarChange(on);
+    Check(s == Step::kReconfigure && l.pending().tunLuid == 0x1234, "enable while armed: reconfigure, TUN permit kept");
+    Check(HasImage(l.pending(), kTgp), "the pending config has the permit");
+    l.ArmResult(s, true, "");
+    Check(HasImage(l.config(), kTgp) && !l.holding(), "applied; still connected");
+    Check(l.Derive(Installed(), true).state == "protected", "still protected");
+    Check(l.OnSidecarChange(on) == Step::kKeep, "same shape again: keep (no WFP churn)");
+    const Step d = l.OnSidecarChange(off);
+    Check(d == Step::kReconfigure && !HasImage(l.pending(), kTgp), "disable: reconfigure without the permit");
+    l.ArmResult(d, true, "");
+    Check(!HasImage(l.config(), kTgp), "removed");
+  }
+  {
+    // holding (reconnect): a change keeps the hold (no TUN permit appears)
+    Lifecycle l = Connected(off);
+    l.OnStop(StopKind::kReconnect);
+    Check(l.holding(), "holding");
+    const Step s = l.OnSidecarChange(on);
+    Check(s == Step::kReconfigure && l.pending().tunLuid == 0, "change during a hold: still no TUN permit");
+    l.ArmResult(s, true, "");
+    Check(l.holding() && l.holdReason() == "reconnect", "the hold and its reason survive");
+    Check(l.Derive(Installed(), false).blocking, "still blocking");
+  }
+  {
+    // a failed reconfigure keeps the old rows
+    Lifecycle l = Connected(off);
+    const Step s = l.OnSidecarChange(on);
+    l.ArmResult(s, false, "filter add failed");
+    Check(!HasImage(l.config(), kTgp) && !l.holding(), "failed reconfigure: previous rows stay, session intact");
+  }
+  {
+    // not armed: nothing now; the next arm uses the remembered shape
+    Lifecycle l;
+    l.BeforeStart(off);  // switch off session
+    Check(l.OnSidecarChange(on) == Step::kNone, "not armed: nothing to do now");
+    const Step a = l.OnKillSwitch(true, true, 0x77);
+    Check(a == Step::kArm && HasImage(l.pending(), kTgp), "a mid-session arm carries the new shape");
+  }
+  {
+    // no session ever: not remembered as a session (a live arm stays refused)
+    Lifecycle l;
+    Check(l.OnSidecarChange(on) == Step::kNone, "no session: nothing");
+    Check(l.OnKillSwitch(true, true, 0x77) == Step::kNone, "still no session to arm for");
+  }
+}
+
 }  // namespace
 
 int main() {
+  TestTelegramProxyImage();
+  TestTelegramProxyLive();
   TestParse();
   TestConfig();
   TestStartAndStop();
