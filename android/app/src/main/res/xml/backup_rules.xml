@@ -11,4 +11,7 @@
     <exclude domain="database" path="family_shield.db-wal" />
     <exclude domain="database" path="family_shield.db-shm" />
     <exclude domain="file" path="shield" />
+    <!-- Fox vault (AndroidVaultIo.RELATIVE_DIR = "fox/vault" under noBackupFilesDir):
+         the platform never backs up no_backup/, this is defence in depth. -->
+    <exclude domain="root" path="no_backup/fox" />
 </full-backup-content>
