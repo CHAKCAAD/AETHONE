@@ -41,6 +41,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Fox cycle 2: instrumented tests (src/androidTest) — the real
+        // AndroidKeyStore cipher + vault I/O on an emulator (android-debug.yml
+        // job fox-emulator, dispatch-only). No effect on the app APK.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Signing-key rotation (Family Shield phase 2, owner decision
@@ -235,6 +239,12 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // TrafficMeterTest: real Context / BroadcastReceiver / SQLite lifecycle.
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // Fox cycle 2: instrumented row I1 (docs/M4-A1-VAULT.md §8.3), pinned;
+    // resolved only when the androidTest APK is built (fox-emulator job).
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
 }
 
 flutter {
