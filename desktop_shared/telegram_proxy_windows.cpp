@@ -705,8 +705,9 @@ void SupervisorLoop() {
   std::string lastKey;
   int64_t lastDrift = SleepDriftMs();
   bool lastBlocked = false;
-  bool firstIf = true;
-  std::vector<std::string> lastDns;  // last DNS line sent to this process
+  // what the CURRENT process was told (IFINDEX / DNS); reset per spawn
+  PinState pin;
+  bool keepLogged = false;
   for (;;) {
     const int64_t now = NowMs();
     Action act = Action::kNone;
@@ -780,8 +781,9 @@ void SupervisorLoop() {
         if (err.empty()) {
           Note("started (pid " + std::to_string(pid) + ", 127.0.0.1:" + std::to_string(sp.args.port) + ") " +
                Redact(BuildCommandLine(sp.args), sp.args.secret));
-          firstIf = true;  // the new process gets the pin at once
-          lastDns = sp.args.dnsServers;
+          // the new process gets the pin at once (its --dns already
+          // carries the servers; IFINDEX + DNS follow below)
+          pin = PinState();
         } else {
           Note("start failed: " + err);
         }
@@ -796,38 +798,43 @@ void SupervisorLoop() {
       }
       Note("stopped (exit " + std::to_string(code) + ")");
     }
-    // the physical interface pin: on start, on change, after a resume
+    // the physical interface pin: on start, on a REAL change, after a
+    // resume. VPN isolation (2026-12-26): a network-watch nudge (a VPN
+    // connect / disconnect / mode switch, the Wintun adapter coming and
+    // going) only makes the loop re-read NOW; identical values are never
+    // re-sent, and a transient index 0 never unpins a known interface.
+    // The launcher applies IFINDEX / DNS to new dials only: established
+    // Telegram connections are never touched by any of this.
     const int64_t drift = SleepDriftMs();
     bool resumed = drift - lastDrift > 3000;
     lastDrift = drift;
-    bool nudge = false;
     {
       std::lock_guard<std::mutex> lock(g_mu);
-      nudge = g_net_nudge;
-      g_net_nudge = false;
+      g_net_nudge = false;  // the wake itself was the point
     }
     if (g_proc != nullptr) {
       const uint32_t idx = winnet::PhysicalIfIndexV4();
-      uint32_t last = 0;
-      {
-        std::lock_guard<std::mutex> lock(g_mu);
-        last = g_ifindex;
-      }
-      const std::vector<std::string> dns = PhysicalDnsServers(idx);
-      if (firstIf || resumed || nudge || idx != last || dns != lastDns) {
-        if (SendControl(IfIndexCommand(idx))) {
-          if (idx != last || firstIf || resumed) {
-            Note("IFINDEX " + std::to_string(idx) + (resumed ? " (resume)" : ""));
-          }
-          std::lock_guard<std::mutex> lock(g_mu);
-          g_ifindex = idx;
-        }
+      const std::vector<std::string> dns = idx != 0 ? PhysicalDnsServers(idx) : std::vector<std::string>();
+      const PinUpdate u = PlanPinUpdate(pin, idx, dns, resumed);
+      if (u.any()) {
+        PinUpdate sent = u;
+        sent.sendIfIndex = u.sendIfIndex && SendControl(IfIndexCommand(u.ifIndex));
         // the physical interface's DNS servers travel with its index
-        if (SendControl(DnsCommand(dns))) {
-          if (dns != lastDns || firstIf || resumed) Note("DNS " + JoinSpace(dns));
-          lastDns = dns;
+        sent.sendDns = u.sendDns && SendControl(DnsCommand(u.dns));
+        if (sent.sendIfIndex) {
+          Note("IFINDEX " + std::to_string(u.ifIndex) + (resumed ? " (resume)" : ""));
+          std::lock_guard<std::mutex> lock(g_mu);
+          g_ifindex = u.ifIndex;
         }
-        firstIf = false;
+        if (sent.sendDns) Note("DNS " + JoinSpace(u.dns));
+        pin = ApplyPinUpdate(pin, sent);
+      }
+      if (idx != 0) {
+        keepLogged = false;
+      } else if (pin.ifIndex != 0 && !keepLogged) {
+        // logged once per transient, not per tick
+        keepLogged = true;
+        Note("no physical default route right now: keeping IFINDEX " + std::to_string(pin.ifIndex));
       }
     }
     // emit the state when it changed
@@ -1051,6 +1058,11 @@ std::vector<std::string> ReadLog(size_t maxLines) {
 }
 
 void OnQuotaCycle() { Wake(); }
+
+uint32_t SupervisedPid() {
+  std::lock_guard<std::mutex> lock(g_mu);
+  return static_cast<uint32_t>(g_pid);
+}
 
 void OnNetworkChange() {
   {

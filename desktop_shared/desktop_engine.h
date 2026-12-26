@@ -449,9 +449,13 @@ void StopBypassRelay();
 // to delete its driver. Returns the process exit code.
 int RunUninstallCleanup();
 // r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
-// lantern.exe; Tor over WARP, tor.exe; TGP, tgproxy\aethone-tgproxy.exe) processes running OUR bundled
+// lantern.exe; Tor over WARP, tor.exe) processes running OUR bundled
 // binaries (orphans of an earlier session). Returns how many.
-int ReapChildCores();
+// TGP VPN isolation (2026-12-26): tgproxy\aethone-tgproxy.exe is NOT a VPN
+// session core. Only includeTgProxy = true (app start / quit / uninstall)
+// sweeps an ORPHANED proxy, and never the one the supervisor owns; the VPN
+// session cleanup (the channel's reapChildCores) never touches it.
+int ReapChildCores(bool includeTgProxy = false);
 #endif
 
 }  // namespace aethone

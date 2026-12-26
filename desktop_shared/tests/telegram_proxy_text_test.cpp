@@ -762,6 +762,212 @@ static void TestBlockPlan() {
   CHECK(BlockPlan("\\\\server\\share\\aethone-tgproxy.exe").size() == 4);
 }
 
+// ---- VPN isolation (2026-12-26) ----------------------------------------------
+
+static void TestReapScope() {
+  // a VPN session's cleanup never terminates the Telegram Proxy, live or not
+  CHECK(!ReapMayKillTgProxy(ReapScope::kSession, 4242, 4242));
+  CHECK(!ReapMayKillTgProxy(ReapScope::kSession, 4242, 0));
+  CHECK(!ReapMayKillTgProxy(ReapScope::kSession, 4242, 7));
+  // app start / quit: an orphan goes, the supervised process never
+  CHECK(ReapMayKillTgProxy(ReapScope::kProcess, 4242, 0));
+  CHECK(ReapMayKillTgProxy(ReapScope::kProcess, 4242, 7));
+  CHECK(!ReapMayKillTgProxy(ReapScope::kProcess, 4242, 4242));
+  CHECK(!ReapMayKillTgProxy(ReapScope::kProcess, 0, 0));
+}
+
+// The reported drop, as the supervisor saw it: a session reap's
+// TerminateProcess(1) is an unrequested exit = a crash, so the proxy came
+// back after the 1 s back-off with every Telegram connection lost.
+static void TestSupervisorExternalKillWasARestart() {
+  Supervisor s;
+  s.SetEnabled(true, 0);
+  CHECK(s.Next(0) == Action::kSpawn);
+  s.OnSpawned(0);
+  Event r;
+  r.kind = EventKind::kReady;
+  r.port = 1443;
+  s.OnEvent(r, 100);
+  s.OnExit(1, false, 5000);  // the old reaper's TerminateProcess(h, 1)
+  CHECK(s.state() == State::kCrashed && !s.processAlive());
+  CHECK(s.Next(5000) == Action::kNone);
+  CHECK(s.Next(6000) == Action::kSpawn);  // back after 1 s: a new process
+  s.OnSpawned(6000);
+  CHECK(s.restarts() == 1);
+  // ... which the session reap scope now forbids outright
+  CHECK(!ReapMayKillTgProxy(ReapScope::kSession, 1234, 1234));
+}
+
+// VPN off -> on (system proxy) -> mode switch to TUN -> off: the supervisor
+// sees only network nudges and unchanged quota verdicts; the process stays
+// (no stop, no spawn, no restart).
+static void TestSupervisorVpnLifecycleKeepsProcess() {
+  Supervisor s;
+  s.SetEnabled(true, 0);
+  CHECK(s.Next(0) == Action::kSpawn);
+  s.OnSpawned(0);
+  Event r;
+  r.kind = EventKind::kReady;
+  r.port = 1443;
+  s.OnEvent(r, 50);
+  PinState pin;
+  const std::vector<std::string> dns = {"192.168.1.1"};
+  PinUpdate u = PlanPinUpdate(pin, 7, dns, false);
+  CHECK(u.sendIfIndex && u.ifIndex == 7 && u.sendDns && u.dns == dns);
+  pin = ApplyPinUpdate(pin, u);
+  int sends = 0;
+  for (int64_t t = 100; t < 600000; t += 2000) {
+    // every tick: the quota verdict (no limit) and the physical pin; a VPN
+    // event every 20 s (connect / mode switch / disconnect nudges); the
+    // TUN-up phase reads index 0 for one tick (transient)
+    s.SetQuotaBlocked(false, t);
+    const uint32_t seen = (t % 40000 == 100) ? 0u : 7u;
+    const PinUpdate p = PlanPinUpdate(pin, seen, seen == 0 ? std::vector<std::string>() : dns, false);
+    if (p.any()) ++sends;
+    pin = ApplyPinUpdate(pin, p);
+    CHECK(s.Next(t) == Action::kNone);
+  }
+  CHECK(sends == 0);
+  CHECK(pin.ifIndex == 7 && pin.dns == dns);
+  CHECK(s.processAlive() && s.state() == State::kRunning && s.restarts() == 0 && s.consecutiveFailures() == 0);
+}
+
+static void TestPinUpdate() {
+  const std::vector<std::string> a = {"192.168.1.1"}, b = {"192.168.1.1", "8.8.8.8"}, none;
+  PinState st;
+  // the first read is always sent (even 0 = unpinned: no network at start)
+  PinUpdate u = PlanPinUpdate(st, 0, none, false);
+  CHECK(u.sendIfIndex && u.ifIndex == 0 && u.sendDns && u.dns.empty());
+  st = ApplyPinUpdate(st, u);
+  CHECK(st.sent && st.ifIndex == 0);
+  // 0 -> 5: a real change
+  u = PlanPinUpdate(st, 5, a, false);
+  CHECK(u.sendIfIndex && u.ifIndex == 5 && u.sendDns && u.dns == a);
+  st = ApplyPinUpdate(st, u);
+  // a nudge with nothing changed sends nothing (VPN connect / disconnect)
+  u = PlanPinUpdate(st, 5, a, false);
+  CHECK(!u.any());
+  CHECK(ApplyPinUpdate(st, u).ifIndex == 5);
+  // only the DNS servers changed: DNS only, the pin stays
+  u = PlanPinUpdate(st, 5, b, false);
+  CHECK(!u.sendIfIndex && u.sendDns && u.dns == b);
+  st = ApplyPinUpdate(st, u);
+  CHECK(st.ifIndex == 5 && st.dns == b);
+  // transient index 0 (tunnel bring-up / link flap): the known pin is kept
+  u = PlanPinUpdate(st, 0, none, false);
+  CHECK(!u.any());
+  st = ApplyPinUpdate(st, u);
+  CHECK(st.ifIndex == 5 && st.dns == b);
+  // ... a resume while it reads 0 re-sends the KNOWN values
+  u = PlanPinUpdate(st, 0, none, true);
+  CHECK(u.sendIfIndex && u.ifIndex == 5 && u.sendDns && u.dns == b);
+  // a real interface change (Wi-Fi -> Ethernet): new index + its DNS
+  u = PlanPinUpdate(st, 9, a, false);
+  CHECK(u.sendIfIndex && u.ifIndex == 9 && u.sendDns && u.dns == a);
+  st = ApplyPinUpdate(st, u);
+  CHECK(st.ifIndex == 9 && st.dns == a);
+  // resume with the same values: re-sent once (the launcher re-tries UDP DNS)
+  u = PlanPinUpdate(st, 9, a, true);
+  CHECK(u.sendIfIndex && u.sendDns && u.ifIndex == 9);
+  // a fresh process (new PinState) gets everything again
+  u = PlanPinUpdate(PinState(), 9, a, false);
+  CHECK(u.sendIfIndex && u.sendDns);
+}
+
+static void TestWfpArbitration() {
+  using D = WfpDecision;
+  // the documented basics
+  CHECK(WfpArbitrate({}));
+  CHECK(WfpArbitrate({{0xFFFF, D::kNone, "a"}}));
+  CHECK(!WfpArbitrate({{0xFFFF, D::kBlock, "a"}}));
+  CHECK(!WfpArbitrate({{0xFFFF, D::kSoftPermit, "a"}, {0x10, D::kBlock, "b"}}));  // block beats a soft permit
+  CHECK(!WfpArbitrate({{0x10, D::kSoftPermit, "a"}, {0xFFFF, D::kBlock, "b"}}));  // order by weight
+  CHECK(WfpArbitrate({{0xFFFF, D::kHardPermit, "a"}, {0x10, D::kBlock, "b"}}));   // static block cannot veto
+  CHECK(!WfpArbitrate({{0x10, D::kHardPermit, "a"}, {0xFFFF, D::kBlock, "b"}}));  // a higher block wins
+  CHECK(!WfpArbitrate({{0xFFFF, D::kBlock, "a"}, {0x10, D::kHardPermit, "b"}}));  // block is final
+}
+
+static void TestTgpWfpIsolation() {
+  TgpFlow cf;  // the proxy -> a Cloudflare IP, TCP 443, pinned to the NIC
+  TgpFlow dns;  // the proxy -> the physical DNS server, UDP 53, pinned
+  dns.remotePort = 53;
+  TgpWfpEnv off;  // VPN off, no guard
+  CHECK(TgpWfpPermits(cf, off) && TgpWfpPermits(dns, off));
+  // the TUN session BEFORE the fix: zeptun's port-53 block hit the proxy's
+  // own pinned DNS (the CF fallback lost its resolver; DoH alone left)
+  TgpWfpEnv tun;
+  tun.zeptunStrict = true;
+  CHECK(TgpWfpPermits(cf, tun));    // TCP 443 off the TUN was never blocked
+  CHECK(!TgpWfpPermits(dns, tun));  // UDP/TCP 53 was
+  TgpFlow dns6 = dns;
+  dns6.v6 = true;
+  CHECK(!TgpWfpPermits(dns6, tun));
+  // AFTER: soft_allow_app = [the proxy image]
+  TgpWfpEnv fixed = tun;
+  fixed.zeptunSoftAllowProxy = true;
+  CHECK(TgpWfpPermits(cf, fixed) && TgpWfpPermits(dns, fixed));
+  // every other app still meets the port-53 block and the IPv6 block
+  TgpFlow other = dns;
+  other.proxyImage = false;
+  CHECK(!TgpWfpPermits(other, fixed));
+  TgpFlow other6 = cf;
+  other6.proxyImage = false;
+  other6.v6 = true;
+  CHECK(!TgpWfpPermits(other6, fixed));
+  TgpFlow otherTun = cf;
+  otherTun.proxyImage = false;
+  otherTun.onTun = true;
+  CHECK(TgpWfpPermits(otherTun, fixed));
+  TgpFlow self = dns;
+  self.proxyImage = false;
+  self.aethoneImage = true;
+  CHECK(TgpWfpPermits(self, fixed));
+  // the quota block still wins over the SOFT permit — any sublayer order
+  TgpWfpEnv blocked = fixed;
+  blocked.quotaBlock = true;
+  CHECK(!TgpWfpPermits(cf, blocked) && !TgpWfpPermits(dns, blocked));
+  std::vector<WfpSublayerDecision> v = TgpWfpSublayers(dns, blocked);
+  std::vector<WfpSublayerDecision> rev(v.rbegin(), v.rend());
+  CHECK(!WfpArbitrate(rev));
+  // ... and only the proxy: another app is untouched by the quota block
+  CHECK(TgpWfpPermits(otherTun, blocked));
+  // why NOT allow_app: zeptun's permit is a HARD permit (CLEAR_ACTION_RIGHT)
+  // in a sublayer that outranks the quota sublayer (0xFFFF > 0xFFFE): the
+  // quota block would silently lose
+  TgpWfpEnv hard = tun;
+  hard.zeptunHardAllowProxy = true;
+  hard.quotaBlock = true;
+  CHECK(TgpWfpPermits(cf, hard) && TgpWfpPermits(dns, hard));
+  // the Kill Switch: armed with the TUN up, and a hold (no TUN, no zeptun)
+  TgpWfpEnv ks = fixed;
+  ks.guardArmed = true;
+  ks.guardTgpPermit = true;
+  ks.guardTunUp = true;
+  CHECK(TgpWfpPermits(cf, ks) && TgpWfpPermits(dns, ks));
+  std::vector<WfpSublayerDecision> k = TgpWfpSublayers(dns, ks);  // guard before zeptun (equal weights)
+  std::swap(k[0], k[1]);
+  CHECK(WfpArbitrate(k));
+  ks.quotaBlock = true;
+  CHECK(!TgpWfpPermits(cf, ks) && !TgpWfpPermits(dns, ks));
+  TgpWfpEnv hold;
+  hold.guardArmed = true;
+  hold.guardTgpPermit = true;
+  CHECK(TgpWfpPermits(cf, hold) && TgpWfpPermits(dns, hold));
+  TgpFlow otherHold = cf;
+  otherHold.proxyImage = false;
+  CHECK(!TgpWfpPermits(otherHold, hold));  // the hold still holds everyone else
+  hold.guardTgpPermit = false;              // subsystem disabled: no exemption
+  CHECK(!TgpWfpPermits(cf, hold));
+  // Telegram -> 127.0.0.1:1443 (loopback) is never filtered by any of them
+  TgpFlow tg;
+  tg.proxyImage = false;
+  tg.loopback = true;
+  tg.remotePort = 1443;
+  TgpWfpEnv all = ks;
+  all.quotaBlock = false;
+  CHECK(TgpWfpPermits(tg, all));
+}
+
 int main() {
   TestArgs();
   TestDnsServers();
@@ -781,6 +987,12 @@ int main() {
   TestStatus();
   TestTagKind();
   TestBlockPlan();
+  TestReapScope();
+  TestSupervisorExternalKillWasARestart();
+  TestSupervisorVpnLifecycleKeepsProcess();
+  TestPinUpdate();
+  TestWfpArbitration();
+  TestTgpWfpIsolation();
   std::printf("telegram_proxy_text_test: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
