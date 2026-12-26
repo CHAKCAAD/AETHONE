@@ -300,6 +300,301 @@ class TestDialGuard(unittest.TestCase):
             self.loop.run_until_complete(run())
 
 
+class TestCfFallbackConfig(unittest.TestCase):
+    BASE = ["--port", "1443", "--secret", SECRET]
+
+    def _cfg(self, *extra):
+        from proxy.config import ProxyConfig
+        args, dcs = L.parse_args(self.BASE + list(extra))
+        cfg = ProxyConfig()
+        L.configure_proxy(cfg, args, dcs)
+        return cfg
+
+    def test_default_on(self):
+        cfg = self._cfg()
+        self.assertTrue(cfg.fallback_cfproxy)
+        self.assertTrue(cfg.cfproxy_h2_media)
+        self.assertTrue(cfg.h2_enabled)
+        self.assertEqual(cfg.cfproxy_user_domains, [])
+        self.assertEqual(cfg.cfproxy_worker_domains, [])
+        self.assertEqual(cfg.fake_tls_domain, "")
+        self.assertFalse(cfg.disable_secure)
+
+    def test_no_cfproxy_disables_cf_and_h2(self):
+        cfg = self._cfg("--no-cfproxy")
+        self.assertFalse(cfg.fallback_cfproxy)
+        self.assertFalse(cfg.h2_enabled)
+
+    def test_no_h2_keeps_cf_ws(self):
+        cfg = self._cfg("--no-h2")
+        self.assertTrue(cfg.fallback_cfproxy)
+        self.assertFalse(cfg.h2_enabled)
+
+    def test_baked_domain_list_is_the_reviewed_one(self):
+        # A bump of the pinned commit that changes the CF list must be re-reviewed
+        # (privacy: these third-party domains see the user's Telegram traffic metadata).
+        from proxy import config as cmod
+        doms = list(cmod.CFPROXY_DEFAULT_DOMAINS)
+        self.assertEqual(len(doms), 20)
+        self.assertEqual(hashlib.sha256("\n".join(doms).encode()).hexdigest(),
+                         "408ffd1e98a39e16afc2680615aa0261f4443d4edb1ba6f0b434cac4024441bc")
+
+    def test_balancer_seeded_and_refresh_reseeds_only_when_on(self):
+        from proxy import config as cmod, utils as umod, tg_ws_proxy as tgp
+        from proxy.balancer import _Balancer
+        b = _Balancer()
+        self.assertEqual(L.seed_cf_domains(cmod, b), list(cmod.CFPROXY_DEFAULT_DOMAINS))
+        self.assertEqual(b.domains, list(cmod.CFPROXY_DEFAULT_DOMAINS))
+        self.assertEqual(sorted(b._dc_to_domain), [1, 2, 3, 4, 5, 203])
+        saved = cmod.proxy_config.fallback_cfproxy
+        try:
+            L.disable_non_dc_network(tgp, cmod, umod, b)
+            b2 = b
+            b2.domains = []
+            cmod.proxy_config.fallback_cfproxy = False
+            tgp.start_cfproxy_domain_refresh()
+            self.assertEqual(b2.domains, [])
+            cmod.proxy_config.fallback_cfproxy = True
+            tgp.start_cfproxy_domain_refresh()
+            self.assertEqual(b2.domains, list(cmod.CFPROXY_DEFAULT_DOMAINS))
+            self.assertNotIn("cfproxy-domains-refresh", [th.name for th in threading.enumerate()])
+            with self.assertRaises(OSError):
+                umod.build_github_opener()
+            self.assertEqual(cmod._fetch_cfproxy_domain_list(), [])
+        finally:
+            cmod.proxy_config.fallback_cfproxy = saved
+
+    def test_cloudflare_ranges(self):
+        for ip in ("104.16.0.1", "172.67.1.1", "188.114.97.3", "162.159.1.1", "131.0.75.1"):
+            self.assertTrue(L.is_cloudflare_ipv4(ip), ip)
+        for ip in ("10.10.34.35", "10.10.34.36", "127.0.0.1", "149.154.167.220", "8.8.8.8",
+                   "2606:4700::1", "104.15.255.255", "not-an-ip"):
+            self.assertFalse(L.is_cloudflare_ipv4(ip), ip)
+
+
+class TestDialGuardCf(unittest.TestCase):
+    BASE = "pclead.co.uk"
+
+    def setUp(self):
+        self.loop = asyncio.new_event_loop()
+        self.log = []          # ordered: ("pin", value) / ("connect", addr) / ("tls", sni)
+        self.pinner = L.Pinner(42, setsockopt=lambda s, lvl, opt, val: self.log.append(("pin", (lvl, opt, val))))
+        self.monitor = L.UpstreamMonitor(L.Output(CaptureStream()), threshold=1)
+        self.answers = {}
+        self.asked = []
+        self.connect_fail = set()
+
+        async def resolver(host, port):
+            self.asked.append((host, port))
+            return list(self.answers.get(host, []))
+
+        self.guard = L.DialGuard(self.loop, self.pinner, {"149.154.167.220"},
+                                 monitor=self.monitor, cf_bases=[self.BASE, "notelega.co.uk"],
+                                 resolver=resolver)
+        self.guard.install()
+
+        async def fake_sock_connect(sock, addr):
+            self.log.append(("connect", addr))
+            if addr[0] in self.connect_fail:
+                raise ConnectionRefusedError(111, "refused")
+
+        async def fake_orig(protocol_factory, *, sock=None, ssl=None, server_hostname=None, **kw):
+            self.log.append(("tls", server_hostname, ssl is not None))
+            sock.close()
+            return ("transport", "protocol")
+
+        self.loop.sock_connect = fake_sock_connect
+        self.guard._orig_create_connection = fake_orig
+
+    def tearDown(self):
+        self.loop.close()
+
+    def dial(self, host, port=443, ssl=True, server_hostname=None):
+        import ssl as ssl_mod
+        ctx = ssl_mod.create_default_context() if ssl else None
+        kw = {"ssl": ctx}
+        if server_hostname is not None:
+            kw["server_hostname"] = server_hostname
+        return self.loop.run_until_complete(
+            self.loop.create_connection(asyncio.Protocol, host, port, **kw))
+
+    def test_allowed_cf_host_pinned_with_sni_domain(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["104.16.10.20"]
+        self.assertEqual(self.dial(host), ("transport", "protocol"))
+        pin = ("pin", (0, 31, struct.pack("!I", 42)))
+        self.assertEqual(self.log, [pin, ("connect", ("104.16.10.20", 443)), ("tls", host, True)])
+        self.assertEqual(self.asked, [(host, 443)])
+        self.assertEqual(self.guard.cf_dials, 1)
+        self.assertEqual(self.guard.refused, 0)
+        self.assertEqual(self.monitor.state, "ok")      # H2-style dial: counted by the guard
+
+    def test_case_and_variants_and_explicit_sni(self):
+        for host in ("KWS4-1." + self.BASE.upper(), "kws203.notelega.co.uk", self.BASE):
+            with self.subTest(host=host):
+                self.log.clear()
+                self.answers[host] = ["172.67.1.2"]
+                self.dial(host, server_hostname=host)
+                self.assertEqual(self.log[-1], ("tls", host, True))
+
+    def test_plain_port_80_has_no_sni(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["104.16.10.20"]
+        self.dial(host, port=80, ssl=False)
+        self.assertEqual(self.log[-1], ("tls", None, False))
+
+    def test_poisoned_answer_refused_no_socket(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["10.10.34.35"]
+        with self.assertRaises(L.DialRefused):
+            self.dial(host)
+        self.assertEqual(self.log, [])                 # no socket pinned / connected
+        self.assertEqual(self.guard.refused, 1)
+        self.assertEqual(self.guard.cf_rejected_answers, 1)
+        self.assertEqual(self.monitor.state, "failing")
+
+    def test_mixed_answers_only_cloudflare_dialled_in_order(self):
+        host = "kws4." + self.BASE
+        self.answers[host] = ["10.10.34.35", "104.16.1.1", "2606:4700::1", "104.16.1.1", "172.64.2.2"]
+        self.connect_fail.add("104.16.1.1")
+        self.dial(host)
+        connects = [e[1] for e in self.log if e[0] == "connect"]
+        self.assertEqual(connects, [("104.16.1.1", 443), ("172.64.2.2", 443)])
+        self.assertEqual(sum(1 for e in self.log if e[0] == "pin"), 2)   # every socket pinned
+        self.assertEqual(self.log[-1], ("tls", host, True))
+        self.assertEqual(self.guard.cf_rejected_answers, 2)
+
+    def test_all_candidates_fail_raises_last_error(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["104.16.1.1", "104.16.1.2"]
+        self.connect_fail.update({"104.16.1.1", "104.16.1.2"})
+        with self.assertRaises(ConnectionRefusedError):
+            self.dial(host)
+        self.assertEqual(self.monitor.state, "failing")
+
+    def test_non_listed_hosts_refused_without_dns(self):
+        for host in ("evil.example.com", "kws2.web.telegram.org", "xkws2." + self.BASE,
+                     self.BASE + ".evil.com", "kws12345." + self.BASE, "kws2-2." + self.BASE,
+                     "a.kws2." + self.BASE, "raw.githubusercontent.com", "localhost",
+                     "kws2." + self.BASE + "."):
+            with self.subTest(host=host):
+                with self.assertRaises(L.DialRefused):
+                    self.dial(host)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.log, [])
+
+    def test_cf_port_restricted(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["104.16.1.1"]
+        with self.assertRaises(L.DialRefused):
+            self.dial(host, port=8443)
+        self.assertEqual(self.asked, [])
+
+    def test_ws_hook_dials_not_double_counted(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["10.10.34.35"]
+        token = L._IN_WS_HOOK.set(True)
+        try:
+            with self.assertRaises(L.DialRefused):
+                self.dial(host)
+        finally:
+            L._IN_WS_HOOK.reset(token)
+        self.assertEqual(self.monitor.failures, 0)
+
+    def test_cf_disabled_guard_refuses_hostnames(self):
+        g = L.DialGuard(self.loop, self.pinner, {"149.154.167.220"}, cf_bases=[])
+        g.install()
+        with self.assertRaises(L.DialRefused):
+            self.dial("kws2." + self.BASE)
+        self.assertEqual(g.refused, 1)
+        self.assertEqual(self.asked, [])
+
+    def test_default_resolver_is_ipv4_only(self):
+        seen = []
+
+        async def fake_gai(host, port, *, family=0, type=0, proto=0, flags=0):
+            seen.append((host, port, family, type))
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.16.5.5", port)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.16.5.5", port))]
+        self.loop.getaddrinfo = fake_gai
+        g = L.DialGuard(self.loop, self.pinner, set(), cf_bases=[self.BASE])
+        res = self.loop.run_until_complete(g.resolver("kws2." + self.BASE, 443))
+        self.assertEqual(res, ["104.16.5.5"])
+        self.assertEqual(seen, [("kws2." + self.BASE, 443, socket.AF_INET, socket.SOCK_STREAM)])
+
+
+class TestDialGuardCfRealTls(unittest.TestCase):
+    """End to end over a real local TLS server: the ClientHello carries the
+    CF hostname as SNI, the socket is pinned, and the resolved CF IP is
+    what the guard dialled (redirected to loopback for the test)."""
+
+    def test_sni_is_domain(self):
+        import datetime, ssl, tempfile
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(1)
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+        with tempfile.TemporaryDirectory() as d:
+            cp, kp = os.path.join(d, "c.pem"), os.path.join(d, "k.pem")
+            with open(cp, "wb") as f:
+                f.write(cert.public_bytes(serialization.Encoding.PEM))
+            with open(kp, "wb") as f:
+                f.write(key.private_bytes(serialization.Encoding.PEM,
+                                          serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+            sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            sctx.load_cert_chain(cp, kp)
+        snis = []
+        sctx.sni_callback = lambda sobj, server_name, c: snis.append(server_name)
+        cctx = ssl.create_default_context()
+        cctx.check_hostname = False
+        cctx.verify_mode = ssl.CERT_NONE
+
+        loop = asyncio.new_event_loop()
+        pins = []
+        pinner = L.Pinner(7, setsockopt=lambda s, lvl, opt, val: pins.append(val))
+        dialled = []
+
+        async def resolver(host, port):
+            return ["104.18.0.1"]
+        g = L.DialGuard(loop, pinner, set(), cf_bases=["pclead.co.uk"], resolver=resolver)
+        g.install()
+        real_sock_connect = loop.sock_connect
+
+        async def run():
+            async def on_conn(r, w):
+                w.write(b"ok")
+                await w.drain()
+                w.close()
+            srv = await asyncio.start_server(on_conn, "127.0.0.1", 0, ssl=sctx)
+            lport = srv.sockets[0].getsockname()[1]
+
+            async def redirect(sock, addr):
+                dialled.append(addr)
+                await real_sock_connect(sock, ("127.0.0.1", lport))
+            loop.sock_connect = redirect
+            r, w = await asyncio.open_connection("kws2.pclead.co.uk", 443, ssl=cctx)
+            data = await r.read(2)
+            w.close()
+            srv.close()
+            await srv.wait_closed()
+            return data
+        try:
+            self.assertEqual(loop.run_until_complete(run()), b"ok")
+        finally:
+            loop.close()
+        self.assertEqual(snis, ["kws2.pclead.co.uk"])
+        self.assertEqual(dialled, [("104.18.0.1", 443)])
+        self.assertEqual(pins, [struct.pack("!I", 7)])
+
+
 # ---------------------------------------------------------------------------
 # upstream dial-site inventory: an upstream bump must be re-reviewed
 # ---------------------------------------------------------------------------
@@ -369,7 +664,7 @@ class TestInProcessRun(unittest.TestCase):
             result["code"] = L.main(
                 ["--host", "127.0.0.1", "--port", str(port), "--secret", SECRET,
                  "--aethone-control", "stdin", "--dc-ip", "2:127.0.0.1",
-                 "--pool-size", "1", "--ifindex", "9", "--verbose"],
+                 "--pool-size", "1", "--ifindex", "9", "--verbose", "--no-cfproxy"],
                 output=L.Output(out), stdin=stdin,
                 setsockopt=lambda s, lvl, opt, val: calls.append((lvl, opt, val)),
                 hard_exit=exits.append, install_signals=False)
@@ -417,8 +712,85 @@ class TestInProcessRun(unittest.TestCase):
         self.assertNotIn("CF proxy domain pool updated", text)
         self.assertNotIn("refused upstream dial", text)
         self.assertNotIn("cfproxy-domains-refresh", [th.name for th in threading.enumerate()])
+        self.assertIn("CF fallback off", text)
+        self.assertNotIn("trying CF proxy", text)
         assert_no_secret(self, text)
         self.assertIn("secret=dd<secret>", text)
+
+    def test_cf_on_by_default_poisoned_dns_refused_then_tcp_fallback(self):
+        """The Iran scenario: CF fallback is tried first, the OS resolver
+        answers with a poisoned 10.10.34.x address, every CF dial is refused
+        before any socket opens, and upstream falls through to TCP."""
+        from proxy import utils as umod, config as cmod
+        from proxy.balancer import balancer
+        port = free_port()
+        out = CaptureStream()
+        calls = []
+        exits = []
+        asked = []
+        r_fd, w_fd = os.pipe()
+        stdin = os.fdopen(r_fd, "rb", buffering=0)
+        saved_dc1 = umod.DC_DEFAULT_IPS[1]
+        umod.DC_DEFAULT_IPS[1] = "127.0.0.1"
+        balancer.update_domains_list([])
+        result = {}
+
+        async def poisoned(host, p):
+            asked.append((host, p))
+            return ["10.10.34.35"]
+
+        def run():
+            result["code"] = L.main(
+                ["--host", "127.0.0.1", "--port", str(port), "--secret", SECRET,
+                 "--aethone-control", "stdin", "--dc-ip", "2:127.0.0.1",
+                 "--pool-size", "0", "--ifindex", "9", "--verbose"],
+                output=L.Output(out), stdin=stdin,
+                setsockopt=lambda s, lvl, opt, val: calls.append((lvl, opt, val)),
+                hard_exit=exits.append, install_signals=False, resolver=poisoned)
+
+        t = threading.Thread(target=run)
+        try:
+            t.start()
+            deadline = time.time() + 10
+            while not events(out.text(), "ready") and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(events(out.text(), "ready"), out.text())
+            self.assertEqual(sorted(balancer.domains), sorted(cmod.CFPROXY_DEFAULT_DOMAINS))
+            c = socket.create_connection(("127.0.0.1", port))
+            c.sendall(make_client_handshake(SECRET, 1))
+            deadline = time.time() + 8
+            while "TCP fallback to 127.0.0.1:443" not in out.text() and time.time() < deadline:
+                time.sleep(0.1)
+            c.close()
+            time.sleep(0.3)
+            os.write(w_fd, b"SHUTDOWN\n")
+            t.join(5)
+            self.assertFalse(t.is_alive())
+        finally:
+            umod.DC_DEFAULT_IPS[1] = saved_dc1
+            os.close(w_fd)
+            t.join(3)
+            stdin.close()
+        text = out.text()
+        self.assertEqual(result.get("code"), 0, text)
+        self.assertIn("CF fallback (20 baked domains", text)
+        self.assertIn("trying CF proxy", text)
+        self.assertTrue(asked, text)
+        bases = set(cmod.CFPROXY_DEFAULT_DOMAINS)
+        for host, p in asked:
+            self.assertRegex(host, r"^kws1\.")
+            self.assertIn(host[len("kws1."):], bases)
+            self.assertIn(p, (80, 443))
+        self.assertIn("refused CF answer 10.10.34.35", text)
+        self.assertIn("no Cloudflare IPv4 address", text)
+        self.assertIn("TCP fallback to 127.0.0.1:443", text)
+        # no socket was opened for a poisoned answer: the only pinned dial is TCP fallback
+        self.assertEqual(len(calls), 1, text)
+        self.assertEqual([e["state"] for e in events(text, "upstream")][:1], ["failing"])
+        self.assertIn("refresh from GitHub: disabled", text)
+        self.assertNotIn("CF proxy domain pool updated", text)
+        self.assertNotIn("cfproxy-domains-refresh", [th.name for th in threading.enumerate()])
+        assert_no_secret(self, text)
 
 
 # ---------------------------------------------------------------------------

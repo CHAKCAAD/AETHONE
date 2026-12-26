@@ -53,7 +53,7 @@ The build is driven by `scripts/build_tgproxy_windows.ps1` and CI by
 
 ```
 aethone-tgproxy.exe --host 127.0.0.1 --port <p> --secret <32 hex> --aethone-control stdin
-                    [--dc-ip <dc>:<ipv4> ...] [--ifindex <n>] --no-cfproxy --no-h2 [--verbose]
+                    [--dc-ip <dc>:<ipv4> ...] [--ifindex <n>] [--no-cfproxy] [--no-h2] [--verbose]
 ```
 
 - `--host` must be `127.0.0.1`. Any other value is bad-args (exit 2).
@@ -67,8 +67,10 @@ aethone-tgproxy.exe --host 127.0.0.1 --port <p> --secret <32 hex> --aethone-cont
 - `--ifindex <n>` (**packaging addendum**) is optional and gives the initial pin
   index. It closes the race between process start and the first `IFINDEX`
   line, because the pool warm-up dials right after the listener binds.
-- `--no-cfproxy --no-h2` are accepted as no-ops: the launcher always forces
-  both. They form native's `FixedFlags()`.
+- `--no-cfproxy` / `--no-h2` are **real switches** (CF fallback addendum,
+  2026-12-26). By default the Cloudflare-fronted fallback and its H2 media
+  path are **on**. `--no-cfproxy` turns off both, and `--no-h2` turns off only
+  H2 media. Native passes neither (`FixedFlags()` is empty).
 - Optional tuning: `--pool-size 0..16` (default 4) and `--buf-kb 4..4096`
   (default 256).
 - `--version` prints the version and exits 0.
@@ -112,13 +114,24 @@ The launcher enforces these; `UPSTREAM_NOTES.md` has the details.
   - applies `setsockopt(IPPROTO_IP=0, IP_UNICAST_IF=31, htonl(ifindex))` before
     `connect` (Windows only; on other OSes the call is skipped unless a test
     injects a fake);
-  - dials literal Telegram DC IPv4 addresses only. Domains (and so DNS), IPv6
-    and any other IP are refused.
+  - dials literal Telegram DC IPv4 addresses, plus (CF fallback, on unless
+    `--no-cfproxy`) the hostnames `^(?:kws\d{1,4}(?:-1)?\.)?<base>$` where
+    `<base>` is one of upstream's baked `CFPROXY_DEFAULT_DOMAINS` (20 domains at
+    the pin; a test pins their sha256). Those are resolved through the OS
+    resolver (`getaddrinfo`, `AF_INET` only). Only answers inside Cloudflare's
+    published IPv4 ranges (hard-coded `CLOUDFLARE_IPV4_RANGES`) are dialled,
+    in order, each on its own pinned socket, on port 443 (TLS, SNI = the
+    hostname, full certificate verification) or 80 (upstream's no-TLS retry).
+    A poisoned answer (for example `10.10.34.x`) is refused and logged. Any other
+    hostname, IPv6 and any other IP are refused.
 - If the pin fails (for example a stale index), the dial goes ahead unpinned
   and a warning is logged. The native forced-direct list is the safety net.
-- Turned off: the GitHub CF-domain refresh, which v1.12.0 runs even with
-  `--no-cfproxy`, along with the CF, CF-worker and H2 fallbacks, Fake TLS and
-  the 8.8.8.8 link-host probe.
+- Turned off: the GitHub CF-domain refresh (start and hourly), which v1.12.0
+  runs even with `--no-cfproxy`, along with the CF-worker fallback, Fake TLS
+  and the 8.8.8.8 link-host probe. When CF is on, the launcher seeds
+  upstream's balancer with the baked list itself
+  (`balancer.update_domains_list(CFPROXY_DEFAULT_DOMAINS)`), so the list is
+  frozen at the pinned commit.
 - The listener is `127.0.0.1` only, with `SO_EXCLUSIVEADDRUSE` on Windows, so
   another local process cannot share the port.
 

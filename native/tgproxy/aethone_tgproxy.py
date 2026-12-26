@@ -9,12 +9,22 @@ few well-defined seams (see native/tgproxy/UPSTREAM_NOTES.md, "Seams"):
   * the asyncio loop's `create_connection` is replaced for the whole
     process: every upstream TCP dial goes through `DialGuard`, which opens
     an IPv4 socket itself, pins it with IP_UNICAST_IF before connect, and
-    refuses anything that is not a literal IPv4 Telegram DC address (so no
-    DNS, no IPv6, no third-party host can ever be dialled);
+    allows exactly two kinds of destination:
+      - a literal IPv4 Telegram DC address (upstream tables + --dc-ip);
+      - (CF fallback, on unless --no-cfproxy) a hostname `[kwsN[-1].]<base>`
+        where <base> is one of upstream's baked CFPROXY_DEFAULT_DOMAINS.
+        It is resolved through the OS resolver, IPv4 only, and only answers
+        inside Cloudflare's published IPv4 ranges are dialled (a poisoned
+        answer such as 10.10.34.x is refused). TLS SNI stays the hostname.
+    Everything else (other hostnames, IPv6, any other IP) is refused;
   * the loop's `create_server` binds the listener itself (127.0.0.1 only,
     SO_EXCLUSIVEADDRUSE on Windows) so "port in use" is a clean exit 3;
-  * the GitHub CF-domain refresh, the CF / CF-worker / H2 fallbacks, Fake
-    TLS and the 0.0.0.0 link-host probe are disabled (no non-DC network);
+  * the GitHub CF-domain refresh (start + hourly), CF-worker domains, Fake
+    TLS and the 0.0.0.0 link-host probe are disabled. The CF proxy fallback
+    and its H2 media path are ON by default (they are the only route that
+    works where Telegram's IPs are blocked); `--no-cfproxy` / `--no-h2`
+    turn them off. The CF domain pool is seeded from the list baked into the
+    pinned commit (never refreshed at runtime);
   * all output (logs, JSON events, stray stderr, tracebacks) goes through
     one locked, redacting writer on stdout.
 
@@ -28,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import errno
 import ipaddress
 import json
@@ -71,6 +82,44 @@ _PORT_IN_USE_ERRNOS = {errno.EADDRINUSE, errno.EACCES, _WSAEADDRINUSE, _WSAEACCE
 
 _HEX32 = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 _KWS_RE = re.compile(r"(?i)\bkws(\d+)(?:-1)?\.")
+
+# Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4,
+# fetched 2026-12-26). CF-fallback hostnames are dialled only when the OS
+# resolver answers with an address inside one of these; anything else is
+# treated as a poisoned / hijacked answer and refused.
+CLOUDFLARE_IPV4_RANGES = tuple(ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+    "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+    "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+))
+CF_PORTS = frozenset((80, 443))   # upstream CF WS uses 443 (TLS) or 80 (no TLS)
+
+# Set while a dial runs inside the RawWebSocket.connect hook, which reports
+# the WS handshake outcome itself; DialGuard then does not double-count.
+_IN_WS_HOOK: contextvars.ContextVar[bool] = contextvars.ContextVar("aethone_in_ws_hook", default=False)
+
+
+def is_cloudflare_ipv4(ip) -> bool:
+    try:
+        ip = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return False
+    return ip.version == 4 and any(ip in net for net in CLOUDFLARE_IPV4_RANGES)
+
+
+def cf_host_pattern(bases: Iterable[str]) -> Optional[re.Pattern]:
+    r"""`^(?:kws\d{1,4}(?:-1)?\.)?(base1|base2|...)$`, case-insensitive."""
+    alts = sorted({b.strip().lower().rstrip(".") for b in bases if b and b.strip()})
+    if not alts:
+        return None
+    return re.compile(r"^(?:kws\d{1,4}(?:-1)?\.)?(?:%s)$" % "|".join(re.escape(a) for a in alts),
+                      re.IGNORECASE)
+
+
+def dc_from_host(host: str) -> int:
+    m = _KWS_RE.search(host or "")
+    return int(m.group(1)) if m else 0
 
 log = logging.getLogger("aethone-tgp")
 
@@ -209,9 +258,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--pool-size", type=int, default=4)
     ap.add_argument("--buf-kb", type=int, default=256)
     ap.add_argument("-v", "--verbose", action="store_true")
-    # Accepted for compatibility; these are ALWAYS forced on by the launcher.
-    ap.add_argument("--no-cfproxy", action="store_true")
-    ap.add_argument("--no-h2", action="store_true")
+    # Real switches: the CF proxy fallback and its H2 media path are ON by
+    # default; these turn them off.
+    ap.add_argument("--no-cfproxy", action="store_true",
+                    help="disable the Cloudflare-fronted fallback (and H2 media)")
+    ap.add_argument("--no-h2", action="store_true",
+                    help="disable the CF H2 media path (CF WS fallback stays)")
     return ap
 
 
@@ -373,10 +425,18 @@ class DialGuard:
                  monitor: Optional[UpstreamMonitor] = None,
                  ip_to_dc: Optional[Dict[str, int]] = None,
                  on_ready: Optional[Callable[[int], None]] = None,
-                 platform: str = sys.platform) -> None:
+                 platform: str = sys.platform,
+                 cf_bases: Iterable[str] = (),
+                 resolver: Optional[Callable] = None) -> None:
         self.loop = loop
         self.pinner = pinner
         self.allowed: Set[str] = set(allowed_ips)
+        # CF fallback allow-list; None => every hostname is refused.
+        self.cf_re = cf_host_pattern(cf_bases)
+        # async resolver(host, port) -> [ipv4 str, ...]; default: OS resolver
+        self.resolver = resolver or self._os_resolve
+        self.cf_dials = 0
+        self.cf_rejected_answers = 0
         self.monitor = monitor
         self.ip_to_dc = ip_to_dc or {}
         self.on_ready = on_ready
@@ -396,29 +456,38 @@ class DialGuard:
         log.warning("refused upstream dial to %s: %s", host, why)
         raise DialRefused(errno.EACCES, "AETHONE: %s" % why)
 
+    async def _os_resolve(self, host: str, port: int) -> List[str]:
+        infos = await self.loop.getaddrinfo(host, port, family=socket.AF_INET,
+                                            type=socket.SOCK_STREAM)
+        out: List[str] = []
+        for _fam, _type, _proto, _canon, sa in infos:
+            if sa and sa[0] not in out:
+                out.append(sa[0])
+        return out
+
     async def create_connection(self, protocol_factory, host=None, port=None, *,
                                 ssl=None, family=0, proto=0, flags=0, sock=None,
                                 local_addr=None, server_hostname=None, **kwargs):
         if sock is not None or host is None:
             self._refuse(host, "pre-made sockets are not allowed")
-        try:
-            ip = ipaddress.ip_address(str(host))
-        except ValueError:
-            self._refuse(host, "not a literal IP (DNS is disabled)")
-        if ip.version != 4:
-            self._refuse(host, "IPv6 upstream is disabled")
-        if str(ip) not in self.allowed:
-            self._refuse(host, "not a Telegram DC address")
         if local_addr is not None:
             self._refuse(host, "local_addr is not allowed")
         for k in ("happy_eyeballs_delay", "interleave", "all_errors"):
             kwargs.pop(k, None)
-
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            s.setblocking(False)
-            self.pinner.pin(s)
-            self.dials += 1
+            ip = ipaddress.ip_address(str(host))
+        except ValueError:
+            ip = None
+        if ip is None:
+            return await self._connect_cf_host(protocol_factory, str(host), port, ssl,
+                                               server_hostname, kwargs)
+        if ip.version != 4:
+            self._refuse(host, "IPv6 upstream is disabled")
+        if str(ip) not in self.allowed:
+            self._refuse(host, "not a Telegram DC address")
+
+        s = self._pinned_socket()
+        try:
             await self.loop.sock_connect(s, (str(ip), int(port)))
             if ssl is not None and server_hostname is None:
                 server_hostname = str(ip)
@@ -435,6 +504,91 @@ class DialGuard:
         if ssl is None and self.monitor is not None:
             self.monitor.success(self.ip_to_dc.get(str(ip), 0), "tcp %s" % ip)
         return result
+
+    def _pinned_socket(self) -> socket.socket:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.setblocking(False)
+            self.pinner.pin(s)
+        except BaseException:
+            s.close()
+            raise
+        self.dials += 1
+        return s
+
+    async def _connect_cf_host(self, protocol_factory, host: str, port, ssl,
+                               server_hostname, kwargs):
+        """CF-fallback dial: allow-listed hostname -> OS resolver (IPv4) ->
+        Cloudflare-range filter -> pinned socket per candidate IP, in order.
+        TLS SNI is the hostname, never the IP."""
+        if self.cf_re is None:
+            self._refuse(host, "not a literal IP (CF fallback is off; DNS is disabled)")
+        if not self.cf_re.fullmatch(host):
+            self._refuse(host, "hostname is not on the CF fallback allow-list")
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            self._refuse(host, "bad port")
+        if port not in CF_PORTS:
+            self._refuse(host, "port %d is not allowed for CF fallback" % port)
+        dc = dc_from_host(host)
+        count = self.monitor is not None and not _IN_WS_HOOK.get()
+        try:
+            answers = await self.resolver(host, port)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if count:
+                self.monitor.failure(dc, "cf %s: resolve: %r" % (host, exc))
+            raise
+        candidates: List[str] = []
+        for a in answers or ():
+            if not is_cloudflare_ipv4(a):
+                self.cf_rejected_answers += 1
+                log.warning("refused CF answer %s for %s: not inside Cloudflare's "
+                            "IPv4 ranges (poisoned/hijacked DNS?)", a, host)
+                continue
+            if a not in candidates:
+                candidates.append(a)
+        if not candidates:
+            if count:
+                self.monitor.failure(dc, "cf %s: no Cloudflare address" % host)
+            self._refuse(host, "resolver returned no Cloudflare IPv4 address (%s)"
+                         % (", ".join(map(str, answers or ())) or "empty"))
+        if ssl is None:
+            server_hostname = None
+        elif server_hostname is None:
+            server_hostname = host
+        last_exc: Optional[BaseException] = None
+        for addr in candidates:
+            s = self._pinned_socket()
+            self.cf_dials += 1
+            try:
+                await self.loop.sock_connect(s, (addr, port))
+            except asyncio.CancelledError:
+                s.close()
+                raise
+            except OSError as exc:
+                s.close()
+                last_exc = exc
+                log.debug("CF dial %s (%s:%d) failed: %r", host, addr, port, exc)
+                continue
+            try:
+                result = await self._orig_create_connection(
+                    protocol_factory, sock=s, ssl=ssl,
+                    server_hostname=server_hostname, **kwargs)
+            except BaseException as exc:
+                s.close()
+                if count and not isinstance(exc, asyncio.CancelledError):
+                    self.monitor.failure(dc, "cf %s via %s: %r" % (host, addr, exc))
+                raise
+            if count:
+                self.monitor.success(dc, "cf %s via %s" % (host, addr))
+            return result
+        if count:
+            self.monitor.failure(dc, "cf %s: %r" % (host, last_exc))
+        assert last_exc is not None
+        raise last_exc
 
     def _bind_listener(self, host: str, port: int) -> socket.socket:
         if host != LISTEN_HOST:
@@ -476,11 +630,28 @@ class DialGuard:
 # Upstream seams
 # --------------------------------------------------------------------------
 
-def disable_non_dc_network(tgp, config_mod, utils_mod) -> None:
-    """Kill every non-Telegram-DC network path of upstream v1.12.0."""
+def seed_cf_domains(config_mod, balancer_obj) -> List[str]:
+    """Seeds upstream's balancer with the CF domain list baked into the
+    pinned commit (upstream's start_cfproxy_domain_refresh would do this
+    before its GitHub loop; we kill that function, so we do it ourselves)."""
+    domains = list(config_mod.CFPROXY_DEFAULT_DOMAINS)
+    balancer_obj.update_domains_list(domains)
+    return domains
+
+
+def disable_non_dc_network(tgp, config_mod, utils_mod, balancer_obj=None) -> None:
+    """Kill every non-Telegram network path of upstream v1.12.0 that AETHONE
+    does not use: GitHub domain refresh (start + hourly), update checks and
+    the link-host probe. The CF fallback itself is governed by proxy_config
+    and DialGuard; when it is on, _run()'s refresh call re-seeds the
+    balancer from the baked list instead of touching GitHub."""
 
     def _no_refresh(*_a, **_k):
         log.info("CF domain list refresh from GitHub: disabled (AETHONE)")
+        if balancer_obj is not None and config_mod.proxy_config.fallback_cfproxy:
+            n = len(seed_cf_domains(config_mod, balancer_obj))
+            log.info("CF domain pool: %d domains baked into upstream %s (no runtime refresh)",
+                     n, UPSTREAM_COMMIT[:12])
 
     def _no_github(*_a, **_k):
         raise DialRefused(errno.EACCES, "AETHONE: GitHub access is disabled")
@@ -503,10 +674,10 @@ def configure_proxy(proxy_config, args, dc_redirects) -> None:
     proxy_config.dc_redirects = dict(dc_redirects)
     proxy_config.buffer_size = max(4, args.buf_kb) * 1024
     proxy_config.pool_size = max(0, args.pool_size)
-    proxy_config.fallback_cfproxy = False      # == --no-cfproxy (forced)
-    proxy_config.cfproxy_user_domains = []
-    proxy_config.cfproxy_worker_domains = []
-    proxy_config.cfproxy_h2_media = False      # == --no-h2 (forced)
+    proxy_config.fallback_cfproxy = not args.no_cfproxy   # CF fallback: default ON
+    proxy_config.cfproxy_user_domains = []     # never user domains (=> baked list)
+    proxy_config.cfproxy_worker_domains = []   # CF workers stay off
+    proxy_config.cfproxy_h2_media = not args.no_h2         # H2 media: default ON
     proxy_config.disable_secure = False
     proxy_config.fake_tls_domain = ""
     proxy_config.proxy_protocol = False
@@ -537,8 +708,8 @@ class Hooks:
         monitor = self.monitor
 
         async def ws_connect(host, domain, *args, **kwargs):
-            m = _KWS_RE.search(domain or "")
-            dc = int(m.group(1)) if m else 0
+            dc = dc_from_host(domain)
+            token = _IN_WS_HOOK.set(True)
             try:
                 ws = await orig_connect(host, domain, *args, **kwargs)
             except asyncio.CancelledError:
@@ -546,6 +717,8 @@ class Hooks:
             except Exception as exc:
                 monitor.failure(dc, "wss %s via %s: %r" % (domain, host, exc))
                 raise
+            finally:
+                _IN_WS_HOOK.reset(token)
             monitor.success(dc, "wss %s via %s" % (domain, host))
             return ws
 
@@ -672,7 +845,8 @@ def _setup_logging(output: Output, verbose: bool, censor_filter=None) -> None:
 def main(argv: Optional[List[str]] = None, *, output: Optional[Output] = None,
          stdin=None, setsockopt: Optional[Callable] = None,
          hard_exit: Optional[Callable[[int], None]] = None,
-         install_signals: bool = True) -> int:
+         install_signals: bool = True,
+         resolver: Optional[Callable] = None) -> int:
     """Runs the proxy; returns the exit code (the frozen exe os._exit()s it)."""
     if argv is None:
         argv = sys.argv[1:]
@@ -687,7 +861,8 @@ def main(argv: Optional[List[str]] = None, *, output: Optional[Output] = None,
     saved = (sys.stderr, sys.excepthook, threading.excepthook)
     sys.stderr = OutputTextStream(output)
     try:
-        return _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals)
+        return _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals,
+                     resolver)
     finally:
         try:
             sys.stderr.flush()
@@ -696,7 +871,8 @@ def main(argv: Optional[List[str]] = None, *, output: Optional[Output] = None,
         sys.stderr, sys.excepthook, threading.excepthook = saved
 
 
-def _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals) -> int:
+def _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals,
+          resolver=None) -> int:
     try:
         args, dc_redirects = parse_args(argv)
     except SystemExit:
@@ -715,6 +891,7 @@ def _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals)
         from proxy import tg_ws_proxy as tgp
         from proxy import config as config_mod, utils as utils_mod
         from proxy import bridge as bridge_mod, raw_websocket as raw_ws_mod
+        from proxy.balancer import balancer as balancer_obj
         from proxy.stats import stats
     except Exception as exc:
         output.event("error", code="fatal", detail="cannot load proxy core: %r" % exc)
@@ -728,7 +905,9 @@ def _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals)
     threading.excepthook = lambda a: _excepthook(a.exc_type, a.exc_value, a.exc_traceback)
 
     configure_proxy(config_mod.proxy_config, args, dc_redirects)
-    disable_non_dc_network(tgp, config_mod, utils_mod)
+    disable_non_dc_network(tgp, config_mod, utils_mod, balancer_obj)
+    cf_on = bool(config_mod.proxy_config.fallback_cfproxy)
+    cf_bases: List[str] = seed_cf_domains(config_mod, balancer_obj) if cf_on else []
 
     monitor = UpstreamMonitor(output)
     clients = ClientTracker(output)
@@ -756,14 +935,17 @@ def _main(argv, output, redactor, stdin, setsockopt, hard_exit, install_signals)
         output.event("ready", port=port, version=VERSION)
 
     guard = DialGuard(loop, pinner, allowed, monitor=monitor, ip_to_dc=ip_to_dc,
-                      on_ready=on_ready)
+                      on_ready=on_ready, cf_bases=cf_bases, resolver=resolver)
     guard.install()
 
     log.info("aethone-tgproxy %s (tg-ws-proxy %s @ %s), python %s, pid %d",
              VERSION, getattr(proxy_pkg, "__version__", "?"), UPSTREAM_COMMIT[:12],
              sys.version.split()[0], os.getpid())
-    log.info("hardening: cfproxy/h2/worker/fake-tls off, GitHub refresh off, "
-             "IPv4 DC literals only, listener %s, ifindex %d",
+    log.info("hardening: worker/fake-tls off, GitHub refresh off, IPv4 only; "
+             "dials = DC literals%s; listener %s, ifindex %d",
+             (" + CF fallback (%d baked domains, Cloudflare IPv4 ranges only, h2 media %s)"
+              % (len(cf_bases), "on" if config_mod.proxy_config.h2_enabled else "off"))
+             if cf_on else " only (CF fallback off)",
              LISTEN_HOST, pinner.ifindex)
 
     control = Control(output, pinner, request_stop, hard_exit)
