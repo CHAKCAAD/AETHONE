@@ -238,5 +238,6 @@ $sums = Get-ChildItem $Stage -Recurse -File | Where-Object { $_.Name -ne "SHA256
   $rel = $_.FullName.Substring($Stage.Length).TrimStart('\', '/').Replace('\', '/')
   "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $rel
 }
-$sums | Set-Content -Encoding ascii (Join-Path $Stage "SHA256SUMS.txt")
+# LF line endings + ASCII: `sha256sum -c` (Git Bash, CI staging) reads it as is.
+[System.IO.File]::WriteAllText((Join-Path $Stage "SHA256SUMS.txt"), (($sums -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
 Write-Host "tgproxy staged at $Stage ($($sums.Count) files); SHA256SUMS.txt written"
