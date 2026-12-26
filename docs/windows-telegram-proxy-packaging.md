@@ -172,7 +172,9 @@ about this for its own onefile tray build. What we do and recommend:
 - **Runtime network surface** is Telegram DC IPv4 literals plus, since the
   CF fallback addendum (`docs/windows-telegram-proxy.md` §2a), the
   hostnames `[kwsN[-1].]<base>` for the 20 CF domains baked into the pinned
-  commit. Those are resolved by the OS resolver (IPv4) and dialled only when
+  commit. Those are resolved by the launcher itself (the physical adapter's
+  DNS servers over pinned UDP 53, then DoH to the literal `1.1.1.1` /
+  `1.0.0.1` on 443 with SNI `cloudflare-dns.com`; A records only) and dialled only when
   the answer is inside Cloudflare's IPv4 ranges. The launcher guard refuses
   every other domain, IPv6 and any other IP. It turns off upstream's hourly
   GitHub CF-domain refresh, which v1.12.0 runs even with `--no-cfproxy`, and
