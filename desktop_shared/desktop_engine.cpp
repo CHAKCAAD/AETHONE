@@ -1377,6 +1377,26 @@ std::string BuildZeptunToml(int port, bool tcpOnly, bool socksStrict) {
     doc += "allow_app = [" + TomlString(p.psiphonBin) + ", " +
            TomlString(p.lyrebirdBin) + ", " + TomlString(p.lanternBin) +
            "]\n";
+    // TGP VPN isolation (2026-12-26) — the Telegram Proxy dials pinned to
+    // the physical NIC, and its CF-fallback resolver asks the physical
+    // adapter's DNS on UDP/TCP 53. The strict filters' port-53 block (and
+    // the IPv6 block) hit that pinned DNS: with the VPN on the CF fallback
+    // had DoH only, which Iran blocks too — total loss in TUN mode. It is
+    // NOT an allow_app: that is a HARD permit (CLEAR_ACTION_RIGHT) in a
+    // sublayer of weight 0xFFFF, above the TGP quota block's 0xFFFE, so the
+    // quota block would silently lose. soft_allow_app (AETHONE patch
+    // scripts/zeptun-windows-soft-permit.patch) is a SOFT permit of exactly
+    // this image: it passes zeptun's own blocks and nothing else, so the
+    // quota block (a hard block in its own sublayer) still wins
+    // (tgproxy::TgpWfpPermits, telegram_proxy_text_test). Present whenever
+    // the binary is bundled, enabled or not: the subsystem can be enabled
+    // while the tunnel is up (zeptun installs its filters once per session),
+    // and the image only runs while enabled.
+    const DWORD tgpAttr = GetFileAttributesW(Utf8ToWide(p.tgProxyBin).c_str());
+    if (!p.tgProxyBin.empty() && tgpAttr != INVALID_FILE_ATTRIBUTES &&
+        (tgpAttr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      doc += "soft_allow_app = [" + TomlString(p.tgProxyBin) + "]\n";
+    }
   }
   doc += "exclude = [";
   for (size_t i = 0; i < sizeof(kWarpExcludeWindows) / sizeof(kWarpExcludeWindows[0]);
