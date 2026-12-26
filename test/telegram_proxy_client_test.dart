@@ -1,7 +1,6 @@
 // Telegram Proxy (Windows) — the typed client over aethone/engine:
 // status parsing, the state chip rule, link building, the port validator,
 // and graceful failure on a runner without the methods / with {"error"}.
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:aethone/connection/telegram_proxy_client.dart';
