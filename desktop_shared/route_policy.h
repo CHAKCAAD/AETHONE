@@ -9,6 +9,11 @@
 //   * the FRONT    — the system-proxy endpoint asks per proxied request.
 //
 // Decision order (first match wins, deterministic):
+//   0. Built-in forced-direct images (Telegram Proxy, TGP): a NATIVE,
+//      non-user-editable list of exact image paths (never a bare name, never
+//      a Dart-supplied path) whose flows go DIRECT (the bypass relay, pinned
+//      to the physical NIC), whatever the user's rules say. A safety net for
+//      a sidecar that pins its own sockets anyway; touches no other app.
 //   1. Per-app tunneling (all / allow / disallow): an app kept OUT of the
 //      tunnel goes DIRECT (the Android addDisallowedApplication effect).
 //   2. Routing area: a [block] match → REFUSE; a [direct] match (country
@@ -105,13 +110,17 @@ class Policy {
                                              int defaultPort,
                                              AppMode appMode,
                                              const std::vector<std::string>& appApps,
-                                             const std::string& routesText);
+                                             const std::string& routesText,
+                                             const std::vector<std::string>& forcedDirect =
+                                                 std::vector<std::string>());
 
   Decision Decide(const FlowQuery& q) const;
 
   // True when Decide() needs FlowQuery::appPath (attribution costs a
   // table lookup on Windows — skipped when no rule reads it).
-  bool NeedsApp() const { return appMode_ != AppMode::kAll || !apps_.empty(); }
+  bool NeedsApp() const { return appMode_ != AppMode::kAll || !apps_.empty() || !forcedDirect_.empty(); }
+  // The built-in forced-direct images (canonical absolute paths).
+  const std::vector<std::string>& forcedDirect() const { return forcedDirect_; }
   bool HasDirectRules() const { return !routes_.direct.empty(); }
   bool HasBlockRules() const { return !routes_.block.empty(); }
 
@@ -145,6 +154,7 @@ class Policy {
   std::vector<std::pair<Rule, std::string>> rejected_;
   AppMode appMode_ = AppMode::kAll;
   std::vector<std::string> appApps_;  // canonical
+  std::vector<std::string> forcedDirect_;  // canonical ABSOLUTE paths only
   RouteRules routes_;
 
   Decision Resolve(const Rule& r) const;

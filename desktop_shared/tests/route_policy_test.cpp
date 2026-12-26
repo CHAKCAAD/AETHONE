@@ -312,6 +312,76 @@ int main() {
     Clear();
   }
 
+  // ---- TGP: the built-in forced-direct images (evaluated FIRST) ----
+  {
+    const std::string tgp = "C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe";
+    const std::string tgpLow = "c:\\program files\\aethone\\tgproxy\\aethone-tgproxy.exe";
+    const std::string tg = "c:\\program files\\telegram desktop\\telegram.exe";
+    const std::string routes = "[block]\n1.1.1.1\n[direct]\n";
+    // every user rule that would catch the proxy: an app rule to a tunnel, a
+    // [block] on its destination, per-app "allow" mode not listing it
+    const std::vector<std::string> rules = {R("1", "app", tgpLow, "warp"), R("2", "app", "aethone-tgproxy.exe", "warp"),
+                                            R("3", "cidr", "1.1.1.0/24", "warp"), R("4", "app", tg, "warp")};
+    auto p = Policy::Build(Doc(rules), 1819, AppMode::kAllow, {"telegram.exe"}, routes, {tgp, "", "bare.exe", tgp});
+    CHECK(p->forcedDirect().size() == 1 && p->forcedDirect()[0] == tgpLow);
+    CHECK(p->NeedsApp());
+    const Decision d = p->Decide(App(tgpLow));
+    CHECK(d.kind == Decision::Kind::kDirect && std::string(d.reason) == "forced-direct");
+    // name / CIDR destinations as well
+    FlowQuery qn = Name("kws2.web.telegram.org");
+    qn.appPath = tgpLow;
+    CHECK(p->Decide(qn).kind == Decision::Kind::kDirect);
+    // a forced-direct flow goes to the relay route, or is rejected without one
+    Layout withRelay;
+    withRelay.tunnels = 2;
+    withRelay.relay = true;
+    CHECK(ZeptunAnswer(d, withRelay, false) == 17);
+    CHECK(ZeptunAnswer(d, Layout{}, false) == kRouteReject);
+    // the SAME rules decide every other app exactly as without the list
+    auto base = Policy::Build(Doc(rules), 1819, AppMode::kAllow, {"telegram.exe"}, routes);
+    for (const std::string& other : {tg, std::string("c:\\games\\steam.exe"),
+                                     std::string("c:\\elsewhere\\aethone-tgproxy.exe"), std::string("")}) {
+      const Decision a = p->Decide(App(other));
+      const Decision b = base->Decide(App(other));
+      CHECK(a.kind == b.kind && a.tunnel == b.tunnel && std::string(a.reason) == std::string(b.reason));
+      CHECK(std::string(a.reason) != "forced-direct");
+    }
+    // a same-named binary elsewhere is NOT forced direct (exact path only)
+    CHECK(std::string(p->Decide(App("c:\\elsewhere\\aethone-tgproxy.exe")).reason) != "forced-direct");
+    // an unattributed flow is never forced direct
+    CHECK(std::string(p->Decide(Ip({1, 1, 1, 1})).reason) != "forced-direct");
+    // bare names / relative paths are refused for the list
+    auto q = Policy::Build("", 1819, AppMode::kAll, {}, "", {"aethone-tgproxy.exe", "tgproxy\\aethone-tgproxy.exe"});
+    CHECK(q->forcedDirect().empty() && !q->NeedsApp());
+    // without the list nothing changes (default argument)
+    CHECK(base->forcedDirect().empty());
+
+    // live: SetForcedDirect rebuilds the installed policy at once, keeps the
+    // user's config, survives Clear() and applies to the next Install
+    RoutingConfig cfg;
+    cfg.defaultPort = 1819;
+    cfg.hybridJson = Doc(rules);
+    Install(cfg);
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kTunnel);
+    SetForcedDirect({tgp});
+    CHECK(ForcedDirect().size() == 1);
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kDirect);
+    CHECK(Current()->Decide(App(tg)).kind == Decision::Kind::kTunnel && Current()->Decide(App(tg)).tunnel == 1);
+    CHECK(UpdateHybrid(Doc(rules)).empty());
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kDirect);
+    UpdateRoutes("[block]\n1.1.1.1\n");
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kDirect);
+    Clear();
+    CHECK(!Current());
+    SetForcedDirect({tgp});  // no live policy: remembered only
+    Install(cfg);
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kDirect);
+    SetForcedDirect({});
+    CHECK(Current()->Decide(App(tgpLow)).kind == Decision::Kind::kTunnel);
+    CHECK(!Current()->forcedDirect().size());
+    Clear();
+  }
+
   if (g_fail == 0) std::printf("route_policy: %d checks, all passed\n", g_checks);
   return g_fail == 0 ? 0 : 1;
 }
