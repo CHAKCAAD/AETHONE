@@ -93,7 +93,11 @@ CLOUDFLARE_IPV4_RANGES = tuple(ipaddress.ip_network(n) for n in (
     "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
     "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
 ))
-CF_PORTS = frozenset((80, 443))   # upstream CF WS uses 443 (TLS) or 80 (no TLS)
+CF_PORTS = frozenset((80, 443))
+# zeptun's fake-ip pool: with the AETHONE VPN (TUN) up, Windows' resolver
+# answers every name from it. Such an answer is refused like any non-CF one;
+# it only gets its own log reason (CF fallback needs the VPN off).
+FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")   # upstream CF WS uses 443 (TLS) or 80 (no TLS)
 
 # Set while a dial runs inside the RawWebSocket.connect hook, which reports
 # the WS handshake outcome itself; DialGuard then does not double-count.
@@ -106,6 +110,18 @@ def is_cloudflare_ipv4(ip) -> bool:
     except ValueError:
         return False
     return ip.version == 4 and any(ip in net for net in CLOUDFLARE_IPV4_RANGES)
+
+
+def _answer_reason(addr) -> str:
+    try:
+        ip = ipaddress.ip_address(str(addr))
+    except ValueError:
+        return "not an IP address"
+    if ip.version != 4:
+        return "IPv6 upstream is disabled"
+    if ip in FAKE_IP_RANGE:
+        return "fake-ip answer (the VPN's TUN DNS is active; CF fallback needs real DNS)"
+    return "not inside Cloudflare's IPv4 ranges (poisoned/hijacked DNS?)"
 
 
 def cf_host_pattern(bases: Iterable[str]) -> Optional[re.Pattern]:
@@ -545,8 +561,7 @@ class DialGuard:
         for a in answers or ():
             if not is_cloudflare_ipv4(a):
                 self.cf_rejected_answers += 1
-                log.warning("refused CF answer %s for %s: not inside Cloudflare's "
-                            "IPv4 ranges (poisoned/hijacked DNS?)", a, host)
+                log.warning("refused CF answer %s for %s: %s", a, host, _answer_reason(a))
                 continue
             if a not in candidates:
                 candidates.append(a)

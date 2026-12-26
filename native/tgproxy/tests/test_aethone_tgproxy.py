@@ -453,6 +453,15 @@ class TestDialGuardCf(unittest.TestCase):
         self.assertEqual(self.guard.cf_rejected_answers, 1)
         self.assertEqual(self.monitor.state, "failing")
 
+    def test_fake_ip_answer_refused_with_reason(self):
+        host = "kws2." + self.BASE
+        self.answers[host] = ["198.18.0.7"]
+        with self.assertLogs("aethone-tgp", "WARNING") as cm:
+            with self.assertRaises(L.DialRefused):
+                self.dial(host)
+        self.assertTrue(any("fake-ip answer" in m for m in cm.output), cm.output)
+        self.assertEqual(self.log, [])
+
     def test_mixed_answers_only_cloudflare_dialled_in_order(self):
         host = "kws4." + self.BASE
         self.answers[host] = ["10.10.34.35", "104.16.1.1", "2606:4700::1", "104.16.1.1", "172.64.2.2"]
@@ -782,6 +791,7 @@ class TestInProcessRun(unittest.TestCase):
             self.assertIn(host[len("kws1."):], bases)
             self.assertIn(p, (80, 443))
         self.assertIn("refused CF answer 10.10.34.35", text)
+        self.assertIn("poisoned/hijacked DNS", text)
         self.assertIn("no Cloudflare IPv4 address", text)
         self.assertIn("TCP fallback to 127.0.0.1:443", text)
         # no socket was opened for a poisoned answer: the only pinned dial is TCP fallback
