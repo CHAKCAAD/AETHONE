@@ -889,12 +889,16 @@ jobs:
 
       - name: Vault androidTest (real AndroidKeyStore) + .da install chain N -> N+1
         run: |
-          set -uo pipefail
+          # Every row decides on its own and the step fails at the end on any FAIL:
+          # NO errexit here (the runner's default `bash -e` killed run 52003469289
+          # on a SIGPIPE inside `dumpsys | grep -m1` after E1-E5 had passed).
+          set +e
+          set -u
           export PATH="$SDK_ROOT/platform-tools:$PATH"
           mkdir -p emu-evidence; EV=emu-evidence/report.txt; : > "$EV"
           fail=0
           row() { echo "$1 | $2 | $3" | tee -a "$EV"; [ "$2" = PASS ] || fail=1; }
-          dumpv() { adb shell dumpsys package "$PKG" | tr -d '\r' | grep -m1 -oE "$1=[^ ]+( [0-9:]+)?" | sed "s/^$1=//"; }
+          dumpv() { adb shell dumpsys package "$PKG" > /tmp/pkgdump.txt 2>&1; tr -d '\r' < /tmp/pkgdump.txt | grep -oE "$1=[^ ]+( [0-9:]+)?" | head -n 1 | sed "s/^$1=//"; }
           instr() { adb shell am instrument -w -e class "$1" "$RUNNER" 2>&1 | tr -d '\r' | tee "emu-evidence/instr-$(echo "$1" | tr '#.' '__').txt"; }
           echo "run_id=${GITHUB_RUN_ID} sha=${GITHUB_SHA} N=${VC_N} N1=${VC_N1} package=${PKG} key=per-runner AGP debug key (no secrets)" | tee -a "$EV"
           out="$(adb install "emu/app-${VC_N}.apk" 2>&1)"; echo "$out"
