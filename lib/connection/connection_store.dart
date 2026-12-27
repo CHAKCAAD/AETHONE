@@ -817,6 +817,11 @@ class ConnectionStore extends ChangeNotifier
     if (c.handshakeViaMode != HandshakeViaMode.country) {
       return MasqueWheelLock.needsCountryMode;
     }
+    // Owner round (2026-12-27): IPv6-only drops `--handshake-via`
+    // ([AetherArguments.handshakeViaValue]; core handoff.rs Ipv6Only), so
+    // the exit stays on the direct line — lock the wheel instead of showing
+    // a country that is never applied.
+    if (c.ipVersion == IpVersion.v6) return MasqueWheelLock.needsIpv4;
     return MasqueWheelLock.none;
   }
 

@@ -48,6 +48,31 @@ Future<void> _surface(WidgetTester tester) async {
 
 void main() {
   group('MASQUE home wheel = handshake-via country', () {
+    test('locked in IPv6-only mode (core refuses handshake-via with -6)', () {
+      final store = ConnectionStore(engine: _Engine());
+      store.updateCore((c) {
+        c.h2Transport = false;
+        c.handshakeViaMode = HandshakeViaMode.country;
+      });
+      expect(store.masqueWheelLock, MasqueWheelLock.none);
+      expect(store.wheelSelectable, isTrue);
+
+      store.updateCore((c) => c.ipVersion = IpVersion.v6);
+      expect(store.masqueWheelLock, MasqueWheelLock.needsIpv4);
+      expect(store.wheelSelectable, isFalse);
+      expect(store.wheelAllowedCodes, isNot(store.handshakeCountryCodes));
+      final before = store.coreSettings.handshakeViaCountry;
+      store.selectLocation(before == 'us' ? 'de' : 'us');
+      expect(store.coreSettings.handshakeViaCountry, before);
+
+      store.selectProtocol(ProtocolId.mim);
+      expect(store.wheelSelectable, isFalse);
+
+      store.updateCore((c) => c.ipVersion = IpVersion.v4);
+      expect(store.masqueWheelLock, MasqueWheelLock.none);
+      expect(store.wheelSelectable, isTrue);
+    });
+
     test('locked on HTTP/2, and on HTTP/3 unless the mode is country', () {
       final store = ConnectionStore(engine: _Engine());
       expect(store.selectedProtocol, ProtocolId.masque);

@@ -123,7 +123,10 @@ Nat64Exit? nat64ExitFromCode(String code) {
 
 /// Aether 2.5.0 — why the home location wheel is locked for MASQUE (it
 /// picks the `--handshake-via` region: HTTP/3 + the «country» mode only).
-enum MasqueWheelLock { none, needsHttp3, needsCountryMode }
+/// [needsIpv4]: the core refuses `--handshake-via` with `-6` (handoff.rs
+/// check_setting HandoffError::Ipv6Only), so the adapter drops it in
+/// IPv6-only mode and the wheel must not offer a country it cannot honour.
+enum MasqueWheelLock { none, needsHttp3, needsCountryMode, needsIpv4 }
 
 /// Aether 2.5.0 — `--handshake-via` (handoff.rs parse): off, a two-letter
 /// region (Psiphon starts there for the HTTP/3 handshake, then QUIC
