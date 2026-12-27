@@ -49,6 +49,10 @@ Map<String, Object?> _status({
   String lastError = '',
   int port = 1443,
   int? configPort = 1443,
+  int up = 0,
+  int down = 0,
+  int pid = 77,
+  int ifIndex = 12,
 }) =>
     {
       'enabled': enabled,
@@ -57,15 +61,15 @@ Map<String, Object?> _status({
       'configPort': ?configPort,
       'link': '',
       'linkHttps': '',
-      'pid': 77,
+      'pid': pid,
       'lastError': lastError,
       'lastLine': 'ws pool ready',
       'upstream': upstream,
       'client': client,
-      'statsUp': 3 * _mb,
-      'statsDown': 9 * _mb,
+      'statsUp': up,
+      'statsDown': down,
       'restarts': 2,
-      'ifIndex': 12,
+      'ifIndex': ifIndex,
       'quotaBlocked': quotaBlocked,
       'appId': _tgp,
       'version': '1.12.0+aethone.1',
@@ -356,9 +360,12 @@ void main() {
       'off': (_status(enabled: false, state: 'off'), en.tgpChipOff, en.tgpActTurnOn, false),
       'starting': (_status(state: 'starting'), en.tgpChipStarting, null, true),
       'running, waiting for Telegram': (_status(), en.tgpChipRunning, en.tgpOpenTelegram, true),
-      'Telegram connected': (_status(client: 'connected'), en.tgpChipConnected, null, true),
-      'servers unreachable': (_status(client: 'connected', upstream: 'failing'), en.tgpChipUpstream, en.tgpActRestart, true),
-      'degraded': (_status(state: 'degraded'), en.tgpChipUpstream, en.tgpActRestart, true),
+      // one snapshot proves no traffic: Telegram attached = checking, a
+      // failing flag just seen = checking (never «connected» / «unreachable»)
+      'Telegram attached, nothing proven yet': (_status(client: 'connected', down: 9 * _mb), en.tgpChipChecking, null, true),
+      'upstream just started failing': (_status(client: 'connected', upstream: 'failing'), en.tgpChipChecking, null, true),
+      'native degraded, just seen': (_status(state: 'degraded'), en.tgpChipChecking, null, true),
+      'used earlier in this run, quiet now': (_status(down: 9 * _mb), en.tgpChipQuiet, null, true),
       'blocked by the data limit': (_status(state: 'blocked', quotaBlocked: true), en.tgpChipBlocked, en.tgpActRaiseLimit, true),
       'port conflict': (_status(state: 'port-conflict', lastError: 'bind failed'), en.tgpChipPortConflict, en.tgpActChangePort, true),
       'crashed': (_status(state: 'crashed'), en.tgpChipCrashed, en.tgpActRestart, true),
@@ -392,15 +399,25 @@ void main() {
       }
     });
 
-    test('the primary action rule', () {
-      TgpHeroAction? a(Map<String, Object?> m) => tgpHeroActionFor(TgProxyStatus(m));
-      expect(a(_status(enabled: false, state: 'off')), TgpHeroAction.turnOn);
-      expect(a(_status()), TgpHeroAction.openTelegram);
-      expect(a(_status(client: 'connected')), isNull);
-      expect(a(_status(state: 'port-conflict')), TgpHeroAction.changePort);
-      expect(a(_status(state: 'blocked', quotaBlocked: true)), TgpHeroAction.raiseLimit);
-      expect(a(_status(state: 'crashed')), TgpHeroAction.restart);
-      expect(a(_status(state: 'missing-binary')), TgpHeroAction.viewLog);
+    test('the primary action rule: one per state, none while it resolves itself', () {
+      final want = {
+        TgProxyChip.off: TgpHeroAction.turnOn,
+        TgProxyChip.starting: null,
+        TgProxyChip.checking: null,
+        TgProxyChip.reconnecting: null,
+        TgProxyChip.proxyRunning: TgpHeroAction.openTelegram,
+        TgProxyChip.quiet: null,
+        TgProxyChip.telegramConnected: null,
+        TgProxyChip.degraded: TgpHeroAction.restart,
+        TgProxyChip.upstreamFailing: TgpHeroAction.restart,
+        TgProxyChip.blockedByLimit: TgpHeroAction.raiseLimit,
+        TgProxyChip.portConflict: TgpHeroAction.changePort,
+        TgProxyChip.crashed: TgpHeroAction.restart,
+        TgProxyChip.missingBinary: TgpHeroAction.viewLog,
+        TgProxyChip.unknown: TgpHeroAction.refresh,
+      };
+      expect(want.keys.toSet(), TgProxyChip.values.toSet());
+      want.forEach((c, a) => expect(tgpHeroActionFor(c), a, reason: '$c'));
     });
   });
 
@@ -483,10 +500,184 @@ void main() {
 
   testWidgets('a live onTgProxyState event moves the hero', (t) async {
     await pumpPage(t);
-    TelegramProxyClient.deliverPlatformEvent(_status(client: 'connected'));
+    TelegramProxyClient.deliverPlatformEvent(_status(state: 'crashed'));
     await settle(t, 6);
-    expect(text(t, 'tgp-chip'), 'Telegram connected');
-    expect(find.byKey(const ValueKey('tgp-primary')), findsNothing);
+    expect(text(t, 'tgp-chip'), en.tgpChipCrashed);
+    expect(find.descendant(of: find.byKey(const ValueKey('tgp-primary')), matching: find.text(en.tgpActRestart)), findsOneWidget);
+  });
+
+  // ---- hero: states derived from traffic (events + stats over time) -------------
+
+  group('hero from traffic', () {
+    final t0 = DateTime(2026, 12, 26, 12);
+    late DateTime clock;
+
+    /// One launcher status at [sec] seconds (an onTgProxyState event).
+    Future<void> at(WidgetTester t, num sec, Map<String, Object?> m) async {
+      clock = t0.add(Duration(milliseconds: (sec * 1000).round()));
+      status = m;
+      TelegramProxyClient.deliverPlatformEvent(m);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+    }
+
+    Future<void> start(WidgetTester t, Map<String, Object?> first, {String locale = 'en', double width = 402}) async {
+      clock = t0;
+      status = first;
+      await pumpPage(t, clock: () => clock, locale: locale, width: width);
+    }
+
+    String chip(WidgetTester t) => text(t, 'tgp-chip');
+    Finder primaryText(String s) => find.descendant(of: find.byKey(const ValueKey('tgp-primary')), matching: find.text(s));
+
+    testWidgets('working: bytes from Telegram = connected with a live rate; flapping client events never move it', (t) async {
+      await start(t, _status(client: 'connected'));
+      expect(chip(t), en.tgpChipChecking);
+      await at(t, 10, _status(client: 'connected', down: 500 * 1024, up: 50 * 1024));
+      expect(chip(t), en.tgpChipConnected);
+      expect(find.byKey(const ValueKey('tgp-primary')), findsNothing);
+      expect(text(t, 'tgp-hero-rate'), contains('50.0 KB'));
+      expect(text(t, 'tgp-hero-rate'), contains('5.0 KB'));
+      expect(text(t, 'tgp-hero-updated'), en.tgpUpdatedNow);
+      // Telegram Desktop's short-lived connections: idle / connected every second
+      final seen = <String>{};
+      // (the counters move on the launcher's 10-s stats tick only)
+      var down = 500 * 1024;
+      for (var sec = 11; sec <= 30; sec++) {
+        if (sec % 10 == 0) down += 300 * 1024;
+        await at(t, sec, _status(client: sec.isEven ? 'connected' : 'idle', down: down, up: 50 * 1024));
+        seen.add(chip(t));
+      }
+      expect(seen, {en.tgpChipConnected});
+      // 26 s without a byte (Telegram idle on its connection): quiet
+      await at(t, 56, _status(client: 'connected', down: down, up: 50 * 1024));
+      expect(chip(t), en.tgpChipQuiet);
+      expect(find.byKey(const ValueKey('tgp-hero-rate')), findsNothing);
+    });
+
+    testWidgets('servers unreachable: flapping clients, zero bytes → checking, then unreachable with a network hint and Restart', (t) async {
+      await start(t, _status(client: 'connected'));
+      final seen = <String>[];
+      for (var sec = 1; sec <= 25; sec++) {
+        await at(t, sec, _status(client: sec.isEven ? 'connected' : 'idle'));
+        if (seen.isEmpty || seen.last != chip(t)) seen.add(chip(t));
+      }
+      expect(seen, [en.tgpChipChecking, en.tgpChipUpstream]);
+      expect(text(t, 'tgp-hero-desc'), en.tgpDescUpstream);
+      expect(en.tgpDescUpstream, contains('check your network'));
+      await tap(t, find.byKey(const ValueKey('tgp-primary')));
+      expect(calls.where((c) => c.method == 'tgProxyRestart').length, 1);
+    });
+
+    testWidgets('the upstream flag failing for long: unreachable; bytes again: back to working', (t) async {
+      await start(t, _status(upstream: 'failing'));
+      expect(chip(t), en.tgpChipChecking);
+      await at(t, 13, _status(upstream: 'failing'));
+      expect(chip(t), en.tgpChipUpstream);
+      expect(primaryText(en.tgpActRestart), findsOneWidget);
+      await at(t, 20, _status(down: 4096));
+      expect(chip(t), en.tgpChipDegraded);
+      await at(t, 30, _status(down: 9000));
+      expect(chip(t), en.tgpChipConnected);
+    });
+
+    testWidgets('degraded: traffic while some DCs fail — one Restart action', (t) async {
+      await start(t, _status());
+      await at(t, 10, _status(down: 70000, upstream: 'failing'));
+      expect(chip(t), en.tgpChipDegraded);
+      expect(text(t, 'tgp-hero-desc'), en.tgpDescDegraded);
+      expect(primaryText(en.tgpActRestart), findsOneWidget);
+    });
+
+    testWidgets('a VPN switch: reconnecting (no action, «Checking…»), never unreachable; then working', (t) async {
+      await start(t, _status());
+      await at(t, 10, _status(down: 70000));
+      expect(chip(t), en.tgpChipConnected);
+      for (var sec = 11; sec <= 24; sec++) {
+        await at(t, sec, _status(down: 70000, ifIndex: 31, upstream: sec < 20 ? 'failing' : 'ok', client: sec.isEven ? 'connected' : 'idle'));
+        expect(chip(t), en.tgpChipReconnecting, reason: '$sec s');
+      }
+      expect(find.byKey(const ValueKey('tgp-primary')), findsNothing);
+      expect(text(t, 'tgp-hero-updated'), en.tgpCheckingNow);
+      expect(find.byKey(const ValueKey('tgp-hero-spinner')), findsOneWidget);
+      await at(t, 30, _status(down: 99000, ifIndex: 31));
+      expect(chip(t), en.tgpChipDegraded);
+      await at(t, 40, _status(down: 140000, ifIndex: 31));
+      expect(chip(t), en.tgpChipConnected);
+    });
+
+    testWidgets('the live region announces state changes only, not every client flip', (t) async {
+      final h = t.ensureSemantics();
+      await start(t, _status());
+      await at(t, 10, _status(down: 70000));
+      final labels = <String>{};
+      for (var sec = 11; sec <= 20; sec++) {
+        await at(t, sec, _status(down: 70000 + sec * 1000, client: sec.isEven ? 'connected' : 'idle'));
+        final node = t.getSemantics(find.bySemanticsLabel(RegExp('^Telegram Proxy: ')));
+        expect(node.flagsCollection.isLiveRegion, isTrue);
+        labels.add(node.label);
+      }
+      expect(labels, {'Telegram Proxy: ${en.tgpChipConnected}'});
+      // the rate and «updated» lines are not part of the announcement
+      expect(labels.single.contains('KB'), isFalse);
+      h.dispose();
+    });
+
+    for (final l in ['en', 'fa', 'ru', 'zh', 'tk']) {
+      testWidgets('$l · 320 px: working / unreachable / reconnecting / degraded fit', (t) async {
+        await start(t, _status(), locale: l, width: 320);
+        await at(t, 10, _status(down: 7 * _mb, up: _mb, upstream: 'failing'));
+        await at(t, 11, _status(down: 7 * _mb + 1, up: _mb));
+        expect(t.takeException(), isNull);
+        await at(t, 12, _status(down: 7 * _mb + 1, up: _mb, ifIndex: 40));
+        expect(t.takeException(), isNull);
+        for (var sec = 40; sec <= 70; sec++) {
+          await at(t, sec, _status(down: 7 * _mb + 1, up: _mb, ifIndex: 40, upstream: 'failing'));
+        }
+        expect(text(t, 'tgp-chip'), AppStrings.forLocale(l).tgpChipUpstream);
+        expect(t.takeException(), isNull);
+      });
+    }
+  });
+
+  testWidgets('the poll skips its tick while another page covers this one', (t) async {
+    t.view.physicalSize = const Size(402, 4000);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.reset);
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      locale: const Locale('en'),
+      supportedLocales: AethoneApp.supportedLocales,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: TelegramProxySettingsPage(
+        store: ConnectionStore(engine: _Engine()),
+        client: TelegramProxyClient(channel: _ch, supportedOverride: true),
+        sdm: SdmWinClient(channel: _ch, supportedOverride: true),
+        autoStart: AutoStartController(backend: _FakeAutoStart(), supportedOverride: true),
+        portBusy: (_) async => false,
+        pollEvery: const Duration(seconds: 1),
+      ),
+    ));
+    await settle(t);
+    int polls() => calls.where((c) => c.method == 'tgProxyStatus').length;
+    await t.pump(const Duration(seconds: 3));
+    final visible = polls();
+    expect(visible, greaterThanOrEqualTo(3));
+    nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('other'))));
+    await t.pumpAndSettle();
+    final covered = polls();
+    await t.pump(const Duration(seconds: 5));
+    expect(polls(), covered);
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 2));
+    expect(polls(), greaterThan(covered));
+    await t.pumpWidget(const SizedBox());
   });
 
   // ---- loading / errors -------------------------------------------------------
@@ -696,6 +887,7 @@ void main() {
   // ---- advanced ---------------------------------------------------------------------
 
   testWidgets('Advanced is folded; it opens with diagnostics, restart and the log', (t) async {
+    status = _status(up: 3 * _mb, down: 9 * _mb);
     await pumpPage(t);
     expect(find.byKey(const ValueKey('tgp-advanced')), findsNothing);
     expect(calls.where((c) => c.method == 'tgProxyReadLog'), isEmpty);

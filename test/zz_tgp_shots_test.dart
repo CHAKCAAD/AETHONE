@@ -73,7 +73,11 @@ void main() {
     bool advanced = false,
     double width = 402,
     double height = 2600,
+    // later onTgProxyState events: (seconds after the first status, map)
+    List<(int, Map<String, Object?>)> then = const [],
   }) async {
+    final t0 = DateTime(2026, 12, 26, 12);
+    var clock = t0;
     final pal = AethThemeSync.palette;
     final wasLight = AethThemeSync.light;
     AethThemeSync.palette = light ? AethPal.light : AethPal.night;
@@ -162,11 +166,21 @@ void main() {
           sdm: SdmWinClient(channel: _ch, supportedOverride: true),
           autoStart: AutoStartController(backend: _Auto(), supportedOverride: true),
           portBusy: (_) async => false,
+          clock: () => clock,
           pollEvery: null,
         ),
       ),
     ));
     for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    for (final e in then) {
+      clock = t0.add(Duration(seconds: e.$1));
+      TelegramProxyClient.deliverPlatformEvent(e.$2);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    for (var i = 0; i < 20; i++) {
       await t.pump(const Duration(milliseconds: 50));
     }
     if (advanced) {
@@ -190,7 +204,15 @@ void main() {
     print('SAVED $dir/$name.png');
   }
 
-  Map<String, Object?> st(String state, {String client = 'idle', bool enabled = true, bool quota = false, String lastError = ''}) => {
+  Map<String, Object?> st(String state,
+          {String client = 'idle',
+          bool enabled = true,
+          bool quota = false,
+          String lastError = '',
+          String upstream = 'ok',
+          int? up,
+          int? down}) =>
+      {
         'enabled': enabled,
         'state': state,
         'port': 1443,
@@ -198,10 +220,10 @@ void main() {
         'pid': 4120,
         'lastError': lastError,
         'lastLine': 'ws pool ready (4 connections)',
-        'upstream': 'ok',
+        'upstream': upstream,
         'client': client,
-        'statsUp': 41 * _mb,
-        'statsDown': 183 * _mb,
+        'statsUp': up ?? 41 * _mb,
+        'statsDown': down ?? 183 * _mb,
         'restarts': 1,
         'quotaBlocked': quota,
         'appId': _tgp,
@@ -209,11 +231,39 @@ void main() {
       };
 
   testWidgets('en light — waiting for Telegram', (t) async {
-    await shot(t, 'tgp-en-light', status: st('running'), light: true);
+    await shot(t, 'tgp-en-light', status: st('running', up: 0, down: 0), light: true);
   }, skip: skip != null);
 
-  testWidgets('fa dark — Telegram connected', (t) async {
-    await shot(t, 'tgp-fa-dark', status: st('running', client: 'connected'), locale: 'fa');
+  testWidgets('fa dark — working (bytes moving)', (t) async {
+    await shot(t, 'tgp-fa-dark', status: st('running', client: 'connected'), locale: 'fa', then: [
+      (10, st('running', client: 'idle', down: 183 * _mb + 2400 * 1024, up: 41 * _mb + 180 * 1024)),
+    ]);
+  }, skip: skip != null);
+
+  // hero states (status-hero): working · unreachable · idle
+  testWidgets('hero — working (en dark)', (t) async {
+    await shot(t, 'tgp-hero-working', status: st('running', client: 'connected'), height: 900, then: [
+      (10, st('running', client: 'idle', down: 183 * _mb + 2400 * 1024, up: 41 * _mb + 180 * 1024)),
+      (11, st('running', client: 'connected', down: 183 * _mb + 2400 * 1024, up: 41 * _mb + 180 * 1024)),
+    ]);
+  }, skip: skip != null);
+
+  testWidgets('hero — servers unreachable (en dark)', (t) async {
+    await shot(t, 'tgp-hero-unreachable', status: st('running', client: 'connected', up: 0, down: 0), height: 900, then: [
+      for (var sec = 1; sec <= 24; sec++)
+        (sec, st('running', client: sec.isEven ? 'connected' : 'idle', upstream: sec >= 6 ? 'failing' : 'ok', up: 0, down: 0)),
+    ]);
+  }, skip: skip != null);
+
+  testWidgets('hero — servers unreachable (fa light, 320 px)', (t) async {
+    await shot(t, 'tgp-hero-unreachable-fa-320', status: st('running', client: 'connected', up: 0, down: 0), locale: 'fa', light: true, width: 320, height: 1000, then: [
+      for (var sec = 1; sec <= 24; sec++)
+        (sec, st('running', client: sec.isEven ? 'connected' : 'idle', upstream: 'failing', up: 0, down: 0)),
+    ]);
+  }, skip: skip != null);
+
+  testWidgets('hero — idle, waiting for Telegram (en dark)', (t) async {
+    await shot(t, 'tgp-hero-idle', status: st('running', up: 0, down: 0), height: 900);
   }, skip: skip != null);
 
   testWidgets('port conflict (en dark)', (t) async {

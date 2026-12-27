@@ -116,6 +116,23 @@ extension TelegramProxyStrings on AppStrings {
   String tgpDescPortConflict(int port) => _tgp('tgpDescPortConflict').replaceAll('{port}', '$port');
   String get tgpDescCrashed => _tgp('tgpDescCrashed');
   String get tgpDescUnknown => _tgp('tgpDescUnknown');
+
+  // the hero's traffic-based states (TgProxyHealth)
+  String get tgpChipChecking => _tgp('tgpChipChecking');
+  String get tgpChipDegraded => _tgp('tgpChipDegraded');
+  String get tgpChipReconnecting => _tgp('tgpChipReconnecting');
+  String get tgpChipQuiet => _tgp('tgpChipQuiet');
+  String get tgpDescChecking => _tgp('tgpDescChecking');
+  String get tgpDescDegraded => _tgp('tgpDescDegraded');
+  String get tgpDescReconnecting => _tgp('tgpDescReconnecting');
+  String get tgpDescQuiet => _tgp('tgpDescQuiet');
+
+  /// «Down 12 KB/s · Up 3 KB/s» (figures already formatted)
+  String tgpRateLine(String down, String up) => _tgp('tgpRateLine').replaceAll('{down}', down).replaceAll('{up}', up);
+  String get tgpUpdatedNow => _tgp('tgpUpdatedNow');
+  String tgpUpdatedSec(int n) => _tgp('tgpUpdatedSec').replaceAll('{n}', '$n');
+  String tgpUpdatedMin(int n) => _tgp('tgpUpdatedMin').replaceAll('{n}', '$n');
+  String get tgpCheckingNow => _tgp('tgpCheckingNow');
   String get tgpActTurnOn => _tgp('tgpActTurnOn');
   String get tgpActRestart => _tgp('tgpActRestart');
   String get tgpActChangePort => _tgp('tgpActChangePort');
@@ -276,7 +293,7 @@ const Map<String, String> _telegramProxyFa = {
   'tgpDescStarting': 'پروکسی محلی در حال آماده شدن است. چند ثانیه طول می‌کشد.',
   'tgpDescWaiting': 'پروکسی روشن است. یک بار آن را به تلگرام اضافه کنید تا از این به بعد از آن استفاده کند.',
   'tgpDescConnected': 'تلگرام دسکتاپ از پروکسی استفاده می‌کند. کار دیگری لازم نیست.',
-  'tgpDescUpstream': 'پروکسی محلی کار می‌کند ولی سرورهای تلگرام پاسخ نمی‌دهند. خودش دوباره تلاش می‌کند؛ راه‌اندازی دوباره هم می‌تواند کمک کند.',
+  'tgpDescUpstream': 'سرورهای تلگرام در دسترس نیستند — اتصال شبکه را بررسی کنید. پروکسی محلی روشن است ولی هیچ پاسخی از تلگرام نمی‌رسد. خودش دوباره تلاش می‌کند؛ وقتی شبکه برگشت، راه‌اندازی دوباره کمک می‌کند.',
   'tgpDescBlocked': 'پروکسی به سقف مصرفش رسیده و متوقف شده است. با پایان دوره دوباره روشن می‌شود — یا همین حالا سقف را بالا ببرید.',
   'tgpDescPortConflict': 'برنامهٔ دیگری از پورت {port} استفاده می‌کند و پروکسی نمی‌تواند شروع شود. پورت دیگری انتخاب کنید یا آن برنامه را ببندید.',
   'tgpDescCrashed': 'پروکسی ناگهان متوقف شد. ایتن خودکار دوباره راهش می‌اندازد.',
@@ -335,6 +352,19 @@ const Map<String, String> _telegramProxyFa = {
   'tgpPeriodCUSTOM': 'سفارشی',
   'tgpRuleBLOCK': 'مسدود',
   'tgpRuleNOTIFY': 'هشدار',
+  'tgpChipChecking': 'در حال بررسی اتصال…',
+  'tgpChipDegraded': 'کار می‌کند — برخی سرورهای تلگرام در دسترس نیستند',
+  'tgpChipReconnecting': 'در حال اتصال دوباره…',
+  'tgpChipQuiet': 'پروکسی روشن — فعلاً ترافیکی نیست',
+  'tgpDescChecking': 'تلگرام دارد از طریق پروکسی وصل می‌شود. در حال بررسی پاسخ سرورهای آن…',
+  'tgpDescDegraded': 'تلگرام کار می‌کند ولی برخی از سرورهایش پاسخ نمی‌دهند؛ ممکن است بعضی گفتگوها یا رسانه‌ها کند باز شوند. اگر ادامه داشت، پروکسی را دوباره راه بیندازید.',
+  'tgpDescReconnecting': 'اتصال عوض شد (شبکه، VPN یا راه‌اندازی دوبارهٔ پروکسی). پروکسی دارد دوباره به تلگرام وصل می‌شود — معمولاً چند ثانیه طول می‌کشد.',
+  'tgpDescQuiet': 'تلگرام از پروکسی استفاده کرده است و فعلاً چیزی رد و بدل نمی‌شود. هر وقت تلگرام نیاز داشته باشد، پیام‌ها از همین مسیر می‌روند.',
+  'tgpRateLine': 'دریافت {down}/ثانیه · ارسال {up}/ثانیه',
+  'tgpUpdatedNow': 'همین حالا به‌روز شد',
+  'tgpUpdatedSec': '{n} ثانیه پیش به‌روز شد',
+  'tgpUpdatedMin': '{n} دقیقه پیش به‌روز شد',
+  'tgpCheckingNow': 'در حال بررسی…',
 };
 
 const Map<String, String> _telegramProxyEn = {
@@ -435,7 +465,7 @@ const Map<String, String> _telegramProxyEn = {
   'tgpDescStarting': 'Getting the local proxy ready. This takes a few seconds.',
   'tgpDescWaiting': 'The proxy is running. Add it to Telegram once and Telegram will use it from then on.',
   'tgpDescConnected': 'Telegram Desktop is using the proxy. Nothing else to do.',
-  'tgpDescUpstream': 'The local proxy works, but Telegram\'s servers don\'t answer. It keeps retrying; a restart can help.',
+  'tgpDescUpstream': 'Telegram servers unreachable — check your network. The local proxy runs, but nothing comes back from Telegram. It keeps retrying; once the network is back, a restart helps.',
   'tgpDescBlocked': 'The proxy used up its data limit and is paused. It resumes when the period ends — or raise the limit now.',
   'tgpDescPortConflict': 'Another program is using port {port}, so the proxy can\'t start. Choose another port or close that program.',
   'tgpDescCrashed': 'The proxy stopped unexpectedly. AETHONE restarts it automatically.',
@@ -494,6 +524,19 @@ const Map<String, String> _telegramProxyEn = {
   'tgpPeriodCUSTOM': 'Custom',
   'tgpRuleBLOCK': 'Block',
   'tgpRuleNOTIFY': 'Notify',
+  'tgpChipChecking': 'Checking connection…',
+  'tgpChipDegraded': 'Working — some Telegram servers unreachable',
+  'tgpChipReconnecting': 'Reconnecting…',
+  'tgpChipQuiet': 'Proxy running — no traffic right now',
+  'tgpDescChecking': 'Telegram is connecting through the proxy. Checking that its servers answer…',
+  'tgpDescDegraded': 'Telegram works, but some of its servers don\'t answer, so some chats or media may load slowly. If it lasts, restart the proxy.',
+  'tgpDescReconnecting': 'The connection changed (the network, the VPN or a proxy restart). Reconnecting to Telegram — this usually takes a few seconds.',
+  'tgpDescQuiet': 'Telegram has used the proxy; nothing is being sent right now. Messages go through as soon as Telegram needs it.',
+  'tgpRateLine': 'Down {down}/s · Up {up}/s',
+  'tgpUpdatedNow': 'Updated just now',
+  'tgpUpdatedSec': 'Updated {n} s ago',
+  'tgpUpdatedMin': 'Updated {n} min ago',
+  'tgpCheckingNow': 'Checking…',
 };
 
 const Map<String, String> _telegramProxyRu = {
@@ -594,7 +637,7 @@ const Map<String, String> _telegramProxyRu = {
   'tgpDescStarting': 'Локальный прокси запускается. Это займёт несколько секунд.',
   'tgpDescWaiting': 'Прокси работает. Добавьте его в Telegram один раз — дальше Telegram будет пользоваться им сам.',
   'tgpDescConnected': 'Telegram Desktop пользуется прокси. Больше ничего делать не нужно.',
-  'tgpDescUpstream': 'Локальный прокси работает, но серверы Telegram не отвечают. Он продолжает попытки; перезапуск может помочь.',
+  'tgpDescUpstream': 'Серверы Telegram недоступны — проверьте подключение к сети. Локальный прокси работает, но от Telegram ничего не приходит. Он продолжает попытки; когда сеть вернётся, поможет перезапуск.',
   'tgpDescBlocked': 'Прокси израсходовал лимит трафика и приостановлен. Он возобновится в конце периода — или увеличьте лимит сейчас.',
   'tgpDescPortConflict': 'Порт {port} занят другой программой, поэтому прокси не может запуститься. Выберите другой порт или закройте ту программу.',
   'tgpDescCrashed': 'Прокси неожиданно остановился. AETHONE перезапустит его автоматически.',
@@ -653,6 +696,19 @@ const Map<String, String> _telegramProxyRu = {
   'tgpPeriodCUSTOM': 'Свой период',
   'tgpRuleBLOCK': 'Блокировать',
   'tgpRuleNOTIFY': 'Уведомить',
+  'tgpChipChecking': 'Проверка соединения…',
+  'tgpChipDegraded': 'Работает — часть серверов Telegram недоступна',
+  'tgpChipReconnecting': 'Переподключение…',
+  'tgpChipQuiet': 'Прокси работает — сейчас нет трафика',
+  'tgpDescChecking': 'Telegram подключается через прокси. Проверяем, отвечают ли его серверы…',
+  'tgpDescDegraded': 'Telegram работает, но часть его серверов не отвечает, поэтому некоторые чаты или медиа могут загружаться медленно. Если это не проходит, перезапустите прокси.',
+  'tgpDescReconnecting': 'Подключение изменилось (сеть, VPN или перезапуск прокси). Прокси заново подключается к Telegram — обычно это занимает несколько секунд.',
+  'tgpDescQuiet': 'Telegram уже пользовался прокси; сейчас ничего не передаётся. Сообщения пойдут, как только это понадобится Telegram.',
+  'tgpRateLine': 'Приём {down}/с · Отправка {up}/с',
+  'tgpUpdatedNow': 'Обновлено только что',
+  'tgpUpdatedSec': 'Обновлено {n} с назад',
+  'tgpUpdatedMin': 'Обновлено {n} мин назад',
+  'tgpCheckingNow': 'Проверка…',
 };
 
 const Map<String, String> _telegramProxyZh = {
@@ -749,7 +805,7 @@ const Map<String, String> _telegramProxyZh = {
   'tgpDescStarting': '正在准备本地代理，需要几秒钟。',
   'tgpDescWaiting': '代理正在运行。只需在 Telegram 中添加一次，之后 Telegram 会一直使用它。',
   'tgpDescConnected': 'Telegram Desktop 正在使用代理，无需其他操作。',
-  'tgpDescUpstream': '本地代理正常，但 Telegram 服务器没有响应。它会继续重试，重启也可能有帮助。',
+  'tgpDescUpstream': '无法连接 Telegram 服务器——请检查网络。本地代理正在运行，但没有收到来自 Telegram 的任何数据。它会继续重试；网络恢复后重启代理会有帮助。',
   'tgpDescBlocked': '代理已用完流量上限并暂停。周期结束时会自动恢复——也可以现在提高上限。',
   'tgpDescPortConflict': '端口 {port} 被其他程序占用，代理无法启动。请换一个端口或关闭那个程序。',
   'tgpDescCrashed': '代理意外停止。AETHONE 会自动重启它。',
@@ -808,6 +864,19 @@ const Map<String, String> _telegramProxyZh = {
   'tgpPeriodCUSTOM': '自定义',
   'tgpRuleBLOCK': '阻止',
   'tgpRuleNOTIFY': '通知',
+  'tgpChipChecking': '正在检查连接…',
+  'tgpChipDegraded': '正常工作 — 部分 Telegram 服务器无法连接',
+  'tgpChipReconnecting': '正在重新连接…',
+  'tgpChipQuiet': '代理运行中 — 当前无流量',
+  'tgpDescChecking': 'Telegram 正在通过代理连接，正在检查其服务器是否响应…',
+  'tgpDescDegraded': 'Telegram 可以使用，但部分服务器没有响应，某些聊天或媒体可能加载较慢。如果持续存在，请重启代理。',
+  'tgpDescReconnecting': '连接发生了变化（网络、VPN 或代理重启）。正在重新连接 Telegram，通常只需几秒钟。',
+  'tgpDescQuiet': 'Telegram 已使用过代理，目前没有数据传输。Telegram 需要时消息会立即通过代理发送。',
+  'tgpRateLine': '下载 {down}/秒 · 上传 {up}/秒',
+  'tgpUpdatedNow': '刚刚更新',
+  'tgpUpdatedSec': '{n} 秒前更新',
+  'tgpUpdatedMin': '{n} 分钟前更新',
+  'tgpCheckingNow': '正在检查…',
 };
 
 const Map<String, String> _telegramProxyTk = {
@@ -908,7 +977,7 @@ const Map<String, String> _telegramProxyTk = {
   'tgpDescStarting': 'Ýerli proksi taýýarlanýar. Bu birnäçe sekunt alar.',
   'tgpDescWaiting': 'Proksi işleýär. Ony Telegram-a bir gezek goşuň, şondan soň Telegram ony ulanar.',
   'tgpDescConnected': 'Telegram Desktop proksini ulanýar. Başga zat etmek gerek däl.',
-  'tgpDescUpstream': 'Ýerli proksi işleýär, emma Telegram-yň serwerleri jogap bermeýär. Ol gaýtadan synanyşýar; täzeden işletmek kömek edip biler.',
+  'tgpDescUpstream': 'Telegram serwerlerine baryp bolmaýar — tor baglanyşygyňyzy barlaň. Ýerli proksi işleýär, emma Telegram-dan hiç zat gelmeýär. Ol gaýtadan synanyşýar; tor gaýdyp gelende täzeden işletmek kömek eder.',
   'tgpDescBlocked': 'Proksi maglumat çägini doly ulandy we saklandy. Döwür gutaranda dowam eder — ýa-da çägi häzir ýokarlandyryň.',
   'tgpDescPortConflict': '{port} portuny başga programma ulanýar, şonuň üçin proksi başlap bilmeýär. Başga port saýlaň ýa-da şol programmany ýapyň.',
   'tgpDescCrashed': 'Proksi garaşylmadyk ýagdaýda saklandy. AETHONE ony awtomatik täzeden işledýär.',
@@ -967,4 +1036,17 @@ const Map<String, String> _telegramProxyTk = {
   'tgpPeriodCUSTOM': 'Öz döwri',
   'tgpRuleBLOCK': 'Petiklemek',
   'tgpRuleNOTIFY': 'Duýdurmak',
+  'tgpChipChecking': 'Baglanyşyk barlanýar…',
+  'tgpChipDegraded': 'Işleýär — käbir Telegram serwerlerine baryp bolmaýar',
+  'tgpChipReconnecting': 'Täzeden birikýär…',
+  'tgpChipQuiet': 'Proksi işleýär — häzir trafik ýok',
+  'tgpDescChecking': 'Telegram proksi arkaly birikýär. Serwerleriniň jogap berýändigi barlanýar…',
+  'tgpDescDegraded': 'Telegram işleýär, emma käbir serwerleri jogap bermeýär, şonuň üçin käbir söhbetdeşlikler ýa-da media haýal açylyp biler. Dowam etse, proksini täzeden işlediň.',
+  'tgpDescReconnecting': 'Baglanyşyk üýtgedi (tor, VPN ýa-da proksiniň täzeden işledilmegi). Proksi Telegram-a täzeden birikýär — adatça birnäçe sekunt alýar.',
+  'tgpDescQuiet': 'Telegram proksini ulandy; häzir hiç zat iberilmeýär. Telegram-a gerek bolan badyna habarlar geçer.',
+  'tgpRateLine': 'Alyş {down}/s · Iberiş {up}/s',
+  'tgpUpdatedNow': 'Häzir täzelendi',
+  'tgpUpdatedSec': '{n} sek öň täzelendi',
+  'tgpUpdatedMin': '{n} min öň täzelendi',
+  'tgpCheckingNow': 'Barlanýar…',
 };

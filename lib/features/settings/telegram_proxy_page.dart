@@ -46,6 +46,7 @@ import 'package:flutter/services.dart';
 import '../../connection/auto_start_controller.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/telegram_proxy_client.dart';
+import '../../connection/telegram_proxy_health.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
@@ -85,13 +86,19 @@ String tgpCountdown(Duration d) {
 }
 
 /// The one primary action the hero offers for a state (pure; tested).
+/// The transient states (starting / checking / reconnecting) offer none:
+/// they resolve on their own within seconds.
 enum TgpHeroAction { turnOn, openTelegram, restart, changePort, raiseLimit, viewLog, refresh }
 
-TgpHeroAction? tgpHeroActionFor(TgProxyStatus st) => switch (st.chip) {
+TgpHeroAction? tgpHeroActionFor(TgProxyChip chip) => switch (chip) {
       TgProxyChip.off => TgpHeroAction.turnOn,
       TgProxyChip.starting => null,
+      TgProxyChip.checking => null,
+      TgProxyChip.reconnecting => null,
       TgProxyChip.proxyRunning => TgpHeroAction.openTelegram,
+      TgProxyChip.quiet => null,
       TgProxyChip.telegramConnected => null,
+      TgProxyChip.degraded => TgpHeroAction.restart,
       TgProxyChip.upstreamFailing => TgpHeroAction.restart,
       TgProxyChip.blockedByLimit => TgpHeroAction.raiseLimit,
       TgProxyChip.portConflict => TgpHeroAction.changePort,
@@ -157,6 +164,10 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   TgProxyStatus? _st;
+
+  /// Whether the proxy WORKS — derived from bytes moving, with hysteresis
+  /// (telegram_proxy_health.dart); never from the flapping client events.
+  final TgProxyHealth _health = TgProxyHealth();
   String? _loadError;
   bool _inFlight = false;
   StreamSubscription<TgProxyStatus>? _sub;
@@ -197,7 +208,10 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     });
     unawaited(_refresh());
     final every = widget.pollEvery;
-    if (every != null) _poll = VisiblePeriodic(every, () => unawaited(_refresh()));
+    // event-driven (onTgProxyState) + a poll for the byte counters, which
+    // change without an event; the poll exists only while the app's UI is
+    // on screen and skips its tick while another page covers this one
+    if (every != null) _poll = VisiblePeriodic(every, _tick);
   }
 
   @override
@@ -211,12 +225,24 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     super.dispose();
   }
 
+  void _tick() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    unawaited(_refresh());
+  }
+
+  /// The hero's state at this moment (hysteresis is time-based).
+  TgProxyChip get _chip => _st == null ? TgProxyChip.unknown : _health.chipAt(_now());
+
   void _onAuto() {
     if (mounted) setState(() {});
   }
 
   void _accept(TgProxyStatus s) {
     _st = s;
+    _health.observe(s, _now());
     _loadError = null;
     if (s.appId.isNotEmpty) _appId ??= s.appId;
     _syncCountdown();
@@ -626,11 +652,15 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
 
   // ---- 1. hero ----------------------------------------------------------------
 
-  String _heroDesc(AppStrings t, TgProxyStatus st) => switch (st.chip) {
+  String _heroDesc(AppStrings t, TgProxyStatus st, TgProxyChip chip) => switch (chip) {
         TgProxyChip.off => t.tgpDescOff,
         TgProxyChip.starting => t.tgpDescStarting,
         TgProxyChip.proxyRunning => t.tgpDescWaiting,
+        TgProxyChip.quiet => t.tgpDescQuiet,
+        TgProxyChip.checking => t.tgpDescChecking,
+        TgProxyChip.reconnecting => t.tgpDescReconnecting,
         TgProxyChip.telegramConnected => t.tgpDescConnected,
+        TgProxyChip.degraded => t.tgpDescDegraded,
         TgProxyChip.upstreamFailing => t.tgpDescUpstream,
         TgProxyChip.blockedByLimit => t.tgpDescBlocked,
         TgProxyChip.portConflict => t.tgpDescPortConflict(st.displayPort),
@@ -649,11 +679,27 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         TgpHeroAction.refresh => (t.tgpActRefresh, Icons.refresh_rounded, 'refresh'),
       };
 
+  /// «Updated 5 s ago» — how fresh the hero is (never a live region).
+  String _updatedText(AppStrings t, TgProxyHealthView v, TgProxyChip chip) {
+    if (chip == TgProxyChip.checking || chip == TgProxyChip.reconnecting || chip == TgProxyChip.starting) {
+      return t.tgpCheckingNow;
+    }
+    final at = v.updatedAt;
+    if (at == null) return t.tgpCheckingNow;
+    final ago = _now().difference(at);
+    if (ago.inSeconds < 5) return t.tgpUpdatedNow;
+    if (ago.inSeconds < 60) return t.tgpUpdatedSec(ago.inSeconds);
+    return t.tgpUpdatedMin(ago.inMinutes);
+  }
+
   Widget _hero(AppStrings t, TgProxyStatus st, double s) {
-    final chip = st.chip;
+    final view = _health.viewAt(_now());
+    final chip = view.chip;
     final look = tgProxyChipLook(t, chip);
-    final desc = _heroDesc(t, st);
-    final action = tgpHeroActionFor(st);
+    final desc = _heroDesc(t, st, chip);
+    final action = tgpHeroActionFor(chip);
+    final spinning = chip == TgProxyChip.starting || chip == TgProxyChip.checking || chip == TgProxyChip.reconnecting;
+    final working = chip == TgProxyChip.telegramConnected || chip == TgProxyChip.degraded;
     final retryIn = st.retryAt > 0 ? DateTime.fromMillisecondsSinceEpoch(st.retryAt).difference(_now()) : null;
     final ms = _motionMs(context);
     // the master switch: shown once the proxy is on (off offers «Turn on»
@@ -680,7 +726,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _ToneDisc(icon: look.icon, color: look.color, size: 46 * s, spinning: chip == TgProxyChip.starting, ms: ms),
+              _ToneDisc(icon: look.icon, color: look.color, size: 46 * s, spinning: spinning, ms: ms),
               SizedBox(width: 12 * s),
               Expanded(
                 child: Semantics(
@@ -750,6 +796,35 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
               child: _MonoChip(textKey: const ValueKey('tgp-address'), text: st.address, s: s),
             ),
           ],
+          if (working && view.hasRate) ...[
+            SizedBox(height: 8 * s),
+            Row(children: [
+              Icon(Icons.swap_vert_rounded, size: 15 * s, color: look.color),
+              SizedBox(width: 6 * s),
+              Expanded(
+                child: Text(
+                  t.tgpRateLine(_ltr(_bytes(view.downRate)), _ltr(_bytes(view.upRate))),
+                  key: const ValueKey('tgp-hero-rate'),
+                  style: TextStyle(
+                    fontFamily: 'IRANYekanX',
+                    fontSize: 12 * s,
+                    fontWeight: FontWeight.w600,
+                    color: AethColors.textPrimary,
+                  ),
+                ),
+              ),
+            ]),
+          ],
+          if (st.enabled && chip != TgProxyChip.off) ...[
+            SizedBox(height: 6 * s),
+            Text(
+              _updatedText(t, view, chip),
+              key: const ValueKey('tgp-hero-updated'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 10.5 * s, color: AethColors.textSecondary),
+            ),
+          ],
           if (retryIn != null && !retryIn.isNegative) ...[
             SizedBox(height: 8 * s),
             Row(children: [
@@ -764,7 +839,11 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
               ),
             ]),
           ],
-          if (st.lastError.isNotEmpty && chip != TgProxyChip.off && chip != TgProxyChip.telegramConnected) ...[
+          if (st.lastError.isNotEmpty &&
+              chip != TgProxyChip.off &&
+              chip != TgProxyChip.telegramConnected &&
+              chip != TgProxyChip.quiet &&
+              chip != TgProxyChip.proxyRunning) ...[
             SizedBox(height: 8 * s),
             Text(
               '${t.tgpLastError}: ${st.lastError}',
@@ -824,7 +903,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
                 icon: Icons.send_rounded,
                 // one filled action per screen: tonal while the hero
                 // already offers it, or while the proxy is not up
-                tonal: !st.isUp || tgpHeroActionFor(st) == TgpHeroAction.openTelegram,
+                tonal: !st.isUp || tgpHeroActionFor(_chip) == TgpHeroAction.openTelegram,
                 busy: _busyOp == 'open',
                 enabled: _busyOp == null,
                 onTap: () => unawaited(_openTelegram()),

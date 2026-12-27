@@ -123,9 +123,10 @@ void main() {
   group('state chip', () {
     TgProxyChip chip(Map<String, Object?> m) => TgProxyStatus(m.cast<String, dynamic>()).chip;
 
-    test('proxy running vs Telegram connected vs upstream failing', () {
+    test('snapshot: proxy running vs upstream failing — the flapping client flag never says «connected»', () {
       expect(chip(_status()), TgProxyChip.proxyRunning);
-      expect(chip(_status(client: 'connected')), TgProxyChip.telegramConnected);
+      // whether Telegram's traffic flows needs history (TgProxyHealth)
+      expect(chip(_status(client: 'connected')), TgProxyChip.proxyRunning);
       expect(chip(_status(client: 'connected', upstream: 'failing')), TgProxyChip.upstreamFailing);
       expect(chip(_status(state: 'degraded')), TgProxyChip.upstreamFailing);
     });
@@ -251,11 +252,11 @@ void main() {
   test('onTgProxyState events reach the stream; bad payloads are dropped', () async {
     final got = <TgProxyStatus>[];
     final sub = client.states.listen(got.add);
-    TelegramProxyClient.deliverPlatformEvent(_status(client: 'connected'));
+    TelegramProxyClient.deliverPlatformEvent(_status(upstream: 'failing'));
     TelegramProxyClient.deliverPlatformEvent('garbage');
     TelegramProxyClient.deliverPlatformEvent(jsonEncode(_status(state: 'off')));
     await Future<void>.delayed(Duration.zero);
     await sub.cancel();
-    expect(got.map((s) => s.chip), [TgProxyChip.telegramConnected, TgProxyChip.off]);
+    expect(got.map((s) => s.chip), [TgProxyChip.upstreamFailing, TgProxyChip.off]);
   });
 }
