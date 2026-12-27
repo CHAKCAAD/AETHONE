@@ -16,13 +16,14 @@
 ///  2. **How do I connect Telegram?** — «Open in Telegram», copy the link,
 ///     and the 1-2-3 manual steps with copyable values (server, port, the
 ///     dd-secret masked until «Show»).
-///  3. **Port** — 1443 by default; «Change» opens a checked dialog
-///     (1024–65535, a busy-port hint, «Reset to 1443»).
-///  4. **Startup** — the SAME «start with Windows» switch as General
-///     settings (one shared [AutoStartController], no second flag).
-///  5. **Data usage** — a plain counter of today's use (sent / received),
+///  3. **Settings** (S3.13: one section, one card) — the **port** (1443 by
+///     default; «Change» opens a checked dialog: 1024–65535, a busy-port
+///     hint, «Reset to 1443») and **startup**, the SAME «start with
+///     Windows» switch as General settings (one shared
+///     [AutoStartController], no second flag).
+///  4. **Data usage** — a plain counter of today's use (sent / received),
 ///     with the Data Manager's usage hub one tap away.
-///  6. **Advanced** (folded) — automatic recovery and its retry countdown,
+///  5. **Advanced** (folded) — automatic recovery and its retry countdown,
 ///     restart, a new secret (confirmed), diagnostics and the log viewer.
 ///
 /// Everything shown comes ONLY from the runner (tgProxyStatus and the
@@ -52,6 +53,7 @@ import '../../connection/telegram_proxy_health.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_message.dart';
 import '../../core/design_tokens.dart';
+import '../../core/desktop_frame.dart';
 import '../../core/motion.dart';
 import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
@@ -547,12 +549,47 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
       },
       child: Focus(
         autofocus: true,
-        child: SubPageFrame(
-          store: widget.store,
-          title: t.tgpTitle,
-          icon: AppAssets.iconSend3,
-          subtitle: t.tgpSubtitle,
-          children: () => _sections(context, t),
+        child: _desktopColumn(
+          context,
+          // the sections read the page scale from the (possibly narrowed)
+          // MediaQuery below the desktop column, not from the State's own
+          Builder(
+            builder: (inner) => SubPageFrame(
+              store: widget.store,
+              title: t.tgpTitle,
+              icon: AppAssets.iconSend3,
+              subtitle: t.tgpSubtitle,
+              children: () => _sections(inner, t),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// S3.13 item 3 — the desktop content width. The Windows runner's
+  /// [DesktopFrame] already hands every page a design-aspect (402:874) box,
+  /// so there this is a no-op. A desktop host WIDER than that box (no frame,
+  /// e.g. a test host or a future frameless window) gets the same centred
+  /// column instead of a page whose width-scaled type grows to 3-5x.
+  Widget _desktopColumn(BuildContext context, Widget child) {
+    if (!_desktop) return child;
+    final mq = MediaQuery.of(context);
+    final size = mq.size;
+    if (!size.isFinite || size.height <= 0) return child;
+    final box = DesktopFrame.fitBox(size);
+    if (size.width - box.width < 1.5) return child;
+    return ColoredBox(
+      key: const ValueKey('tgp-desktop-column'),
+      color: AethColors.bgScreen,
+      child: Center(
+        child: SizedBox(
+          width: box.width,
+          height: size.height,
+          child: MediaQuery(
+            data: mq.copyWith(size: Size(box.width, size.height)),
+            child: child,
+          ),
         ),
       ),
     );
@@ -604,8 +641,8 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
       gap(),
       dir(_connectSection(t, st, s)),
       gap(),
-      dir(_portSection(t, st, s)),
-      if (_auto.supported) ...[gap(), dir(_startupSection(t, s))],
+      // S3.13 item 3 — one «Settings» section: port + startup in one card
+      dir(_settingsSection(t, st, s)),
       gap(),
       dir(_dataSection(t, st, s)),
       gap(),
@@ -984,9 +1021,9 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     );
   }
 
-  // ---- 3. port ------------------------------------------------------------------
+  // ---- 3. port (inside «Settings») ---------------------------------------------
 
-  Widget _portSection(AppStrings t, TgProxyStatus st, double s) {
+  Widget _portBlock(AppStrings t, TgProxyStatus st, double s) {
     final port = st.displayPort;
     final conflict = st.chip == TgProxyChip.portConflict;
     final auto = st.configPort == 0;
@@ -1002,133 +1039,144 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
       key: const ValueKey('tgp-port-card'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SubSectionHeading(icon: AppAssets.iconSetting, title: t.tgpSecPort),
-        const SubSectionGap.headingToCard(),
-        SubSectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+        SettingLabel(t.tgpSecPort),
+        SizedBox(height: SettingsMetrics.sm * s),
+        Row(
+          children: [
+            _ToneDisc(
+              icon: Icons.settings_ethernet_rounded,
+              color: conflict ? AethColors.semanticError : AethColors.accent,
+              size: SettingsMetrics.iconChip * s,
+              ms: 0,
+            ),
+            SizedBox(width: SettingsMetrics.md * s),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _ToneDisc(
-                    icon: Icons.settings_ethernet_rounded,
-                    color: conflict ? AethColors.semanticError : AethColors.accent,
-                    size: SettingsMetrics.iconChip * s,
-                    ms: 0,
-                  ),
-                  SizedBox(width: SettingsMetrics.md * s),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            '$port',
-                            key: const ValueKey('tgp-port-value'),
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 17 * s,
-                              fontWeight: FontWeight.w700,
-                              color: conflict ? AethColors.semanticError : AethColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: 2 * s),
-                        Text(
-                          desc,
-                          key: const ValueKey('tgp-port-desc'),
-                          style: settingsDescStyle(s),
-                        ),
-                      ],
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      '$port',
+                      key: const ValueKey('tgp-port-value'),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 17 * s,
+                        fontWeight: FontWeight.w700,
+                        color: conflict ? AethColors.semanticError : AethColors.textPrimary,
+                      ),
                     ),
                   ),
-                  SizedBox(width: 8 * s),
-                  _TgpButton(
-                    keyId: 'tgp-port-change',
-                    label: t.tgpPortChange,
-                    tonal: true,
-                    compact: true,
-                    busy: _busyOp == 'port',
-                    enabled: _busyOp == null,
-                    onTap: () => unawaited(_changePort()),
+                  SizedBox(height: 2 * s),
+                  Text(
+                    desc,
+                    key: const ValueKey('tgp-port-desc'),
+                    style: settingsDescStyle(s),
                   ),
                 ],
               ),
-              if (!isDefault) ...[
-                SizedBox(height: 6 * s),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    key: const ValueKey('tgp-port-reset'),
-                    onPressed: _busyOp == null ? () => unawaited(_resetPort()) : null,
-                    icon: Icon(Icons.restart_alt_rounded, size: 16 * s.clamp(0.85, 1.4)),
-                    label: Text(t.tgpPortReset(TgProxyPortInput.defaultPort),
-                        style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, fontWeight: FontWeight.w600)),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AethColors.accent,
-                      minimumSize: Size(0, _desktop ? 40 : 48),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+            ),
+            SizedBox(width: 8 * s),
+            _TgpButton(
+              keyId: 'tgp-port-change',
+              label: t.tgpPortChange,
+              tonal: true,
+              compact: true,
+              busy: _busyOp == 'port',
+              enabled: _busyOp == null,
+              onTap: () => unawaited(_changePort()),
+            ),
+          ],
         ),
+        if (!isDefault) ...[
+          SizedBox(height: 6 * s),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('tgp-port-reset'),
+              onPressed: _busyOp == null ? () => unawaited(_resetPort()) : null,
+              icon: Icon(Icons.restart_alt_rounded, size: 16 * s.clamp(0.85, 1.4)),
+              label: Text(t.tgpPortReset(TgProxyPortInput.defaultPort),
+                  style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 12 * s, fontWeight: FontWeight.w600)),
+              style: TextButton.styleFrom(
+                foregroundColor: AethColors.accent,
+                minimumSize: Size(0, _desktop ? 40 : 48),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
 
-  // ---- 4. startup (the shared auto-start) ---------------------------------------
+  // ---- 4. startup (the shared auto-start, inside «Settings») ---------------------
 
-  Widget _startupSection(AppStrings t, double s) {
+  Widget _startupBlock(AppStrings t, double s) {
     return Column(
       key: const ValueKey('tgp-startup'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SubSectionHeading(icon: AppAssets.iconActivity4, title: t.tgpSecStartup),
+        SettingLabel(t.tgpSecStartup),
+        SizedBox(height: SettingsMetrics.xs * s),
+        _TgpFocusable(
+          keyId: 'tgp-auto-start-focus',
+          onActivate: _auto.busy ? null : () => unawaited(_writeAutoStart(!_auto.value)),
+          child: MergeSemantics(
+            child: SettingToggleRow(
+              keyId: 'tgp-auto-start',
+              icon: AppAssets.iconShieldStar,
+              title: t.autoStartTitle,
+              description: t.autoStartDesc,
+              value: _auto.value,
+              onChanged: (v) {
+                if (!_auto.busy) unawaited(_writeAutoStart(v));
+              },
+            ),
+          ),
+        ),
+        SizedBox(height: 6 * s),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(top: 2 * s),
+              child: Icon(Icons.link_rounded, size: 14 * s, color: AethColors.accent),
+            ),
+            SizedBox(width: 6 * s),
+            Expanded(
+              child: Text(
+                t.tgpAutoStartHint,
+                key: const ValueKey('tgp-auto-start-hint'),
+                style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 11 * s, height: 1.55, color: AethColors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: SettingsMetrics.sm * s),
+        SettingInfoText(t.tgpStartupNote),
+      ],
+    );
+  }
+
+  // ---- 3+4. settings: port + startup (S3.13 item 3: one section, one card) ----
+
+  Widget _settingsSection(AppStrings t, TgProxyStatus st, double s) {
+    return Column(
+      key: const ValueKey('tgp-settings'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SubSectionHeading(icon: AppAssets.iconSetting, title: t.tgpSecSettings),
         const SubSectionGap.headingToCard(),
         SubSectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _TgpFocusable(
-                keyId: 'tgp-auto-start-focus',
-                onActivate: _auto.busy ? null : () => unawaited(_writeAutoStart(!_auto.value)),
-                child: MergeSemantics(
-                  child: SettingToggleRow(
-                    keyId: 'tgp-auto-start',
-                    icon: AppAssets.iconShieldStar,
-                    title: t.autoStartTitle,
-                    description: t.autoStartDesc,
-                    value: _auto.value,
-                    onChanged: (v) {
-                      if (!_auto.busy) unawaited(_writeAutoStart(v));
-                    },
-                  ),
-                ),
-              ),
-              SizedBox(height: 6 * s),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(top: 2 * s),
-                    child: Icon(Icons.link_rounded, size: 14 * s, color: AethColors.accent),
-                  ),
-                  SizedBox(width: 6 * s),
-                  Expanded(
-                    child: Text(
-                      t.tgpAutoStartHint,
-                      key: const ValueKey('tgp-auto-start-hint'),
-                      style: TextStyle(fontFamily: 'IRANYekanX', fontSize: 11 * s, height: 1.55, color: AethColors.textSecondary),
-                    ),
-                  ),
-                ],
-              ),
-              const SubSectionDivider(),
-              SettingInfoText(t.tgpStartupNote),
+              _portBlock(t, st, s),
+              if (_auto.supported) ...[
+                const SubSectionDivider(),
+                _startupBlock(t, s),
+              ],
             ],
           ),
         ),

@@ -152,6 +152,7 @@ extension TelegramProxyStrings on AppStrings {
   String get tgpSave => _tgp('tgpSave');
   String get tgpPortSaved => _tgp('tgpPortSaved');
   String get tgpSecStartup => _tgp('tgpSecStartup');
+  String get tgpSecSettings => _tgp('tgpSecSettings');
   String get tgpAutoStartHint => _tgp('tgpAutoStartHint');
   String get tgpStartupNote => _tgp('tgpStartupNote');
   String get tgpOpenDataManager => _tgp('tgpOpenDataManager');
@@ -170,6 +171,7 @@ extension TelegramProxyStrings on AppStrings {
 }
 
 const Map<String, String> _telegramProxyFa = {
+  'tgpSecSettings': 'تنظیمات',
   'tgpSecUsage': 'مصرف داده',
   'tgpUsageUnavailable': 'مصرف داده الان در دسترس نیست: اندازه‌گیر مصرف داده اجرا نمی‌شود.',
   'tgpRetryAt': 'تلاش خودکار بعدی',
@@ -317,6 +319,7 @@ const Map<String, String> _telegramProxyFa = {
 };
 
 const Map<String, String> _telegramProxyEn = {
+  'tgpSecSettings': 'Settings',
   'tgpSecUsage': 'Data usage',
   'tgpUsageUnavailable': 'Data usage is not available right now: the data meter is not running.',
   'tgpRetryAt': 'Next automatic retry',
@@ -464,6 +467,7 @@ const Map<String, String> _telegramProxyEn = {
 };
 
 const Map<String, String> _telegramProxyRu = {
+  'tgpSecSettings': 'Настройки',
   'tgpSecUsage': 'Расход трафика',
   'tgpUsageUnavailable': 'Расход трафика сейчас недоступен: счётчик трафика не запущен.',
   'tgpRetryAt': 'Следующая автоматическая попытка',
@@ -611,6 +615,7 @@ const Map<String, String> _telegramProxyRu = {
 };
 
 const Map<String, String> _telegramProxyZh = {
+  'tgpSecSettings': '设置',
   'tgpSecUsage': '流量使用',
   'tgpUsageUnavailable': '流量使用暂不可用：流量计量未运行。',
   'tgpRetryAt': '下次自动重试',
@@ -757,6 +762,7 @@ const Map<String, String> _telegramProxyZh = {
 };
 
 const Map<String, String> _telegramProxyTk = {
+  'tgpSecSettings': 'Sazlamalar',
   'tgpSecUsage': 'Maglumat sarpy',
   'tgpUsageUnavailable': 'Maglumat sarpy häzir elýeterli däl: trafik ölçeýjisi işlemeýär.',
   'tgpRetryAt': 'Indiki awtomatik synanyşyk',
