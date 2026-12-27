@@ -22,6 +22,8 @@ bool KnownCore(const std::string& n) {
 
 }  // namespace
 
+const char kTelegramProxyCore[] = "telegram-proxy";
+
 StopKind ParseStopKind(const std::string& wire) {
   if (wire == "user") return StopKind::kUser;
   if (wire == "failure") return StopKind::kFailure;
@@ -95,6 +97,15 @@ ConfigResult BuildConfig(const ConfigInputs& in) {
       return r;
     }
     r.config.ownImages.push_back(it->second.path);
+  }
+  // TGP: after the cores, only when the subsystem is enabled and the bundled
+  // image is really there (exact path; KnownCore() never accepts it from Dart)
+  if (in.telegramProxy) {
+    const auto it = in.bundled.find(kTelegramProxyCore);
+    if (it != in.bundled.end() && it->second.exists && !it->second.path.empty() &&
+        std::find(r.config.ownImages.begin(), r.config.ownImages.end(), it->second.path) == r.config.ownImages.end()) {
+      r.config.ownImages.push_back(it->second.path);
+    }
   }
   r.config.directCidrs = DirectCidrsFromRoutes(in.routesText, in.directBudget);
   r.config.allowLan = in.allowLan;
@@ -215,6 +226,17 @@ Step Lifecycle::OnKillSwitch(bool on, bool tunnelUp, uint64_t tunLuid) {
   pending_ = session_;
   pending_.tunLuid = tunLuid;
   return Step::kArm;
+}
+
+Step Lifecycle::OnSidecarChange(const guard::Config& wanted) {
+  // the session's shape follows (a later live arm uses it) — only when a
+  // session was ever started (an empty session means "no session yet")
+  if (!session_.ownImages.empty()) RememberSession(wanted);
+  if (!armed_) return Step::kNone;
+  if (SameShape(config_, wanted)) return Step::kKeep;
+  pending_ = wanted;
+  pending_.tunLuid = config_.tunLuid;  // a live TUN keeps its permit; a hold stays a hold
+  return Step::kReconfigure;
 }
 
 Step Lifecycle::OnSystemProxySession() { return armed_ ? Step::kRelease : Step::kNone; }

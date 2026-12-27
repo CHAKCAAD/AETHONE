@@ -32,3 +32,6 @@ $CXX -std=c++17 -Wall -Wextra -Werror -I.. guard_plan_test.cpp ../guard_plan.cpp
 # Windows Kill Switch stage 2 — the pure guard lifecycle (guard_lifecycle.cpp).
 $CXX -std=c++17 -Wall -Wextra -Werror -I.. guard_lifecycle_test.cpp ../guard_lifecycle.cpp ../guard_plan.cpp ../proxy_text.cpp -o /tmp/aethone_guard_lifecycle_test
 /tmp/aethone_guard_lifecycle_test
+# Windows Telegram Proxy — the sidecar's pure half (telegram_proxy_text.cpp).
+$CXX -std=c++17 -Wall -Wextra -Werror -I.. telegram_proxy_text_test.cpp ../telegram_proxy_text.cpp ../lantern_text.cpp -o /tmp/aethone_telegram_proxy_text_test
+/tmp/aethone_telegram_proxy_text_test
