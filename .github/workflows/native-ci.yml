@@ -3125,12 +3125,19 @@ jobs:
           audit "wintun.dll"                          report
           audit "lyrebird.exe"                        nofma
           audit "psiphon.exe"                         nofma
+          # Shadow v4 probe host (windows/runner/CMakeLists.txt target
+          # aethone_probe_host): plain C, MSVC default x64 target (no /arch
+          # flag = SSE2 baseline), CRT-only — it must stay baseline-only.
+          # windows-installer.yml measured 0 v3 sites on the same build.
+          audit "aethone_probe_host.exe"              zero
+          unlisted=""
           while IFS= read -r f; do
             case "$f" in
-              aethone.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|data/app.so) ;;
-              *) echo "::error::PE audit: unlisted PE in the bundle: $f — add a policy before shipping"; exit 1 ;;
+              aethone.exe|aethone_probe_host.exe|flutter_windows.dll|url_launcher_windows_plugin.dll|dartjni.dll|aether.dll|zeptun.dll|wintun.dll|lyrebird.exe|psiphon.exe|data/app.so) ;;
+              *) echo "::error::PE audit: unlisted PE in the bundle: $f — add a policy before shipping"; unlisted="$unlisted $f" ;;
             esac
           done < <(find "$B" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.so' \) | sed "s|^$B/||")
+          [ -z "$unlisted" ] || { echo "::error::PE audit FAILED: unlisted PE(s):$unlisted"; exit 1; }
           echo "PE audit PASS: zero-tolerance components clean; MSVC components inside the __isa_available dispatch envelope; dispatched kernels counted"
 
       - name: Dist naming + sha256 manifest (Linux)
