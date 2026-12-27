@@ -31,6 +31,7 @@ import '../../analytics/traffic_models.dart';
 import '../../analytics/traffic_strings.dart';
 import '../../connection/connection_store.dart';
 import '../../connection/hybrid_routing.dart';
+import '../../core/accent.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/design_tokens.dart';
@@ -40,6 +41,10 @@ import '../../connection/app_catalog.dart';
 import '../../datamanager/dm_client.dart';
 import '../../datamanager/dm_models.dart';
 import '../../datamanager/dm_strings.dart';
+import '../../datamanager/sdm_win_client.dart';
+import '../../datamanager/tgp_usage.dart';
+import '../../connection/telegram_proxy_client.dart';
+import '../settings/telegram_proxy_page.dart' show TelegramProxySettingsPage, TgProxyStateChip;
 import '../datamanager/data_manager_page.dart' show DmAppDetailPage, DmDeviceCard, DmLimitsView;
 import '../../l10n/app_strings.dart';
 import '../settings/settings_controls.dart';
@@ -461,7 +466,16 @@ List<Widget> _statusBlocks(BuildContext context, {required bool loading, require
 // ---------------------------------------------------------------------------
 
 class TrafficAnalyticsPage extends StatefulWidget {
-  const TrafficAnalyticsPage({super.key, required this.store, this.initialTab = 0, this.dmClient, this.catalog});
+  const TrafficAnalyticsPage({
+    super.key,
+    required this.store,
+    this.initialTab = 0,
+    this.dmClient,
+    this.catalog,
+    this.focusTelegramProxy = false,
+    this.sdm,
+    this.tgpClient,
+  });
   final ConnectionStore store;
 
   /// 0 = «Usage», 1 = «Limits».
@@ -470,6 +484,14 @@ class TrafficAnalyticsPage extends StatefulWidget {
   /// Test seams for the Data Manager parts (null = the real channels).
   final DmClient? dmClient;
   final AppCatalogChannel? catalog;
+
+  /// S3.13 item 4 — opened from the Telegram Proxy page: scroll to (and
+  /// mark) the Telegram Proxy row; its tap goes BACK to that page.
+  final bool focusTelegramProxy;
+
+  /// Test seams for the Windows Telegram Proxy row (null = the real ones).
+  final SdmWinClient? sdm;
+  final TelegramProxyClient? tgpClient;
 
   @override
   State<TrafficAnalyticsPage> createState() => _TrafficAnalyticsPageState();
@@ -483,6 +505,60 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
   late int _tab = widget.initialTab;
 
   bool get _dm => (widget.dmClient ?? DmClient.instance).supported;
+
+  // S3.13 item 4 — the Telegram Proxy row (Windows): the proxy is measured
+  // only by the SDM, so its row reads TgpUsageReader — the same reader as
+  // the proxy page's «Data usage» — never the tunnel ledger.
+  SdmWinClient get _sdm => widget.sdm ?? SdmWinClient.instance;
+  TelegramProxyClient get _tgpc => widget.tgpClient ?? TelegramProxyClient.instance;
+  bool get _tgpRow => _sdm.supported && _tgpc.supported;
+  TgpUsage? _tgpUsage;
+  String? _tgpAppId;
+  int _tgpGen = 0;
+  final GlobalKey _tgpRowKey = GlobalKey();
+  bool _tgpScrolled = false;
+
+  TgpUsagePeriod get _tgpPeriod => range.range == TrafficRange.thisMonth ? TgpUsagePeriod.month : TgpUsagePeriod.day;
+
+  Future<void> _loadTgp() async {
+    if (!_tgpRow) return;
+    final g = ++_tgpGen;
+    final u = await TgpUsageReader.read(
+      _sdm,
+      period: _tgpPeriod,
+      appId: _tgpAppId,
+      resolveAppId: () => _tgpc.sdmAppId(),
+    );
+    if (!mounted || g != _tgpGen) return;
+    setState(() {
+      _tgpUsage = u;
+      _tgpAppId ??= u.appId;
+    });
+    if (widget.focusTelegramProxy && !_tgpScrolled) {
+      _tgpScrolled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _tgpRowKey.currentContext;
+        if (c != null && c.mounted) {
+          unawaited(Scrollable.ensureVisible(c, alignment: 0.3, duration: const Duration(milliseconds: 300)));
+        }
+      });
+    }
+  }
+
+  @override
+  Future<void> reload() {
+    unawaited(_loadTgp());
+    return super.reload();
+  }
+
+  void _openTgp(BuildContext context) {
+    // opened from the proxy page: back to it (never a second proxy page)
+    if (widget.focusTelegramProxy && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    _push(context, widget.store, TelegramProxySettingsPage(store: widget.store, sdm: widget.sdm, client: widget.tgpClient));
+  }
   // S3.12 — Windows has no «Limits» tab (its limits UI never shipped);
   // the tab switch is Android-only (the Data Manager).
 
@@ -585,6 +661,26 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
               onOpen: (r) => _push(context, store, TrafficRouteDetailPage(store: store, route: r, initialRange: range.range, custom: range.custom)),
             ),
           ],
+          // S3.13 item 4 — Windows: the Telegram Proxy, read from the SDM
+          // (the same reader as its page), linked to its page
+          if (_tgpRow) ...[
+            const SubSectionGap.cardToHeading(),
+            SubSectionHeading(
+              icon: AppAssets.iconSend3,
+              title: AppStrings.of(context).tgpTitle,
+              subtitle: AppStrings.of(context).tgpDmRowDesc,
+            ),
+            const SubSectionGap.headingToCard(),
+            KeyedSubtree(
+              key: _tgpRowKey,
+              child: _TgpUsageRow(
+                usage: _tgpUsage,
+                periodName: _rangeName(ts, _tgpPeriod == TgpUsagePeriod.month ? TrafficRange.thisMonth : TrafficRange.today),
+                focused: widget.focusTelegramProxy,
+                onOpen: () => _openTgp(context),
+              ),
+            ),
+          ],
           if (x != null && x.apps.isNotEmpty) ...[
             const SubSectionGap.cardToHeading(),
             SubSectionHeading(icon: AppAssets.iconFilter5, title: ts.apps),
@@ -616,6 +712,103 @@ class _TrafficAnalyticsPageState extends State<TrafficAnalyticsPage> with _Loade
           SizedBox(height: 24 * s),
         ]);
       },
+    );
+  }
+}
+
+/// S3.13 item 4 — the Telegram Proxy's row in the Windows Data Manager:
+/// its name, the send glyph on an accent disc and a «Proxy» badge, the
+/// period's figure (the SDM's, identical to the proxy page) with sent /
+/// received, and a tap to the proxy page. Usage only — no limit.
+class _TgpUsageRow extends StatelessWidget {
+  const _TgpUsageRow({required this.usage, required this.periodName, required this.focused, required this.onOpen});
+  final TgpUsage? usage;
+  final String periodName;
+  final bool focused;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _sc(context);
+    final t = AppStrings.of(context);
+    final u = usage;
+    final rtl = appContentDirection(context) == TextDirection.rtl;
+    final figure = u == null ? '…' : tgpUsageFigure(u);
+    final detail = u == null
+        ? null
+        : !u.ready
+            ? t.tgpUsageUnavailable
+            : u.has
+                ? '$periodName · ↑ \u2066${tgpBytes(u.up ?? 0)}\u2069 · ↓ \u2066${tgpBytes(u.down ?? 0)}\u2069'
+                : periodName;
+    final card = SubSectionCard(
+      key: const ValueKey('dm-tgp-row'),
+      child: Semantics(
+        button: true,
+        label: '${t.tgpTitle}, ${t.tgpDmBadge}, $periodName $figure',
+        child: InkWell(
+          onTap: onOpen,
+          borderRadius: BorderRadius.circular(12 * s),
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 4 * s),
+            child: ExcludeSemantics(
+              child: Row(children: [
+                Container(
+                  key: const ValueKey('dm-tgp-icon'),
+                  width: 38 * s,
+                  height: 38 * s,
+                  decoration: BoxDecoration(
+                    color: AccentTones.discUnderWhite(AethColors.accent, AethColors.accentDeep),
+                    borderRadius: BorderRadius.circular(38 * s * 0.30),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.send_rounded, size: 18 * s, color: Colors.white),
+                ),
+                SizedBox(width: 12 * s),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Wrap(
+                      spacing: 6 * s,
+                      runSpacing: 4 * s,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(t.tgpTitle, key: const ValueKey('dm-tgp-name'), style: _t(context, 13.5, w: FontWeight.w700)),
+                        TgProxyStateChip(key: const ValueKey('dm-tgp-badge'), label: t.tgpDmBadge, color: AethColors.accent, fontSize: 10),
+                      ],
+                    ),
+                    if (detail != null) ...[
+                      SizedBox(height: 3 * s),
+                      Text(detail,
+                          key: const ValueKey('dm-tgp-detail'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: _t(context, 10.5, color: AethColors.textSecondary, height: 1.5)),
+                    ],
+                  ]),
+                ),
+                SizedBox(width: 8 * s),
+                Text(figure,
+                    key: const ValueKey('dm-tgp-total'),
+                    textDirection: TextDirection.ltr,
+                    style: _t(context, 15, w: FontWeight.w700)),
+                SizedBox(width: 4 * s),
+                Icon(rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, size: 20 * s, color: AethColors.textSecondary),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!focused) return card;
+    // opened from the proxy page: the row is marked with an accent ring
+    return DecoratedBox(
+      key: const ValueKey('dm-tgp-focus'),
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        border: Border.all(color: AethColors.accent, width: 1.6),
+        borderRadius: BorderRadius.circular(20 * s),
+      ),
+      child: card,
     );
   }
 }

@@ -16,6 +16,7 @@ import 'package:aethone/connection/telegram_proxy_client.dart';
 import 'package:aethone/core/app_theme.dart';
 import 'package:aethone/core/desktop_frame.dart';
 import 'package:aethone/datamanager/sdm_win_client.dart';
+import 'package:aethone/features/analytics/traffic_analytics_page.dart';
 import 'package:aethone/features/settings/telegram_proxy_page.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -90,7 +91,7 @@ void main() {
   /// Windows runner shows: the bar + the letterboxed design box); full =
   /// the page's whole length at the width the frame hands it.
   Future<void> shot(WidgetTester t, String name,
-      {required Size window, required bool framed, bool host = false, String locale = 'en', bool light = false}) async {
+      {required Size window, required bool framed, bool host = false, String locale = 'en', bool light = false, bool dm = false}) async {
     final t0 = DateTime(2026, 12, 26, 12);
     final pal = AethThemeSync.palette;
     final wasLight = AethThemeSync.light;
@@ -166,7 +167,14 @@ void main() {
           GlobalCupertinoLocalizations.delegate,
         ],
         builder: framed ? (context, child) => DesktopFrame(child: child ?? const SizedBox()) : null,
-        home: page,
+        home: dm
+            ? TrafficAnalyticsPage(
+                store: ConnectionStore(engine: _Engine()),
+                focusTelegramProxy: true,
+                sdm: SdmWinClient(channel: _ch, supportedOverride: true),
+                tgpClient: TelegramProxyClient(channel: _ch, supportedOverride: true),
+              )
+            : page,
       ),
     ));
     for (var i = 0; i < 40; i++) {
@@ -195,6 +203,10 @@ void main() {
       testWidgets('full $tag', (t) async {
         await shot(t, 'tgp-full-$tag', window: Size(w, h), framed: false, locale: locale, light: light);
       }, skip: skip != null);
+      // S3.13 item 4 — the Data Manager opened from the proxy page
+      testWidgets('dm full $tag', (t) async {
+        await shot(t, 'dm-full-$tag', window: Size(w, h), framed: false, locale: locale, light: light, dm: true);
+      }, skip: skip != null || w != 1280);
       // a desktop host with NO frame (what the page itself does at that size)
       testWidgets('unframed host $tag', (t) async {
         await shot(t, 'tgp-host-$tag', window: Size(w, h), framed: false, host: true, locale: locale, light: light);

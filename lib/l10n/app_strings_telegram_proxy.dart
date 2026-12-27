@@ -157,6 +157,8 @@ extension TelegramProxyStrings on AppStrings {
   String get tgpStartupNote => _tgp('tgpStartupNote');
   String get tgpOpenDataManager => _tgp('tgpOpenDataManager');
   String get tgpOpenDataManagerDesc => _tgp('tgpOpenDataManagerDesc');
+  String get tgpDmBadge => _tgp('tgpDmBadge');
+  String get tgpDmRowDesc => _tgp('tgpDmRowDesc');
   String get tgpSecAdvanced => _tgp('tgpSecAdvanced');
   String get tgpAdvancedDesc => _tgp('tgpAdvancedDesc');
   String get tgpAutoRecovery => _tgp('tgpAutoRecovery');
@@ -171,6 +173,8 @@ extension TelegramProxyStrings on AppStrings {
 }
 
 const Map<String, String> _telegramProxyFa = {
+  'tgpDmBadge': 'پروکسی',
+  'tgpDmRowDesc': 'پروکسی محلی تلگرام دسکتاپ؛ همان ارقام صفحهٔ خودش',
   'tgpSecSettings': 'تنظیمات',
   'tgpSecUsage': 'مصرف داده',
   'tgpUsageUnavailable': 'مصرف داده الان در دسترس نیست: اندازه‌گیر مصرف داده اجرا نمی‌شود.',
@@ -292,7 +296,7 @@ const Map<String, String> _telegramProxyFa = {
   'tgpAutoStartHint': 'همان تنظیمِ «تنظیمات عمومی» است — تغییرش در اینجا، آنجا را هم تغییر می‌دهد.',
   'tgpStartupNote': 'تا وقتی پروکسی تلگرام روشن است، همراه با ایتن شروع به کار می‌کند.',
   'tgpOpenDataManager': 'باز کردن در مدیریت داده',
-  'tgpOpenDataManagerDesc': 'همهٔ برنامه‌ها و تاریخچهٔ مصرف',
+  'tgpOpenDataManagerDesc': 'ردیف پروکسی تلگرام، همهٔ برنامه‌ها و تاریخچه',
   'tgpSecAdvanced': 'پیشرفته',
   'tgpAdvancedDesc': 'راه‌اندازی دوباره، کلید جدید، بازیابی، عیب‌یابی و گزارش',
   'tgpAutoRecovery': 'بازیابی خودکار',
@@ -319,6 +323,8 @@ const Map<String, String> _telegramProxyFa = {
 };
 
 const Map<String, String> _telegramProxyEn = {
+  'tgpDmBadge': 'Proxy',
+  'tgpDmRowDesc': 'Local proxy for Telegram Desktop, the same figures as its page',
   'tgpSecSettings': 'Settings',
   'tgpSecUsage': 'Data usage',
   'tgpUsageUnavailable': 'Data usage is not available right now: the data meter is not running.',
@@ -440,7 +446,7 @@ const Map<String, String> _telegramProxyEn = {
   'tgpAutoStartHint': 'The same setting as in General settings — changing it here changes it there too.',
   'tgpStartupNote': 'While the Telegram Proxy is on, it starts together with AETHONE.',
   'tgpOpenDataManager': 'Open in Data Manager',
-  'tgpOpenDataManagerDesc': 'All apps and usage history',
+  'tgpOpenDataManagerDesc': 'The Telegram Proxy row, every app and the history',
   'tgpSecAdvanced': 'Advanced',
   'tgpAdvancedDesc': 'Restart, new secret, recovery, diagnostics and log',
   'tgpAutoRecovery': 'Automatic recovery',
@@ -467,6 +473,8 @@ const Map<String, String> _telegramProxyEn = {
 };
 
 const Map<String, String> _telegramProxyRu = {
+  'tgpDmBadge': 'Прокси',
+  'tgpDmRowDesc': 'Локальный прокси для Telegram Desktop: те же цифры, что на его странице',
   'tgpSecSettings': 'Настройки',
   'tgpSecUsage': 'Расход трафика',
   'tgpUsageUnavailable': 'Расход трафика сейчас недоступен: счётчик трафика не запущен.',
@@ -588,7 +596,7 @@ const Map<String, String> _telegramProxyRu = {
   'tgpAutoStartHint': 'Это та же настройка, что и в разделе «Общие»: меняете здесь — меняется и там.',
   'tgpStartupNote': 'Пока прокси Telegram включён, он запускается вместе с AETHONE.',
   'tgpOpenDataManager': 'Открыть в менеджере данных',
-  'tgpOpenDataManagerDesc': 'Все приложения и история расхода',
+  'tgpOpenDataManagerDesc': 'Строка Telegram Proxy, все приложения и история',
   'tgpSecAdvanced': 'Дополнительно',
   'tgpAdvancedDesc': 'Перезапуск, новый ключ, восстановление, диагностика и журнал',
   'tgpAutoRecovery': 'Автовосстановление',
@@ -615,6 +623,8 @@ const Map<String, String> _telegramProxyRu = {
 };
 
 const Map<String, String> _telegramProxyZh = {
+  'tgpDmBadge': '代理',
+  'tgpDmRowDesc': 'Telegram 桌面版的本地代理，数字与其页面相同',
   'tgpSecSettings': '设置',
   'tgpSecUsage': '流量使用',
   'tgpUsageUnavailable': '流量使用暂不可用：流量计量未运行。',
@@ -735,7 +745,7 @@ const Map<String, String> _telegramProxyZh = {
   'tgpAutoStartHint': '与“通用设置”中的是同一个设置——在这里更改，那里也会同步更改。',
   'tgpStartupNote': '只要 Telegram 代理处于开启状态，它就会随 AETHONE 一起启动。',
   'tgpOpenDataManager': '在数据管理中打开',
-  'tgpOpenDataManagerDesc': '所有应用和使用记录',
+  'tgpOpenDataManagerDesc': 'Telegram 代理一行、所有应用和记录',
   'tgpSecAdvanced': '高级',
   'tgpAdvancedDesc': '重启、新密钥、恢复、诊断和日志',
   'tgpAutoRecovery': '自动恢复',
@@ -762,6 +772,8 @@ const Map<String, String> _telegramProxyZh = {
 };
 
 const Map<String, String> _telegramProxyTk = {
+  'tgpDmBadge': 'Proksi',
+  'tgpDmRowDesc': 'Telegram Desktop üçin ýerli proksi, öz sahypasyndaky sanlar bilen birmeňzeş',
   'tgpSecSettings': 'Sazlamalar',
   'tgpSecUsage': 'Maglumat sarpy',
   'tgpUsageUnavailable': 'Maglumat sarpy häzir elýeterli däl: trafik ölçeýjisi işlemeýär.',
@@ -883,7 +895,7 @@ const Map<String, String> _telegramProxyTk = {
   'tgpAutoStartHint': 'Bu «Umumy sazlamalardaky» şol bir sazlama — bu ýerde üýtgetseňiz, ol ýerde-de üýtgeýär.',
   'tgpStartupNote': 'Telegram proksisi açyk wagty, ol AETHONE bilen bilelikde başlaýar.',
   'tgpOpenDataManager': 'Maglumat dolandyryjysynda açmak',
-  'tgpOpenDataManagerDesc': 'Ähli programmalar we sarp ediş taryhy',
+  'tgpOpenDataManagerDesc': 'Telegram proksi setiri, ähli programmalar we taryh',
   'tgpSecAdvanced': 'Giňişleýin',
   'tgpAdvancedDesc': 'Täzeden işletmek, täze açar, dikeltmek, diagnostika we žurnal',
   'tgpAutoRecovery': 'Awtomatik dikeltmek',

@@ -432,7 +432,21 @@ once with no back-off.
 **UI (merge into ci-bootstrap/v4.4, S3.12):** Windows has no data-limit UI
 (the Windows Limits screen was removed on the default branch). The proxy page
 shows a plain usage counter only: no limit card, no set/edit-limit controls,
-no release actions, and no Telegram-proxy card in the Data Manager. Nothing in
+no release actions.
+
+**Usage sync with the Data Manager (S3.13 item 4):** the proxy page's «Data
+usage» and the Windows Data Manager read the proxy's usage through ONE reader,
+`lib/datamanager/tgp_usage.dart` (`TgpUsageReader`): `sdmOverview(period)`,
+the entry of the proxy's SDM identity (`sdmTgProxyAppId`, falling back to the
+`"kind":"telegram-proxy"` tag), quality passed through. The tunnel ledger
+behind the rest of the Data Manager never sees the proxy (it is
+forced-direct), so this is the proxy's only figure and nothing is summed
+twice. The Data Manager (Windows only) shows a «Telegram Proxy» usage row
+(name, send glyph on the accent disc, a «Proxy» badge, the period's figure
+with sent/received; «today» → `day`, «this month» → `month`, every other range
+shows today and says so) that opens the proxy page; the proxy page's
+«Open in Data Manager» opens it on «today», scrolled to that row and marked,
+and the row's tap then goes back. Usage only: still no limit UI for the proxy. Nothing in
 the app can create, change or release a rule for the proxy any more. The
 native enforcement above is unchanged: a rule already persisted in
 `sdm_config.tsv` would still be enforced, and the page then names the state

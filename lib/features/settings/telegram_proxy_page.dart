@@ -22,7 +22,9 @@
 ///     Windows» switch as General settings (one shared
 ///     [AutoStartController], no second flag).
 ///  4. **Data usage** — a plain counter of today's use (sent / received),
-///     with the Data Manager's usage hub one tap away.
+///     read through [TgpUsageReader] — the SAME reader as the Data
+///     Manager's Telegram Proxy row (S3.13 item 4), so both show the same
+///     figure — and a link that opens the Data Manager on that row.
 ///  5. **Advanced** (folded) — automatic recovery and its retry countdown,
 ///     restart, a new secret (confirmed), diagnostics and the log viewer.
 ///
@@ -57,6 +59,7 @@ import '../../core/desktop_frame.dart';
 import '../../core/motion.dart';
 import '../../core/visible_periodic.dart';
 import '../../datamanager/sdm_win_client.dart';
+import '../../datamanager/tgp_usage.dart';
 import '../../l10n/app_strings.dart';
 import '../analytics/traffic_analytics_page.dart' show TrafficAnalyticsPage;
 import 'settings_controls.dart';
@@ -65,16 +68,7 @@ import 'telegram_proxy_look.dart';
 
 export 'telegram_proxy_look.dart' show tgProxyChipLook, TgProxyStateChip;
 
-String _bytes(num b) {
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  var v = b.toDouble();
-  var i = 0;
-  while (v >= 1024 && i < u.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return '${v >= 100 || i == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} ${u[i]}';
-}
+String _bytes(num b) => tgpBytes(b);
 
 /// A left-to-right figure inside right-to-left text («512 MB» stays
 /// «512 MB» in a Persian line): the Unicode LTR isolate.
@@ -196,8 +190,9 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
 
   // Smart Data Manager (the proxy's usage and limits)
   SdmQuotaState? _q;
-  Map<String, dynamic>? _ovEntry;
-  bool _ovMeasured = false;
+  // S3.13 item 4 — today's usage, read through the SAME reader the Data
+  // Manager's Telegram Proxy row uses (identical figures)
+  TgpUsage _usage = const TgpUsage.unavailable(TgpUsagePeriod.day);
   String? _appId;
 
   @override
@@ -299,20 +294,12 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         }
       }
       final q = await _sdm.state();
-      final ov = await _sdm.overview('day');
-      final o = (ov['overview'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
-      Map<String, dynamic>? entry;
-      for (final a in (o['apps'] as List? ?? const [])) {
-        if (a is! Map) continue;
-        final m = a.cast<String, dynamic>();
-        if (m['kind'] == 'telegram-proxy' && _appId == null) _appId = m['app'] as String?;
-        if (m['app'] == _appId) entry = m;
-      }
+      final u = await TgpUsageReader.read(_sdm, period: TgpUsagePeriod.day, appId: _appId, state: q);
+      _appId ??= u.appId;
       if (!mounted) return;
       setState(() {
         _q = q;
-        _ovEntry = entry;
-        _ovMeasured = ((o['total'] as Map?)?['quality'] ?? 'none') != 'none';
+        _usage = u;
       });
     } catch (e) {
       debugPrint('TgProxy: SDM read failed: $e');
@@ -495,7 +482,14 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     Navigator.of(context).push(
       aethPageRoute<void>(
         style: widget.store.effectiveMotionStyle(context),
-        builder: (_) => TrafficAnalyticsPage(store: widget.store),
+        // S3.13 item 4 — opens on «today» scrolled to the Telegram Proxy
+        // row, whose figure comes from the same reader as this page's
+        builder: (_) => TrafficAnalyticsPage(
+          store: widget.store,
+          focusTelegramProxy: true,
+          sdm: widget.sdm,
+          tgpClient: widget.client,
+        ),
       ),
     );
   }
@@ -1191,11 +1185,8 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
   Widget _dataSection(AppStrings t, TgProxyStatus st, double s) {
     final q = _q;
     final ready = _sdm.supported && q != null && q.ready && _appId != null;
-    final u = (_ovEntry?['usage'] as Map?)?.cast<String, dynamic>();
-    final has = u != null && u['quality'] != 'none';
-    final used = has
-        ? '${u['quality'] == 'at-least' ? '≥ ' : ''}${_bytes((u['total'] as num?) ?? 0)}'
-        : (_ovMeasured ? _bytes(0) : '—');
+    final has = _usage.has;
+    final used = tgpUsageFigure(_usage);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1233,8 +1224,8 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
                 if (has) ...[
                   SizedBox(height: 6 * s),
                   Wrap(spacing: 6 * s, runSpacing: 6 * s, children: [
-                    TgProxyStateChip(label: '↑ ${t.tgpSent} ${_ltr(_bytes((u['up'] as num?) ?? 0))}', color: AethColors.textSecondary),
-                    TgProxyStateChip(label: '↓ ${t.tgpReceived} ${_ltr(_bytes((u['down'] as num?) ?? 0))}', color: AethColors.accent),
+                    TgProxyStateChip(label: '↑ ${t.tgpSent} ${_ltr(_bytes(_usage.up ?? 0))}', color: AethColors.textSecondary),
+                    TgProxyStateChip(label: '↓ ${t.tgpReceived} ${_ltr(_bytes(_usage.down ?? 0))}', color: AethColors.accent),
                   ]),
                 ],
               ],
