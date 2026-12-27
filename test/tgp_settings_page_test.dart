@@ -23,9 +23,11 @@ import 'package:aethone/connection/connection_store.dart';
 import 'package:aethone/connection/engine.dart';
 import 'package:aethone/connection/telegram_proxy_client.dart';
 import 'package:aethone/core/app_theme.dart';
+import 'package:aethone/core/desktop_frame.dart';
 import 'package:aethone/datamanager/sdm_win_client.dart';
 import 'package:aethone/features/settings/settings_controls.dart';
 import 'package:aethone/features/settings/settings_screen.dart';
+import 'package:aethone/features/settings/subpage_frame.dart';
 import 'package:aethone/features/settings/telegram_proxy_page.dart';
 import 'package:aethone/l10n/app_strings.dart';
 import 'package:flutter/cupertino.dart' show CupertinoLocalizations, DefaultCupertinoLocalizations;
@@ -1091,5 +1093,100 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
+  });
+
+  // ---- S3.13 item 3 — the desktop layout ------------------------------------------
+
+  group('S3.13 desktop layout', () {
+    testWidgets('port + startup share ONE «Settings» section, between connect and usage', (t) async {
+      await pumpPage(t);
+      final settings = find.byKey(const ValueKey('tgp-settings'));
+      expect(settings, findsOneWidget);
+      for (final k in ['tgp-port-card', 'tgp-startup', 'tgp-port-change', 'toggle-tgp-auto-start']) {
+        expect(find.descendant(of: settings, matching: find.byKey(ValueKey(k))), findsOneWidget, reason: k);
+      }
+      expect(find.widgetWithText(SubSectionHeading, en.tgpSecSettings), findsOneWidget);
+      // the old per-topic headings are row labels now, not sections
+      expect(find.widgetWithText(SubSectionHeading, en.tgpSecPort), findsNothing);
+      expect(find.widgetWithText(SubSectionHeading, en.tgpSecStartup), findsNothing);
+      expect(find.descendant(of: settings, matching: find.text(en.tgpSecPort)), findsOneWidget);
+      expect(find.descendant(of: settings, matching: find.text(en.tgpSecStartup)), findsOneWidget);
+      // one card for the section
+      expect(find.descendant(of: settings, matching: find.byType(SubSectionCard)), findsOneWidget);
+      final y = t.getRect(settings).top;
+      expect(y, greaterThan(t.getRect(find.byKey(const ValueKey('tgp-connect'))).bottom));
+      expect(y, lessThan(t.getRect(find.byKey(const ValueKey('tgp-usage'))).top));
+      expect(t.takeException(), isNull);
+    });
+
+    test('«Settings» heading is translated in fa, ru, zh and tk', () {
+      for (final l in ['fa', 'ru', 'zh', 'tk']) {
+        final w = AppStrings.forLocale(l).tgpSecSettings;
+        expect(w, isNot(en.tgpSecSettings), reason: l);
+        expect(w, isNot(startsWith('tgp')), reason: l);
+      }
+    });
+
+    for (final (w, h) in [(1280.0, 800.0), (1920.0, 1080.0)]) {
+      for (final l in ['fa', 'en']) {
+        for (final light in [false, true]) {
+          final tag = '${w.toInt()}x${h.toInt()} $l ${light ? 'light' : 'dark'}';
+          for (final framed in [true, false]) {
+            testWidgets('$tag ${framed ? 'framed (Windows runner)' : 'unframed host'}: a centred design-width column, no overflow',
+                (t) async {
+              final pal = AethThemeSync.palette;
+              final wasLight = AethThemeSync.light;
+              AethThemeSync.palette = light ? AethPal.light : AethPal.night;
+              AethThemeSync.light = light;
+              debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+              DesktopFrame.debugForceDesktopRunner = framed;
+              addTearDown(() {
+                AethThemeSync.palette = pal;
+                AethThemeSync.light = wasLight;
+                DesktopFrame.debugForceDesktopRunner = null;
+              });
+              t.view.physicalSize = Size(w, h);
+              t.view.devicePixelRatio = 1.0;
+              addTearDown(t.view.reset);
+              try {
+                await t.pumpWidget(MaterialApp(
+                  locale: Locale(l),
+                  supportedLocales: AethoneApp.supportedLocales,
+                  localizationsDelegates: const [
+                    GlobalMaterialLocalizations.delegate,
+                    GlobalWidgetsLocalizations.delegate,
+                    GlobalCupertinoLocalizations.delegate,
+                  ],
+                  builder: framed ? (context, child) => DesktopFrame(child: child ?? const SizedBox()) : null,
+                  home: page(),
+                ));
+                await settle(t, 30);
+                final hero = t.getRect(find.byKey(const ValueKey('tgp-hero')));
+                // the page content never spans the wide window: it stays in
+                // a design-aspect column, centred
+                final column = DesktopFrame.fitBox(Size(w, framed ? h - 32 : h)).width;
+                expect(hero.width, lessThan(column), reason: tag);
+                expect((hero.center.dx - w / 2).abs(), lessThan(2), reason: tag);
+                // framed: the runner's frame already sized the page; the
+                // page adds no second column
+                expect(find.byKey(const ValueKey('tgp-desktop-column')), framed ? findsNothing : findsOneWidget);
+                for (final k in ['tgp-settings', 'tgp-usage', 'tgp-advanced-toggle']) {
+                  final f = find.byKey(ValueKey(k));
+                  await t.ensureVisible(f);
+                  await settle(t, 6);
+                  final r = t.getRect(f);
+                  expect(r.left, greaterThanOrEqualTo(hero.left - 1), reason: '$tag $k');
+                  expect(r.right, lessThanOrEqualTo(hero.right + 1), reason: '$tag $k');
+                }
+                expect(t.takeException(), isNull);
+                await t.pumpWidget(const SizedBox());
+              } finally {
+                debugDefaultTargetPlatformOverride = null;
+              }
+            });
+          }
+        }
+      }
+    }
   });
 }

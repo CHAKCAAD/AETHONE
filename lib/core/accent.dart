@@ -236,6 +236,31 @@ class AccentTones {
     return hsl.withLightness(lightness.clamp(0.0, 1.0)).toColor();
   }
 
+  /// S3.13 item 2 — the fill of an icon DISC that carries a WHITE glyph
+  /// (the Settings → Categories rows). The disc is the accent itself
+  /// ([accent], the palette's current primary) when white reads on it at
+  /// [minContrast] (WCAG 1.4.11, non-text graphics: 3:1); otherwise the
+  /// accent's deep tone ([deep]); and when even that is too light (a pale
+  /// custom HEX), the deep tone darkened step by step until it does. The
+  /// glyph stays white in every case — only the disc gets darker.
+  static Color discUnderWhite(
+    Color accent,
+    Color deep, {
+    double minContrast = 3.0,
+  }) {
+    const white = Color(0xFFFFFFFF);
+    final a = accent.withValues(alpha: 1);
+    if (contrastRatio(white, a) >= minContrast) return a;
+    var d = deep.withValues(alpha: 1);
+    if (contrastRatio(white, d) >= minContrast) return d;
+    final hsl = HSLColor.fromColor(d);
+    for (var l = hsl.lightness - 0.02; l > 0; l -= 0.02) {
+      d = hsl.withLightness(l).toColor();
+      if (contrastRatio(white, d) >= minContrast) return d;
+    }
+    return const Color(0xFF000000);
+  }
+
   /// WCAG 2.x contrast ratio.
   static double contrastRatio(Color a, Color b) {
     final la = a.computeLuminance();
