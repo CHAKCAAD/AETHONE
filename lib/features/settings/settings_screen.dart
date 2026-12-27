@@ -36,6 +36,7 @@ import '../../connection/core_log.dart';
 import '../../connection/telegram_proxy_client.dart';
 import '../../connection/hybrid_app_selection.dart';
 import '../../connection/transport_modes.dart';
+import '../../core/accent.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_assets.dart';
 import '../../core/app_meta.dart';
@@ -621,6 +622,7 @@ class _ListRow extends StatelessWidget {
     required this.summary,
     required this.onTap,
     this.tinted = true,
+    this.accentDisc = false,
   });
 
   final String keyId;
@@ -629,6 +631,11 @@ class _ListRow extends StatelessWidget {
   final String summary;
   final VoidCallback onTap;
   final bool tinted;
+
+  /// S3.13 item 2 — the Categories rows: the icon sits WHITE on a disc of
+  /// the user's accent (light/dark follow the palette), darkened to the
+  /// accent's deep tone when white would not read on it.
+  final bool accentDisc;
 
   @override
   Widget build(BuildContext context) {
@@ -651,10 +658,18 @@ class _ListRow extends StatelessWidget {
             child: Row(
               children: [
                 SettingsIconBox(
+                  key: accentDisc ? ValueKey('$keyId-disc') : null,
                   asset: icon,
                   size: 40 * s,
                   glyph: tinted ? 20 * s : 26 * s,
                   tinted: tinted,
+                  color: accentDisc
+                      ? AccentTones.discUnderWhite(
+                          AethColors.accent,
+                          AethColors.accentDeep,
+                        )
+                      : null,
+                  glyphColor: accentDisc ? Colors.white : null,
                 ),
                 SizedBox(width: 14 * s),
                 Expanded(
@@ -744,6 +759,7 @@ class _CategoryList extends StatelessWidget {
     return _GroupCard(
       children: [
         _ListRow(
+          accentDisc: true,
           keyId: 'settings-cat-connection',
           icon: AppAssets.iconLock1,
           title: t.settingsConnSecTitle,
@@ -752,6 +768,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(ConnectionSettingsPage(store: store)),
         ),
         _ListRow(
+          accentDisc: true,
           keyId: 'settings-cat-routing',
           icon: AppAssets.iconRedo,
           title: t.settingsRouting,
@@ -768,6 +785,7 @@ class _CategoryList extends StatelessWidget {
           onTap: () => onOpen(RoutingSettingsPage(store: store)),
         ),
         _ListRow(
+          accentDisc: true,
           keyId: 'settings-cat-look',
           icon: AppAssets.iconPalette,
           title: t.settingsLookLangTitle,
@@ -788,7 +806,8 @@ class _CategoryList extends StatelessWidget {
         // tap away inside it («Tunnel analytics»).
         if (TrafficClient.instance.supported)
           _ListRow(
-            keyId: 'settings-cat-traffic',
+            accentDisc: true,
+          keyId: 'settings-cat-traffic',
             icon: AppAssets.iconGraphUp,
             title: DmStrings.of(context).g('hubTitle'),
             // S3.12 — the Limits tab is Android-only, so Windows gets
@@ -804,7 +823,8 @@ class _CategoryList extends StatelessWidget {
         // so it is a category row, never a tile of the protocol grid.
         if (TelegramProxyClient.instance.supported)
           _ListRow(
-            keyId: 'settings-cat-tgproxy',
+            accentDisc: true,
+          keyId: 'settings-cat-tgproxy',
             icon: AppAssets.iconSend3,
             title: t.tgpTitle,
             summary: t.tgpSubtitle,
@@ -814,13 +834,15 @@ class _CategoryList extends StatelessWidget {
         // hook); the entry is hidden on desktop.
         if (ShieldClient().supported)
           _ListRow(
-            keyId: 'settings-cat-shield',
+            accentDisc: true,
+          keyId: 'settings-cat-shield',
             icon: AppAssets.iconShieldStar,
             title: t.fsTitle,
             summary: t.fsSubtitle,
             onTap: () => onOpen(FamilyShieldPage(store: store)),
           ),
         _ListRow(
+          accentDisc: true,
           keyId: 'settings-cat-general',
           icon: AppAssets.iconFilter5,
           title: t.settingsGeneral,
@@ -830,6 +852,7 @@ class _CategoryList extends StatelessWidget {
         // Issue #16 item 3 — «به‌روزرسانی»: every platform (desktop shows
         // the versions + the release page; Android also installs).
         _ListRow(
+          accentDisc: true,
           keyId: 'settings-cat-updates',
           icon: AppAssets.iconDownload,
           title: t.updTitle,
