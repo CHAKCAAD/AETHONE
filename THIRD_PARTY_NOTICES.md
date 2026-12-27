@@ -131,3 +131,55 @@ Notes:
   Windows binary build" in the CPython license file.
 - Upstream pins cryptography 46.0.5. AETHONE uses 51.0.1 because 46.0.5 has
   no Windows ARM64 wheel; upstream's own core tests pass with it.
+
+### tg-ws-proxy: credit and license
+
+AETHONE's Windows Telegram Proxy is based on tg-ws-proxy by Flowseal:
+
+- Project: https://github.com/Flowseal/tg-ws-proxy
+- Version: v1.12.0, pinned at commit `3fc8b9ee984fc36f52d59b2323735dc8d681864d`
+- License: MIT (SPDX `MIT`)
+- License text source:
+  https://github.com/Flowseal/tg-ws-proxy/blob/3fc8b9ee984fc36f52d59b2323735dc8d681864d/LICENSE
+
+Our sincere thanks to Flowseal and all tg-ws-proxy contributors. Their work
+is the basis of this feature.
+
+The upstream license, copied exactly from the pinned commit:
+
+```text
+MIT License
+
+Copyright (c) 2026 Flowseal
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### PyInstaller
+
+The Telegram Proxy sidecar is built with PyInstaller 6.22.3
+(https://pyinstaller.org/). PyInstaller is licensed under GPL-2.0-or-later.
+The bootloader and related files embedded in the executable
+(`bootloader/`, `PyInstaller/loader`) carry the **bootloader exception**,
+which gives unlimited permission to embed them in other programs and to
+distribute those combinations without any restriction coming from the use of
+those files. The run-time hooks and additional run-time modules that may be
+embedded are licensed under Apache-2.0. The rest of PyInstaller is a build
+tool and is not shipped. Full terms:
+`licenses/TGPROXY-PyInstaller-6.22.3-COPYING.txt`.
