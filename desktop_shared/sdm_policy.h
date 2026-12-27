@@ -21,7 +21,8 @@
 //     owner's decision D2). It is never created from unmeasured data;
 //   * scope: only the app the rule names, only the networks the rule names,
 //     only on a path AETHONE really controls (TUN route callback = tun-reject,
-//     System Proxy front = proxy-refuse). Reserved ids ("~unattributed",
+//     System Proxy front = proxy-refuse, a process AETHONE supervises itself
+//     = sidecar-stop on any path). Reserved ids ("~unattributed",
 //     "~unmeasured", "~aethone-overhead"), AETHONE itself, system-critical
 //     apps and the user's exemptions are never blocked;
 //   * coverage of the block: on the System Proxy path a proxy-unaware app
@@ -82,6 +83,13 @@ struct PolicyConfig {
   bool tunCallbackInstalled = false;
   // owner lookup covers IPv6 flows (false today: flow_owner_windows is v4)
   bool tunOwnerIpv6 = false;
+  // Telegram Proxy (TGP): the apps whose PROCESS AETHONE itself supervises
+  // (NormalizeAppId form; today only the bundled aethone-tgproxy.exe). Their
+  // block is path-independent: Mechanism::kSidecar (the supervisor stops the
+  // process and holds it down, plus a WFP block on its app id), effective
+  // with the VPN on OR off (Path::kOff included) and with or without the TUN
+  // route callback. Protection, D1 and the S3.8 scope gate still apply.
+  std::set<std::string> sidecarApps;
 };
 
 // ---- who may never be blocked ------------------------------------------------
@@ -108,6 +116,7 @@ enum class Mechanism {
   kNone,         // nothing to do / cannot
   kTunReject,    // the route callback answers REJECT for new flows
   kProxyRefuse,  // the front refuses the app's requests
+  kSidecar,      // TGP: AETHONE stops the app's own process (any path)
 };
 const char* ToString(Mechanism m);
 

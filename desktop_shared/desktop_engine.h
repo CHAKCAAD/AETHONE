@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,9 @@ struct DesktopPaths {
   std::string torBin;       // Windows «Tor over WARP»: the official tor.exe
                             // (Tor Expert Bundle) beside the executable; ""
                             // elsewhere (Android/Linux keep in-process Tor)
+  std::string tgProxyBin;   // Windows Telegram Proxy: <exeDir>\tgproxy\aethone-tgproxy.exe
+                            // (a SUBFOLDER: outside the "*.exe" overhead
+                            // glob); "" elsewhere
   std::string helperBin;    // Linux: the bundled privilege helper ("" elsewhere)
   std::string helperPolicy; // Linux: its Polkit action file ("" elsewhere)
 };
@@ -425,6 +429,18 @@ struct ProtectionInfo {
 };
 ProtectionInfo ReadProtection();
 
+// ---- Telegram Proxy (TGP; desktop_shared/telegram_proxy_windows.h) --------
+// A separate subsystem (not a VPN protocol): call once after SdmStart. Wires
+// the SDM verdict (sdm::Controller::SidecarRefused), the Kill Switch own-image
+// permit and the forced-direct route for the proxy image, then loads the
+// config and auto-starts the proxy when it is enabled and not quota-blocked.
+// No-ops off Windows.
+void TgProxyStartup();
+// The onTgProxyState sink (status JSON; called from the supervisor thread).
+void SetTgProxyStateSink(std::function<void(const std::string&)> sink);
+// A settled physical-network change (the net watcher): re-pin at once.
+void TgProxyNetworkChanged();
+
 // ---- r31: lifecycle hygiene ----------------------------------------------
 // Stops the tunnel and restores the OS proxy (only if this app set it) and,
 // on Windows, the PAC server and the bypass relay. Called on quit, on
@@ -454,7 +470,11 @@ int RunUninstallCleanup();
 // r32 (item 15) — kills psiphon.exe / lyrebird.exe (and, r32 Lantern,
 // lantern.exe; Tor over WARP, tor.exe) processes running OUR bundled
 // binaries (orphans of an earlier session). Returns how many.
-int ReapChildCores();
+// TGP VPN isolation (2026-12-26): tgproxy\aethone-tgproxy.exe is NOT a VPN
+// session core. Only includeTgProxy = true (app start / quit / uninstall)
+// sweeps an ORPHANED proxy, and never the one the supervisor owns; the VPN
+// session cleanup (the channel's reapChildCores) never touches it.
+int ReapChildCores(bool includeTgProxy = false);
 #endif
 
 }  // namespace aethone

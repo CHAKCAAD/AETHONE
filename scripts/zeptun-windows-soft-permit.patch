@@ -1,0 +1,217 @@
+AETHONE zeptun patch (Windows only): soft application permits for the
+strict-route WFP filters ([route] soft_allow_app).
+
+Applied by scripts/build_native_desktop.sh (windows leg) and the native-ci
+zeptun gate AFTER scripts/zeptun-hybrid-routing.patch, on the pinned
+ZEPTUN_SHA. Why: the Telegram Proxy (tgproxy\aethone-tgproxy.exe) resolves
+its CF-fallback names on sockets pinned to the physical NIC, UDP/TCP 53 to
+the physical adapter's DNS. With strict route + [dns] hijack, zeptun's
+sublayer blocks remote port 53 (and IPv6) for every image it does not permit.
+allow_app would fix that but is a HARD permit (FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT)
+in a sublayer of weight 0xFFFF, which outranks AETHONE's TGP quota block
+sublayer (0xFFFE): only a callout veto could still block it, so the quota
+block would silently lose. soft_allow_app adds the same app-id permit at the
+same weight (13) WITHOUT clearing the action right: the image passes zeptun's
+own blocks, and a block filter in any other sublayer still wins.
+See docs/windows-telegram-proxy.md §2b / §3.
+
+diff --git a/src/config.zig b/src/config.zig
+index bd0c5ea..5373fba 100644
+--- a/src/config.zig
++++ b/src/config.zig
+@@ -379,6 +379,12 @@ pub const RouteConfig = struct {
+     dns: PrefixList = .{},
+     strict: bool = false,
+     allow_apps: []const []const u8 = &.{},
++    /// AETHONE (Windows): images permitted past the strict filters with a
++    /// SOFT permit (no FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT): zeptun's own
++    /// port-53 / IPv6 blocks do not apply to them, but a block filter in
++    /// another sublayer (a quota block) still wins. `allow_apps` is a HARD
++    /// permit that only a callout veto can override.
++    soft_allow_apps: []const []const u8 = &.{},
+     auto_redirect: bool = false,
+     redirect_port: u16 = 0,
+     include_uids: UidList = .{},
+diff --git a/src/config_json.zig b/src/config_json.zig
+index 7f8e76b..f964cb6 100644
+--- a/src/config_json.zig
++++ b/src/config_json.zig
+@@ -82,6 +82,7 @@ pub const Document = struct {
+         exclude_file: ?[]const u8 = null,
+         strict: ?bool = null,
+         allow_app: ?[]const []const u8 = null,
++        soft_allow_app: ?[]const []const u8 = null,
+         auto_redirect: ?bool = null,
+         redirect_port: ?u16 = null,
+         include_uid: ?[]const []const u8 = null,
+@@ -314,6 +315,7 @@ pub const State = struct {
+             if (r.exclude_file) |f| try s.loadPrefixFile(arena, false, f);
+             set(&c.route.strict, r.strict);
+             if (r.allow_app) |list| c.route.allow_apps = list;
++            if (r.soft_allow_app) |list| c.route.soft_allow_apps = list;
+             set(&c.route.auto_redirect, r.auto_redirect);
+             set(&c.route.redirect_port, r.redirect_port);
+             if (r.include_uid) |list| for (list) |text| {
+@@ -577,6 +579,25 @@ test "json document applies over presets" {
+     try std.testing.expectError(error.ConfigError, s.applyJson(arena, "{\"bogus\":1}"));
+ }
+ 
++test "json/toml soft_allow_app reaches the route config (AETHONE)" {
++    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena_state.deinit();
++    var s: State = .{};
++    try s.applyToml(arena_state.allocator(),
++        \\[route]
++        \\strict = true
++        \\allow_app = ["C:\\A\\psiphon.exe"]
++        \\soft_allow_app = ["C:\\A\\tgproxy\\aethone-tgproxy.exe"]
++    );
++    try std.testing.expectEqual(@as(usize, 1), s.cfg.route.allow_apps.len);
++    try std.testing.expectEqual(@as(usize, 1), s.cfg.route.soft_allow_apps.len);
++    try std.testing.expectEqualStrings("C:\\A\\tgproxy\\aethone-tgproxy.exe", s.cfg.route.soft_allow_apps[0]);
++    var j: State = .{};
++    try j.applyJson(arena_state.allocator(), "{\"route\":{\"soft_allow_app\":[\"C:\\\\x.exe\"]}}");
++    try std.testing.expectEqualStrings("C:\\x.exe", j.cfg.route.soft_allow_apps[0]);
++    try std.testing.expectEqual(@as(usize, 0), j.cfg.route.allow_apps.len);
++}
++
+ test "json document carries namespace, nat and address lists" {
+     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+     defer arena_state.deinit();
+diff --git a/src/config_toml.zig b/src/config_toml.zig
+index 4197ffe..ff6ce72 100644
+--- a/src/config_toml.zig
++++ b/src/config_toml.zig
+@@ -294,6 +294,20 @@ test "toml document reaches every section" {
+     try std.testing.expectEqual(@as(u32, 5), doc.stats_interval_s.?);
+ }
+ 
++test "toml soft_allow_app (AETHONE)" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const doc = try parse(arena.allocator(),
++        \\[route]
++        \\strict = true
++        \\allow_app = ["C:\\A\\psiphon.exe"]
++        \\soft_allow_app = ["C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe"]
++    );
++    try std.testing.expectEqualStrings("C:\\A\\psiphon.exe", doc.route.?.allow_app.?[0]);
++    try std.testing.expectEqual(@as(usize, 1), doc.route.?.soft_allow_app.?.len);
++    try std.testing.expectEqualStrings("C:\\Program Files\\AETHONE\\tgproxy\\aethone-tgproxy.exe", doc.route.?.soft_allow_app.?[0]);
++}
++
+ test "toml rejects unknown keys and broken lines" {
+     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+     defer arena_state.deinit();
+diff --git a/src/root.zig b/src/root.zig
+index 769b106..209a300 100644
+--- a/src/root.zig
++++ b/src/root.zig
+@@ -75,6 +75,7 @@ test {
+     _ = route.monitor;
+     _ = route.macos;
+     _ = route.resolved;
++    _ = @import("route/wfp.zig"); // AETHONE: permitFlags (soft_allow_app)
+     _ = packet.checksum;
+     _ = packet.parse;
+     _ = packet.pool;
+diff --git a/src/route/wfp.zig b/src/route/wfp.zig
+index 46944bf..cdc8022 100644
+--- a/src/route/wfp.zig
++++ b/src/route/wfp.zig
+@@ -126,8 +126,31 @@ pub const Options = struct {
+     ipv6: bool,
+     block_dns: bool,
+     allow_apps: []const []const u8 = &.{},
++    /// AETHONE: permitted with a SOFT permit (see permitFlags).
++    soft_allow_apps: []const []const u8 = &.{},
+ };
+ 
++pub const PermitKind = enum { hard, soft };
++
++/// The filter flags of an application permit. `hard` (zeptun's own image and
++/// allow_app) clears the action right: a lower-priority sublayer can then
++/// override it only with a callout veto, so a plain block filter elsewhere
++/// (another app's quota block) silently loses. `soft` (soft_allow_app) leaves
++/// the action right set: the image passes zeptun's own strict filters (the
++/// port-53 and IPv6 blocks below it), and a block in any other sublayer still
++/// wins (WFP: block overrides a soft permit).
++pub fn permitFlags(kind: PermitKind) u32 {
++    return switch (kind) {
++        .hard => filter_flag_clear_action_right,
++        .soft => 0,
++    };
++}
++
++/// Weight of the application permits: above the IPv6 block (12), the TUN
++/// permit (11) and the port-53 block (10), so a permitted image is decided
++/// before any of them in zeptun's sublayer.
++pub const app_permit_weight: u8 = 13;
++
+ pub const Handle = struct {
+     engine: ?*anyopaque = null,
+ };
+@@ -160,7 +183,7 @@ fn add(engine: ?*anyopaque, sub_layer: GUID, layer: GUID, weight: u8, action: u3
+     }
+ }
+ 
+-fn permitApp(engine: ?*anyopaque, sub_layer: GUID, path: []const u8) !void {
++fn permitApp(engine: ?*anyopaque, sub_layer: GUID, path: []const u8, kind: PermitKind) !void {
+     var wide: [32768]u16 = undefined;
+     const n = std.unicode.utf8ToUtf16Le(wide[0 .. wide.len - 1], path) catch return error.InvalidArgument;
+     wide[n] = 0;
+@@ -175,8 +198,8 @@ fn permitApp(engine: ?*anyopaque, sub_layer: GUID, path: []const u8) !void {
+         api.FwpmFreeMemory0(&p);
+     }
+     const permit = [_]Condition{.{ .field_key = condition_app_id, .value = .{ .kind = value_byte_blob, .data = .{ .blob = app_id } } }};
+-    try add(engine, sub_layer, layer_connect_v4, 13, action_permit, filter_flag_clear_action_right, &permit);
+-    try add(engine, sub_layer, layer_connect_v6, 13, action_permit, filter_flag_clear_action_right, &permit);
++    try add(engine, sub_layer, layer_connect_v4, app_permit_weight, action_permit, permitFlags(kind), &permit);
++    try add(engine, sub_layer, layer_connect_v6, app_permit_weight, action_permit, permitFlags(kind), &permit);
+ }
+ 
+ pub fn install(options: Options) !Handle {
+@@ -211,9 +234,12 @@ pub fn install(options: Options) !Handle {
+         api.FwpmFreeMemory0(&p);
+     }
+     const permit_app = [_]Condition{.{ .field_key = condition_app_id, .value = .{ .kind = value_byte_blob, .data = .{ .blob = app_id } } }};
+-    try add(handle.engine, sub_layer_key, layer_connect_v4, 13, action_permit, filter_flag_clear_action_right, &permit_app);
+-    try add(handle.engine, sub_layer_key, layer_connect_v6, 13, action_permit, filter_flag_clear_action_right, &permit_app);
+-    for (options.allow_apps) |app| permitApp(handle.engine, sub_layer_key, app) catch |err| {
++    try add(handle.engine, sub_layer_key, layer_connect_v4, app_permit_weight, action_permit, permitFlags(.hard), &permit_app);
++    try add(handle.engine, sub_layer_key, layer_connect_v6, app_permit_weight, action_permit, permitFlags(.hard), &permit_app);
++    for (options.allow_apps) |app| permitApp(handle.engine, sub_layer_key, app, .hard) catch |err| {
++        log.warn("wfp: {s} keeps the strict filters: {s}", .{ app, @errorName(err) });
++    };
++    for (options.soft_allow_apps) |app| permitApp(handle.engine, sub_layer_key, app, .soft) catch |err| {
+         log.warn("wfp: {s} keeps the strict filters: {s}", .{ app, @errorName(err) });
+     };
+     if (!options.ipv6) try add(handle.engine, sub_layer_key, layer_connect_v6, 12, action_block, 0, &.{});
+@@ -234,3 +260,15 @@ pub fn close(handle: *Handle) void {
+     if (handle.engine) |e| _ = api.FwpmEngineClose0(e);
+     handle.engine = null;
+ }
++
++test "wfp: allow_app is a hard permit, soft_allow_app a soft one" {
++    try std.testing.expectEqual(filter_flag_clear_action_right, permitFlags(.hard));
++    try std.testing.expectEqual(@as(u32, 8), permitFlags(.hard));
++    try std.testing.expectEqual(@as(u32, 0), permitFlags(.soft));
++    try std.testing.expect(permitFlags(.soft) & filter_flag_clear_action_right == 0);
++    // the application permits are decided before the IPv6 block (12), the
++    // TUN permit (11) and the port-53 block (10)
++    try std.testing.expect(app_permit_weight > 12);
++    const o: Options = .{ .tun_index = 1, .ipv4 = true, .ipv6 = false, .block_dns = true };
++    try std.testing.expectEqual(@as(usize, 0), o.soft_allow_apps.len);
++}
+diff --git a/src/route/windows.zig b/src/route/windows.zig
+index 34b65f1..f0994bd 100644
+--- a/src/route/windows.zig
++++ b/src/route/windows.zig
+@@ -473,6 +473,7 @@ pub fn applyRoutes(cfg: *const config.Config, applied: *Applied) !void {
+             .ipv6 = routed(cfg, applied, .v6),
+             .block_dns = cfg.dns.hijack,
+             .allow_apps = cfg.route.allow_apps,
++            .soft_allow_apps = cfg.route.soft_allow_apps,
+         });
+     }
+ }

@@ -315,9 +315,19 @@ bool Policy::AppMatches(const std::string& ruleValue, const std::string& appPath
 std::shared_ptr<const Policy> Policy::Build(const std::string& hybridJson,
                                             int defaultPort, AppMode appMode,
                                             const std::vector<std::string>& appApps,
-                                            const std::string& routesText) {
+                                            const std::string& routesText,
+                                            const std::vector<std::string>& forcedDirect) {
   auto p = std::make_shared<Policy>();
   p->appMode_ = appMode;
+  // TGP: exact absolute image paths only — a bare name would also match a
+  // user's own program of the same name elsewhere on disk
+  for (const auto& f : forcedDirect) {
+    const std::string c = CanonicalApp(f);
+    if (c.empty() || c.find('\\') == std::string::npos) continue;
+    if (std::find(p->forcedDirect_.begin(), p->forcedDirect_.end(), c) == p->forcedDirect_.end()) {
+      p->forcedDirect_.push_back(c);
+    }
+  }
   for (const auto& a : appApps) {
     const std::string c = CanonicalApp(a);
     if (!c.empty() && std::find(p->appApps_.begin(), p->appApps_.end(), c) == p->appApps_.end()) {
@@ -445,6 +455,17 @@ Decision Policy::Resolve(const Rule& r) const {
 }
 
 Decision Policy::Decide(const FlowQuery& q) const {
+  // 0. built-in forced-direct images (TGP): first, before every user rule
+  if (!q.appPath.empty()) {
+    for (const auto& f : forcedDirect_) {
+      if (f == q.appPath) {
+        Decision d;
+        d.kind = Decision::Kind::kDirect;
+        d.reason = "forced-direct";
+        return d;
+      }
+    }
+  }
   // 1. per-app tunneling
   if (appMode_ != AppMode::kAll) {
     bool picked = false;

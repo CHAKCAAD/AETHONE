@@ -47,7 +47,9 @@ struct CoreBinary {
 
 struct ConfigInputs {
   std::string exePath;                       // aethone.exe, absolute
-  std::map<std::string, CoreBinary> bundled;  // psiphon / lyrebird / lantern / tor
+  // psiphon / lyrebird / lantern / tor, and "telegram-proxy" (TGP: the
+  // bundled <exeDir>\tgproxy\aethone-tgproxy.exe, resolved natively)
+  std::map<std::string, CoreBinary> bundled;
   // The cores this session really runs (startVpn `guardCores`).
   // declared=false (an older Dart half that does not send the list): every
   // bundled core present on disk is permitted (documented, broader).
@@ -56,7 +58,16 @@ struct ConfigInputs {
   std::string routesText;  // the routing area's composed routes text
   size_t directBudget = 0;  // zeptun exclude slots left for [direct] CIDRs
   bool allowLan = false;
+  // TGP: the Telegram Proxy subsystem is enabled (the user's own opt-in,
+  // independent of the VPN protocol): its bundled image gets the same
+  // exact-path own-image permit as a core. Never a Dart-supplied path, never
+  // declarable through `cores`; a missing binary is skipped (it cannot run,
+  // and it must never refuse the VPN connection).
+  bool telegramProxy = false;
 };
+
+// The fixed own-image name of the Telegram Proxy sidecar.
+extern const char kTelegramProxyCore[];  // "telegram-proxy"
 
 struct ConfigResult {
   guard::Config config;
@@ -146,6 +157,13 @@ class Lifecycle {
   Step OnKillSwitch(bool on, bool tunnelUp, uint64_t tunLuid);
   // ---- a System Proxy session starts: the switch does not cover it ----
   Step OnSystemProxySession();
+  // ---- TGP: the Telegram Proxy was enabled / disabled at runtime ----
+  // `wanted` = the session config rebuilt with the new telegramProxy flag.
+  // Not armed: only remembered for the next arm (kNone). Armed with the same
+  // shape: kKeep. Otherwise kReconfigure on the live session — no gap, the
+  // TUN permit (or the hold) exactly as it is now; a failed reconfigure keeps
+  // the previous rows (ArmResult).
+  Step OnSidecarChange(const guard::Config& wanted);
   // ---- vpnTerminalFailure: a reconnect hold becomes a failure hold ----
   void OnTerminalFailure();
   // ---- ShutdownCleanup ----

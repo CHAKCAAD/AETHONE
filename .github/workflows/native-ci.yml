@@ -1524,6 +1524,11 @@ jobs:
           git -C "$src" checkout -- .
           git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/zeptun-hybrid-routing.patch"
           echo "zeptun hybrid routing patch applied"
+          # TGP VPN isolation — the Windows leg also ships the soft-permit
+          # patch (soft_allow_app; build_native_desktop.sh). Its config +
+          # wfp.permitFlags tests run on this linux host too.
+          git -C "$src" apply --whitespace=nowarn "$GITHUB_WORKSPACE/scripts/zeptun-windows-soft-permit.patch"
+          echo "zeptun windows soft-permit patch applied"
 
       - name: Run the zeptun test gate (upstream linux CI job, order preserved)
         run: |

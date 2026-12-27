@@ -227,6 +227,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   // SDM S2.5 — measurement runs for the whole life of the process
   aethone::SdmStart();
+  // Telegram Proxy (TGP) — a separate subsystem: auto-starts when enabled
+  // and not quota-blocked (the SDM verdict above is already published)
+  aethone::TgProxyStartup();
   const std::string preload_error = aethone::PreloadAetherLibrary();
   if (!preload_error.empty()) {
     OutputDebugStringA(("aethone: " + preload_error + "\n").c_str());

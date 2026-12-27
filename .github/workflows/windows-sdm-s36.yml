@@ -59,6 +59,8 @@ on:
       - "desktop_shared/tests/sdm_*"
       - "desktop_shared/tests/sdm_e2e/**"
       - "desktop_shared/tests/owner_match_test.cpp"
+      - "desktop_shared/telegram_proxy_*"
+      - "desktop_shared/tests/telegram_proxy_*"
       - "windows/runner/engine_channel_windows.cpp"
       - "lib/datamanager/sdm_win_client.dart"
       - "test/sdm_win_*"
@@ -108,6 +110,8 @@ jobs:
               if t==b'IDAT': z+=d[i+8:i+8+n]
               i+=12+n
           r=zlib.decompress(z);assert len(r)==200*(200*4+1),len(r);print('icon png decodes:',len(r),'bytes')"
+          # Telegram proxy (tg-ws-proxy) argv/text helpers
+          g++ $F telegram_proxy_text_test.cpp ../telegram_proxy_text.cpp ../lantern_text.cpp -o /tmp/s9 && /tmp/s9
       - name: controller under ThreadSanitizer
         working-directory: desktop_shared/tests
         run: |
@@ -148,7 +152,8 @@ jobs:
           cl %CF% /c desktop_shared\sdm_windows.cpp desktop_shared\sdm_insights.cpp desktop_shared\sdm_direct.cpp desktop_shared\sdm_meter.cpp desktop_shared\sdm_net.cpp desktop_shared\sdm_tz.cpp || exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ /c desktop_shared\flow_owner_windows.cpp desktop_shared\windows_net.cpp desktop_shared\desktop_engine.cpp || exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foout\ desktop_shared\tests\sdm_owner_bench_win.cpp desktop_shared\flow_owner_windows.cpp desktop_shared\owner_match.cpp ws2_32.lib iphlpapi.lib psapi.lib version.lib shell32.lib ole32.lib user32.lib advapi32.lib /Feout\ownerbench.exe || exit /b 1
-          for %%t in (c1 c2 c3 c4 c5 c6 c7 c8 c9) do out\%%t.exe || exit /b 1
+          cl %CF% desktop_shared\tests\telegram_proxy_text_test.cpp desktop_shared\telegram_proxy_text.cpp desktop_shared\lantern_text.cpp /Feout\c10.exe || exit /b 1
+          for %%t in (c1 c2 c3 c4 c5 c6 c7 c8 c9 c10) do out\%%t.exe || exit /b 1
       - name: heavy-load bench (300 apps / 123,840 buckets / 100 BLOCK rules) — Windows runner
         shell: cmd
         run: out\bench.exe
@@ -300,7 +305,7 @@ jobs:
           mkdir tgen
           set S=desktop_shared
           cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fotgen\ %S%\tests\sdm_e2e\sdm_e2e_tgen.cpp ws2_32.lib /Fetgen\sdm_e2e_tgen.exe || exit /b 1
-          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ %S%\tests\sdm_e2e\sdm_e2e_win.cpp %S%\desktop_engine.cpp %S%\core_log_text.cpp %S%\windows_net.cpp %S%\proxy_text.cpp %S%\lantern_text.cpp %S%\lantern_windows.cpp %S%\route_policy.cpp %S%\desktop_routing.cpp %S%\flow_owner_windows.cpp %S%\env_text.cpp %S%\socks_udp.cpp %S%\traffic_ledger.cpp %S%\net_watch_text.cpp %S%\windows_net_watch.cpp %S%\windows_env.cpp %S%\guard_plan.cpp %S%\windows_guard.cpp %S%\guard_lifecycle.cpp %S%\sdm_model.cpp %S%\usage_store.cpp %S%\sdm_net.cpp %S%\sdm_tz.cpp %S%\sdm_meter.cpp %S%\sdm_windows.cpp %S%\sdm_policy.cpp %S%\sdm_config.cpp %S%\sdm_direct.cpp %S%\sdm_insights.cpp %S%\sdm_controller.cpp %S%\owner_match.cpp ws2_32.lib iphlpapi.lib bcrypt.lib version.lib ole32.lib oleaut32.lib comdlg32.lib fwpuclnt.lib advapi32.lib tdh.lib psapi.lib shell32.lib user32.lib wininet.lib dwmapi.lib shlwapi.lib /Feout\sdm_e2e_win.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Inative\zeptun\include /Foout\ %S%\tests\sdm_e2e\sdm_e2e_win.cpp %S%\desktop_engine.cpp %S%\core_log_text.cpp %S%\windows_net.cpp %S%\proxy_text.cpp %S%\lantern_text.cpp %S%\lantern_windows.cpp %S%\route_policy.cpp %S%\desktop_routing.cpp %S%\flow_owner_windows.cpp %S%\env_text.cpp %S%\socks_udp.cpp %S%\traffic_ledger.cpp %S%\net_watch_text.cpp %S%\windows_net_watch.cpp %S%\windows_env.cpp %S%\guard_plan.cpp %S%\windows_guard.cpp %S%\guard_lifecycle.cpp %S%\sdm_model.cpp %S%\usage_store.cpp %S%\sdm_net.cpp %S%\sdm_tz.cpp %S%\sdm_meter.cpp %S%\sdm_windows.cpp %S%\sdm_policy.cpp %S%\sdm_config.cpp %S%\sdm_direct.cpp %S%\sdm_insights.cpp %S%\sdm_controller.cpp %S%\owner_match.cpp %S%\telegram_proxy_text.cpp %S%\telegram_proxy_windows.cpp ws2_32.lib iphlpapi.lib bcrypt.lib version.lib ole32.lib oleaut32.lib comdlg32.lib fwpuclnt.lib advapi32.lib tdh.lib psapi.lib shell32.lib user32.lib wininet.lib dwmapi.lib shlwapi.lib crypt32.lib /Feout\sdm_e2e_win.exe || exit /b 1
       - name: run (admin runner; isolated under C:\sdm-e2e; cleaned up by the harness)
         shell: pwsh
         run: |

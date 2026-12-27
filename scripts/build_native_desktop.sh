@@ -230,6 +230,17 @@ if [ "$OS" = "windows" ]; then
   git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH_TMP/zeptun-hybrid-routing.patch" \
     || die "zeptun routing patch does not apply to $ZEPTUN_SHA"
   echo "[zeptun] windows: routing patch applied ($(sha256_of "$ZEPTUN_PATCH" | cut -c1-16))"
+  # TGP VPN isolation (2026-12-26) — [route] soft_allow_app: a SOFT WFP
+  # permit for the Telegram Proxy image past the strict filters' port-53 /
+  # IPv6 blocks (its pinned CF-fallback DNS), which the TGP quota block can
+  # still override (allow_app is a hard permit it could not). Windows only;
+  # applied on top of the routing patch.
+  ZEPTUN_SOFT_PATCH="$SCRIPT_DIR/zeptun-windows-soft-permit.patch"
+  [ -f "$ZEPTUN_SOFT_PATCH" ] || die "zeptun soft-permit patch not found: $ZEPTUN_SOFT_PATCH"
+  tr -d '\r' < "$ZEPTUN_SOFT_PATCH" > "$ZEPTUN_PATCH_TMP/zeptun-windows-soft-permit.patch"
+  git -C "$ZEPTUN_SRC" apply --whitespace=nowarn "$ZEPTUN_PATCH_TMP/zeptun-windows-soft-permit.patch" \
+    || die "zeptun soft-permit patch does not apply to $ZEPTUN_SHA + the routing patch"
+  echo "[zeptun] windows: soft-permit patch applied ($(sha256_of "$ZEPTUN_SOFT_PATCH" | cut -c1-16))"
 fi
 (
   cd "$ZEPTUN_SRC"

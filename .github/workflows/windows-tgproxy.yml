@@ -1,0 +1,107 @@
+# AETHONE — Telegram Proxy sidecar (native/tgproxy) tests + Windows build check
+# ---------------------------------------------------------------------------
+#   * launcher-tests-linux (ubuntu): the launcher tests against the pinned
+#     tg-ws-proxy v1.12.0 core (fetched + verified by fetch_upstream.py) on
+#     the SAME hash-pinned wheels as the Windows build (requirements-win.txt
+#     carries every published file's hash). No network in the tests.
+#   * build-windows-x64 (windows-latest): scripts/build_tgproxy_windows.ps1 —
+#     the tests again on the real Windows interpreter (incl. the
+#     IP_UNICAST_IF Winsock round-trip), PyInstaller ONEDIR, PE/UPX audit,
+#     frozen smoke (ready/SHUTDOWN/EOF/port-in-use). Artifact kept 3 days;
+#     nothing is published. The installer workflows build it again for the
+#     bundle (job tgproxy-windows).
+# ---------------------------------------------------------------------------
+name: Windows Telegram Proxy (tgproxy)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-parity
+      - feature/windows-telegram-proxy
+    paths:
+      - "native/tgproxy/**"
+      - "scripts/build_tgproxy_windows.ps1"
+      - ".github/workflows/windows-tgproxy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tgproxy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TGPROXY_PYTHON_VERSION: "3.12.10"
+
+jobs:
+  launcher-tests-linux:
+    name: tgproxy launcher tests (ubuntu, CPython 3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Python (exact pin)
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.TGPROXY_PYTHON_VERSION }}
+
+      - name: Hash-pinned venv (same lock as the Windows build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .venv-tgp
+          .venv-tgp/bin/python -m pip install --disable-pip-version-check --no-input \
+            --require-hashes --only-binary=:all: --no-deps \
+            -r native/tgproxy/requirements-win.txt
+          .venv-tgp/bin/python -m pip check
+
+      - name: Fetch + verify the pinned upstream core
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv-tgp/bin/python native/tgproxy/fetch_upstream.py
+
+      - name: Launcher tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv-tgp/bin/python -W error::ResourceWarning -m unittest discover -s native/tgproxy/tests -v
+
+  build-windows-x64:
+    name: tgproxy build + frozen smoke (windows-x86_64)
+    needs: [launcher-tests-linux]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Python (exact pin, x64)
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.TGPROXY_PYTHON_VERSION }}
+          architecture: x64
+
+      - name: Build aethone-tgproxy (tests, PyInstaller, audit, smoke)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $py = (Get-Command python).Source
+          & ./scripts/build_tgproxy_windows.ps1 -Arch x64 -Python $py -OutDir "$env:GITHUB_WORKSPACE/out/tgproxy-windows"
+          Get-Content "out/tgproxy-windows/tgproxy/BUILD_INFO.txt"
+          Get-Content "out/tgproxy-windows/tgproxy/SHA256SUMS.txt" | Select-Object -First 5
+
+      - name: Upload (workflow artifact only)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tgproxy-check-windows-x86_64
+          path: out/tgproxy-windows
+          retention-days: 3
+          if-no-files-found: error

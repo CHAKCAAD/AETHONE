@@ -140,6 +140,14 @@ turkmen.UninstallAethone=AETHONE-ni aýyr
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; GroupDescription: "{cm:DesktopShortcutGroup}"
 
+[InstallDelete]
+; Telegram Proxy sidecar (PyInstaller ONEDIR): an upgrade replaces the whole
+; tgproxy\ folder, so no stale _internal\ module from an older Python /
+; wheel set can be picked up next to the new aethone-tgproxy.exe. It is
+; recreated from the bundle by [Files] below (recursesubdirs). It holds no
+; user data: its config, secret and logs live under the app's filesDir.
+Type: filesandordirs; Name: "{app}\tgproxy"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #if RedistFile != ""

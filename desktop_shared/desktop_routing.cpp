@@ -21,8 +21,16 @@ int64_t g_direct = 0;
 int64_t g_refused = 0;
 int64_t g_unattributed = 0;
 
+std::mutex g_forced_mutex;
+std::vector<std::string> g_forced;  // TGP: built-in forced-direct images
+
 std::shared_ptr<const Policy> BuildFrom(const RoutingConfig& c) {
-  return Policy::Build(c.hybridJson, c.defaultPort, c.appMode, c.apps, c.routesText);
+  std::vector<std::string> forced;
+  {
+    std::lock_guard<std::mutex> lock(g_forced_mutex);
+    forced = g_forced;
+  }
+  return Policy::Build(c.hybridJson, c.defaultPort, c.appMode, c.apps, c.routesText, forced);
 }
 
 }  // namespace
@@ -72,6 +80,30 @@ void UpdateRoutes(const std::string& routesText) {
   std::lock_guard<std::mutex> lock(g_mutex);
   g_cfg = next;
   g_policy = std::move(p);
+}
+
+void SetForcedDirect(const std::vector<std::string>& images) {
+  {
+    std::lock_guard<std::mutex> lock(g_forced_mutex);
+    if (g_forced == images) return;
+    g_forced = images;
+  }
+  // rebuild the live policy (same config) so new flows see it at once
+  RoutingConfig next;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_installed) return;
+    next = g_cfg;
+  }
+  auto p = BuildFrom(next);
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_installed) return;
+  g_policy = std::move(p);
+}
+
+std::vector<std::string> ForcedDirect() {
+  std::lock_guard<std::mutex> lock(g_forced_mutex);
+  return g_forced;
 }
 
 void Clear() {

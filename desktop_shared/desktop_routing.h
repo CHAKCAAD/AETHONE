@@ -43,6 +43,11 @@ void Install(const RoutingConfig& cfg);
 std::string UpdateHybrid(const std::string& hybridJson);
 // Replaces only the routing-area text of the live config.
 void UpdateRoutes(const std::string& routesText);
+// TGP: the built-in forced-direct images (native, never from Dart): applied
+// to every policy built from now on AND to the live one at once (new flows
+// decide with it; established flows keep their route). Survives Clear().
+void SetForcedDirect(const std::vector<std::string>& images);
+std::vector<std::string> ForcedDirect();
 // Drops the live policy (session end) and resets the counters.
 void Clear();
 std::shared_ptr<const Policy> Current();
