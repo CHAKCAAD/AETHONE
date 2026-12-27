@@ -253,7 +253,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _SearchEntry(t.tgpOpenTelegram, t.tgpTitle, AppAssets.iconSend3, tgProxy),
         _SearchEntry(t.tgpSecret, t.tgpTitle, AppAssets.iconLock1, tgProxy),
         _SearchEntry(t.tgpSecPort, t.tgpTitle, AppAssets.iconSetting, tgProxy),
-        _SearchEntry(t.tgpSecLimit, t.tgpTitle, AppAssets.iconShield1, tgProxy),
+        _SearchEntry(t.tgpSecUsage, t.tgpTitle, AppAssets.iconChart, tgProxy),
       ],
       _SearchEntry(
         t.settingsLantern,

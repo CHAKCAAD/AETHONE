@@ -427,8 +427,16 @@ When a block is active:
 
 **Release** (a grant, a window roll-over, a rule or limit change, scope or D1
 off): the WFP block is removed and, if TGP is enabled, the proxy restarts at
-once with no back-off. Creating a BLOCK limit from the proxy's UI must also
-add it to the scope (`sdmSetScope`, an explicit user act; Flutter side).
+once with no back-off.
+
+**UI (merge into ci-bootstrap/v4.4, S3.12):** Windows has no data-limit UI
+(the Windows Limits screen was removed on the default branch). The proxy page
+shows a plain usage counter only: no limit card, no set/edit-limit controls,
+no release actions, and no Telegram-proxy card in the Data Manager. Nothing in
+the app can create, change or release a rule for the proxy any more. The
+native enforcement above is unchanged: a rule already persisted in
+`sdm_config.tsv` would still be enforced, and the page then names the state
+(«Stopped by data limit») without offering an action.
 
 ## 6. Lifecycle
 

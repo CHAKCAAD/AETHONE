@@ -366,7 +366,8 @@ void main() {
       'upstream just started failing': (_status(client: 'connected', upstream: 'failing'), en.tgpChipChecking, null, true),
       'native degraded, just seen': (_status(state: 'degraded'), en.tgpChipChecking, null, true),
       'used earlier in this run, quiet now': (_status(down: 9 * _mb), en.tgpChipQuiet, null, true),
-      'blocked by the data limit': (_status(state: 'blocked', quotaBlocked: true), en.tgpChipBlocked, en.tgpActRaiseLimit, true),
+      // no data-limit UI on Windows (S3.12): the state is named, no action, no explanation
+      'blocked by the data limit': (_status(state: 'blocked', quotaBlocked: true), en.tgpChipBlocked, null, true),
       'port conflict': (_status(state: 'port-conflict', lastError: 'bind failed'), en.tgpChipPortConflict, en.tgpActChangePort, true),
       'crashed': (_status(state: 'crashed'), en.tgpChipCrashed, en.tgpActRestart, true),
       'missing binary': (_status(state: 'missing-binary'), en.tgpChipMissing, en.tgpActViewLog, true),
@@ -377,7 +378,8 @@ void main() {
         status = c.$1;
         await pumpPage(t);
         expect(text(t, 'tgp-chip'), c.$2);
-        expect(find.byKey(const ValueKey('tgp-hero-desc')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tgp-hero-desc')),
+            text(t, 'tgp-chip') == en.tgpChipBlocked ? findsNothing : findsOneWidget);
         final primary = find.byKey(const ValueKey('tgp-primary'));
         if (c.$3 == null) {
           expect(primary, findsNothing);
@@ -410,7 +412,7 @@ void main() {
         TgProxyChip.telegramConnected: null,
         TgProxyChip.degraded: TgpHeroAction.restart,
         TgProxyChip.upstreamFailing: TgpHeroAction.restart,
-        TgProxyChip.blockedByLimit: TgpHeroAction.raiseLimit,
+        TgProxyChip.blockedByLimit: null,
         TgProxyChip.portConflict: TgpHeroAction.changePort,
         TgProxyChip.crashed: TgpHeroAction.restart,
         TgProxyChip.missingBinary: TgpHeroAction.viewLog,
@@ -450,15 +452,6 @@ void main() {
     expect(text(t, 'tgp-hero-desc'), contains('1443'));
     await tap(t, find.byKey(const ValueKey('tgp-primary')));
     expect(find.byKey(const ValueKey('tgp-port-dialog')), findsOneWidget);
-  });
-
-  testWidgets('blocked: «Raise limit» opens the SDM limit editor for the proxy', (t) async {
-    status = _status(state: 'blocked', quotaBlocked: true);
-    sdm = _sdmState(rules: [_rule(used: 120 * _mb)], blocked: true);
-    await pumpPage(t);
-    await tap(t, find.byKey(const ValueKey('tgp-primary')));
-    await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('limit-app-label')), findsOneWidget);
   });
 
   testWidgets('missing binary: «View log» opens Advanced and reads the log', (t) async {
@@ -847,33 +840,27 @@ void main() {
 
   // ---- data usage -----------------------------------------------------------------
 
-  testWidgets('data: usage, then the SDM limit dialog for the proxy app id', (t) async {
+  testWidgets('data: a plain usage counter, no limit card or controls', (t) async {
     await pumpPage(t);
     expect(text(t, 'tgp-used-today'), '5.0 MB');
-    expect(find.byKey(const ValueKey('tgp-no-limit')), findsOneWidget);
-    await tap(t, find.byKey(const ValueKey('tgp-limit-edit')));
-    await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('limit-app-label')), findsOneWidget);
-    await t.tap(find.text('Notify'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Block').last);
-    await t.pumpAndSettle();
-    await t.tap(find.text('Save'));
-    await settle(t, 10);
-    final up = calls.where((c) => c.method == 'sdmUpsertRule').single;
-    expect((up.arguments as Map)['app'], _tgp);
-    expect((up.arguments as Map)['action'], 'BLOCK');
-    expect(find.byKey(const ValueKey('tgp-limit-progress-tg1')), findsOneWidget);
-    expect(find.text('Reached 80% of the limit'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tgp-usage')), findsOneWidget);
+    for (final k in ['tgp-limit', 'tgp-no-limit', 'tgp-limit-edit', 'tgp-limit-blocked', 'tgp-release-1h', 'tgp-release-day']) {
+      expect(find.byKey(ValueKey(k)), findsNothing, reason: k);
+    }
+    expect(find.textContaining(RegExp('limit', caseSensitive: false)), findsNothing);
+    expect(t.takeException(), isNull);
   });
 
-  testWidgets('paused by its limit: explains it and offers a release', (t) async {
+  testWidgets('paused by a data limit: named, nothing to set or release', (t) async {
     status = _status(state: 'blocked', quotaBlocked: true);
     sdm = _sdmState(rules: [_rule(used: 120 * _mb)], blocked: true);
     await pumpPage(t);
-    expect(find.byKey(const ValueKey('tgp-limit-blocked')), findsOneWidget);
-    await tap(t, find.byKey(const ValueKey('tgp-release-1h')));
-    expect(calls.where((c) => c.method == 'sdmGrant').single.arguments, {'id': 'tg1', 'kind': 'release-1h', 'bytes': 0});
+    expect(text(t, 'tgp-chip'), en.tgpChipBlocked);
+    expect(find.byKey(const ValueKey('tgp-primary')), findsNothing);
+    expect(find.byKey(const ValueKey('tgp-limit-blocked')), findsNothing);
+    expect(find.byKey(const ValueKey('tgp-release-1h')), findsNothing);
+    expect(find.byKey(const ValueKey('tgp-limit-edit')), findsNothing);
+    expect(calls.where((c) => c.method == 'sdmGrant' || c.method == 'sdmUpsertRule'), isEmpty);
     // no restart while paused by the limit
     await openAdvanced(t);
     expect(find.byKey(const ValueKey('nav-tgp-restart')), findsNothing);
@@ -1014,12 +1001,12 @@ void main() {
 
   test('the redesign\'s wording exists in fa, ru, zh and tk (no English fallback)', () {
     List<String> words(AppStrings s) => [
-          s.tgpDescOff, s.tgpDescWaiting, s.tgpDescConnected, s.tgpDescBlocked, s.tgpDescPortConflict(1443),
-          s.tgpActTurnOn, s.tgpActChangePort, s.tgpActRaiseLimit, s.tgpActViewLog, s.tgpRetryIn('0:10'),
+          s.tgpDescOff, s.tgpDescWaiting, s.tgpDescConnected, s.tgpDescPortConflict(1443),
+          s.tgpActTurnOn, s.tgpActChangePort, s.tgpActViewLog, s.tgpRetryIn('0:10'),
           s.tgpConnectLead, s.tgpStep1, s.tgpStep2, s.tgpStep3, s.tgpPortDialogTitle, s.tgpPortDialogBody,
           s.tgpPortBusy(1443), s.tgpPortReset(1443), s.tgpSecStartup, s.tgpAutoStartHint, s.tgpOpenDataManager,
           s.tgpSecAdvanced, s.tgpAutoRecoveryOn, s.tgpLogErrors, s.tgpLogNoErrors, s.tgpOpenSettings,
-          s.tgpPeriod('DAILY'), s.tgpRuleAction('BLOCK'),
+          s.tgpSecUsage, s.tgpUsageUnavailable,
         ];
     final enW = words(en);
     for (final l in ['fa', 'ru', 'zh', 'tk']) {
@@ -1029,7 +1016,6 @@ void main() {
         expect(w[i], isNot(startsWith('tgp')), reason: '$l #$i');
       }
     }
-    expect(en.tgpPeriod('SOMETHING_NEW'), 'SOMETHING_NEW');
   });
 
   // ---- render matrix: languages × themes × widths --------------------------------

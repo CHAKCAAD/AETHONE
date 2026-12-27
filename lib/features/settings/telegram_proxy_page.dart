@@ -10,7 +10,9 @@
 ///     limit · port busy · crashed · files missing) said with a tone, a
 ///     glyph and a plain sentence, the single master switch, and ONE
 ///     primary action that fixes or advances that state (Turn on · Open in
-///     Telegram · Restart · Change port · Raise limit · View log).
+///     Telegram · Restart · Change port · View log). A proxy the SDM
+///     engine reports as paused by a data limit is named as such, with no
+///     action: Windows has no data-limit UI (S3.12).
 ///  2. **How do I connect Telegram?** — «Open in Telegram», copy the link,
 ///     and the 1-2-3 manual steps with copyable values (server, port, the
 ///     dd-secret masked until «Show»).
@@ -18,8 +20,8 @@
 ///     (1024–65535, a busy-port hint, «Reset to 1443»).
 ///  4. **Startup** — the SAME «start with Windows» switch as General
 ///     settings (one shared [AutoStartController], no second flag).
-///  5. **Data usage** — today's use, the limit and the paused state, with
-///     the Data Manager one tap away.
+///  5. **Data usage** — a plain counter of today's use (sent / received),
+///     with the Data Manager's usage hub one tap away.
 ///  6. **Advanced** (folded) — automatic recovery and its retry countdown,
 ///     restart, a new secret (confirmed), diagnostics and the log viewer.
 ///
@@ -87,7 +89,7 @@ String tgpCountdown(Duration d) {
 /// The one primary action the hero offers for a state (pure; tested).
 /// The transient states (starting / checking / reconnecting) offer none:
 /// they resolve on their own within seconds.
-enum TgpHeroAction { turnOn, openTelegram, restart, changePort, raiseLimit, viewLog, refresh }
+enum TgpHeroAction { turnOn, openTelegram, restart, changePort, viewLog, refresh }
 
 TgpHeroAction? tgpHeroActionFor(TgProxyChip chip) => switch (chip) {
       TgProxyChip.off => TgpHeroAction.turnOn,
@@ -99,7 +101,8 @@ TgpHeroAction? tgpHeroActionFor(TgProxyChip chip) => switch (chip) {
       TgProxyChip.telegramConnected => null,
       TgProxyChip.degraded => TgpHeroAction.restart,
       TgProxyChip.upstreamFailing => TgpHeroAction.restart,
-      TgProxyChip.blockedByLimit => TgpHeroAction.raiseLimit,
+      // no data-limit UI on Windows (S3.12): the state is named, nothing offered
+      TgProxyChip.blockedByLimit => null,
       TgProxyChip.portConflict => TgpHeroAction.changePort,
       TgProxyChip.crashed => TgpHeroAction.restart,
       TgProxyChip.missingBinary => TgpHeroAction.viewLog,
@@ -488,36 +491,13 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     });
   }
 
-  // The Windows Limits editor was removed on the default branch (S3.12);
-  // limit changes go through the Data Manager hub.
-  Future<void> _editLimit(Map<String, dynamic>? rule) async {
-    _openDataManager();
-  }
-
-  List<Map<String, dynamic>> _rules() {
-    final q = _q;
-    final app = _appId;
-    if (q == null || app == null) return const [];
-    return [for (final r in q.rules) if (r['app'] == app) r];
-  }
-
   void _openDataManager() {
     Navigator.of(context).push(
       aethPageRoute<void>(
         style: widget.store.effectiveMotionStyle(context),
-        builder: (_) => TrafficAnalyticsPage(store: widget.store, initialTab: 1),
+        builder: (_) => TrafficAnalyticsPage(store: widget.store),
       ),
     );
-  }
-
-  Future<void> _grant(String ruleId, String kind) async {
-    try {
-      final st = await _sdm.grant(ruleId, kind);
-      if (mounted) setState(() => _q = st);
-    } on SdmChannelError catch (e) {
-      if (mounted) _say('${AppStrings.of(context).tgpError} (${e.code})');
-    }
-    unawaited(_refresh());
   }
 
   Future<void> _writeAutoStart(bool v) async {
@@ -535,9 +515,6 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         unawaited(_restart());
       case TgpHeroAction.changePort:
         unawaited(_changePort());
-      case TgpHeroAction.raiseLimit:
-        final r = _rules();
-        unawaited(_editLimit(r.isEmpty ? null : r.first));
       case TgpHeroAction.viewLog:
         unawaited(_viewLog());
       case TgpHeroAction.refresh:
@@ -640,7 +617,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
 
   // ---- 1. hero ----------------------------------------------------------------
 
-  String _heroDesc(AppStrings t, TgProxyStatus st, TgProxyChip chip) => switch (chip) {
+  String? _heroDesc(AppStrings t, TgProxyStatus st, TgProxyChip chip) => switch (chip) {
         TgProxyChip.off => t.tgpDescOff,
         TgProxyChip.starting => t.tgpDescStarting,
         TgProxyChip.proxyRunning => t.tgpDescWaiting,
@@ -650,7 +627,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         TgProxyChip.telegramConnected => t.tgpDescConnected,
         TgProxyChip.degraded => t.tgpDescDegraded,
         TgProxyChip.upstreamFailing => t.tgpDescUpstream,
-        TgProxyChip.blockedByLimit => t.tgpDescBlocked,
+        TgProxyChip.blockedByLimit => null,
         TgProxyChip.portConflict => t.tgpDescPortConflict(st.displayPort),
         TgProxyChip.crashed => st.crashLoop ? t.tgpCrashLoop : t.tgpDescCrashed,
         TgProxyChip.missingBinary => t.tgpMissingDesc,
@@ -662,7 +639,6 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         TgpHeroAction.openTelegram => (t.tgpOpenTelegram, Icons.send_rounded, 'open'),
         TgpHeroAction.restart => (t.tgpActRestart, Icons.restart_alt_rounded, 'restart'),
         TgpHeroAction.changePort => (t.tgpActChangePort, Icons.settings_ethernet_rounded, 'port'),
-        TgpHeroAction.raiseLimit => (t.tgpActRaiseLimit, Icons.data_usage_rounded, 'limit'),
         TgpHeroAction.viewLog => (t.tgpActViewLog, Icons.receipt_long_rounded, 'log'),
         TgpHeroAction.refresh => (t.tgpActRefresh, Icons.refresh_rounded, 'refresh'),
       };
@@ -766,6 +742,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
               if (master != null) ...[SizedBox(width: 8 * s), master],
             ],
           ),
+          if (desc != null) ...[
           SizedBox(height: 10 * s),
           Text(
             desc,
@@ -777,6 +754,7 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
               color: AethColors.textSecondary,
             ),
           ),
+          ],
           if (st.isUp && st.address.isNotEmpty) ...[
             SizedBox(height: 10 * s),
             Align(
@@ -1161,32 +1139,29 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
   }
 
   // ---- 5. data usage ------------------------------------------------------------
+  // A plain counter: Windows has no data-limit UI (S3.12), so no limit card,
+  // no limit controls and no release actions here.
 
   Widget _dataSection(AppStrings t, TgProxyStatus st, double s) {
     final q = _q;
-    final app = _appId;
-    final ready = _sdm.supported && q != null && q.ready && app != null;
-    final rules = ready ? _rules() : const <Map<String, dynamic>>[];
+    final ready = _sdm.supported && q != null && q.ready && _appId != null;
     final u = (_ovEntry?['usage'] as Map?)?.cast<String, dynamic>();
     final has = u != null && u['quality'] != 'none';
     final used = has
         ? '${u['quality'] == 'at-least' ? '≥ ' : ''}${_bytes((u['total'] as num?) ?? 0)}'
         : (_ovMeasured ? _bytes(0) : '—');
-    final blocked = (ready && q.planFor(app)?['block'] == true) || st.quotaBlocked;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SubSectionHeading(icon: AppAssets.iconShield1, title: t.tgpSecLimit),
+        SubSectionHeading(icon: AppAssets.iconChart, title: t.tgpSecUsage),
         const SubSectionGap.headingToCard(),
         SubSectionCard(
-          key: const ValueKey('tgp-limit'),
+          key: const ValueKey('tgp-usage'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SettingInfoText(t.tgpLimitDesc),
-              SizedBox(height: 8 * s),
               if (!ready)
-                _TgpNotice.inline(icon: Icons.info_outline_rounded, color: AethColors.textSecondary, text: t.tgpLimitUnavailable)
+                _TgpNotice.inline(icon: Icons.info_outline_rounded, color: AethColors.textSecondary, text: t.tgpUsageUnavailable)
               else ...[
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -1216,18 +1191,6 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
                     TgProxyStateChip(label: '↓ ${t.tgpReceived} ${_ltr(_bytes((u['down'] as num?) ?? 0))}', color: AethColors.accent),
                   ]),
                 ],
-                const SubSectionDivider(),
-                if (rules.isEmpty)
-                  Text(t.tgpNoLimit, key: const ValueKey('tgp-no-limit'), style: settingsDescStyle(s).copyWith(fontSize: 12 * s)),
-                for (final r in rules) ..._ruleLines(t, r, blocked, s),
-                SizedBox(height: 12 * s),
-                _TgpButton(
-                  keyId: 'tgp-limit-edit',
-                  label: rules.isEmpty ? t.tgpSetLimit : t.tgpEditLimit,
-                  icon: Icons.data_usage_rounded,
-                  tonal: true,
-                  onTap: () => unawaited(_editLimit(rules.isEmpty ? null : rules.first)),
-                ),
               ],
               const SubSectionDivider(),
               SettingNavRow(
@@ -1242,76 +1205,6 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
         ),
       ],
     );
-  }
-
-  List<Widget> _ruleLines(AppStrings t, Map<String, dynamic> r, bool blocked, double s) {
-    final status = (r['status'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
-    final usedB = (status['used'] as num?)?.toDouble() ?? 0;
-    final lim = (status['effLimit'] as num?)?.toDouble() ?? (r['limit'] as num?)?.toDouble() ?? 0;
-    final measured = (status['quality'] ?? 'none') != 'none';
-    final frac = !measured || lim <= 0 ? 0.0 : (usedB / lim).clamp(0.0, 1.0);
-    final color = blocked
-        ? AethColors.semanticError
-        : (frac >= 0.8 ? AethColors.semanticWarning : AethColors.accent);
-    int? crossed;
-    if (measured && lim > 0) {
-      for (final x in (r['thresholds'] as List? ?? const [80, 100])) {
-        if (x is num && usedB * 100 / lim >= x && (crossed == null || x > crossed)) crossed = x.toInt();
-      }
-    }
-    final id = r['id'] as String? ?? '';
-    return [
-      Semantics(
-        label: '${measured ? _bytes(usedB) : '—'} ${t.tgpOf} ${_bytes(lim)}',
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(5),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: frac),
-            duration: Duration(milliseconds: _motionMs(context)),
-            builder: (_, v, _) => LinearProgressIndicator(
-              key: ValueKey('tgp-limit-progress-$id'),
-              value: v,
-              minHeight: 8,
-              backgroundColor: AethColors.textSecondary.withValues(alpha: 0.12),
-              color: color,
-            ),
-          ),
-        ),
-      ),
-      SizedBox(height: 6 * s),
-      Text(
-        '${_ltr(measured ? _bytes(usedB) : '—')} ${t.tgpOf} ${_ltr(_bytes(lim))} · ${t.tgpPeriod('${r['period']}')} · ${t.tgpRuleAction('${r['action']}')}',
-        style: settingsDescStyle(s),
-      ),
-      if (crossed != null && !blocked)
-        Text(t.tgpThreshold(crossed), style: settingsDescStyle(s).copyWith(color: AethColors.semanticWarning)),
-      if (blocked) ...[
-        SizedBox(height: 8 * s),
-        _TgpNotice.inline(
-          key: const ValueKey('tgp-limit-blocked'),
-          icon: Icons.block_rounded,
-          color: AethColors.semanticError,
-          text: t.tgpBlockedDesc,
-        ),
-        SizedBox(height: 8 * s),
-        Wrap(spacing: 8 * s, runSpacing: 8 * s, children: [
-          _TgpButton(
-            keyId: 'tgp-release-1h',
-            label: t.tgpRelease1h,
-            tonal: true,
-            compact: true,
-            onTap: () => unawaited(_grant(id, 'release-1h')),
-          ),
-          _TgpButton(
-            keyId: 'tgp-release-day',
-            label: t.tgpReleaseDay,
-            tonal: true,
-            compact: true,
-            onTap: () => unawaited(_grant(id, 'release-day')),
-          ),
-        ]),
-      ],
-    ];
   }
 
   // ---- 6. advanced (folded) -------------------------------------------------------
