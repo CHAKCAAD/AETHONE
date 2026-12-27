@@ -224,22 +224,6 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
           ),
         ),
 
-        // ---- Section: release notes ----
-        if (notes != null && showUpdate) ...[
-          SizedBox(height: 24 * s),
-          SubSectionHeading(
-            icon: AppAssets.iconMenuFries,
-            title: t.updSecNotes,
-          ),
-          const SubSectionGap.headingToCard(),
-          SubSectionCard(
-            child: SettingInfoText(
-              notes.isEmpty ? t.updNoNotes : notes,
-              key: const ValueKey('upd-notes'),
-            ),
-          ),
-        ],
-
         // ---- Section: download & install (Android) ----
         if (installBlockShown) ...[
           SizedBox(height: 24 * s),
@@ -317,6 +301,23 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage>
             ],
           ),
         ),
+
+        // ---- Section: release notes (S3.13 item 1: below the release-page
+        // button, on every platform) ----
+        if (notes != null && showUpdate) ...[
+          SizedBox(height: 24 * s),
+          SubSectionHeading(
+            icon: AppAssets.iconMenuFries,
+            title: t.updSecNotes,
+          ),
+          const SubSectionGap.headingToCard(),
+          SubSectionCard(
+            child: SettingInfoText(
+              notes.isEmpty ? t.updNoNotes : notes,
+              key: const ValueKey('upd-notes'),
+            ),
+          ),
+        ],
       ],
     );
   }
