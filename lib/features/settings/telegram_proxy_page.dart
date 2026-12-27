@@ -50,6 +50,7 @@ import '../../connection/connection_store.dart';
 import '../../connection/telegram_proxy_client.dart';
 import '../../connection/telegram_proxy_health.dart';
 import '../../core/app_assets.dart';
+import '../../core/app_message.dart';
 import '../../core/design_tokens.dart';
 import '../../core/motion.dart';
 import '../../core/visible_periodic.dart';
@@ -316,11 +317,8 @@ class _TelegramProxySettingsPageState extends State<TelegramProxySettingsPage> {
     }
   }
 
-  void _say(String text) {
-    final m = ScaffoldMessenger.maybeOf(context);
-    m?.hideCurrentSnackBar();
-    m?.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 4)));
-  }
+  // the app's one message surface (ui-s3.10 item 14: messages at the top)
+  void _say(String text) => AppMessage.show(context, text);
 
   String _errText(TgProxyError e) {
     final t = AppStrings.of(context);
