@@ -86,7 +86,7 @@ check_lock() {
   [ -n "$ev" ] && [ "$v" = "$ev" ] || { die "lock version '$v' != FoxBundledCore.EXPECTED_VERSION '$ev'"; return 1; }
   [ "$api" = "$PIN_CORE_API" ] && [ "$api" = "$ea" ] || { die "lock core_api '$api' != pinned $PIN_CORE_API / EXPECTED_CORE_API $ea (the core_api-1 PoC is refused)"; return 1; }
   case "$v" in *poc*) die "PoC core version '$v' refused"; return 1 ;; esac
-  for c in $PIN_CAPS; do echo ",$caps," | grep -q ",$c," || { die "lock capabilities '$caps' lack $c"; return 1; }; done
+  for c in $PIN_CAPS; do grep -q ",$c," <<<",$caps," || { die "lock capabilities '$caps' lack $c"; return 1; }; done
   [[ "$src" =~ ^[0-9a-f]{40}$ ]] || { die "source_commit must be 40 hex"; return 1; }
   [[ "$bc" =~ ^[0-9a-f]{40}$ ]] || { die "build_commit must be 40 hex"; return 1; }
   [[ "$br" =~ ^[1-9][0-9]{0,19}$ ]] || { die "build_run must be a run id"; return 1; }
@@ -176,10 +176,10 @@ check_apk() {
   check_lock || return 1
   local list want size got abi n=0
   list="$(unzip -Z1 "$apk")" || { die "cannot list $apk"; return 1; }
-  for p in $(echo "$list" | grep -E '(^|/)libfoxcore[^/]*$' || true); do
+  for p in $(grep -E '(^|/)libfoxcore[^/]*$' <<<"$list" || true); do
     abi="$(echo "$p" | sed -n 's#^lib/\([^/]*\)/libfoxcore\.so$#\1#p')"
     [ -n "$abi" ] || { die "unexpected Fox core entry in APK: $p"; return 1; }
-    printf ' %s ' "$@" | grep -q " $abi " || { die "APK carries a Fox core for ABI $abi that was not staged ($*)"; return 1; }
+    grep -q " $abi " <<<" $* " || { die "APK carries a Fox core for ABI $abi that was not staged ($*)"; return 1; }
     read -r _ want size _ <<<"$(lock_line "$abi")" || { die "APK ABI $abi not in lock"; return 1; }
     got="$(unzip -p "$apk" "$p" | sha256sum | cut -c1-64)"
     [ "$got" = "$want" ] || { die "APK $p sha256 $got != lock $want"; return 1; }
@@ -188,7 +188,8 @@ check_apk() {
     echo "apk fox core $abi: sha256 $want size $size (= $(basename "$LOCK"), $WANT_LOCK_MODE)"
     n=$((n + 1))
   done
-  for abi in "$@"; do echo "$list" | grep -qx "lib/$abi/libfoxcore.so" || { die "lib/$abi/libfoxcore.so missing from the APK"; return 1; }; done
+  # here-strings, never `echo | grep -q` under pipefail (grep -q exits early -> SIGPIPE -> false)
+  for abi in "$@"; do grep -qx "lib/$abi/libfoxcore.so" <<<"$list" || { die "lib/$abi/libfoxcore.so missing from the APK"; return 1; }; done
   [ "$n" = "$#" ] || { die "APK has $n Fox cores, expected $#"; return 1; }
 }
 
@@ -312,6 +313,10 @@ STUB
   cp "$T/arm64.so" "$T/apk/lib/arm64-v8a/libfoxcore.so"; (cd "$T/apk" && zip -q -r "$T/good.apk" lib)
   apk() { LOCK="$T/good.lock" LOCK_CHECKED=0 check_apk "$@"; }
   ok  apk "$T/good.apk" arm64-v8a
+  # a real APK lists thousands of entries: no SIGPIPE false negative (CI run 52247976034)
+  mkdir -p "$T/apkbig/lib/arm64-v8a" "$T/apkbig/assets"; cp "$T/arm64.so" "$T/apkbig/lib/arm64-v8a/libfoxcore.so"
+  for i in $(seq 1 4000); do : > "$T/apkbig/assets/f$i"; done; (cd "$T/apkbig" && zip -q -r "$T/big.apk" lib assets)
+  ok  apk "$T/big.apk" arm64-v8a
   cp "$T/evil.so" "$T/apk/lib/arm64-v8a/libfoxcore.so"; (cd "$T/apk" && zip -q -r "$T/evil.apk" lib)
   bad apk "$T/evil.apk" arm64-v8a                               # wrong bytes in the APK
   cp "$T/arm64.so" "$T/apk/lib/arm64-v8a/libfoxcore.so"; cp "$T/x86.so" "$T/apk/lib/x86_64/libfoxcore.so"; (cd "$T/apk" && zip -q -r "$T/extra.apk" lib)
