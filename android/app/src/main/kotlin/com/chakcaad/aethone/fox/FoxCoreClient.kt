@@ -432,6 +432,9 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     /// core_api of the core loaded in the current :fox (0 = none loaded).
     fun coreApi(): Int = link.coreApi
 
+    /// FoxIpc nonce of the bound :fox process (0 = not bound).
+    fun serviceInstance(): Long = link.serviceInstance ?: 0L
+
     /// Ends the :fox process (the only way to unload a Go core). Graceful:
     /// the service closes the listener before it exits.
     /// P1.5: after unbinding, waits (bounded, [RETIRE_WAIT_MS]) until that
@@ -511,4 +514,27 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         }
         return last
     }
+}
+
+/// M4.3: [FoxGuardianEngine]'s view of the real :fox link. Every call goes
+/// through [FoxCoreClient] (one request in flight, stale replies dropped by
+/// FoxLink, capability/api refusals local). TAKE results stay redacted.
+class FoxCoreClientEngineCore(private val client: FoxCoreClient) : FoxEngineCore {
+    private fun FoxCoreClient.Reply.engine() = FoxEngineReply(ok, json, error, serviceDied)
+
+    override fun ensureLoaded(): FoxEngineReply {
+        if (!client.bind()) return FoxEngineReply(false, null, client.bindError())
+        if (client.coreApi() > 0) return FoxEngineReply(true, null, null)
+        return client.load().engine()
+    }
+
+    override fun status() = client.status().engine()
+    override fun start(session: FoxSession) = client.start(session).engine()
+    override fun stop() = client.stop().engine()
+    override fun refresh(request: FoxRefreshRequest) = client.refresh(request).engine()
+    override fun credentialAckSupported() = client.credentialAckSupported()
+    override fun coreApi() = client.coreApi()
+    override fun serviceInstance() = client.serviceInstance()
+    override fun takeCredential(): FoxTakenCredential = client.takeCredential()
+    override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply = client.ackCredential(instance, gen, drop)
 }
