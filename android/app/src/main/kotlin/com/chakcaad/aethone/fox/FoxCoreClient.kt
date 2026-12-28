@@ -92,7 +92,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     private val death = IBinder.DeathRecipient { onDied() }
 
     private fun onDied() {
-        activeSession = null
+        endSession(FoxPortGuard.Release.FOX_DIED)
         service = null
         binder = null
         link.onDisconnected()
@@ -244,7 +244,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
 
     fun unbind() {
-        activeSession = null
+        endSession(FoxPortGuard.Release.UNBIND)
         binder?.let { b -> runCatching { b.unlinkToDeath(death, 0) } }
         foxBinder.release()
         service = null
@@ -346,6 +346,20 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     @Volatile var activeSession: FoxSession? = null
         private set
 
+    /// M4.3 C1: the Family Shield guard of the bound port follows the session:
+    /// armed only by [armSession] (START passed the port contract), released
+    /// by every path that ends it ([endSession]). Never armed for a port the
+    /// core did not report as bound on 127.0.0.1.
+    private fun armSession(s: FoxSession) {
+        activeSession = s
+        s.boundPort?.let { FoxPortGuard.arm(this, it) }
+    }
+
+    private fun endSession(reason: FoxPortGuard.Release) {
+        activeSession = null
+        FoxPortGuard.release(this, reason)
+    }
+
     /// M3.2 start contract (replaces "caller must LOAD first"):
     ///  1. bind if needed;
     ///  2. LOAD unless the link already loaded the core in THIS :fox instance
@@ -373,22 +387,23 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         // An api-1 core cannot run a guardian session: refuse locally.
         if (session.guardian != null) link.guardianRefusal("guardian start")?.let { return Reply(false, null, it, -1) }
         val r = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) }, session.startIpcTimeoutMs())
-        if (!r.ok) return r
+        // M4.3 C1: a busy port gets a precise error (still E_CONFIG = usage).
+        if (!r.ok) return FoxPortGuard.busyPortError(session.port, r.error, r.json)?.let { r.copy(error = it) } ?: r
         return when (val b = FoxIpc.boundPort(session.port, r.json)) {
             is FoxIpc.Bound.Port -> {
-                activeSession = session.bound(b.port)
+                armSession(session.bound(b.port))
                 r
             }
             is FoxIpc.Bound.Invalid -> {
                 runCatching { call(FoxIpc.MSG_STOP) }
-                activeSession = null
+                endSession(FoxPortGuard.Release.CONTRACT)
                 r.copy(ok = false, error = b.reason)
             }
         }
     }
 
     fun stop(): Reply {
-        activeSession = null
+        endSession(FoxPortGuard.Release.STOP)
         return call(FoxIpc.MSG_STOP)
     }
     fun status() = call(FoxIpc.MSG_STATUS)

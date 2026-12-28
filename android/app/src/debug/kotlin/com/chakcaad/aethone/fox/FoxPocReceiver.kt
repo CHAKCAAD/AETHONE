@@ -24,7 +24,7 @@ import java.net.SocketTimeoutException
 /// cmd: enable | disable | core (bundled library: path, size, sha256, abi) |
 ///      migrate (M3 legacy dynamic-store migration report) |
 ///      load | start [--ei port 1824 (FoxSession.FOX_SOCKS_PORT, the default) | 0] | status | probe [--es host H --ei dport 80] |
-///      stop | shutdown | health | state | link |
+///      stop | shutdown | health | state | link | guard (M4.3: FoxPortGuard record, no IPC) |
 ///      concurrent [--ei n 8] (n parallel status calls on one started session) |
 ///      clearhold (clear the crash-loop hold of this app build) |
 ///      [--es nonce N on any cmd: RESULT line carries n=N (P1.5 harness)] |
@@ -88,7 +88,7 @@ class FoxPocReceiver : BroadcastReceiver() {
                 }
                 run(app, cmd, intent)
             } catch (t: Throwable) {
-                result(cmd, mapOf("ok" to false, "error" to "${t.javaClass.simpleName}: ${t.message}"))
+                result(cmd, mapOf("ok" to false, "error" to "${t.javaClass.simpleName}: ${FoxRedact.json(t.message)}")) // M4.3 C3: never log a credential
             } finally {
                 pending.finish()
             }
@@ -102,8 +102,9 @@ class FoxPocReceiver : BroadcastReceiver() {
     /// it when :fox dies, stops or retires.
     private val session: FoxSession? get() = client?.activeSession
 
+    /// M4.3 C1: + the Family Shield guard record of the Fox port (FoxPortGuard).
     private fun sessionMap(): Map<String, Any?> = session.let { s ->
-        linkedMapOf("session_port" to s?.boundPort?.toLong(), "session_requested_port" to s?.port?.toLong())
+        linkedMapOf("session_port" to s?.boundPort?.toLong(), "session_requested_port" to s?.port?.toLong(), "guard" to FoxPortGuard.snapshot().toMap())
     }
 
     private fun reply(r: FoxCoreClient.Reply) = linkedMapOf("ok" to r.ok, "pid" to r.pid.toLong(), "json" to FoxRedact.json(r.json), "error" to FoxRedact.json(r.error)) // M4 S2: never log a credential
@@ -160,13 +161,15 @@ class FoxPocReceiver : BroadcastReceiver() {
             "status" -> result(cmd, reply(client(app).status()) + sessionMap())
             "concurrent" -> result(cmd, concurrent(app, intent.getIntExtra("n", 8).coerceIn(2, 32)))
             "stop" -> {
-                result(cmd, reply(client(app).stop()))
+                result(cmd, reply(client(app).stop()) + sessionMap())
             }
+            // M4.3 C1: the guard record + the session, no IPC (e.g. after :fox was killed)
+            "guard" -> result(cmd, linkedMapOf<String, Any?>("ok" to true, "link" to client(app).state().name) + sessionMap())
             "shutdown" -> {
                 val c = client(app)
                 val r = c.shutdown()
                 // P1.5: did the retired :fox really exit (bounded wait)?
-                result(cmd, reply(r) + ("retired_gone" to c.lastRetireGone))
+                result(cmd, reply(r) + ("retired_gone" to c.lastRetireGone) + sessionMap())
             }
             "probe" -> {
                 val s = session ?: return result(cmd, mapOf("ok" to false, "error" to "no session (never started, stopped, or :fox ended); run start", "link" to client(app).state().name))

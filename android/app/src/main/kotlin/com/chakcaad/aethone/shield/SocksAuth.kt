@@ -20,7 +20,7 @@ import java.security.SecureRandom
 /// | 1820 | Tor mode listener (aether `tor.rs` → `socks::bind_listener`) | own-process accept gate (same `loopback_gate.rs`) | as 1819; emulator proof pending |
 /// | 1821 + Psiphon child port | psiphon-tunnel-core local SOCKS/HTTP proxy | RFC 1929 secret with `LocalProxyAuthLoopback` (scripts/psiphon-local-proxy-auth.patch removes the loopback exemption) | psiphon fork tests (incl. localProxyAuth_test.go) pass in CI; emulator proof pending |
 /// | 1822 | Lantern sidecar (Radiance mixed inbound) | RFC 1929 secret via `--socks-auth-file` (scripts/radiance-socks-auth.patch); TCP-only (no UDP ASSOCIATE through it) | sidecar builds pass in CI; the core never got a real tunnel in CI so far — UNPROVEN |
-/// | 1824 | Fox core (libfoxcore.so in :fox, FoxPorts.FOX_SOCKS) | RFC 1929 enforced in the core with per-session FoxSession credentials; TCP-only (UDP rejected) | fox-core socks5 tests; not wired into the tunnel yet (feature flag off) — UNPROVEN on device |
+/// | 1824 | Fox core (libfoxcore.so in :fox, FoxPorts.FOX_SOCKS) | tcp4 127.0.0.1 only + RFC 1929 mandatory in the core (per-session FoxSession credentials; no-auth never offered); TCP-only (UDP rejected). M4.3: runtime guard record fox.FoxPortGuard ("fox-core-auth") armed only while a Fox session holds the port, released on stop / unbind / :fox death | fox-core socks5 + host tests; FoxPortGuardTest (JVM, real ServerSocket); fox-r8 emulator job (minified APK, foreign no-auth probe) — not wired into the tunnel yet (feature flag off), UNPROVEN on a phone |
 ///
 /// This table is documentation only. Family Shield never trusts it: a
 /// listener counts as guarded only from runtime evidence

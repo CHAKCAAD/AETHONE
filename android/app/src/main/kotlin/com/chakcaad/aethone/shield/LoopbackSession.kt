@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 /// | Aether 1819 / 1820 (tor) / 1821 (psiphon forward) / http proxies | in-core accept gate (scripts/aether-loopback-gate.patch): own-process socket match, RST otherwise; the socks5 server also admits the session secret (RFC 1929) for the Psiphon child |
 /// | Psiphon child's own socks5 (random loopback port, or 1821 in reverse mode) | LocalProxyAuthLoopback + LocalProxyUsername/Password (scripts/psiphon-local-proxy-auth.patch) |
 /// | Lantern 1822 (sing-box mixed inbound) | inbound users = the secret (scripts/radiance-socks-auth.patch, `--socks-auth-file`); UDP forced off (sing's UDP relay re-latches to any sender) |
-/// | Fox 1824 (FoxPorts.FOX_SOCKS, libfoxcore.so in :fox) | RFC 1929 in the core with per-session FoxSession credentials (planned: the gate secret, docs/M4-ENGINE-INTEGRATION.md); not armed by this session yet |
+/// | Fox 1824 (FoxPorts.FOX_SOCKS, libfoxcore.so in :fox) | RFC 1929 in the core with per-session FoxSession credentials (its own secret, not this gate secret); status guard = fox.FoxPortGuard (armed only while a Fox session holds the port, docs/FOX-SHIELD.md) |
 ///
 /// zeptun authenticates with the same credentials (`[handler.socks5]`
 /// username/password). Status never trusts this table: [probe] verifies each
