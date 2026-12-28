@@ -156,6 +156,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/aethone_home_widget_info"/>
         </receiver>
+        <!-- Fox provider (docs/fox-provider.md, M3). Hosts the BUNDLED Go
+             core (lib/<abi>/libfoxcore.so, covered by the APK signature) in
+             its own process ":fox" (same uid as the app — not a security
+             boundary; it keeps a second Go runtime out of the process that
+             runs libaether and isolates core crashes). Not exported; bound
+             only by this app (FoxCoreClient); every request is uid-checked.
+             Refuses every bind unless FoxFeature.enabled() (runtime flag,
+             default OFF; release builds additionally need
+             FoxBundledCore.RELEASE_READY, false while the core is the PoC). -->
+        <service
+            android:name=".fox.FoxCoreService"
+            android:process=":fox"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <!-- Issue #16 item 3 — exposes ONLY cache/updates/ (res/xml/

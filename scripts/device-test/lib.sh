@@ -21,7 +21,9 @@ PKG_DA="com.chakcaad.aethone.da"
 HOOK_ACTION="com.chakcaad.aethone.DEVICE_TEST"
 HOOK_RECEIVER="com.chakcaad.aethone.shield.DeviceTestReceiver"
 HOOK_TAG="AethoneDeviceTest"
-SOCKS_PORTS="1819 1820 1821 1822"
+# Fox (cycle 2): 1824 = FoxPorts.FOX_SOCKS (1823 is the user HTTP proxy default).
+FOX_SOCKS_PORT=1824
+SOCKS_PORTS="1819 1820 1821 1822 $FOX_SOCKS_PORT"
 # Plain-HTTP egress probes (no TLS needed with toybox nc). The Cloudflare
 # trace answers ip=, loc= and warp=on|off (warp=on => the exit is WARP).
 TRACE_HOST="www.cloudflare.com"

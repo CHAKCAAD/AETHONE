@@ -43,7 +43,7 @@ the CLI / env folding is `AetherArguments.proArgs` / `proEnv` in
 
 | Option / variable | Where in the app | Gate (folded only when...) | Default (not passed) | Validation | Source checked |
 |---|---|---|---|---|---|
-| `--http-proxy 127.0.0.1:<port>` | Network & endpoints | a WARP leg runs | off; proposed port 1823 | 1024..65535, never 1819..1822 (SOCKS, tor-bind, psiphon-bind, Lantern) | modes/mod.rs http_proxy_listen; socks.rs (Family Shield gate covers it: own-process only) |
+| `--http-proxy 127.0.0.1:<port>` | Network & endpoints | a WARP leg runs | off; proposed port 1823 | 1024..65535, never 1819..1822 (SOCKS, tor-bind, psiphon-bind, Lantern) nor 1824 (Fox) | modes/mod.rs http_proxy_listen; socks.rs (Family Shield gate covers it: own-process only) |
 | `--exit-loc-secs` | Network & endpoints | a WARP leg runs | 60 | 10..3600 | exitloc.rs interval_from_env |
 | `--stats`, `--stats-secs` | Diagnostics | always | off / 60 | 5..3600 | stats.rs |
 | `--wg-peer` | Network & endpoints | running leg WireGuard or GOOL Classic | scan | ip:port | modes/wireguard.rs, endpoints.rs wiw_endpoints_with_fallback |
@@ -108,7 +108,7 @@ whole lab through the same `AETHER_TLS_*` variables.
 | `--tor-relays auto|only|off|<n>|only:<n>` | Tor | tor family, in-process arti | auto (bridges.rs relay_policy) |
 | `--tor-relay-ports any` | Tor | tor family | web (80, 443) |
 | `--tor-bridges` (bridges first) | Tor | tor family, bridge policy = automatic | try plain Tor first |
-| `--tor-http 127.0.0.1:<port>` | Tor | tor family; port not an app port nor the main HTTP proxy's | off; proposed 1824 |
+| `--tor-http 127.0.0.1:<port>` | Tor | tor family; port not an app port nor the main HTTP proxy's | off; proposed 1826 (was 1824 until Fox cycle 2; 1824 is Fox's reserved SOCKS port and a stored 1824 is migrated) |
 | `AETHER_TOR_STALL_SECS` | Tor | env, tor family | 75 |
 | `AETHER_TOR_COUNTRY` | Tor | env, two letters | detected |
 | `AETHER_TOR_CHECK` | Tor | env, host:port | check.torproject.org:443 |

@@ -41,6 +41,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Fox cycle 2: instrumented tests (src/androidTest) — the real
+        // AndroidKeyStore cipher + vault I/O on an emulator (android-debug.yml
+        // job fox-emulator, dispatch-only). No effect on the app APK.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Signing-key rotation (Family Shield phase 2, owner decision
@@ -57,6 +61,29 @@ android {
     // Any missing -> the release build is DEBUG-signed and is NOT a release
     // candidate (CI marks it so). There is no other fallback.
     signingConfigs {
+        // M2.0b: OPTIONAL fixed key for the DEBUG (DA) variant only, so a newer
+        // test APK installs over an older one with `adb install -r` (keeping
+        // the app data and the Fox trust floor). Without all four variables the
+        // debug variant keeps AGP's per-machine debug key (a new key on every CI
+        // runner). This key is a TEST key: never a release key, never committed.
+        //   AETHONE_DA_KEYSTORE_B64 / AETHONE_DA_KEYSTORE_PASSWORD /
+        //   AETHONE_DA_KEY_ALIAS / AETHONE_DA_KEY_PASSWORD
+        val daB64 = System.getenv("AETHONE_DA_KEYSTORE_B64")
+        val daPass = System.getenv("AETHONE_DA_KEYSTORE_PASSWORD")
+        val daAlias = System.getenv("AETHONE_DA_KEY_ALIAS")
+        val daKeyPass = System.getenv("AETHONE_DA_KEY_PASSWORD")
+        if (!daB64.isNullOrBlank() && !daPass.isNullOrEmpty() && !daAlias.isNullOrBlank() && !daKeyPass.isNullOrEmpty()) {
+            val daFile = layout.buildDirectory.file("signing/da-debug.p12").get().asFile
+            daFile.parentFile.mkdirs()
+            daFile.writeBytes(Base64.getMimeDecoder().decode(daB64.trim()))
+            create("daDebug") {
+                storeFile = daFile
+                storeType = "PKCS12"
+                storePassword = daPass
+                keyAlias = daAlias
+                keyPassword = daKeyPass
+            }
+        }
         val ksB64 = System.getenv("AETHONE_KEYSTORE_B64")
         val ksPass = System.getenv("AETHONE_KEYSTORE_PASSWORD")
         val keyAlias = System.getenv("AETHONE_KEY_ALIAS")
@@ -105,6 +132,12 @@ android {
             // (never cross-app). Nothing else resolves the package id at
             // build time.
             //
+            // M2.0b: Gradle property aethoneDaSuffix (CI: env
+            // ORG_GRADLE_PROJECT_aethoneDaSuffix) selects ".da" (default) or
+            // ".dam", a second test package that installs BESIDE .da with its
+            // own data (same code). The only authority is
+            // ${applicationId}.updater.fileprovider, so it stays unique.
+            //
             // AHRE Device Acceptance «Build B» (owner decision 2026-12-18):
             // `flutter build apk --debug -P ahreTest=true` (with the
             // AHRE_* dart-defines) installs as its OWN package beside both
@@ -112,14 +145,31 @@ android {
             // «AETHONE AHRE TEST», version suffix -ahre-NOT-A-RELEASE. Same
             // suffix-safety review as DA above; debug-signed; release builds
             // never read the property (and refuse it, see below).
+            // M4.1 sync: ahreTest and a non-default aethoneDaSuffix are
+            // mutually exclusive (one package identity per build).
+            val daSuffix = (project.findProperty("aethoneDaSuffix") as String?)?.trim().takeUnless { it.isNullOrEmpty() } ?: ".da"
+            // M4.1 (owner decision 2026-12-26, option B): ".dam2" =
+            // com.chakcaad.aethone.dam2, a NEW parallel Fox test package that
+            // never touches the existing .dam install. It is FIXED-KEY ONLY:
+            // without the four AETHONE_DA_* variables the build fails here
+            // (no AGP per-machine key, ever), so the very first .dam2 APK and
+            // every later one share one certificate.
+            require(daSuffix == ".da" || daSuffix == ".dam" || daSuffix == ".dam2") { "aethoneDaSuffix must be .da, .dam or .dam2 (got $daSuffix)" }
             if (ahreTest) {
+                require(daSuffix == ".da") { "ahreTest=true cannot be combined with aethoneDaSuffix=$daSuffix" }
                 applicationIdSuffix = ".ahretest"
                 versionNameSuffix = "-ahre-NOT-A-RELEASE"
                 resValue("string", "app_name", "AETHONE AHRE TEST")
             } else {
-                applicationIdSuffix = ".da"
-                versionNameSuffix = "-da"
-                resValue("string", "app_name", "AETHONE DA")
+                applicationIdSuffix = daSuffix
+                versionNameSuffix = "-" + daSuffix.removePrefix(".")
+                resValue("string", "app_name", when (daSuffix) { ".da" -> "AETHONE DA"; ".dam" -> "AETHONE DAM"; else -> "AETHONE DAM2" })
+            }
+            signingConfig = if (daSuffix == ".dam2") {
+                signingConfigs.findByName("daDebug")
+                    ?: throw GradleException(".dam2 is fixed-key only: set all four AETHONE_DA_* variables (no per-machine debug key fallback)")
+            } else {
+                signingConfigs.findByName("daDebug") ?: signingConfigs.getByName("debug")
             }
         }
     }
@@ -131,6 +181,16 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // M3.1: the bundled Fox core ships BYTE-IDENTICAL to the sha256 pinned
+            // in android/fox-core.lock (the CI gate compares the APK entry to it).
+            // AGP's strip<Variant>DebugSymbols runs the NDK's llvm-strip
+            // --strip-unneeded on every native lib; on libfoxcore.so (no .symtab,
+            // no .debug_*) it only rewrites ~309 bytes of section-header tail,
+            // size unchanged, sha 81e0addc… -> 593810906…  (CI run 51933180448;
+            // reproduced byte-exact with llvm-strip 19 --strip-unneeded).
+            // Exempt ONLY the Fox core; every other native lib keeps AGP's
+            // default stripping. Do not widen this pattern.
+            keepDebugSymbols += "**/libfoxcore.so"
         }
     }
 }
@@ -138,6 +198,26 @@ android {
 // AHRE Build B guard: a release task with -P ahreTest is a mistake — fail
 // the build instead of producing anything (the Dart side is release-proof
 // on its own; this keeps the package id / label separation honest too).
+// M4.1 .dam2 upgrade chain: every .dam2 APK must carry a versionCode higher
+// than the last one, or `adb install -r` / the package installer refuses the
+// update as a downgrade. CI passes -PaethoneDaVersionCode (1000000 + the
+// workflow's run_number, monotonic for this workflow file); it applies to the
+// DEBUG variant only and must exceed pubspec's code. Absent: unchanged.
+val daVersionCode: Int? = (project.findProperty("aethoneDaVersionCode") as String?)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+    it.toIntOrNull()?.takeIf { v -> v in 1..2_100_000_000 } ?: throw GradleException("aethoneDaVersionCode must be an integer 1..2100000000 (got $it)")
+}
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        daVersionCode?.let { code ->
+            variant.outputs.forEach { out ->
+                val base = out.versionCode.orNull ?: 0
+                if (code <= base) throw GradleException("aethoneDaVersionCode $code must be > the pubspec versionCode $base")
+                out.versionCode.set(code)
+            }
+        }
+    }
+}
+
 gradle.taskGraph.whenReady {
     if (ahreTest && allTasks.any { it.project == project && Regex("^(assemble|bundle|package)Release$").matches(it.name) }) {
         throw GradleException("ahreTest=true is debug-only: refusing a release build (AHRE Build B is NOT-A-RELEASE)")
@@ -159,6 +239,12 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // TrafficMeterTest: real Context / BroadcastReceiver / SQLite lifecycle.
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // Fox cycle 2: instrumented row I1 (docs/M4-A1-VAULT.md §8.3), pinned;
+    // resolved only when the androidTest APK is built (fox-emulator job).
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
 }
 
 flutter {
@@ -174,4 +260,13 @@ tasks.withType<Test>().configureEach {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
+}
+
+// M4 S3: the Fox JVM suite (`--tests 'com.chakcaad.aethone.fox.*'`) needs no
+// Android runtime and no returnDefaultValues. Its one native test,
+// FoxNativeHostSmokeTest, SKIPS (JUnit Assume) unless a host build of the
+// core is named: `-Pfox.hostlib=/abs/libfoxcore-host.so` is forwarded as the
+// system property it reads. Absent ⇒ nothing is set; no other suite reads it.
+tasks.withType<Test>().configureEach {
+    (project.findProperty("fox.hostlib") as String?)?.takeIf { it.isNotBlank() }?.let { systemProperty("fox.hostlib", it) }
 }

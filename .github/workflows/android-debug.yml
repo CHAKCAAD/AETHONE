@@ -55,6 +55,38 @@ on:
         options:
           - all
           - arm64-v8a
+      package:
+        description: "M2.0b: 'da' = com.chakcaad.aethone.da (default); 'dam' = com.chakcaad.aethone.dam (legacy parallel test install); M4.1: 'dam2' = com.chakcaad.aethone.dam2, the Fox test chain — ALWAYS signing=fixed-required, signer pinned in android/signing/dam2-signer.sha256"
+        required: false
+        default: "da"
+        type: choice
+        options:
+          - da
+          - dam
+          - dam2
+      signing:
+        description: "M3.2: 'auto' = fixed test key when all four AETHONE_DA_* secrets exist, else the per-runner key (old behaviour); 'fixed-required' = FAIL early unless the fixed key is configured (use for every upgrade-chain build)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - fixed-required
+      expected_signer_sha256:
+        description: "M3.2: optional SHA-256 of the signing certificate (apksigner, lowercase hex, no colons); the build FAILS if the APK is signed by any other certificate"
+        required: false
+        default: ""
+        type: string
+      fox_emulator_only:
+        description: "Fox cycle 2: with fox_emulator=true, run ONLY the fox-emulator job (skips the signing preflight and, through needs, the native-core and APK jobs)"
+        required: false
+        default: false
+        type: boolean
+      fox_emulator:
+        description: "Fox cycle 2: also run the fox-emulator job (x86_64 emulator — real AndroidKeyStore vault androidTest + .da install-chain N -> N+1 check). Dispatch-only; push builds never run it"
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - fix/owner-round-2
@@ -75,7 +107,18 @@ env:
   GRADLE_VERSION:       "9.8.2"         # wrapper-driven; AGP 9.4.0 needs >= 9.6.0
   AGP_VERSION:          "9.4.0"
   BUILD_TOOLS_VERSION:  "36.0.0"
-  DA_PACKAGE_ID:        "com.chakcaad.aethone.da"
+  # M2.0b: .da (default, push builds too) or .dam (dispatch input 'package')
+  # M4.1: .dam2 (owner decision 2026-12-26) — the Fox test chain beside .dam
+  DA_SUFFIX:            ${{ inputs.package == 'dam2' && '.dam2' || inputs.package == 'dam' && '.dam' || '.da' }}
+  DA_PACKAGE_ID:        ${{ inputs.package == 'dam2' && 'com.chakcaad.aethone.dam2' || inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
+  DA_LABEL:             ${{ inputs.package == 'dam2' && 'AETHONE DAM2' || inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
+  # M4.1: the .dam2 chain is fixed-key only, whatever the 'signing' input says
+  DA_SIGNING:           ${{ inputs.package == 'dam2' && 'fixed-required' || inputs.signing || 'auto' }}
+  DA_SIGNER_PIN_FILE:   android/signing/dam2-signer.sha256
+  # M2.0b: which key signed the debug APK (recorded in the build report only)
+  # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four;
+  # with one missing it silently used the per-runner key while this said "fixed").
+  DA_KEY_SOURCE:        ${{ (secrets.AETHONE_DA_KEYSTORE_B64 != '' && secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && secrets.AETHONE_DA_KEY_ALIAS != '' && secrets.AETHONE_DA_KEY_PASSWORD != '') && 'fixed (repo secrets AETHONE_DA_KEYSTORE_*)' || 'ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)' }}
 
   # ---------- native cores — the project's frozen pins (native-ci N1/N8) ----------
   AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
@@ -100,8 +143,43 @@ jobs:
   # Zig 0.16.0 / cargo-ndk 4.1.2) — the SAME sources that shipped in the
   # official v1.0.0.
   # ===========================================================================
+  # M3.2: seconds-long gate BEFORE the ~15 min native build. Reports only
+  # whether each signing secret is set (never a value) and, with
+  # signing=fixed-required, stops a build that would be signed by a throwaway
+  # per-runner key (such an APK can never be upgraded in place).
+  signing-preflight:
+    name: "Signing preflight (fixed test key present?)"
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fox_emulator && inputs.fox_emulator_only) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Signing secrets — presence only
+        env:
+          S_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 != '' && 'set' || 'unset' }}
+          S_STOREPASS: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && 'set' || 'unset' }}
+          S_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS != '' && 'set' || 'unset' }}
+          S_KEYPASS: ${{ secrets.AETHONE_DA_KEY_PASSWORD != '' && 'set' || 'unset' }}
+          SIGNING: ${{ env.DA_SIGNING }}
+          EXPECTED: ${{ inputs.expected_signer_sha256 || '' }}
+        run: |
+          set -euo pipefail
+          echo "AETHONE_DA_KEYSTORE_B64=$S_B64"
+          echo "AETHONE_DA_KEYSTORE_PASSWORD=$S_STOREPASS"
+          echo "AETHONE_DA_KEY_ALIAS=$S_ALIAS"
+          echo "AETHONE_DA_KEY_PASSWORD=$S_KEYPASS"
+          echo "signing=$SIGNING expected_signer_sha256=${EXPECTED:-<none>}"
+          if [ -n "$EXPECTED" ] && ! [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::expected_signer_sha256 must be 64 lowercase hex characters (no colons)"; exit 1
+          fi
+          if [ "$SIGNING" = "fixed-required" ]; then
+            for v in "$S_B64" "$S_STOREPASS" "$S_ALIAS" "$S_KEYPASS"; do
+              [ "$v" = set ] || { echo "::error::signing=fixed-required but the fixed test key is not fully configured (all four AETHONE_DA_* secrets are needed)"; exit 1; }
+            done
+            echo "fixed test key: configured"
+          fi
+
   native-cores:
     name: "Native cores (${{ matrix.abi }} — the frozen native-ci recipe)"
+    needs: [signing-preflight]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -323,6 +401,13 @@ jobs:
             cp "$d/zeptun/libzeptun-jni.so"        "$JL/$abi/libzeptun-jni.so"
           done
 
+          # --- M3: the bundled Fox core (libfoxcore.so), sha256 + size pinned
+          #     in android/fox-core.lock; fail-closed (scripts/stage-fox-core.sh) ---
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh
+          for d in native-out/native-*; do
+            bash scripts/stage-fox-core.sh "${d##*/native-}"
+          done
+
           echo "staged jniLibs:"
           find "$JL" -type f -printf '%p  %s bytes\n' | sort
 
@@ -384,7 +469,29 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+      - name: M4.1 .dam2 chain versionCode (monotonic, 1000000 + run_number)
+        run: |
+          set -euo pipefail
+          # An update must never look like a downgrade. run_number is
+          # monotonic for this workflow file across branches; other packages
+          # keep pubspec's versionCode (empty = unchanged).
+          if [ "$DA_SUFFIX" = ".dam2" ]; then
+            echo "DA_VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+            echo "dam2 versionCode=$((1000000 + GITHUB_RUN_NUMBER))"
+          else
+            echo "DA_VERSION_CODE=" >> "$GITHUB_ENV"
+          fi
+
       - name: Build the DA debug APK
+        env:
+          ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
+          ORG_GRADLE_PROJECT_aethoneDaVersionCode: ${{ env.DA_VERSION_CODE }}
+          # M2.0b: optional fixed TEST key for the debug variant (repo secrets;
+          # absent -> AGP's per-runner debug key, as before). Never a release key.
+          AETHONE_DA_KEYSTORE_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 }}
+          AETHONE_DA_KEYSTORE_PASSWORD: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD }}
+          AETHONE_DA_KEY_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS }}
+          AETHONE_DA_KEY_PASSWORD: ${{ secrets.AETHONE_DA_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
@@ -402,7 +509,9 @@ jobs:
           cd android
           # network/429 resolution errors only are retried (no test ran); a
           # failing test is returned at once (scripts/ci_gradle_resilience.sh)
-          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.net.*'
+          bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.chakcaad.aethone.analytics.*' --tests 'com.chakcaad.aethone.datamanager.*' --tests 'com.chakcaad.aethone.routing.*' --tests 'com.chakcaad.aethone.net.*' --tests 'com.chakcaad.aethone.fox.*'
+          # M4 S3: Fox suite counts (pure JVM; host smoke tests skip without -Pfox.hostlib)
+          for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.fox.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.fox.*.xml; do [ -f "$x" ] && grep -o '<testsuite [^>]*>' "$x" | grep -oE 'name="[^"]*"|tests="[0-9]+"|skipped="[0-9]+"|failures="[0-9]+"|errors="[0-9]+"' | tr '\n' ' ' && echo || true; done
           # per-suite evidence (Flutter relocates the gradle build dir)
           for x in ../build/app/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml app/build/test-results/testDebugUnitTest/TEST-com.chakcaad.aethone.analytics.*.xml; do [ -f "$x" ] && grep -o '<testsuite [^>]*>' "$x" || true; done
           # Battery 2.4: per-test evidence (name + time; a failure prints its <failure>)
@@ -446,6 +555,9 @@ jobs:
           PY
 
       - name: Packaging gates (zipalign -P 16 + apksigner verify)
+        env:
+          EXPECTED_SIGNER: ${{ inputs.expected_signer_sha256 || '' }}
+          SIGNING_MODE: ${{ env.DA_SIGNING }}
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
@@ -454,6 +566,33 @@ jobs:
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > zipalign-debug.log 2>&1 \
             || { echo "::error::zipalign -c -P 16 FAILED on $APK"; tail -40 zipalign-debug.log; exit 1; }
           "$BT/apksigner" verify --print-certs "$APK" | sed -n '1,3p'
+          # M3.2: pin the signer when asked (upgrade chain): a different
+          # certificate can never install over the phone's existing APK.
+          GOT="$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          echo "signer_sha256=$GOT"
+          if [ -n "${EXPECTED_SIGNER:-}" ]; then
+            [ "$GOT" = "$EXPECTED_SIGNER" ] || { echo "::error::APK signer $GOT != expected_signer_sha256 $EXPECTED_SIGNER"; exit 1; }
+            echo "gate PASS: signer = expected_signer_sha256"
+          fi
+          if [ "${SIGNING_MODE:-auto}" = "fixed-required" ] && [ "${DA_KEY_SOURCE#fixed}" = "$DA_KEY_SOURCE" ]; then
+            echo "::error::signing=fixed-required but the APK was not signed with the fixed key"; exit 1
+          fi
+          # M4.1 .dam2 chain: the certificate is pinned in the repo after the
+          # FIRST .dam2 build (owner records it); every later build must match.
+          if [ "$DA_SUFFIX" = ".dam2" ]; then
+            [ "${GOT}" != "" ] || { echo "::error::no signer certificate read from the APK"; exit 1; }
+            if [ -f "$DA_SIGNER_PIN_FILE" ]; then
+              PIN="$(grep -oE '^[0-9a-f]{64}' "$DA_SIGNER_PIN_FILE" | head -1)"
+              [ -n "$PIN" ] || { echo "::error::$DA_SIGNER_PIN_FILE has no 64-hex fingerprint"; exit 1; }
+              [ "$GOT" = "$PIN" ] || { echo "::error::.dam2 signer $GOT != pinned $PIN — this APK can NOT update the installed .dam2"; exit 1; }
+              echo "gate PASS: .dam2 signer = pinned chain certificate ($PIN)"
+            else
+              echo "::warning::.dam2 FIRST-BUILD: no pin yet. Chain certificate = $GOT — commit it to $DA_SIGNER_PIN_FILE before the next .dam2 build."
+            fi
+            # API v1 signatures only would break nothing, but the chain needs v2+ (Android 11+ installs)
+            "$BT/apksigner" verify -v "$APK" | grep -E 'Verified using v2 scheme \(APK Signature Scheme v2\): true|Verified using v3 scheme \(APK Signature Scheme v3\): true' \
+              || { echo "::error::.dam2 APK lacks a v2/v3 signature"; exit 1; }
+          fi
           echo "gate PASS: zipalign -P 16 + apksigner (debug-signed — test install ONLY, not a release signature)"
 
       - name: Verify the APK (archive + package id + label + ABIs + engine hash)
@@ -471,8 +610,44 @@ jobs:
           echo "$BADGING" | sed -n '1,4p'
           echo "$BADGING" | grep -q "package: name='${DA_PACKAGE_ID}'" \
             || { echo "::error::package id is NOT ${DA_PACKAGE_ID}"; exit 1; }
-          echo "$BADGING" | grep -q "application-label:'AETHONE DA'" \
-            || { echo "::error::launcher label is NOT 'AETHONE DA'"; exit 1; }
+          echo "$BADGING" | grep -q "application-label:'${DA_LABEL}'" \
+            || { echo "::error::launcher label is NOT '${DA_LABEL}'"; exit 1; }
+          # M4.1 .dam2: the upgrade-chain versionCode is the one CI asked for
+          if [ -n "${DA_VERSION_CODE:-}" ]; then
+            echo "$BADGING" | grep -q "versionCode='${DA_VERSION_CODE}'" \
+              || { echo "::error::versionCode is NOT ${DA_VERSION_CODE} (upgrade chain)"; exit 1; }
+            echo "versionCode=${DA_VERSION_CODE} (monotonic .dam2 chain)"
+          fi
+          # M4.1 side-by-side install gate (any DA package): every provider
+          # authority and every declared <permission> is scoped under THIS
+          # package id, and no sharedUserId — so .da/.dam/.dam2/.ahretest can
+          # never collide (INSTALL_FAILED_CONFLICTING_PROVIDER /
+          # INSTALL_FAILED_DUPLICATE_PERMISSION / shared-uid clash).
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          if grep -q 'android:sharedUserId' manifest-tree.txt; then echo "::error::sharedUserId declared"; exit 1; fi
+          python3 - "$DA_PACKAGE_ID" manifest-tree.txt <<'PY'
+          import re, sys
+          pkg, path = sys.argv[1], sys.argv[2]
+          lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+          bad, auths, perms, elem = [], [], [], None
+          for l in lines:
+              m = re.match(r'\s*E: (\S+)', l)
+              if m:
+                  elem = m.group(1); continue
+              m = re.search(r'A: android:authorities\(0x[0-9a-f]+\)="([^"]*)"', l)
+              if m and elem == "provider":
+                  for a in m.group(1).split(";"):
+                      auths.append(a)
+                      if not a.startswith(pkg + "."): bad.append("authority " + a)
+              m = re.search(r'A: android:name\(0x[0-9a-f]+\)="([^"]*)"', l)
+              if m and elem in ("permission", "permission-group", "permission-tree"):
+                  perms.append(m.group(1))
+                  if not m.group(1).startswith(pkg + "."): bad.append(elem + " " + m.group(1))
+          print("providers:", auths or "none"); print("declared permissions:", perms or "none")
+          if bad:
+              print("::error::not scoped to " + pkg + ": " + ", ".join(bad)); sys.exit(1)
+          print("gate PASS: side-by-side safe (authorities + permissions scoped to " + pkg + ")")
+          PY
 
           # 3) every ABI carries the four cores
           #    (listing dumped ONCE to a file: grep -q against a FILE cannot
@@ -485,10 +660,17 @@ jobs:
             ABIS="arm64-v8a armeabi-v7a x86_64"
           fi
           for abi in $ABIS; do
-            for so in libaether.so libaethoneprobe.so liblyrebird.so libpsiphon.so libzeptun-jni.so; do
+            for so in libaether.so libaethoneprobe.so liblyrebird.so libpsiphon.so libzeptun-jni.so libfoxcore.so; do
               grep -q "lib/$abi/$so" apk-contents.txt \
                 || { echo "::error::lib/$abi/$so missing from the APK"; exit 1; }
             done
+            # M3: the packaged Fox core is byte-identical to the lock
+            want="$(awk -v a="$abi" '$1==a && NF==4 {print $2}' android/fox-core.lock)"
+            got="$(unzip -p "$APK" "lib/$abi/libfoxcore.so" | sha256sum | cut -c1-64)"
+            if [ -z "$want" ] || [ "$got" != "$want" ]; then
+              echo "::error::lib/$abi/libfoxcore.so sha256 $got != fox-core.lock ${want:-<none>}"; exit 1
+            fi
+            echo "fox core $abi: $got (= fox-core.lock)"
           done
 
           # 4) the retired Firefox engine must NOT ship anymore
@@ -527,8 +709,15 @@ jobs:
             echo
             echo "# APK"
             echo "package_id=${DA_PACKAGE_ID}"
-            echo "label=AETHONE DA"
+            echo "label=${DA_LABEL}"
             echo "variant=debug (debug-keystore signed — TEST INSTALL ONLY, not a release signature)"
+            echo "debug_key=${DA_KEY_SOURCE}"
+            echo "signing_mode=${DA_SIGNING}"
+            echo "version_code=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump badging dist/AETHONE-DA-Debug.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)"
+            if [ "$DA_SUFFIX" = ".dam2" ]; then
+              if [ -f "$DA_SIGNER_PIN_FILE" ]; then echo "dam2_signer_pin=$(grep -oE '^[0-9a-f]{64}' "$DA_SIGNER_PIN_FILE" | head -1) (enforced)"; else echo "dam2_signer_pin=NONE (first build — record signer_sha256 below)"; fi
+            fi
+            echo "signer_sha256=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --print-certs dist/AETHONE-DA-Debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
             if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
               echo "abis=arm64-v8a (lean v8a round — the owner's-phone ABI only)"
             else
@@ -559,3 +748,206 @@ jobs:
           path: dist/
           retention-days: 14
           if-no-files-found: error
+
+  # ===========================================================================
+  # Fox cycle 2 — fox-emulator (dispatch-only: inputs.fox_emulator == true).
+  # Independent of the native cores (no `needs`): a .da x86_64 debug APK
+  # WITHOUT engines is enough for what it proves.
+  #  1. androidTest FoxVaultInstrumentedTest: the REAL AndroidKeystoreCredentialCipher
+  #     (random IV, non-exportable key, open never creates, tamper/AAD -> AUTH_FAILED,
+  #     destroyed key -> KEY_MISSING) and AndroidVaultIo (noBackupFilesDir/fox/vault,
+  #     single writer, Os dir fsync, no plaintext on disk, wipe shreds the key).
+  #  2. Install chain on package .da with the PER-RUNNER debug key (no secrets
+  #     are read): build versionCode N and N+1 (-PaethoneDaVersionCode), `adb
+  #     install` N, write a marker via run-as + a vault record (FoxVaultUpgradeProbe),
+  #     `adb install -r` N+1, assert versionCode == N+1, firstInstallTime unchanged,
+  #     marker + vault readable; then N over N+1 must be refused as a downgrade.
+  #     Nothing is uninstalled or cleared. The .dam2 fixed-key upgrade is the same
+  #     mechanism and stays BLOCKED until the four AETHONE_DA_* secrets exist.
+  # Emulator + 16 KB image + KVM udev fix: the native-ci.yml runtime-smoke recipe.
+  # ===========================================================================
+  fox-emulator:
+    name: "Fox emulator — vault androidTest + .da install chain (x86_64)"
+    if: github.event_name == 'workflow_dispatch' && inputs.fox_emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      SDK_ROOT: /usr/local/lib/android/sdk
+      EMU_VERSION: "37.3.10"
+      EMU_BUILD: "16970787"
+      EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
+      SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
+      PKG: com.chakcaad.aethone.da
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK (Temurin, same pin as the APK job)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+          cache: gradle
+
+      - name: Install Flutter (exact pin)
+        uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Accept SDK licenses + resolve Dart dependencies
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          flutter pub get
+
+      - name: Build .da x86_64 debug APKs N and N+1 + the androidTest APK (per-runner debug key)
+        env:
+          ORG_GRADLE_PROJECT_aethoneDaSuffix: ".da"
+        run: |
+          set -euo pipefail
+          N=$((3000000 + 2 * GITHUB_RUN_NUMBER)); N1=$((N + 1))
+          echo "VC_N=$N" >> "$GITHUB_ENV"; echo "VC_N1=$N1" >> "$GITHUB_ENV"
+          mkdir -p emu
+          for vc in "$N" "$N1"; do
+            ORG_GRADLE_PROJECT_aethoneDaVersionCode="$vc" bash scripts/ci_gradle_resilience.sh run -- \
+              flutter build apk --debug --target-platform android-x64 --dart-define=AHRE_PRODUCTION=true
+            cp build/app/outputs/flutter-apk/app-debug.apk "emu/app-$vc.apk"
+          done
+          (cd android && ORG_GRADLE_PROJECT_aethoneDaVersionCode="$N1" bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+            ./gradlew --no-daemon :app:assembleDebugAndroidTest -Ptarget-platform=android-x64)
+          # (find exits 1 on a missing search root; never let pipefail kill the step here)
+          TEST_APK="$(find build/app android/app/build -name '*androidTest*.apk' 2>/dev/null | head -1 || true)"
+          [ -n "$TEST_APK" ] || { echo "::error::androidTest APK not found"; exit 1; }
+          cp "$TEST_APK" emu/app-androidTest.apk
+          ls -la emu
+          aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/ 2>/dev/null | sort -V | tail -1)aapt"
+          for f in emu/*.apk; do echo "$f: $("$aapt" dump badging "$f" 2>/dev/null | head -1 || true)"; done
+
+      - name: Verify KVM (udev fix) — runtime-smoke recipe
+        run: |
+          set -euo pipefail
+          [ -e /dev/kvm ] || { echo "::error::/dev/kvm unavailable"; exit 1; }
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sleep 2
+          fi
+          [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "::error::/dev/kvm not accessible"; ls -l /dev/kvm; exit 1; }
+          echo "KVM OK: $(ls -l /dev/kvm)"
+
+      - name: Install pinned emulator 37.3.10 + 16 KB x86_64 image (sha1-verified)
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "emulator" "platform-tools" "${SYSIMG_PKG}" | tail -3
+          EMU_ZIP="emulator-linux_x64-${EMU_BUILD}.zip"
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 -o "/tmp/$EMU_ZIP" "https://dl.google.com/android/repository/$EMU_ZIP" && break
+            sleep 20
+          done
+          echo "${EMU_SHA1}  /tmp/$EMU_ZIP" | sha1sum -c - || { echo "::error::emulator zip sha1 mismatch"; exit 1; }
+          rm -rf "$SDK_ROOT/emulator.pinned" && mkdir -p "$SDK_ROOT/emulator.pinned"
+          unzip -q "/tmp/$EMU_ZIP" -d "$SDK_ROOT/emulator.pinned"
+          if [ -f "$SDK_ROOT/emulator/package.xml" ]; then cp "$SDK_ROOT/emulator/package.xml" "$SDK_ROOT/emulator.pinned/emulator/"; fi
+          rm -rf "$SDK_ROOT/emulator" && mv "$SDK_ROOT/emulator.pinned/emulator" "$SDK_ROOT/emulator"
+          if ! ldconfig -p 2>/dev/null | grep -q "libpulse.so.0"; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq libpulse0 >/dev/null 2>&1 || { echo "::error::libpulse0 install failed"; exit 1; }
+          fi
+          "$SDK_ROOT/emulator/emulator" -version | head -2
+          "$SDK_ROOT/emulator/emulator" -version | grep -q "${EMU_VERSION//./\\.}" || { echo "::error::emulator version drift"; exit 1; }
+
+      - name: Create AVD and boot
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$SDK_ROOT/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n aethone-fox -k "${SYSIMG_PKG}"
+          adb start-server
+          emulator -avd aethone-fox -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -accel on -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator-boot.log 2>&1 &
+          echo $! > emulator.pid
+          booted=0; i=0
+          while [ "$i" -lt 90 ]; do
+            b="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            [ "$b" = "1" ] && { booted=1; break; }
+            kill -0 "$(cat emulator.pid)" 2>/dev/null || { echo "::error::emulator exited"; tail -60 emulator-boot.log; exit 1; }
+            i=$((i + 1)); sleep 10
+          done
+          [ "$booted" -eq 1 ] || { echo "::error::emulator did not boot within 900s"; tail -60 emulator-boot.log; exit 1; }
+          adb shell settings put global package_verifier_enable 0 || true
+          echo "booted after ~$((i * 10))s; sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r') pagesize=$(adb shell getconf PAGESIZE | tr -d '\r')"
+
+      - name: Vault androidTest (real AndroidKeyStore) + .da install chain N -> N+1
+        run: |
+          # Every row decides on its own and the step fails at the end on any FAIL:
+          # NO errexit here (the runner's default `bash -e` killed run 52003469289
+          # on a SIGPIPE inside `dumpsys | grep -m1` after E1-E5 had passed).
+          set +e
+          set -u
+          export PATH="$SDK_ROOT/platform-tools:$PATH"
+          mkdir -p emu-evidence; EV=emu-evidence/report.txt; : > "$EV"
+          fail=0
+          row() { echo "$1 | $2 | $3" | tee -a "$EV"; [ "$2" = PASS ] || fail=1; }
+          dumpv() { adb shell dumpsys package "$PKG" > /tmp/pkgdump.txt 2>&1; tr -d '\r' < /tmp/pkgdump.txt | grep -oE "$1=[^ ]+( [0-9:]+)?" | head -n 1 | sed "s/^$1=//"; }
+          instr() { adb shell am instrument -w -e class "$1" "$RUNNER" 2>&1 | tr -d '\r' | tee "emu-evidence/instr-$(echo "$1" | tr '#.' '__').txt"; }
+          echo "run_id=${GITHUB_RUN_ID} sha=${GITHUB_SHA} N=${VC_N} N1=${VC_N1} package=${PKG} key=per-runner AGP debug key (no secrets)" | tee -a "$EV"
+          out="$(adb install "emu/app-${VC_N}.apk" 2>&1)"; echo "$out"
+          echo "$out" | grep -q Success && row E1 PASS "install N=${VC_N}" || row E1 FAIL "install N: $out"
+          out="$(adb install -r emu/app-androidTest.apk 2>&1)"; echo "$out"
+          echo "$out" | grep -q Success && row E2 PASS "androidTest APK installed" || row E2 FAIL "test APK: $out"
+          RUNNER="$(adb shell pm list instrumentation | tr -d '\r' | grep "target=${PKG})" | head -1 | sed -E 's/^instrumentation:([^ ]+) .*/\1/')"
+          echo "runner=$RUNNER" | tee -a "$EV"
+          r="$(instr com.chakcaad.aethone.fox.vault.FoxVaultInstrumentedTest)"
+          if echo "$r" | grep -qE '^OK \([0-9]+ tests?\)'; then row E3 PASS "FoxVaultInstrumentedTest $(echo "$r" | grep -oE '^OK \([0-9]+ tests?\)')"; else row E3 FAIL "FoxVaultInstrumentedTest: $(echo "$r" | tail -25 | tr '\n' ' ')"; fi
+          r="$(instr 'com.chakcaad.aethone.fox.vault.FoxVaultUpgradeProbe#writeBeforeUpgrade')"
+          echo "$r" | grep -qE '^OK \(1 test\)' && row E4 PASS "vault record written on N" || row E4 FAIL "probe pre: $(echo "$r" | tail -15 | tr '\n' ' ')"
+          MARK="foxmark${GITHUB_RUN_ID}"
+          adb shell "run-as $PKG sh -c 'mkdir -p files && echo $MARK > files/fox-upgrade-marker.txt'"
+          got="$(adb shell "run-as $PKG cat files/fox-upgrade-marker.txt" | tr -d '\r')"
+          [ "$got" = "$MARK" ] && row E5 PASS "run-as marker written ($MARK)" || row E5 FAIL "marker write/read: '$got'"
+          vc0="$(dumpv versionCode)"; fi0="$(dumpv firstInstallTime)"; lu0="$(dumpv lastUpdateTime)"
+          echo "before: versionCode=$vc0 firstInstallTime=$fi0 lastUpdateTime=$lu0" | tee -a "$EV"
+          [ "$vc0" = "$VC_N" ] && row E6 PASS "versionCode before = N" || row E6 FAIL "versionCode before '$vc0' != $VC_N"
+          sleep 2
+          out="$(adb install -r "emu/app-${VC_N1}.apk" 2>&1)"; echo "$out"
+          echo "$out" | grep -q Success && row E7 PASS "adb install -r N+1=${VC_N1}" || row E7 FAIL "install -r N+1: $out"
+          vc1="$(dumpv versionCode)"; fi1="$(dumpv firstInstallTime)"; lu1="$(dumpv lastUpdateTime)"
+          echo "after:  versionCode=$vc1 firstInstallTime=$fi1 lastUpdateTime=$lu1" | tee -a "$EV"
+          [ "$vc1" = "$VC_N1" ] && row E8 PASS "versionCode updated to N+1" || row E8 FAIL "versionCode after '$vc1' != $VC_N1"
+          [ -n "$fi0" ] && [ "$fi1" = "$fi0" ] && row E9 PASS "firstInstallTime unchanged ($fi1)" || row E9 FAIL "firstInstallTime '$fi0' -> '$fi1'"
+          [ "$lu1" != "$lu0" ] && row E10 PASS "lastUpdateTime moved" || row E10 FAIL "lastUpdateTime unchanged '$lu1'"
+          got="$(adb shell "run-as $PKG cat files/fox-upgrade-marker.txt" | tr -d '\r')"
+          [ "$got" = "$MARK" ] && row E11 PASS "app data kept across update (marker)" || row E11 FAIL "marker after update: '$got'"
+          r="$(instr 'com.chakcaad.aethone.fox.vault.FoxVaultUpgradeProbe#readAfterUpgrade')"
+          echo "$r" | grep -qE '^OK \(1 test\)' && row E12 PASS "vault + Keystore key survive the update" || row E12 FAIL "probe post: $(echo "$r" | tail -15 | tr '\n' ' ')"
+          out="$(adb install -r "emu/app-${VC_N}.apk" 2>&1)"; echo "$out"
+          echo "$out" | grep -q 'INSTALL_FAILED_VERSION_DOWNGRADE' && row E13 PASS "N over N+1 refused as downgrade" || row E13 FAIL "downgrade not refused: $out"
+          [ "$(dumpv versionCode)" = "$VC_N1" ] && row E14 PASS "still N+1 after the refused downgrade" || row E14 FAIL "versionCode changed by the refused downgrade"
+          echo "E15 | BLOCKED | .dam2 fixed-key upgrade chain: same mechanism, needs the four AETHONE_DA_* secrets (not configured; not read here)" | tee -a "$EV"
+          {
+            echo "### Fox emulator (x86_64, API $(adb shell getprop ro.build.version.sdk | tr -d '\r'))"
+            echo '```'; cat "$EV"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          adb logcat -d > emu-evidence/logcat.txt 2>/dev/null || true
+          exit $fail
+
+      - name: Upload emulator evidence (expiring)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-emulator-evidence
+          path: |
+            emu-evidence/
+            emulator-boot.log
+          retention-days: 14
+          if-no-files-found: warn

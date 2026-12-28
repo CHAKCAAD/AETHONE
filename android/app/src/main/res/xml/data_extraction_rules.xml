@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Family Shield (phase 1), Android 12+: same exclusions for cloud backup and
-     device-to-device transfer (see backup_rules.xml). -->
+     device-to-device transfer (see backup_rules.xml), plus the Fox vault
+     directory (no_backup/fox, AndroidVaultIo.RELATIVE_DIR = "fox/vault"). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="family_shield.db" />
         <exclude domain="database" path="family_shield.db-wal" />
         <exclude domain="database" path="family_shield.db-shm" />
         <exclude domain="file" path="shield" />
+        <exclude domain="root" path="no_backup/fox" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="family_shield.db" />
         <exclude domain="database" path="family_shield.db-wal" />
         <exclude domain="database" path="family_shield.db-shm" />
         <exclude domain="file" path="shield" />
+        <exclude domain="root" path="no_backup/fox" />
     </device-transfer>
 </data-extraction-rules>

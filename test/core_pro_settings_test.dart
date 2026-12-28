@@ -330,9 +330,35 @@ void main() {
 
     test('http proxy port never takes an app port', () {
       expect(isValidHttpProxyPort(1823), isTrue);
-      for (final p in [1819, 1820, 1821, 1822, 80, 70000]) {
+      for (final p in [1819, 1820, 1821, 1822, 1824, 80, 70000]) {
         expect(isValidHttpProxyPort(p), isFalse, reason: '$p');
       }
+    });
+
+    test('Fox port 1824 is reserved and no user default proposes it', () {
+      expect(kFoxSocksPort, 1824);
+      expect(kFoxSocksPort, isNot(kDefaultHttpProxyPort));
+      expect(kDefaultHttpProxyPort, 1823);
+      expect(kReservedLocalPorts, contains(kFoxSocksPort));
+      expect(isValidHttpProxyPort(kFoxSocksPort), isFalse);
+      for (final d in [
+        kDefaultHttpProxyPort,
+        kDefaultTorHttpPort,
+        kDefaultPsiphonHttpPort,
+      ]) {
+        expect(d, isNot(kFoxSocksPort), reason: '$d');
+        expect(isValidHttpProxyPort(d), isTrue, reason: '$d');
+      }
+      expect(
+        {kDefaultHttpProxyPort, kDefaultTorHttpPort, kDefaultPsiphonHttpPort}
+            .length,
+        3,
+      );
+      // A Tor front stored on the old default (1824) moves off Fox's port.
+      final migrated = CoreProSettings.fromJson({'torHttpPort': 1824});
+      expect(migrated.torHttpPort, kDefaultTorHttpPort);
+      expect(CoreProSettings.fromJson({'torHttpPort': 5000}).torHttpPort, 5000);
+      expect(CoreProSettings().torHttpPort, 1826);
     });
 
     test('nat64 prefixes', () {
@@ -696,7 +722,7 @@ void main() {
       expect(_has(tor, '--tor-relays', 'only:80'), isTrue);
       expect(_has(tor, '--tor-relay-ports', 'any'), isTrue);
       expect(tor, contains('--tor-bridges'));
-      expect(_has(tor, '--tor-http', '127.0.0.1:1824'), isTrue);
+      expect(_has(tor, '--tor-http', '127.0.0.1:1826'), isTrue);
       expect(_has(tor, '--psiphon-http'), isFalse);
       final psi = _pro(c, ProtocolId.wireguard, ProtocolId.psiphonOnly);
       expect(_has(psi, '--psiphon-http', '127.0.0.1:1825'), isTrue);
@@ -721,7 +747,7 @@ void main() {
       // A port that equals the main HTTP proxy port is never passed.
       c.pro
         ..httpProxy = true
-        ..httpProxyPort = 1824;
+        ..httpProxyPort = 1826;
       expect(_has(_pro(c, ProtocolId.masque, ProtocolId.torChain), '--tor-http'),
           isFalse);
       // The relay value forms (bridges.rs relay_policy).
