@@ -49,7 +49,7 @@ class FoxCoreApi2ContractTest {
         assertTrue(FoxBundledCore.guardianCallProblem(true, 0, "take-credential")!!.startsWith(FoxFailurePolicy.E_UNSUPPORTED))
         assertNull(FoxBundledCore.guardianCallProblem(true, 2, "refresh"))
         assertEquals("an unsupported core_api at LOAD is a deterministic load failure", FoxFailure.LOAD_FAILED,
-            FoxFailurePolicy.classify(FoxBundledCore.contractProblem(7, "x"), false, null))
+            FoxFailurePolicy.classify(FoxBundledCore.contractProblem(7, "x", null), false, null))
     }
 
     /// No library is loaded in this JVM (unless the host smoke test ran with

@@ -218,6 +218,44 @@ androidComponents {
     }
 }
 
+// M4.3 supply gate, Gradle side: whatever puts a libfoxcore.so into
+// src/main/jniLibs (CI staging, a local copy, another workflow), it is packaged
+// ONLY if its bytes are the lock's for that ABI. The lock is the one
+// scripts/stage-fox-core.sh used (FOX_CORE_LOCK_MODE: release default ->
+// android/fox-core.lock; ci-artifact -> the TEMPORARY android/fox-core.ci-artifact.lock).
+// Provenance (attestation) is the stage script's job; this re-checks bytes for
+// every variant/ABI before AGP merges native libraries. No file -> no-op.
+val foxCoreLockMode: String = System.getenv("FOX_CORE_LOCK_MODE")?.takeIf { it.isNotBlank() } ?: "release"
+val foxCoreLock: File = rootProject.file(if (foxCoreLockMode == "ci-artifact") "fox-core.ci-artifact.lock" else "fox-core.lock")
+val foxJniLibs: File = file("src/main/jniLibs")
+val verifyFoxCoreJniLibs by tasks.registering {
+    description = "Refuses any libfoxcore.so in src/main/jniLibs that is not the fox-core lock's bytes"
+    val lockFile = foxCoreLock
+    val jni = foxJniLibs
+    val mode = foxCoreLockMode
+    doLast {
+        val found = if (jni.isDirectory) jni.walkTopDown().filter { it.isFile && it.name.startsWith("libfoxcore") }.toList() else emptyList()
+        if (found.isEmpty()) return@doLast
+        if (mode != "release" && mode != "ci-artifact") throw GradleException("FOX_CORE_LOCK_MODE must be release or ci-artifact (got $mode)")
+        if (!lockFile.isFile) throw GradleException("fox core lock missing: $lockFile")
+        val lines = lockFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        val wantMode = if (mode == "ci-artifact") "ci-artifact-temporary" else "release"
+        if ("mode=$wantMode" !in lines) throw GradleException("${lockFile.name} is not a '$wantMode' lock")
+        val abis = lines.filter { '=' !in it }.map { it.split(Regex("\\s+")) }
+        for (f in found) {
+            val abi = f.parentFile.name
+            if (f.name != "libfoxcore.so") throw GradleException("unexpected Fox core file $f")
+            val l = abis.firstOrNull { it.size == 4 && it[0] == abi } ?: throw GradleException("$abi/libfoxcore.so: ABI not in ${lockFile.name}")
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+            if (sha != l[1] || f.length() != l[2].toLong()) throw GradleException("$abi/libfoxcore.so sha256 $sha (${f.length()} B) != ${lockFile.name} ${l[1]} (${l[2]} B): refusing to package an unverified Fox core")
+            logger.lifecycle("fox core $abi: $sha = ${lockFile.name} ($wantMode)")
+        }
+    }
+}
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("JniLibFolders")) dependsOn(verifyFoxCoreJniLibs)
+}
+
 gradle.taskGraph.whenReady {
     if (ahreTest && allTasks.any { it.project == project && Regex("^(assemble|bundle|package)Release$").matches(it.name) }) {
         throw GradleException("ahreTest=true is debug-only: refusing a release build (AHRE Build B is NOT-A-RELEASE)")

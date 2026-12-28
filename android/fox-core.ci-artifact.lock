@@ -1,0 +1,42 @@
+# ============================== TEMPORARY TEST LOCK ==============================
+# Used ONLY with FOX_CORE_LOCK_MODE=ci-artifact (android-debug.yml dispatch input
+# fox_core_source=ci-artifact). It never replaces android/fox-core.lock: the stage
+# script refuses a lock whose mode does not match, and FoxBundledCoreTest requires
+# the SAME version/api/capabilities/sha256/size as the release lock — this file
+# only changes WHERE the bytes come from (artifact fox-core-release-candidate of
+# the attested run build_run), never WHICH bytes. Same attestation gate.
+# Delete once the release v0.2.0-guardian.1 exists and CI is green on it.
+# =================================================================================
+# AETHONE — bundled Fox core. ONE source of truth for the bytes that go into
+# lib/<abi>/libfoxcore.so. Read by scripts/stage-fox-core.sh (CI: fetch -> size ->
+# sha256 -> ELF ABI -> gh attestation verify -> jniLibs; after the build the APK
+# entries are compared to this file) and by FoxBundledCoreTest. Change ONLY
+# together with FoxBundledCore.EXPECTED_VERSION / EXPECTED_CORE_API /
+# REQUIRED_CAPABILITIES and a device acceptance of the new core.
+#
+# Core: CHAKCAAD/AETHONE-fox-core 0.2.0-guardian.1 = core_api 2 rev 2.1
+#       (capability credential_ack: TAKE/ACK, instance+gen, rotation deferral).
+#       PRERELEASE "Experimental — Not for Production" (owner decision 2026-12-28).
+# Source: source_commit (GPL-3.0; corresponding source = that commit / the release
+#       source archive). build_commit = the commit the attested workflow ran on
+#       (tree identical to source_commit outside .github/ and docs/).
+# Provenance: GitHub Artifact Attestations (Sigstore, SLSA v1), one per ABI,
+#       signer workflow pinned below and in scripts/stage-fox-core.sh.
+# Bytes: identical to the M4.2 reference (runs 52002868078 / 52002878184 and the
+#       attested run 52244191035). NDK r26d, 16 KB PT_LOAD alignment, elfcheck PASS.
+#
+# format: key=value lines, then   <abi> <sha256> <size> <url>
+lock_format=2
+mode=ci-artifact-temporary
+version=0.2.0-guardian.1
+core_api=2
+capabilities=credential_ack
+source_commit=2ebf39d65e3ea5a724ba1bde4d78ccfa484f7ef4
+build_commit=0c2a57e4ec232f85f7b3dcb525f8fd6be7328c35
+build_run=52244191035
+attest_repo=CHAKCAAD/AETHONE-fox-core
+attest_signer_workflow=CHAKCAAD/AETHONE-fox-core/.github/workflows/release-core.yml
+attest_source_ref=refs/heads/m4.2-credential
+arm64-v8a 77ee3d8fb048c86a40e5ee2734a957fd4c7850fe3c85fa81f1e170564ba86893 11652696 ci-artifact:fox-core-release-candidate/libfoxcore-0.2.0-guardian.1-arm64-v8a.so
+armeabi-v7a 93a86db1713d2bb0954ffc39458e5e1d5639e7faacf51dc5a2622e794eac08d1 11677476 ci-artifact:fox-core-release-candidate/libfoxcore-0.2.0-guardian.1-armeabi-v7a.so
+x86_64 305aab30ae9f3de6ccc3fe5b6c92d868518a75ab1ba7b481dcdefd14c00f14ee 12559576 ci-artifact:fox-core-release-candidate/libfoxcore-0.2.0-guardian.1-x86_64.so
