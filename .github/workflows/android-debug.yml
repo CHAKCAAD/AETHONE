@@ -82,6 +82,14 @@ on:
         required: false
         default: false
         type: boolean
+      fox_core_source:
+        description: "M4.3: where the bundled Fox core (libfoxcore.so) comes from. 'release' = android/fox-core.lock (GitHub release asset v<version>); 'ci-artifact' = the TEMPORARY android/fox-core.ci-artifact.lock (artifact of the attested run named there). Both: sha256 + size + ELF ABI + gh attestation verify before jniLibs, APK bytes re-checked after the build"
+        required: false
+        default: "release"
+        type: choice
+        options:
+          - release
+          - ci-artifact
       fox_emulator:
         description: "Fox cycle 2: also run the fox-emulator job (x86_64 emulator — real AndroidKeyStore vault androidTest + .da install-chain N -> N+1 check). Dispatch-only; push builds never run it"
         required: false
@@ -115,6 +123,9 @@ env:
   # M4.1: the .dam2 chain is fixed-key only, whatever the 'signing' input says
   DA_SIGNING:           ${{ inputs.package == 'dam2' && 'fixed-required' || inputs.signing || 'auto' }}
   DA_SIGNER_PIN_FILE:   android/signing/dam2-signer.sha256
+  # M4.3: which fox-core lock stages libfoxcore.so (scripts/stage-fox-core.sh,
+  # and the Gradle task verifyFoxCoreJniLibs reads the same variable)
+  FOX_CORE_LOCK_MODE:   ${{ inputs.fox_core_source || 'release' }}
   # M2.0b: which key signed the debug APK (recorded in the build report only)
   # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four;
   # with one missing it silently used the per-runner key while this said "fixed").
@@ -378,7 +389,9 @@ jobs:
           path: native-out
           pattern: native-*
 
-      - name: Stage jniLibs — the four cores (hash-verified)
+      - name: Stage jniLibs — the four cores (hash-verified) + the attested Fox core
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           JL="android/app/src/main/jniLibs"
@@ -401,12 +414,19 @@ jobs:
             cp "$d/zeptun/libzeptun-jni.so"        "$JL/$abi/libzeptun-jni.so"
           done
 
-          # --- M3: the bundled Fox core (libfoxcore.so), sha256 + size pinned
-          #     in android/fox-core.lock; fail-closed (scripts/stage-fox-core.sh) ---
-          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh
+          # --- M4.3: the bundled Fox core (libfoxcore.so 0.2.0-guardian.1,
+          #     core_api 2 rev 2.1). Gate per ABI (scripts/stage-fox-core.sh):
+          #     lock checks -> fetch -> size -> sha256 -> ELF ABI -> gh
+          #     attestation verify (repo + signer workflow + build commit + run)
+          #     -> only then jniLibs. Offline self-test first, then the REAL
+          #     negative tests (real gh, real attested bytes). ---
+          gh --version | head -1
+          bash scripts/stage-fox-core.sh --print-lock
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh | tee fox-gate-selftest.txt
           for d in native-out/native-*; do
             bash scripts/stage-fox-core.sh "${d##*/native-}"
           done
+          bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
 
           echo "staged jniLibs:"
           find "$JL" -type f -printf '%p  %s bytes\n' | sort
@@ -664,14 +684,10 @@ jobs:
               grep -q "lib/$abi/$so" apk-contents.txt \
                 || { echo "::error::lib/$abi/$so missing from the APK"; exit 1; }
             done
-            # M3: the packaged Fox core is byte-identical to the lock
-            want="$(awk -v a="$abi" '$1==a && NF==4 {print $2}' android/fox-core.lock)"
-            got="$(unzip -p "$APK" "lib/$abi/libfoxcore.so" | sha256sum | cut -c1-64)"
-            if [ -z "$want" ] || [ "$got" != "$want" ]; then
-              echo "::error::lib/$abi/libfoxcore.so sha256 $got != fox-core.lock ${want:-<none>}"; exit 1
-            fi
-            echo "fox core $abi: $got (= fox-core.lock)"
           done
+          # M4.3: every lib/*/libfoxcore.so in the APK is the lock's bytes for
+          # its ABI, exactly the staged ABIs carry one, no other libfoxcore*
+          bash scripts/stage-fox-core.sh --check-apk "$APK" $ABIS
 
           # 4) the retired Firefox engine must NOT ship anymore
           if grep -q 'libfirefoxvpn' apk-contents.txt; then
@@ -728,6 +744,13 @@ jobs:
             echo "apk_sha256=${APK_SHA}"
             echo "archive_check=PASS (unzip -t)"
             echo "firefox_engine_in_apk=ABSENT (v2.1.0 — the Firefox protocol is retired)"
+            echo
+            echo "# M4.3 bundled Fox core"
+            bash scripts/stage-fox-core.sh --print-lock
+            grep -E '^(version|core_api|capabilities|source_commit|build_commit|build_run)=' "$( [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && echo android/fox-core.ci-artifact.lock || echo android/fox-core.lock )" | sed 's/^/fox_core_/'
+            [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && echo "fox_core_source=TEMPORARY ci-artifact lock (attested CI artifact, NOT a release asset)" || echo "fox_core_source=release asset"
+            tail -1 fox-gate-selftest.txt | sed 's/^/fox_gate_/'
+            tail -1 fox-gate-negative.txt | sed 's/^/fox_gate_/'
             echo
             echo "# tests run in this workflow"
             echo "flutter_analyze=PASS flutter_test=PASS (this job)"
@@ -804,6 +827,23 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           flutter pub get
 
+      # M4.3: the REAL bundled core for the instrumented Fox rows — x86_64 bytes
+      # of the attested 0.2.0-guardian.1 build through the SAME gate as the APK
+      # job (sha256 + size + ELF + gh attestation verify), plus its negatives.
+      - name: Stage the attested Fox core (x86_64) + gate negative tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh --version | head -1
+          bash scripts/stage-fox-core.sh --print-lock
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh | tail -1
+          bash scripts/stage-fox-core.sh x86_64
+          bash scripts/fox-core-gate-negative.sh x86_64 | tee fox-gate-negative-x86_64.txt
+          LOCKF=android/fox-core.lock; [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && LOCKF=android/fox-core.ci-artifact.lock
+          echo "FOXSHA=$(awk '$1=="x86_64" && NF==4 {print $2}' "$LOCKF")" >> "$GITHUB_ENV"
+          ls -la android/app/src/main/jniLibs/x86_64/
+
       - name: Build .da x86_64 debug APKs N and N+1 + the androidTest APK (per-runner debug key)
         env:
           ORG_GRADLE_PROJECT_aethoneDaSuffix: ".da"
@@ -826,6 +866,9 @@ jobs:
           ls -la emu
           aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/ 2>/dev/null | sort -V | tail -1)aapt"
           for f in emu/*.apk; do echo "$f: $("$aapt" dump badging "$f" 2>/dev/null | head -1 || true)"; done
+          # M4.3: both app APKs carry exactly the locked x86_64 core; the test APK none
+          for vc in "$N" "$N1"; do bash scripts/stage-fox-core.sh --check-apk "emu/app-$vc.apk" x86_64; done
+          if unzip -Z1 emu/app-androidTest.apk | grep -q libfoxcore; then echo "::error::the androidTest APK carries a Fox core"; exit 1; fi
 
       - name: Verify KVM (udev fix) — runtime-smoke recipe
         run: |
@@ -934,6 +977,40 @@ jobs:
           echo "$out" | grep -q 'INSTALL_FAILED_VERSION_DOWNGRADE' && row E13 PASS "N over N+1 refused as downgrade" || row E13 FAIL "downgrade not refused: $out"
           [ "$(dumpv versionCode)" = "$VC_N1" ] && row E14 PASS "still N+1 after the refused downgrade" || row E14 FAIL "versionCode changed by the refused downgrade"
           echo "E15 | BLOCKED | .dam2 fixed-key upgrade chain: same mechanism, needs the four AETHONE_DA_* secrets (not configured; not read here)" | tee -a "$EV"
+          # ---- M4.3: the REAL libfoxcore.so (attested x86_64 bytes) in :fox ----
+          instrx() { adb shell am instrument -w -e class "$1" -e foxsha "$FOXSHA" -e netbarrier "$2" "$RUNNER" 2>&1 | tr -d '\r' | tee "emu-evidence/instr-$(echo "$1" | tr '#.' '__').txt"; }
+          okrow() { local id="$1" r="$2" what="$3"; if echo "$r" | grep -qE '^OK \([0-9]+ tests?\)'; then row "$id" PASS "$what $(echo "$r" | grep -oE '^OK \([0-9]+ tests?\)')"; else row "$id" FAIL "$what: $(echo "$r" | grep -E 'FAILURES|Tests run|^[0-9]+\) |Error|Exception' | head -12 | tr '\n' ' ')"; fi; }
+          adb logcat -c || true
+          r="$(instrx com.chakcaad.aethone.fox.FoxCoreInstrumentedTest 0)"
+          okrow F1 "$r" "FoxCoreInstrumentedTest (real core: bytes=lock, load contract 0.2.0-guardian.1/api2/credential_ack, status instance+credential block, TAKE E_STATE, ACK instance_mismatch/gen_unknown, direct start/stop cleanup, E_CONFIG refusal, kill -9 :fox -> new instance + stale ACK refused, shutdown)"
+          for t in f01_installedLibraryIsTheLockedBytes f02_loadContract_version_api_capability f03_statusBeforeStart_instance_capability_nothingHeld f04_takeWithNothingHeld_E_STATE_noSecret f05_ackErrorPaths_instanceMismatch_genUnknown_gate f06_directStartStop_listenerCleanedUp f07_coreRejectsConfig_E_CONFIG_beforeAnyIo_nothingHeldOrRunning f08_kill9OfFox_newInstance_oldInstanceAckRefused_nothingHeld f09_shutdownRetiresTheProcess; do
+            if echo "$r" | grep -q "$t"; then echo "  F1.$t | FAIL (named in the failure list)" | tee -a "$EV"; else echo "  F1.$t | $(echo "$r" | grep -qE '^OK \(' && echo PASS || echo 'see F1')" | tee -a "$EV"; fi
+          done
+          # network barrier for the guardian START rows: airplane mode, wifi + data off,
+          # verified from the device before the test is allowed to run (netbarrier=1)
+          adb shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || adb shell settings put global airplane_mode_on 1
+          adb shell svc wifi disable >/dev/null 2>&1 || true
+          adb shell svc data disable >/dev/null 2>&1 || true
+          sleep 8
+          nb=1
+          for ip in 1.1.1.1 8.8.8.8; do
+            if adb shell "ping -c 2 -W 2 $ip" >/dev/null 2>&1; then nb=0; fi
+            if adb shell "echo | toybox nc -w 3 $ip 443" >/dev/null 2>&1; then nb=0; fi
+          done
+          echo "barrier: airplane_mode_on=$(adb shell settings get global airplane_mode_on | tr -d '\r') reachable_public_ip=$([ $nb = 1 ] && echo no || echo YES)" | tee -a "$EV"
+          if [ "$nb" = 1 ]; then
+            row F2 PASS "network barrier verified (airplane mode, 1.1.1.1/8.8.8.8 unreachable from the device)"
+            r="$(instrx com.chakcaad.aethone.fox.FoxGuardianBarrierInstrumentedTest 1)"
+            okrow F3 "$r" "FoxGuardianBarrierInstrumentedTest (guardian START -> loopback mock only -> E_UPSTREAM, held=false, no listener; FoxGuardianEngine + real AndroidKeyStore vault: failed start leaves vault, no ACK, no token in state/logs, sign-out wipes)"
+          else
+            echo "F2 | NOT TESTED | network barrier could not be verified; guardian START NOT attempted (no request may leave for Mozilla)" | tee -a "$EV"
+            echo "F3 | NOT TESTED | needs F2" | tee -a "$EV"
+          fi
+          adb shell cmd connectivity airplane-mode disable >/dev/null 2>&1 || adb shell settings put global airplane_mode_on 0
+          adb shell svc wifi enable >/dev/null 2>&1 || true
+          adb logcat -d -s AethoneFox:* AndroidRuntime:E DEBUG:* > emu-evidence/logcat-fox.txt 2>/dev/null || true
+          if grep -E 'ITEST-(refresh|access)-[0-9]{4}' emu-evidence/logcat-fox.txt emu-evidence/instr-*.txt >/dev/null 2>&1; then row F4 FAIL "a synthetic token appears in logcat/instrumentation output"; else row F4 PASS "no synthetic token in logcat (AethoneFox) or instrumentation output"; fi
+          echo "F5 | NOT TESTED | successful guardian session, FxA rotation, TAKE/ACK of a rotated token, rotation deferral + renew on device: need a trusted-TLS Guardian + MASQUE proxy mock on the emulator (covered by JVM FoxGuardianEngineTest MOCK and core harness only)" | tee -a "$EV"
           {
             echo "### Fox emulator (x86_64, API $(adb shell getprop ro.build.version.sdk | tr -d '\r'))"
             echo '```'; cat "$EV"; echo '```'
