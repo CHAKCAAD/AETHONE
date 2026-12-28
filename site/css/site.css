@@ -85,7 +85,7 @@ p{text-wrap:pretty}
 [data-theme="night"] .tile .moon{display:none}
 .accdot{width:20px;height:20px;border-radius:50%;background:conic-gradient(from 200deg,var(--grad-from),var(--acc-deep),var(--acc-light),var(--grad-from));box-shadow:0 0 0 3px rgba(var(--acc-rgb),.18)}
 .accpop{position:relative}
-.accmenu{position:absolute;top:52px;inset-inline-end:0;z-index:30;display:grid;grid-template-columns:repeat(4,44px);gap:var(--s1);padding:var(--s3);border-radius:20px;background:var(--card);border:1px solid var(--hair);box-shadow:0 20px 50px rgba(2,6,23,.22)}
+.accmenu{position:absolute;top:52px;right:0;left:auto;z-index:30;display:grid;grid-template-columns:repeat(4,44px);gap:var(--s1);padding:var(--s3);border-radius:20px;background:var(--card);border:1px solid var(--hair);box-shadow:0 20px 50px rgba(2,6,23,.22)}
 .accmenu.sw{display:grid;gap:var(--s1)}
 .accmenu[hidden]{display:none}
 .js .accmenu:not([hidden]){animation:pop .32s var(--spring)}
