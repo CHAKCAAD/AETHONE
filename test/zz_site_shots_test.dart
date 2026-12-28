@@ -4,6 +4,7 @@
 //   SITE_SHOTS=1 SHOT_DIR=/tmp/site_shots flutter test test/zz_site_shots_test.dart
 // Optional filters: SITE_LOOKS=one,two,psiphon SITE_THEMES=light,night
 //   SITE_ACCENTS=blue,rose SITE_STATES=disconnected,connecting,connected
+//   SITE_LOCALE=en (default fa) renders the English UI for the en page
 // See site/README.md for the WebP conversion.
 // (Derived from zz_final_shots_test.)  Visual QA renders for the whole blue-identity branch (spec §11 shots
 // 01–10). NOT golden assertions (font rasterization differs per host):
@@ -196,15 +197,16 @@ void main() {
   final themes = _env('SITE_THEMES', ['light', 'night']);
   final accents = _env('SITE_ACCENTS', AccentPreset.values.map((p) => p.name).toList());
   final states = _env('SITE_STATES', ['disconnected', 'connecting', 'connected']);
+  final siteLocale = Platform.environment['SITE_LOCALE'] ?? 'fa';
   for (final lk in looks) {
     for (final mode in themes) {
       testWidgets('site $lk $mode', (t) async {
         final look = HomeLook.values.byName(lk);
         final light = mode == 'light';
         _size(t, 874);
-        await _home(t, light: light, connected: false, look: look, locale: 'fa');
+        await _home(t, light: light, connected: false, look: look, locale: siteLocale);
         await _save(t, '_warmup');
-        await _home(t, light: light, connected: true, look: look, locale: 'fa');
+        await _home(t, light: light, connected: true, look: look, locale: siteLocale);
         await _save(t, '_warmup');
         for (final a in accents) {
           final p = AccentPreset.values.byName(a);
@@ -212,7 +214,7 @@ void main() {
           for (final s in states) {
             final store = await _home(t,
                 light: light, connected: s == 'connected', look: look,
-                tones: tones, preset: p, locale: 'fa');
+                tones: tones, preset: p, locale: siteLocale);
             if (s == 'connecting') unawaited(store.connect());
             await _save(t, '${lk}_${mode}_${s}_$a');
           }
