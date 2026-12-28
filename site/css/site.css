@@ -75,10 +75,10 @@ h1 .g{background:linear-gradient(180deg,var(--acc-light),var(--acc));-webkit-bac
 .lead{font-size:17px;color:var(--text-2);max-width:36em;margin:0 0 26px}
 
 /* slide-to-download track (look-3 «slide to connect») */
-.slide{position:relative;display:flex;align-items:center;height:62px;max-width:360px;border-radius:var(--r-pill);background:var(--card);border:1px solid var(--hair);box-shadow:var(--shadow);color:var(--text);font-weight:700;font-size:16px;user-select:none;-webkit-user-select:none;touch-action:pan-y;overflow:hidden}
+.slide{position:relative;display:flex;align-items:center;height:62px;max-width:360px;border-radius:var(--r-pill);background:var(--card);border:1px solid var(--hair);box-shadow:var(--shadow);color:var(--text);font-weight:700;font-size:16px;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;touch-action:pan-y;overflow:hidden}
 .slide:hover{text-decoration:none}
 .slide .fill{position:absolute;inset-block:0;inset-inline-start:0;width:62px;border-radius:var(--r-pill);background:linear-gradient(180deg,var(--grad-from),var(--grad-to));opacity:.16;transition:width .45s cubic-bezier(.2,.8,.2,1)}
-.slide .knob{position:absolute;inset-inline-start:5px;top:5px;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(180deg,var(--grad-from),var(--grad-to));box-shadow:0 6px 18px rgba(var(--acc-rgb),.45);transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.slide .knob{cursor:grab;touch-action:none;position:absolute;inset-inline-start:5px;top:5px;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(180deg,var(--grad-from),var(--grad-to));box-shadow:0 6px 18px rgba(var(--acc-rgb),.45);transition:transform .45s cubic-bezier(.2,.8,.2,1)}
 [dir="rtl"] .slide .knob .ic{transform:scaleX(-1)}
 .slide .label{flex:1;text-align:center;padding-inline:66px 18px}
 .slide .label small{display:block;font-size:12px;font-weight:500;color:var(--text-2);line-height:1.3}
@@ -169,7 +169,7 @@ html[lang="en"] h2{letter-spacing:-.6px;line-height:1.15}
 .plat h3{margin:0;font-size:17px;line-height:1.35}
 .badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px}
 .b-ok{background:rgba(var(--acc-rgb),.14);color:var(--acc-ink)}
-.b-exp{background:rgba(230,216,58,.18);color:#8A7A00}
+.b-exp{background:rgba(230,216,58,.18);color:#6B5E00}
 [data-theme="night"] .b-exp{color:#E6D83A}
 @media (prefers-color-scheme:dark){:root:not([data-theme]) .b-exp{color:#E6D83A}}
 .b-dev{background:var(--sub);color:var(--text-2)}

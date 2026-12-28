@@ -133,7 +133,10 @@
       fill.style.width = (62 + p * max) + 'px';
     }
     function reset() { el.classList.remove('dragging'); knob.style.transform = ''; fill.style.width = ''; }
+    el.addEventListener('dragstart', function (e) { e.preventDefault(); });
     knob.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
       dragging = true; moved = false; startX = e.clientX; dx = 0;
       max = el.clientWidth - knob.offsetWidth - 10;
       el.classList.add('dragging');
