@@ -951,3 +951,232 @@ jobs:
             emulator-boot.log
           retention-days: 14
           if-no-files-found: warn
+
+  # ===========================================================================
+  # M4.3 C2 — Fox JNI surface under R8 (docs/FOX-R8.md). Independent of the
+  # native cores (only libfoxcore.so is staged, from the lock, hash-checked):
+  #   1. a RELEASE build (arm64-v8a; Flutter turns R8 on for release; signed
+  #      with the per-runner debug key because NO secret is passed here — the
+  #      release signing config is untouched) — must have an R8 mapping;
+  #   2. a MINIFIED .da DEBUG build (x86_64) via the CI-only init script
+  #      scripts/fox-r8-minify-debug.init.gradle (same ProGuard files);
+  #   3. scripts/fox_r8_check.py on both: every Java_* export of the staged
+  #      core and every `external fun` of FoxNative.kt is present, NATIVE and
+  #      unrenamed in classes*.dex (dexdump) and in mapping.txt. Generic over
+  #      the lock: PoC core_api 1 today, core_api 2 after the lock switch.
+  # The minified x86_64 APK is handed to fox-r8-emulator (dispatch + fox_emulator).
+  # ===========================================================================
+  fox-r8:
+    name: "Fox R8 — JNI keep check (release arm64 + minified debug x86_64)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      ORG_GRADLE_PROJECT_aethoneDaSuffix: ".da"
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK (Temurin, same pin as the APK job)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+          cache: gradle
+
+      - name: Install Flutter (exact pin)
+        uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: SDK licenses + pinned build-tools (dexdump) + Dart dependencies
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;${BUILD_TOOLS_VERSION}" > /dev/null
+          [ -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/dexdump" ] || { echo "::error::dexdump missing"; exit 1; }
+          flutter pub get
+          python3 scripts/fox_r8_check.py --selftest
+
+      - name: Stage libfoxcore.so (arm64-v8a + x86_64, from the lock, hash-checked)
+        run: |
+          set -euo pipefail
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh
+          bash scripts/stage-fox-core.sh arm64-v8a x86_64
+          grep -E '^(version|core_api)=' android/fox-core.lock || true
+          find android/app/src/main/jniLibs -type f -printf '%p  %s bytes\n' | sort
+
+      - name: Build RELEASE (arm64-v8a, R8 per Flutter release defaults)
+        run: |
+          set -euo pipefail
+          bash scripts/ci_gradle_resilience.sh run -- flutter build apk --release --target-platform android-arm64 --dart-define=AHRE_PRODUCTION=true
+          mkdir -p r8
+          cp build/app/outputs/flutter-apk/app-release.apk r8/release-arm64.apk
+          M="$(find build/app/outputs/mapping -path '*release*' -name mapping.txt | head -1 || true)"
+          [ -n "$M" ] && cp "$M" r8/release-mapping.txt || echo "no release mapping.txt"
+
+      - name: Build MINIFIED .da DEBUG (x86_64, CI-only init script)
+        run: |
+          set -euo pipefail
+          (cd android && bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- \
+            ./gradlew --no-daemon --init-script "$GITHUB_WORKSPACE/scripts/fox-r8-minify-debug.init.gradle" :app:assembleDebug -Ptarget-platform=android-x64) | tee r8/debug-build.log
+          grep -q 'fox-r8: debug minifyEnabled=true' r8/debug-build.log || { echo "::error::init script did not turn R8 on for debug"; exit 1; }
+          APK="$(ls -t build/app/outputs/flutter-apk/app-debug.apk build/app/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/app-debug.apk 2>/dev/null | head -1 || true)"
+          [ -n "$APK" ] || { echo "::error::minified debug APK not found"; exit 1; }
+          cp "$APK" r8/debug-min-x86_64.apk
+          M="$(find build/app/outputs/mapping android/app/build/outputs/mapping -path '*debug*' -name mapping.txt 2>/dev/null | head -1 || true)"
+          [ -n "$M" ] && cp "$M" r8/debug-mapping.txt || echo "no debug mapping.txt"
+
+      - name: Verify the JNI surface survived R8 (dexdump + mapping + staged core exports)
+        run: |
+          set +e
+          set -u
+          DD="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/dexdump"
+          SRC=android/app/src/main/kotlin/com/chakcaad/aethone/fox/FoxNative.kt
+          fail=0; : > r8/report.txt
+          row() { echo "$1 | $2 | $3" | tee -a r8/report.txt; [ "$2" = PASS ] || fail=1; }
+          for v in release-arm64:arm64-v8a:release-mapping.txt debug-min-x86_64:x86_64:debug-mapping.txt; do
+            name="${v%%:*}"; rest="${v#*:}"; abi="${rest%%:*}"; map="r8/${rest#*:}"
+            apk="r8/$name.apk"; d="r8/$name-dex"; rm -rf "$d"; mkdir -p "$d"
+            unzip -q -o "$apk" 'classes*.dex' -d "$d"
+            ls "$d"/classes*.dex > /dev/null 2>&1 || { row "$name/D0" FAIL "no classes*.dex"; continue; }
+            for f in "$d"/classes*.dex; do "$DD" "$f"; done > "r8/$name-dexdump.txt" 2>/dev/null
+            [ -s "$map" ] && row "$name/R0" PASS "R8 ran (mapping.txt $(wc -l < "$map") lines)" || row "$name/R0" FAIL "no R8 mapping.txt: minify is OFF for this variant"
+            unzip -l "$apk" "lib/$abi/libfoxcore.so" | grep -q libfoxcore.so && row "$name/L0" PASS "lib/$abi/libfoxcore.so packaged" || row "$name/L0" FAIL "lib/$abi/libfoxcore.so missing"
+            want="$(awk -v a="$abi" '$1==a {print $2}' android/fox-core.lock)"
+            got="$(unzip -p "$apk" "lib/$abi/libfoxcore.so" | sha256sum | cut -d' ' -f1)"
+            [ -n "$want" ] && [ "$got" = "$want" ] && row "$name/L1" PASS "packaged core sha256 = lock ($abi)" || row "$name/L1" FAIL "core sha256 $got != lock '$want'"
+            args=(--label "$name/" --dexdump "r8/$name-dexdump.txt" --source "$SRC" --so "android/app/src/main/jniLibs/$abi/libfoxcore.so")
+            [ -s "$map" ] && args+=(--mapping "$map")
+            python3 scripts/fox_r8_check.py "${args[@]}" | tee -a r8/report.txt
+            [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+          done
+          # the minified debug APK must still carry the DUMP-gated driver the emulator job uses
+          grep -q "Class descriptor  : 'Lcom/chakcaad/aethone/fox/FoxPocReceiver;'" r8/debug-min-x86_64-dexdump.txt \
+            && row debug-min-x86_64/P0 PASS "FoxPocReceiver kept (manifest component)" || row debug-min-x86_64/P0 FAIL "FoxPocReceiver missing"
+          { echo "### Fox R8 JNI keep check"; echo '```'; cat r8/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf r8/*-dex
+          exit $fail
+
+      - name: Upload R8 evidence + minified x86_64 APK (expiring)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-r8
+          path: r8/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # ===========================================================================
+  # M4.3 C1 + C2 on an emulator (dispatch + fox_emulator only): the MINIFIED
+  # x86_64 APK from fox-r8 loads libfoxcore.so in :fox and answers status
+  # through JNI; Fox START on 1824 binds 127.0.0.1 only, refuses a foreign
+  # no-auth greeting, arms the Shield guard, releases it on Stop and on a
+  # :fox kill, and reports a busy 1824 precisely (scripts/fox-r8-emulator.sh).
+  # Direct mode only: no Mozilla/FxA/Guardian request, no account, no secret.
+  # ===========================================================================
+  fox-r8-emulator:
+    name: "Fox R8 emulator — minified APK + 1824 guard (x86_64)"
+    needs: [fox-r8]
+    if: github.event_name == 'workflow_dispatch' && inputs.fox_emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SDK_ROOT: /usr/local/lib/android/sdk
+      EMU_VERSION: "37.3.10"
+      EMU_BUILD: "16970787"
+      EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
+      SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
+      PKG: com.chakcaad.aethone.da
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download the minified APK (fox-r8)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fox-r8
+          path: r8
+
+      - name: Verify KVM (udev fix) — runtime-smoke recipe
+        run: |
+          set -euo pipefail
+          [ -e /dev/kvm ] || { echo "::error::/dev/kvm unavailable"; exit 1; }
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sleep 2
+          fi
+          [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "::error::/dev/kvm not accessible"; ls -l /dev/kvm; exit 1; }
+
+      - name: Install pinned emulator 37.3.10 + 16 KB x86_64 image (sha1-verified)
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "emulator" "platform-tools" "${SYSIMG_PKG}" | tail -3
+          EMU_ZIP="emulator-linux_x64-${EMU_BUILD}.zip"
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 -o "/tmp/$EMU_ZIP" "https://dl.google.com/android/repository/$EMU_ZIP" && break
+            sleep 20
+          done
+          echo "${EMU_SHA1}  /tmp/$EMU_ZIP" | sha1sum -c - || { echo "::error::emulator zip sha1 mismatch"; exit 1; }
+          rm -rf "$SDK_ROOT/emulator.pinned" && mkdir -p "$SDK_ROOT/emulator.pinned"
+          unzip -q "/tmp/$EMU_ZIP" -d "$SDK_ROOT/emulator.pinned"
+          if [ -f "$SDK_ROOT/emulator/package.xml" ]; then cp "$SDK_ROOT/emulator/package.xml" "$SDK_ROOT/emulator.pinned/emulator/"; fi
+          rm -rf "$SDK_ROOT/emulator" && mv "$SDK_ROOT/emulator.pinned/emulator" "$SDK_ROOT/emulator"
+          if ! ldconfig -p 2>/dev/null | grep -q "libpulse.so.0"; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq libpulse0 >/dev/null 2>&1 || { echo "::error::libpulse0 install failed"; exit 1; }
+          fi
+          "$SDK_ROOT/emulator/emulator" -version | grep -q "${EMU_VERSION//./\\.}" || { echo "::error::emulator version drift"; exit 1; }
+
+      - name: Create AVD and boot
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$SDK_ROOT/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n aethone-r8 -k "${SYSIMG_PKG}"
+          adb start-server
+          emulator -avd aethone-r8 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -accel on -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator-boot.log 2>&1 &
+          echo $! > emulator.pid
+          booted=0; i=0
+          while [ "$i" -lt 90 ]; do
+            b="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            [ "$b" = "1" ] && { booted=1; break; }
+            kill -0 "$(cat emulator.pid)" 2>/dev/null || { echo "::error::emulator exited"; tail -60 emulator-boot.log; exit 1; }
+            i=$((i + 1)); sleep 10
+          done
+          [ "$booted" -eq 1 ] || { echo "::error::emulator did not boot within 900s"; tail -60 emulator-boot.log; exit 1; }
+          adb shell settings put global package_verifier_enable 0 || true
+          echo "booted after ~$((i * 10))s; sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+
+      - name: Minified APK — JNI load/status + Fox 1824 Shield guard (direct mode, no network)
+        run: |
+          set +e
+          export PATH="$SDK_ROOT/platform-tools:$PATH"
+          bash scripts/fox-r8-emulator.sh r8/debug-min-x86_64.apk emu-r8
+          rc=$?
+          { echo "### Fox R8 emulator (minified .da x86_64)"; echo '```'; cat emu-r8/r8-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload emulator evidence (expiring)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-r8-emulator-evidence
+          path: |
+            emu-r8/
+            emulator-boot.log
+          retention-days: 14
+          if-no-files-found: warn
