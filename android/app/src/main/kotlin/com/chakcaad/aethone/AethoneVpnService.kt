@@ -471,6 +471,10 @@ class AethoneVpnService : VpnService() {
                 "holdSinceMs" to hold?.sinceMs,
                 "holdDeadlineMs" to hold?.deadlineMs,
                 "ipv6" to (svc?.liveIpv6?.name?.lowercase()),
+                // M4.3: what the live tunnel does with UDP ("off" = zeptun
+                // refuses all UDP, "fox-routes-off" = only Fox-routed UDP
+                // refused, "on"); null before the first start.
+                "udp" to svc?.liveUdp,
                 "scope" to svc?.liveScopeReport?.toMap(),
                 "network" to svc?.netWatch?.current?.toMap(),
                 "apiLevel" to Build.VERSION.SDK_INT,
@@ -587,6 +591,7 @@ class AethoneVpnService : VpnService() {
 
     // ---- Security Phase 1 — what the running TUN really is (status) -------
     @Volatile internal var liveIpv6: Ipv6Outcome? = null
+    @Volatile internal var liveUdp: String? = null
     @Volatile internal var liveScopeReport: AppScopePlan.Report? = null
     @Volatile internal var netWatch: NetworkWatch? = null
     private var socksPort: Int = 1819
@@ -1138,7 +1143,16 @@ class AethoneVpnService : VpnService() {
         // Lantern» serves Lantern as a hybrid route server, not the default.
         val tcpOnly = tcpOnly || com.chakcaad.aethone.shield.LanternGate.forcesTcpOnly(
             gate != null, port, routing?.endpoints?.values ?: emptyList(),
-        )
+        ) ||
+            // M4.3 (docs/FOX-NETWORK.md §B3): a tunnel whose every route is
+            // the TCP-only Fox core refuses UDP at the TUN (ICMP
+            // unreachable), whatever the Dart side sent. A hybrid that mixes
+            // Fox with another tunnel keeps zeptun's UDP for that tunnel and
+            // refuses only Fox-routed UDP per flow (HybridRouter). Never true
+            // for a tunnel that does not reach Fox's reserved port 1824.
+            com.chakcaad.aethone.fox.FoxTunGate.tunnelUdpOff(
+                port, routing?.endpoints?.values?.toList() ?: emptyList(),
+            )
         val gateKey = gate?.secret?.take(8) ?: ""
         val routingKey = routing?.key ?: ""
         // Family Shield — compiled and handed to libzeptun-jni BEFORE any
@@ -1522,6 +1536,13 @@ class AethoneVpnService : VpnService() {
             apps = if (applied.allowListFellBack) emptySet() else tunApps.toSet(),
         )
         liveIpv6 = applied.ipv6
+        liveUdp = when {
+            tcpOnly -> "off"
+            com.chakcaad.aethone.fox.FoxTunGate.udpRejectAnswers(
+                routing?.endpoints?.values?.toList() ?: emptyList(),
+            ).isNotEmpty() -> "fox-routes-off"
+            else -> "on"
+        }
         liveScopeReport = scopePlan.report
         holdScope = scopePlan
         com.chakcaad.aethone.shield.FamilyShield.anyTunnelUp = true
