@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Base64
 
 plugins {
@@ -228,7 +229,7 @@ androidComponents {
 val foxCoreLockMode: String = System.getenv("FOX_CORE_LOCK_MODE")?.takeIf { it.isNotBlank() } ?: "release"
 val foxCoreLock: File = rootProject.file(if (foxCoreLockMode == "ci-artifact") "fox-core.ci-artifact.lock" else "fox-core.lock")
 val foxJniLibs: File = file("src/main/jniLibs")
-val verifyFoxCoreJniLibs by tasks.registering {
+val verifyFoxCoreJniLibs = tasks.register("verifyFoxCoreJniLibs") {
     description = "Refuses any libfoxcore.so in src/main/jniLibs that is not the fox-core lock's bytes"
     val lockFile = foxCoreLock
     val jni = foxJniLibs
@@ -246,7 +247,7 @@ val verifyFoxCoreJniLibs by tasks.registering {
             val abi = f.parentFile.name
             if (f.name != "libfoxcore.so") throw GradleException("unexpected Fox core file $f")
             val l = abis.firstOrNull { it.size == 4 && it[0] == abi } ?: throw GradleException("$abi/libfoxcore.so: ABI not in ${lockFile.name}")
-            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+            val sha = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { b -> "%02x".format(b) }
             if (sha != l[1] || f.length() != l[2].toLong()) throw GradleException("$abi/libfoxcore.so sha256 $sha (${f.length()} B) != ${lockFile.name} ${l[1]} (${l[2]} B): refusing to package an unverified Fox core")
             logger.lifecycle("fox core $abi: $sha = ${lockFile.name} ($wantMode)")
         }
