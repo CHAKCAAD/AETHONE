@@ -34,6 +34,30 @@ object AndroidVaultIo {
     }
 
     /// Main process only. Throws [FoxVault.VaultBusyException] if already open.
-    fun open(context: Context): FoxVault =
-        FoxVault.open(vaultDir(context), AndroidKeystoreCredentialCipher(), dirSync)
+    /// M4.3 C3: owner-only modes are enforced, not assumed from the app umask.
+    fun open(context: Context): FoxVault {
+        val dir = vaultDir(context)
+        if (!dir.isDirectory) dir.mkdirs()
+        restrict(dir)
+        val v = FoxVault.open(dir, AndroidKeystoreCredentialCipher(), dirSync)
+        restrict(dir)
+        return v
+    }
+
+    /// Owner-only modes on the vault tree (defence in depth: app processes
+    /// run with umask 077 and app data is already private to the uid):
+    /// `fox/` and `fox/vault/` 0700, every regular file in the vault 0600.
+    /// Never world/group readable, never executable. Best effort: a failing
+    /// chmod is not fatal (the platform's per-app sandbox still applies).
+    fun restrict(dir: File) {
+        for (d in listOfNotNull(dir.parentFile, dir)) chmodQuiet(d, MODE_DIR)
+        dir.listFiles()?.filter { it.isFile }?.forEach { chmodQuiet(it, MODE_FILE) }
+    }
+
+    const val MODE_DIR = 0x1c0 // 0700
+    const val MODE_FILE = 0x180 // 0600
+
+    private fun chmodQuiet(f: File, mode: Int) {
+        try { Os.chmod(f.path, mode) } catch (_: ErrnoException) {}
+    }
 }
