@@ -6,7 +6,7 @@ name: pages
 
 on:
   push:
-    branches: [site/landing-2026-12]
+    branches: [ci-bootstrap/v4.4]
     paths: ['site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
