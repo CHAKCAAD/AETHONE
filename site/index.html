@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ایتن (AETHONE) — کلاینت چندپروتکلی تونل و پروکسی</title>
-<meta name="description" content="ایتن؛ کلاینت چندپروتکلی و متن‌باز تونل و پروکسی برای اندروید: MASQUE،‏ WireGuard (WARP)‎،‏ GOOL،‏ MIM،‏ Tor،‏ Psiphon و Lantern در یک رابط یکپارچه.">
+<meta name="description" content="ایتن؛ کلاینت چندپروتکلی و متن‌باز تونل و پروکسی برای اندروید: MASQUE، WireGuard (WARP)، GOOL، MIM، Tor، Psiphon و Lantern در یک رابط یکپارچه.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F3F5F9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0A101D" media="(prefers-color-scheme: dark)">
@@ -14,19 +14,35 @@
 <meta property="og:image" content="assets/img/app-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png" id="favicon">
 <link rel="apple-touch-icon" href="assets/img/app-icon-192.png">
-<link rel="preload" href="assets/fonts/Vazirmatn-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/site.css">
 <script>
-/* set theme/accent/lang before first paint (no flash) + the screenshot picker used by the hero */
+/* set theme/accent/lang before first paint (no flash) + the screenshot picker */
 (function(){var d=document.documentElement,s;try{s=localStorage}catch(e){}
 var t=s&&s.getItem('aeth.theme');if(t!=='light'&&t!=='night'){t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'light'}d.setAttribute('data-theme',t);
 var a=s&&s.getItem('aeth.accent');if(/^(blue|indigo|violet|cyan|teal|emerald|orange|rose)$/.test(a||''))d.setAttribute('data-accent',a);
 var q=(location.search.match(/[?&]lang=(fa|en)/)||[])[1],l=q||(s&&s.getItem('aeth.lang'));
 if(!l){l=/^fa\b/i.test(navigator.language||'')?'fa':((navigator.languages||[]).some(function(x){return /^fa\b/i.test(x)})?'fa':'en')}
 d.setAttribute('data-lang-pending',l);d.className+=' js';
-window.aethShot=function(spec){var p=spec.split(':');return 'assets/shots/'+p[0]+'-'+d.getAttribute('data-theme')+'-'+p[1]+'-'+(d.getAttribute('data-accent')||'blue')+'.webp'};
-window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]').forEach(function(i){var u=aethShot(i.getAttribute('data-shot')),pc=i.parentNode;if(pc.tagName==='PICTURE')pc.querySelectorAll('source').forEach(function(x){pc.removeChild(x)});if(i.getAttribute('src')!==u)i.setAttribute('src',u)})};})();
+/* English UI renders live in assets/shots/en (same names); Persian is the default */
+window.aethShot=function(spec){var p=spec.split(':'),en=(d.getAttribute('data-lang-pending')||d.lang)==='en'&&true;return 'assets/shots/'+(en?'en/':'')+p[0]+'-'+d.getAttribute('data-theme')+'-'+p[1]+'-'+(d.getAttribute('data-accent')||'blue')+'.webp'};
+/* below-the-fold shots: the src is parked in data-src until site.js sees them coming (keeps first load small; no-JS keeps the plain src) */
+window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]').forEach(function(i){var u=aethShot(i.getAttribute('data-shot')),pc=i.parentNode;if(pc.tagName==='PICTURE')pc.querySelectorAll('source').forEach(function(x){pc.removeChild(x)});
+if(i.loading==='lazy'&&!i.hasAttribute('data-armed')){i.setAttribute('data-src',u);i.removeAttribute('src');return}
+if(i.getAttribute('src')!==u)i.setAttribute('src',u)})};
+/* the hero shots for this theme + accent + language start loading right away */
+['l3:connected','l2:connected'].forEach(function(s){var l=document.createElement('link');l.rel='preload';l.as='image';l.href=aethShot(s);if(s[1]==='3')l.setAttribute('fetchpriority','high');document.head.appendChild(l)});})();
 </script>
+<link rel="preload" href="assets/fonts/Vazirmatn-wght-subset.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<!--
+  Motion and effects are vanilla CSS/JS re-implementations (no code copied, no React, no CDN) of ideas from:
+  React Bits (reactbits.dev, MIT + Commons Clause): blur text, shiny/gradient text, decrypted text, rotating text, spotlight card.
+  Motion-Primitives (motion-primitives.com, MIT): per-word text effect, magnetic, tilt, border trail, animated background (tabs).
+  Animate UI (animate-ui.com, MIT + Commons Clause): sliding tab indicator.
+  Cult UI (cult-ui.com, MIT): dynamic-island status pill, border-beam card.
+  Aceternity UI (ui.aceternity.com, Aceternity licence): bento grid, sticky-scroll reveal, aurora/spotlight backgrounds (concepts only).
+  Libraries.dev (MIT): border beam.
+  Details: site/README.md.
+-->
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
@@ -59,7 +75,7 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
 <a class="skip" href="#main" data-i18n="skip">رفتن به محتوا</a>
 
 <header class="top" id="top">
-  <div class="wrap">
+  <div class="wrap bar">
     <a class="brand" href="#main" aria-label="AETHONE">
       <svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span>AETHONE</span>
     </a>
@@ -69,17 +85,17 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
       <a href="#looks" data-i18n="nav.screens">نماها</a>
       <a href="#features" data-i18n="nav.features">قابلیت‌ها</a>
       <a href="#platforms" data-i18n="nav.platforms">پلتفرم‌ها</a>
-      <a href="#download" data-i18n="nav.download">دریافت</a>
+      <a href="#install" data-i18n="nav.download">دریافت</a>
     </nav>
     <div class="tools">
       <div class="accpop">
-        <button class="tile" id="accBtn" type="button" aria-expanded="false" aria-controls="accMenu" data-i18n-aria="s.accT" aria-label="رنگ تأکیدی"><span class="accdot" aria-hidden="true"></span></button>
+        <button class="tile mag" id="accBtn" type="button" aria-expanded="false" aria-controls="accMenu" data-i18n-aria="s.accT" aria-label="رنگ تأکیدی"><span class="accdot" aria-hidden="true"></span></button>
         <div class="accmenu sw" id="accMenu" role="group" data-i18n-aria="s.accT" aria-label="رنگ تأکیدی" hidden>
           <button type="button" data-accent="blue" aria-label="Blue"></button><button type="button" data-accent="indigo" aria-label="Indigo"></button><button type="button" data-accent="violet" aria-label="Violet"></button><button type="button" data-accent="cyan" aria-label="Cyan"></button><button type="button" data-accent="teal" aria-label="Teal"></button><button type="button" data-accent="emerald" aria-label="Emerald"></button><button type="button" data-accent="orange" aria-label="Orange"></button><button type="button" data-accent="rose" aria-label="Rose"></button>
         </div>
       </div>
-      <button class="tile" id="langBtn" type="button" lang="en" aria-label="English">EN</button>
-      <button class="tile" id="themeBtn" type="button" data-i18n-aria="theme" aria-label="تغییر حالت روشن و شب">
+      <button class="tile mag" id="langBtn" type="button" lang="en" aria-label="English">EN</button>
+      <button class="tile mag" id="themeBtn" type="button" data-i18n-aria="theme" aria-label="تغییر حالت روشن و شب">
         <svg class="ic moon"><use href="#i-moon"/></svg><svg class="ic sun"><use href="#i-sun"/></svg>
       </button>
     </div>
@@ -88,7 +104,9 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
 </header>
 
 <main id="main">
-<section class="hero" aria-labelledby="h-title">
+<!-- ============================== HERO ============================== -->
+<section class="hero live" aria-labelledby="h-title">
+  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="worldmap" aria-hidden="true">
     <div class="dots"></div>
     <svg class="route" viewBox="-.5 -.5 180 68" preserveAspectRatio="xMidYMid meet">
@@ -98,130 +116,147 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
       <circle class="ping" cx="93.85" cy="13.95" r=".9"/>
     </svg>
   </div>
-  <div class="wrap">
+  <div class="wrap hero-grid">
     <div class="copy">
       <span class="eyebrow rv"><span class="dot"></span><span data-i18n="hero.eyebrow">متن‌باز · مجوز AGPL-3.0</span></span>
-      <h1 id="h-title" class="rv"><span data-i18n="hero.t1">چندین پروتکل،</span> <span class="g" data-i18n="hero.t2">یک رابط یکپارچه.</span></h1>
+      <h1 id="h-title"><span class="fx-words" data-i18n="hero.t1">چندین پروتکل،</span> <span class="g fx-words" data-i18n="hero.t2">یک رابط یکپارچه.</span></h1>
       <p class="lead rv" data-i18n="hero.lead">ایتن کلاینت چندپروتکلی تونل و پروکسی برای اندروید است. فناوری‌ها و هسته‌های ارتباطی مختلف را در یک رابط یکپارچه گرد هم می‌آورد تا مدیریت تونل و پروکسی ساده‌تر شود؛ بی‌آنکه لازم باشد هر جزء را جداگانه راه بیندازید.</p>
-      <a class="slide rv" id="slide" draggable="false" href="https://github.com/CHAKCAAD/AETHONE/releases/latest" rel="noopener">
-        <span class="fill" aria-hidden="true"></span>
-        <span class="knob" aria-hidden="true"><svg class="ic"><use href="#i-right"/></svg></span>
-        <span class="label"><span data-i18n="hero.cta">دریافت برای اندروید</span><small data-i18n="hero.ctaSub">بکشید یا بزنید · GitHub Releases</small></span>
-      </a>
-      <div class="links rv">
-        <a class="btn" href="https://t.me/AETHONE" rel="noopener"><svg class="ic"><use href="#i-tg"/></svg><span data-i18n="hero.tg">کانال تلگرام</span></a>
-        <a class="btn" href="https://github.com/CHAKCAAD/AETHONE" rel="noopener"><img class="gh" src="assets/img/github.svg" alt="" width="20" height="20"><span data-i18n="hero.gh">کد منبع در GitHub</span></a>
+      <div class="cta-row rv">
+        <a class="slide" id="slide" draggable="false" href="https://github.com/CHAKCAAD/AETHONE/releases/latest" rel="noopener">
+          <span class="fill" aria-hidden="true"></span>
+          <span class="knob" aria-hidden="true"><svg class="ic"><use href="#i-right"/></svg></span>
+          <span class="label"><span data-i18n="hero.cta">دریافت برای اندروید</span><small data-i18n="hero.ctaSub">بکشید یا بزنید · GitHub Releases</small></span>
+        </a>
+        <div class="links">
+          <a class="btn mag" href="https://t.me/AETHONE" rel="noopener"><svg class="ic"><use href="#i-tg"/></svg><span data-i18n="hero.tg">کانال تلگرام</span></a>
+          <a class="btn mag" href="https://github.com/CHAKCAAD/AETHONE" rel="noopener"><img class="gh" src="assets/img/github.svg" alt="" width="20" height="20"><span data-i18n="hero.gh">کد منبع در GitHub</span></a>
+        </div>
       </div>
       <p class="meta rv" data-i18n="hero.meta">اندروید ۷ به بالا · ویندوز ۱۰ و ۱۱ (آزمایشی، x64 و ARM64)</p>
     </div>
     <div class="stage tilt" aria-hidden="true">
       <div class="orb on"><i></i><i></i><i></i></div>
-      <div class="phone back"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/shots/l2-night-connected-blue.webp"><img data-shot="l2:connected" src="assets/shots/l2-light-connected-blue.webp" alt="" width="540" height="1174" decoding="async"></picture></div>
-      <div class="phone front"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/shots/l3-night-connected-blue.webp"><img data-shot="l3:connected" src="assets/shots/l3-light-connected-blue.webp" alt="" width="540" height="1174" fetchpriority="high"></picture></div>
+      <div class="phone back"><img data-shot="l2:connected" alt="" width="540" height="1174" decoding="async"><noscript><picture><source media="(prefers-color-scheme: dark)" srcset="assets/shots/l2-night-connected-blue.webp"><img src="assets/shots/l2-light-connected-blue.webp" alt="" width="540" height="1174"></picture></noscript></div>
+      <div class="phone front"><img data-shot="l3:connected" alt="" width="540" height="1174" fetchpriority="high"><noscript><picture><source media="(prefers-color-scheme: dark)" srcset="assets/shots/l3-night-connected-blue.webp"><img src="assets/shots/l3-light-connected-blue.webp" alt="" width="540" height="1174"></picture></noscript></div>
       <script>aethFill(document.currentScript.parentNode)</script>
       <span class="chip c1"><svg class="ic"><use href="#i-hybrid"/></svg><span data-i18n="chip.hybrid">مسیریابی ترکیبی</span></span>
       <span class="chip c2"><svg class="ic"><use href="#i-auto"/></svg><span data-i18n="chip.auto">Auto هوشمند</span></span>
     </div>
   </div>
-  <a class="cue" href="#protocols" data-i18n-aria="cue" aria-label="ادامه"><span></span></a>
 </section>
 
-<section id="protocols" aria-labelledby="h-protocols">
+<!-- ============================== PROTOCOLS ============================== -->
+<section id="protocols" class="sec live" aria-labelledby="h-protocols">
   <div class="wrap">
-    <div class="sec-head rv">
-      <span class="kicker"><svg class="ic"><use href="#i-hex"/></svg><span data-i18n="pro.kicker">پروتکل‌ها و هسته‌ها</span></span>
-      <h2 id="h-protocols" data-i18n="pro.title">هر پروتکل، از یک جا</h2>
-      <p data-i18n="pro.lead">خانواده‌های پروتکل MASQUE،‏‏ WireGuard (WARP)‎‎،‏ GOOL،‏‏ GOOL Classic و MIM،‏‏ به‌همراه هسته‌های ارتباطی Tor،‏‏ Psiphon و Lantern.</p>
-    </div>
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic"><use href="#i-hex"/></svg><span data-i18n="pro.kicker">پروتکل‌ها و هسته‌ها</span></span>
+      <h2 id="h-protocols" class="fx-words" data-i18n="pro.title">هر پروتکل، از یک جا</h2>
+      <p class="rv" data-i18n="pro.lead">خانواده‌های پروتکل MASQUE،‏ WireGuard (WARP)‎،‏ GOOL،‏ GOOL Classic و MIM،‏ به‌همراه هسته‌های ارتباطی Tor،‏ Psiphon و Lantern.</p>
+    </header>
     <div class="protos">
-      <div class="proto rv glow"><span class="logo"><img class="ll" src="assets/protocols/masque-light.svg" alt="" width="24" height="24"><img class="ld" src="assets/protocols/masque-dark.svg" alt="" width="24" height="24"></span><div><b>MASQUE</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img class="ll" src="assets/protocols/wireguard-light.svg" alt="" width="24" height="24"><img class="ld" src="assets/protocols/wireguard-dark.svg" alt="" width="24" height="24"></span><div><b>WireGuard (WARP)</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img class="ll" src="assets/protocols/gool-light.svg" alt="" width="24" height="24"><img class="ld" src="assets/protocols/gool-dark.svg" alt="" width="24" height="24"></span><div><b>GOOL</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img src="assets/protocols/gool-classic.svg" alt="" width="24" height="24"></span><div><b>GOOL Classic</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img class="ll" src="assets/protocols/mim-light.svg" alt="" width="24" height="24"><img class="ld" src="assets/protocols/mim-dark.svg" alt="" width="24" height="24"></span><div><b>MIM</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img src="assets/protocols/tor.svg" alt="" width="24" height="24"></span><div><b>Tor</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img src="assets/protocols/psiphon.svg" alt="" width="24" height="24"></span><div><b>Psiphon</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
-      <div class="proto rv glow"><span class="logo"><img class="ll" src="assets/protocols/lantern-light.svg" alt="" width="24" height="24"><img class="ld" src="assets/protocols/lantern-dark.svg" alt="" width="24" height="24"></span><div><b>Lantern</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" class="ll" src="assets/protocols/masque-light.svg" alt="" width="24" height="24"><img loading="lazy" class="ld" src="assets/protocols/masque-dark.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">MASQUE</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" class="ll" src="assets/protocols/wireguard-light.svg" alt="" width="24" height="24"><img loading="lazy" class="ld" src="assets/protocols/wireguard-dark.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">WireGuard (WARP)</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" class="ll" src="assets/protocols/gool-light.svg" alt="" width="24" height="24"><img loading="lazy" class="ld" src="assets/protocols/gool-dark.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">GOOL</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" src="assets/protocols/gool-classic.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">GOOL Classic</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" class="ll" src="assets/protocols/mim-light.svg" alt="" width="24" height="24"><img loading="lazy" class="ld" src="assets/protocols/mim-dark.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">MIM</b><span data-i18n="pro.family">خانوادهٔ پروتکل</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" src="assets/protocols/tor.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">Tor</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" src="assets/protocols/psiphon.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">Psiphon</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
+      <div class="proto rv glow"><span class="logo"><img loading="lazy" class="ll" src="assets/protocols/lantern-light.svg" alt="" width="24" height="24"><img loading="lazy" class="ld" src="assets/protocols/lantern-dark.svg" alt="" width="24" height="24"></span><div><b class="fx-scr">Lantern</b><span data-i18n="pro.engine">هستهٔ ارتباطی</span></div></div>
     </div>
     <div class="hybrids rv">
-      <div class="hy-head"><svg class="ic"><use href="#i-hybrid"/></svg><b data-i18n="pro.comboT">پروتکل‌های ترکیبی</b></div>
-      <div class="chains" dir="ltr">
-        <span class="chain"><i>Psiphon</i><s></s><i class="w">WARP</i></span>
-        <span class="chain"><i>Tor</i><s></s><i class="w">WARP</i></span>
-        <span class="chain"><i>Lantern</i><s></s><i class="w">WARP</i></span>
-        <span class="chain"><i class="w">WARP</i><s></s><i>Psiphon</i></span>
-        <span class="chain"><i class="w">WARP</i><s></s><i>Tor</i></span>
-        <span class="chain"><i class="w">WARP</i><s></s><i>Lantern</i></span>
+      <div class="hy-head"><span class="hy-ic"><svg class="ic"><use href="#i-hybrid"/></svg></span><div><b data-i18n="pro.comboT">پروتکل‌های ترکیبی</b><p data-i18n="pro.combo">پروتکل‌های ترکیبی: Psiphon،‏ Tor یا Lantern over WARP،‏ و WARP over Psiphon،‏ Tor یا Lantern.</p></div></div>
+      <div class="marquee" dir="ltr">
+        <div class="mq-track">
+          <ul class="chains">
+            <li class="chain"><i>Psiphon</i><s></s><i class="w">WARP</i></li>
+            <li class="chain"><i>Tor</i><s></s><i class="w">WARP</i></li>
+            <li class="chain"><i>Lantern</i><s></s><i class="w">WARP</i></li>
+            <li class="chain"><i class="w">WARP</i><s></s><i>Psiphon</i></li>
+            <li class="chain"><i class="w">WARP</i><s></s><i>Tor</i></li>
+            <li class="chain"><i class="w">WARP</i><s></s><i>Lantern</i></li>
+          </ul>
+        </div>
       </div>
-      <p data-i18n="pro.combo">پروتکل‌های ترکیبی: Psiphon،‏‏ Tor یا Lantern over WARP،‏‏ و WARP over Psiphon،‏‏ Tor یا Lantern.</p>
     </div>
-    <p class="note"><span data-i18n="pro.note">دسترسی به هر پروتکل یا ترکیب آن ممکن است به پلتفرم و نسخه وابسته باشد.</span> <a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/docs/FEATURE_MATRIX.md" rel="noopener" data-i18n="matrix">ماتریس امکانات</a></p>
+    <p class="note rv"><span data-i18n="pro.note">دسترسی به هر پروتکل یا ترکیب آن ممکن است به پلتفرم و نسخه وابسته باشد.</span> <a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/docs/FEATURE_MATRIX.md" rel="noopener" data-i18n="matrix">ماتریس امکانات</a></p>
   </div>
 </section>
 
-<section id="story" class="story" aria-labelledby="h-story">
+<!-- ============================== STORY (sticky phone, desktop + mobile) ============================== -->
+<section id="story" class="sec story live" aria-labelledby="h-story">
   <div class="wrap">
-    <div class="sec-head rv">
-      <span class="kicker"><svg class="ic"><use href="#i-right"/></svg><span data-i18n="st2.kicker">از لمس تا اتصال</span></span>
-      <h2 id="h-story" data-i18n="st2.title">سه حالت، یک حرکت</h2>
-      <p data-i18n="st2.lead">حالت‌های واقعی نمای «سایفون»، از قطع تا اتصال.</p>
-    </div>
-    <div class="story-grid">
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic flip"><use href="#i-right"/></svg><span data-i18n="st2.kicker">از لمس تا اتصال</span></span>
+      <h2 id="h-story" class="fx-words" data-i18n="st2.title">سه حالت، یک حرکت</h2>
+      <p class="rv" data-i18n="st2.lead">حالت‌های واقعی نمای «سایفون»، از قطع تا اتصال.</p>
+    </header>
+    <div class="story-grid" id="storyGrid">
       <div class="story-stick" aria-hidden="true">
-        <div class="story-phone tilt" data-step="0">
-          <div class="orb"><i></i><i></i><i></i></div>
-          <div class="phone"><img data-shot="l3:disconnected" class="on" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-disconnected-blue.webp"><img data-shot="l3:connecting" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connecting-blue.webp"><img data-shot="l3:connected" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connected-blue.webp"></div>
+        <div class="story-phone" data-step="0">
+          <div class="island"><span class="idot"></span><span class="ilabels"><span data-i18n="st.c0" class="on">قطع</span><span data-i18n="st.c1">در حال اتصال</span><span data-i18n="st.c2">متصل</span></span></div>
+          <div class="sp-body">
+            <div class="orb"><i></i><i></i><i></i></div>
+            <div class="phone"><img data-shot="l3:disconnected" class="on" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-disconnected-blue.webp"><img data-shot="l3:connecting" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connecting-blue.webp"><img data-shot="l3:connected" alt="" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connected-blue.webp"></div>
+          </div>
           <ol class="pips"><li></li><li></li><li></li></ol>
         </div>
         <script>aethFill(document.currentScript.parentNode)</script>
       </div>
+      <div class="rail" aria-hidden="true"><span></span></div>
       <ol class="steps-story">
-        <li class="sstep rv" data-step="0">
-          <span class="snum">۱</span>
-          <h3 data-i18n="st2.s1t">قطع: پروتکل را انتخاب کنید</h3>
-          <p data-i18n="st2.s1d">پروتکل یا هستهٔ ارتباطی را انتخاب کنید. گوی و دکمهٔ کشویی تا پیش از اتصال خاکستری می‌مانند.</p>
-          <figure class="sshot"><div class="frame"><img data-shot="l3:disconnected" alt="" data-i18n-alt="st2.a1" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-disconnected-blue.webp"></div></figure>
+        <li class="sstep" data-step="0">
+          <div class="scard">
+            <span class="snum">۱</span>
+            <h3 data-i18n="st2.s1t">قطع: پروتکل را انتخاب کنید</h3>
+            <p data-i18n="st2.s1d">پروتکل یا هستهٔ ارتباطی را انتخاب کنید. گوی و دکمهٔ کشویی تا پیش از اتصال خاکستری می‌مانند.</p>
+          </div>
         </li>
-        <li class="sstep rv" data-step="1">
-          <span class="snum">۲</span>
-          <h3 data-i18n="st2.s2t">در حال اتصال: بکشید</h3>
-          <p data-i18n="st2.s2d">دکمه را تا انتها بکشید. در حین اتصال، رنگ گوی از خاکستری به رنگ تأکیدی شما می‌رسد.</p>
-          <figure class="sshot"><div class="frame"><img data-shot="l3:connecting" alt="" data-i18n-alt="st2.a2" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connecting-blue.webp"></div></figure>
+        <li class="sstep" data-step="1">
+          <div class="scard">
+            <span class="snum">۲</span>
+            <h3 data-i18n="st2.s2t">در حال اتصال: بکشید</h3>
+            <p data-i18n="st2.s2d">دکمه را تا انتها بکشید. در حین اتصال، رنگ گوی از خاکستری به رنگ تأکیدی شما می‌رسد.</p>
+          </div>
         </li>
-        <li class="sstep rv" data-step="2">
-          <span class="snum">۳</span>
-          <h3 data-i18n="st2.s3t">متصل: خروجی روی نقشه</h3>
-          <p data-i18n="st2.s3d">شهر خروجی روی نقشهٔ تمام‌صفحه نمایش داده می‌شود، همراه با پینگ و مصرف. با لمس وضعیت، IP ورودی، پورت و SNI اتصال فعال را ببینید.</p>
-          <figure class="sshot"><div class="frame"><img data-shot="l3:connected" alt="" data-i18n-alt="st2.a3" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connected-blue.webp"></div></figure>
+        <li class="sstep" data-step="2">
+          <div class="scard">
+            <span class="snum">۳</span>
+            <h3 data-i18n="st2.s3t">متصل: خروجی روی نقشه</h3>
+            <p data-i18n="st2.s3d">شهر خروجی روی نقشهٔ تمام‌صفحه نمایش داده می‌شود، همراه با پینگ و مصرف. با لمس وضعیت، IP ورودی، پورت و SNI اتصال فعال را ببینید.</p>
+          </div>
         </li>
       </ol>
-      <script>aethFill(document.currentScript.parentNode)</script>
     </div>
+    <!-- no-JS / reduced-motion fallback images are the sticky phone itself; screen readers get the step text -->
   </div>
 </section>
 
-<section id="looks" class="looks" aria-labelledby="h-looks">
+<!-- ============================== LOOKS (centred showcase) ============================== -->
+<section id="looks" class="sec looks centred live" aria-labelledby="h-looks">
   <div class="wrap">
-    <div class="sec-head rv">
-      <span class="kicker"><svg class="ic"><use href="#i-display"/></svg><span data-i18n="s.kicker">نماها</span></span>
-      <h2 id="h-looks" data-i18n="s.title">سه نمای صفحهٔ اصلی</h2>
-      <p data-i18n="s.lead">نمای صفحهٔ اصلی را در تنظیمات «ظاهر و زبان» انتخاب کنید. این تصاویر از ویجت‌های واقعی برنامه ساخته شده‌اند؛ در حالت روشن و شب و با هر هشت رنگ تأکیدی.</p>
-    </div>
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic"><use href="#i-display"/></svg><span data-i18n="s.kicker">نماها</span></span>
+      <h2 id="h-looks" class="fx-words" data-i18n="s.title">سه نمای صفحهٔ اصلی</h2>
+      <p class="rv" data-i18n="s.lead">نمای صفحهٔ اصلی را در تنظیمات «ظاهر و زبان» انتخاب کنید.</p>
+    </header>
     <div class="look-ui rv">
       <div class="seg" role="tablist" data-i18n-aria="s.tabs" aria-label="نمای صفحهٔ اصلی" id="lookTabs">
+        <span class="ind" aria-hidden="true"></span>
         <button role="tab" type="button" id="tab-l1" aria-controls="lookStage" aria-selected="false" data-look="l1" data-i18n="s.l1">نمای ۱</button>
         <button role="tab" type="button" id="tab-l2" aria-controls="lookStage" aria-selected="false" data-look="l2" data-i18n="s.l2">نمای ۲</button>
         <button role="tab" type="button" id="tab-l3" aria-controls="lookStage" aria-selected="true" data-look="l3" data-i18n="s.l3">«سایفون»</button>
       </div>
       <div class="seg small" role="group" data-i18n-aria="s.state" aria-label="وضعیت" id="stateSeg">
+        <span class="ind" aria-hidden="true"></span>
         <button type="button" aria-pressed="false" data-state="disconnected" data-i18n="s.off">قطع</button>
         <button type="button" aria-pressed="true" data-state="connected" data-i18n="s.on">متصل</button>
       </div>
     </div>
     <div class="look-stage" id="lookStage" role="tabpanel" aria-labelledby="tab-l3" data-sel="l3" data-state="connected">
-      <figure class="lphone tilt" data-look="l1" data-pos="-1"><div class="frame"><img data-shot="l1:connected" alt="" data-i18n-alt="s.l1" width="540" height="1174" loading="lazy" src="assets/shots/l1-light-connected-blue.webp"></div></figure>
-      <figure class="lphone tilt" data-look="l2" data-pos="1"><div class="frame"><img data-shot="l2:connected" alt="" data-i18n-alt="s.l2" width="540" height="1174" loading="lazy" src="assets/shots/l2-light-connected-blue.webp"></div></figure>
-      <figure class="lphone tilt" data-look="l3" data-pos="0"><div class="frame"><img data-shot="l3:connected" alt="" data-i18n-alt="s.l3" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connected-blue.webp"></div></figure>
+      <div class="spot" aria-hidden="true"></div>
+      <figure class="lphone tilt" data-look="l1" data-pos="-1"><div class="frame"><img data-shot="l1:connected" alt="نمای ۱" data-i18n-alt="s.l1" width="540" height="1174" loading="lazy" src="assets/shots/l1-light-connected-blue.webp"></div></figure>
+      <figure class="lphone tilt" data-look="l2" data-pos="1"><div class="frame"><img data-shot="l2:connected" alt="نمای ۲" data-i18n-alt="s.l2" width="540" height="1174" loading="lazy" src="assets/shots/l2-light-connected-blue.webp"></div></figure>
+      <figure class="lphone tilt" data-look="l3" data-pos="0"><div class="frame"><img data-shot="l3:connected" alt="«سایفون»" data-i18n-alt="s.l3" width="540" height="1174" loading="lazy" src="assets/shots/l3-light-connected-blue.webp"></div></figure>
       <script>aethFill(document.currentScript.parentNode)</script>
     </div>
     <div class="look-desc" aria-live="polite">
@@ -230,85 +265,131 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
       <p data-look="l3" data-i18n="s.d3">نقشهٔ تمام‌صفحه با گوی مرکزی و کشیدن برای اتصال؛ نمای تازهٔ ایتن.</p>
     </div>
     <div class="accents rv">
-      <p><b data-i18n="s.accT">رنگ تأکیدی</b> — <span data-i18n="s.accD">برنامه هشت رنگ آماده دارد و آبی پیش‌فرض است. رنگی انتخاب کنید تا کل این صفحه و تصاویر برنامه با آن هماهنگ شوند.</span></p>
       <div class="sw" role="group" data-i18n-aria="s.accT" aria-label="رنگ تأکیدی">
         <button type="button" data-accent="blue" aria-label="Blue"></button><button type="button" data-accent="indigo" aria-label="Indigo"></button><button type="button" data-accent="violet" aria-label="Violet"></button><button type="button" data-accent="cyan" aria-label="Cyan"></button><button type="button" data-accent="teal" aria-label="Teal"></button><button type="button" data-accent="emerald" aria-label="Emerald"></button><button type="button" data-accent="orange" aria-label="Orange"></button><button type="button" data-accent="rose" aria-label="Rose"></button>
       </div>
+      <p><b data-i18n="s.accT">رنگ تأکیدی</b> · <span data-i18n="s.accD">برنامه هشت رنگ آماده دارد و آبی پیش‌فرض است. رنگی انتخاب کنید تا کل این صفحه و تصاویر برنامه با آن هماهنگ شوند.</span></p>
+      <p class="fine" data-i18n="s.real">این تصاویر از ویجت‌های واقعی برنامه ساخته شده‌اند؛ در حالت روشن و شب و با هر هشت رنگ تأکیدی.</p>
     </div>
   </div>
 </section>
 
-<section id="features" aria-labelledby="h-features">
+<!-- ============================== FEATURES (bento) ============================== -->
+<section id="features" class="sec feats-sec live" aria-labelledby="h-features">
+  <div class="dotbg" aria-hidden="true"></div>
   <div class="wrap">
-    <div class="sec-head rv">
-      <span class="kicker"><svg class="ic"><use href="#i-shield"/></svg><span data-i18n="f.kicker">قابلیت‌ها</span></span>
-      <h2 id="h-features" data-i18n="f.title">کنترل مسیر ترافیک، در دست شما</h2>
-      <p data-i18n="f.lead">پروتکل و شیوهٔ مسیریابی را انتخاب کنید و مدیریت اتصال را از یک محیط واحد انجام دهید.</p>
-    </div>
-    <div class="feats">
-      <article class="feat rv glow big"><span class="fi"><svg class="ic"><use href="#i-hybrid"/></svg></span><h3 data-i18n="f.hybrid.t">مسیریابی ترکیبی</h3><p data-i18n="f.hybrid.d">ترکیب مسیرهای ارتباطی و انتخاب برنامه‌هایی که از مسیر دوم استفاده می‌کنند؛ همراه با قوانین مبتنی بر دامنه و IP. در اندروید و ویندوز.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-modes"/></svg></span><h3 data-i18n="f.modes.t">حالت تونل و پروکسی</h3><p data-i18n="f.modes.d">تونل VPN اندروید یا پروکسی محلی SOCKS5. در ویندوز: تونل، پروکسی یا پروکسی سیستم.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-apps"/></svg></span><h3 data-i18n="f.apps.t">مسیریابی برنامه‌ها</h3><p data-i18n="f.apps.d">عبور دادن برنامه‌های انتخابی از تونل یا مستثنا کردن آن‌ها، بسته به حالت انتخاب‌شده.</p></article>
-      <article class="feat rv glow big"><span class="fi"><svg class="ic"><use href="#i-auto"/></svg></span><h3 data-i18n="f.auto.t">Auto هوشمند</h3><p data-i18n="f.auto.d">امتیازدهی به مسیرهای اتصال بر اساس سابقهٔ هر شبکه، جابه‌جایی MASQUE میان HTTP/2 و HTTP/3 در صورت نیاز و بازیابی اتصال پس از قطعی کوتاه.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-traffic"/></svg></span><h3 data-i18n="f.traffic.t">تحلیل و سقف ترافیک</h3><p data-i18n="f.traffic.d">مصرف هر برنامه و هر شبکه با نمودار روزانه و روند مصرف. در اندروید، سقف مصرف برای هر برنامه به تفکیک اینترنت موبایل، Wi-Fi و رومینگ.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-sni"/></svg></span><h3 data-i18n="f.sni.t">ابزارهای SNI</h3><p data-i18n="f.sni.d">مدیریت SNIهای دلخواه و اجرای اسکن اتصال؛ به‌همراه اسکنر یک‌لمسی لبه‌های CDN برای حالت CDN در Psiphon.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-details"/></svg></span><h3 data-i18n="f.details.t">جزئیات اتصال</h3><p data-i18n="f.details.d">نمایش IP ورودی، پورت و SNI اتصال فعال پس از برقراری اتصال.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-quick"/></svg></span><h3 data-i18n="f.quick.t">دسترسی سریع</h3><p data-i18n="f.quick.d">ویجت صفحهٔ اصلی، کاشی Quick Settings و اعلان دارای کنترل اتصال.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-tg"/></svg></span><h3><span data-i18n="f.tg.t">پروکسی تلگرام</span><span class="tag" data-i18n="tag.win">ویندوز</span></h3><p data-i18n="f.tg.d">پروکسی محلی و داخلی MTProto برای Telegram Desktop که مستقل از VPN کار می‌کند و با «باز کردن در تلگرام» با یک کلیک تنظیم می‌شود.</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-palette"/></svg></span><h3 data-i18n="f.look.t">ظاهر شخصی</h3><p data-i18n="f.look.d">حالت روشن و شب، انتخاب رنگ تأکیدی و سه نمای صفحهٔ اصلی؛ از جمله نمای «سایفون».</p></article>
-      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-lang"/></svg></span><h3 data-i18n="f.lang.t">رابط چندزبانه</h3><p data-i18n="f.lang.d">فارسی، انگلیسی، روسی، چینی ساده‌شده و ترکمنی.</p></article>
-      <article class="feat rv glow big"><span class="fi"><svg class="ic"><use href="#i-lock"/></svg></span><h3 data-i18n="f.oss.t">متن‌باز</h3><p data-i18n="f.oss.d">کد ایتن با مجوز GNU AGPL-3.0 منتشر شده است؛ اجزای شخص ثالث تابع مجوزهای خودشان هستند.</p></article>
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic"><use href="#i-shield"/></svg><span data-i18n="f.kicker">قابلیت‌ها</span></span>
+      <h2 id="h-features" class="fx-words" data-i18n="f.title">کنترل مسیر ترافیک، در دست شما</h2>
+      <p class="rv" data-i18n="f.lead">پروتکل و شیوهٔ مسیریابی را انتخاب کنید و مدیریت اتصال را از یک محیط واحد انجام دهید.</p>
+    </header>
+    <div class="bento">
+      <article class="feat rv glow b-hybrid">
+        <div class="viz viz-route" aria-hidden="true">
+          <svg viewBox="0 0 320 120" preserveAspectRatio="xMidYMid meet">
+            <path class="r0" d="M30 60 H120"/>
+            <path class="r1" d="M120 60 C170 60 170 24 220 24 H292"/>
+            <path class="r2" d="M120 60 C170 60 170 96 220 96 H292"/>
+            <path class="f1" pathLength="100" d="M30 60 H120 C170 60 170 24 220 24 H292"/>
+            <path class="f2" pathLength="100" d="M30 60 H120 C170 60 170 96 220 96 H292"/>
+            <circle class="n0" cx="30" cy="60" r="9"/><circle class="nx" cx="120" cy="60" r="6"/>
+            <circle class="n1" cx="292" cy="24" r="7"/><circle class="n2" cx="292" cy="96" r="7"/>
+          </svg>
+        </div>
+        <span class="fi"><svg class="ic"><use href="#i-hybrid"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.hybrid.t">مسیریابی ترکیبی</h3><p data-i18n="f.hybrid.d">ترکیب مسیرهای ارتباطی و انتخاب برنامه‌هایی که از مسیر دوم استفاده می‌کنند؛ همراه با قوانین مبتنی بر دامنه و IP. در اندروید و ویندوز.</p></div>
+      </article>
+      <article class="feat rv glow b-auto">
+        <div class="viz viz-auto" aria-hidden="true" dir="ltr"><span class="pill"><i class="a on">HTTP/2</i><i class="b">HTTP/3</i><em></em></span></div>
+        <span class="fi"><svg class="ic"><use href="#i-auto"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.auto.t">Auto هوشمند</h3><p data-i18n="f.auto.d">امتیازدهی به مسیرهای اتصال بر اساس سابقهٔ هر شبکه، جابه‌جایی MASQUE میان HTTP/2 و HTTP/3 در صورت نیاز و بازیابی اتصال پس از قطعی کوتاه.</p></div>
+      </article>
+      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-modes"/></svg></span><div class="ft"><h3 data-i18n="f.modes.t">حالت تونل و پروکسی</h3><p data-i18n="f.modes.d">تونل VPN اندروید یا پروکسی محلی SOCKS5. در ویندوز: تونل، پروکسی یا پروکسی سیستم.</p></div></article>
+      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-apps"/></svg></span><div class="ft"><h3 data-i18n="f.apps.t">مسیریابی برنامه‌ها</h3><p data-i18n="f.apps.d">عبور دادن برنامه‌های انتخابی از تونل یا مستثنا کردن آن‌ها، بسته به حالت انتخاب‌شده.</p></div></article>
+      <article class="feat rv glow b-traffic">
+        <div class="viz viz-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <span class="fi"><svg class="ic"><use href="#i-traffic"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.traffic.t">تحلیل و سقف ترافیک</h3><p data-i18n="f.traffic.d">مصرف هر برنامه و هر شبکه با نمودار روزانه و روند مصرف. در اندروید، سقف مصرف برای هر برنامه به تفکیک اینترنت موبایل، Wi-Fi و رومینگ.</p></div>
+      </article>
+      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-sni"/></svg></span><div class="ft"><h3 data-i18n="f.sni.t">ابزارهای SNI</h3><p data-i18n="f.sni.d">مدیریت SNIهای دلخواه و اجرای اسکن اتصال؛ به‌همراه اسکنر یک‌لمسی لبه‌های CDN برای حالت CDN در Psiphon.</p></div></article>
+      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-details"/></svg></span><div class="ft"><h3 data-i18n="f.details.t">جزئیات اتصال</h3><p data-i18n="f.details.d">نمایش IP ورودی، پورت و SNI اتصال فعال پس از برقراری اتصال.</p></div></article>
+      <article class="feat rv glow b-tg"><span class="fi"><svg class="ic"><use href="#i-tg"/></svg></span><div class="ft"><h3><span data-i18n="f.tg.t">پروکسی تلگرام</span><span class="tag" data-i18n="tag.win">ویندوز</span></h3><p data-i18n="f.tg.d">پروکسی محلی و داخلی MTProto برای Telegram Desktop که مستقل از VPN کار می‌کند و با «باز کردن در تلگرام» با یک کلیک تنظیم می‌شود.</p></div></article>
+      <article class="feat rv glow"><span class="fi"><svg class="ic"><use href="#i-quick"/></svg></span><div class="ft"><h3 data-i18n="f.quick.t">دسترسی سریع</h3><p data-i18n="f.quick.d">ویجت صفحهٔ اصلی، کاشی Quick Settings و اعلان دارای کنترل اتصال.</p></div></article>
+      <article class="feat rv glow">
+        <span class="fi"><svg class="ic"><use href="#i-lock"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.oss.t">متن‌باز</h3><p data-i18n="f.oss.d">کد ایتن با مجوز GNU AGPL-3.0 منتشر شده است؛ اجزای شخص ثالث تابع مجوزهای خودشان هستند.</p></div>
+      </article>
+      <article class="feat rv glow b-look">
+        <div class="viz viz-sw" aria-hidden="true"><i style="--c:#2460E9"></i><i style="--c:#4C43DD"></i><i style="--c:#7837E6"></i><i style="--c:#098EAE"></i><i style="--c:#0D9085"></i><i style="--c:#059267"></i><i style="--c:#E5550C"></i><i style="--c:#DD1C47"></i></div>
+        <span class="fi"><svg class="ic"><use href="#i-palette"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.look.t">ظاهر شخصی</h3><p data-i18n="f.look.d">حالت روشن و شب، انتخاب رنگ تأکیدی و سه نمای صفحهٔ اصلی؛ از جمله نمای «سایفون».</p></div>
+      </article>
+      <article class="feat rv glow b-lang">
+        <div class="viz viz-lang" aria-hidden="true"><span class="rot"><i lang="fa" dir="rtl" class="on">فارسی</i><i lang="en">English</i><i lang="ru">Русский</i><i lang="zh-Hans">简体中文</i><i lang="tk">Türkmençe</i></span></div>
+        <span class="fi"><svg class="ic"><use href="#i-lang"/></svg></span>
+        <div class="ft"><h3 data-i18n="f.lang.t">رابط چندزبانه</h3><p data-i18n="f.lang.d">فارسی، انگلیسی، روسی، چینی ساده‌شده و ترکمنی.</p></div>
+      </article>
     </div>
   </div>
 </section>
 
-<section id="platforms" aria-labelledby="h-platforms">
+<!-- ============================== PLATFORMS + STATUS ============================== -->
+<section id="platforms" class="sec" aria-labelledby="h-platforms">
   <div class="wrap">
-    <div class="sec-head rv">
-      <span class="kicker"><svg class="ic"><use href="#i-check"/></svg><span data-i18n="p.kicker">پلتفرم‌ها</span></span>
-      <h2 id="h-platforms" data-i18n="p.title">وضعیت پلتفرم‌ها</h2>
-      <p data-i18n="p.lead">اندروید پلتفرم اصلی ایتن است. نسخهٔ ویندوز نیز ارائه شده، اما همچنان آزمایشی است.</p>
-    </div>
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic"><use href="#i-check"/></svg><span data-i18n="p.kicker">پلتفرم‌ها</span></span>
+      <h2 id="h-platforms" class="fx-words" data-i18n="p.title">وضعیت پلتفرم‌ها</h2>
+      <p class="rv" data-i18n="p.lead">اندروید پلتفرم اصلی ایتن است. نسخهٔ ویندوز نیز ارائه شده، اما همچنان آزمایشی است.</p>
+    </header>
     <div class="plats">
       <div class="plat rv glow"><div class="ph"><span class="pi"><img src="assets/img/app-icon-192.png" alt="" width="36" height="36" loading="lazy"></span><div><h3 data-i18n="p.and.t">اندروید ۷ به بالا</h3><span class="badge b-ok" data-i18n="p.and.b">پلتفرم اصلی</span></div></div><p data-i18n="p.and.d">نسخه‌های پایدار به‌صورت APK در GitHub Releases منتشر می‌شوند. arm64-v8a برای بیشتر گوشی‌های امروزی مناسب است.</p></div>
-      <div class="plat rv glow"><div class="ph"><span class="pi"><svg class="ic"><use href="#i-display"/></svg></span><div><h3 data-i18n="p.win.t">ویندوز ۱۰ (۱۸۰۹ به بالا) و ۱۱</h3><span class="badge b-exp" data-i18n="p.win.b">آزمایشی</span></div></div><p data-i18n="p.win.d">نصب‌کننده‌های x64 و ARM64،‏‏ با مسیریابی ترکیبی، حالت پروکسی سیستم، تحلیل ترافیک و پروکسی تلگرام. ممکن است برخی قابلیت‌ها کامل یا پایدار نباشند.</p></div>
+      <div class="plat rv glow"><div class="ph"><span class="pi"><svg class="ic"><use href="#i-display"/></svg></span><div><h3 data-i18n="p.win.t">ویندوز ۱۰ (۱۸۰۹ به بالا) و ۱۱</h3><span class="badge b-exp" data-i18n="p.win.b">آزمایشی</span></div></div><p data-i18n="p.win.d">نصب‌کننده‌های x64 و ARM64،‏ با مسیریابی ترکیبی، حالت پروکسی سیستم، تحلیل ترافیک و پروکسی تلگرام. ممکن است برخی قابلیت‌ها کامل یا پایدار نباشند.</p></div>
       <div class="plat rv glow"><div class="ph"><span class="pi"><svg class="ic"><use href="#i-dev"/></svg></span><div><h3 data-i18n="p.oth.t">سایر پلتفرم‌های دسکتاپ</h3><span class="badge b-dev" data-i18n="p.oth.b">در حال توسعه</span></div></div><p data-i18n="p.oth.d">برابری قابلیت‌ها با اندروید را فرض نکنید.</p></div>
     </div>
-  </div>
-</section>
-
-<section id="download" aria-labelledby="h-download">
-  <div class="wrap">
-    <div class="dl rv">
-      <div>
-        <span class="kicker"><svg class="ic"><use href="#i-download"/></svg><span data-i18n="d.kicker">دریافت</span></span>
-        <h2 id="h-download" data-i18n="d.title">از صفحهٔ انتشارهای GitHub دریافت کنید</h2>
-        <ol class="steps">
-          <li data-i18n="d.s1">نسخهٔ مناسب دستگاه خود را از صفحهٔ انتشارها دریافت کنید. اندروید: arm64-v8a برای بیشتر گوشی‌ها. ویندوز: x64 یا ARM64.</li>
-          <li data-i18n="d.s2">برنامه را نصب و اجرا کنید.</li>
-          <li data-i18n="d.s3">حالت اتصال و پروتکل موردنظر را انتخاب کنید.</li>
-          <li data-i18n="d.s4">تنظیمات مسیریابی را بررسی کنید و سپس اتصال را برقرار کنید.</li>
-        </ol>
-      </div>
-      <div>
-        <a class="slide" draggable="false" href="https://github.com/CHAKCAAD/AETHONE/releases/latest" rel="noopener" data-slide>
-          <span class="fill" aria-hidden="true"></span>
-          <span class="knob" aria-hidden="true"><svg class="ic"><use href="#i-download"/></svg></span>
-          <span class="label"><span data-i18n="d.cta">آخرین نسخه</span><small>github.com/CHAKCAAD/AETHONE/releases</small></span>
-        </a>
-        <div class="warnbox"><svg class="ic"><use href="#i-shield"/></svg><span data-i18n="d.warn">فایل‌ها را فقط از ریپوی رسمی دریافت کنید و پیش از نصب، یادداشت انتشار و چک‌سام‌های منتشرشده را بررسی کنید.</span></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section aria-labelledby="h-status" class="status-sec">
-  <div class="wrap">
-    <div class="status rv"><svg class="ic"><use href="#i-info"/></svg><div>
+    <aside class="status rv" aria-labelledby="h-status"><span class="si"><svg class="ic"><use href="#i-info"/></svg></span><div>
       <h3 id="h-status" data-i18n="st.title">وضعیت پروژه</h3>
       <p data-i18n="st.p1">ایتن در حال توسعهٔ فعال است. وجود یک قابلیت در کد لزوماً به معنی تأیید عملکرد آن در همهٔ دستگاه‌ها نیست، و آزمون نشت ترافیک روی دستگاه واقعی هنوز برای همهٔ پیکربندی‌های مسیریابی کامل نشده است. پیش از تکیه بر یک پیکربندی در شرایط پرخطر، ماتریس امکانات و یادداشت‌های انتشار را بخوانید.</p>
-      <p><a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/docs/FEATURE_MATRIX.md" rel="noopener" data-i18n="matrix">ماتریس امکانات</a> · <a href="https://github.com/CHAKCAAD/AETHONE/issues" rel="noopener" data-i18n="st.issues">گزارش مشکل در GitHub Issues</a></p>
-    </div></div>
+      <p class="lnk"><a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/docs/FEATURE_MATRIX.md" rel="noopener" data-i18n="matrix">ماتریس امکانات</a><a href="https://github.com/CHAKCAAD/AETHONE/issues" rel="noopener" data-i18n="st.issues">گزارش مشکل در GitHub Issues</a></p>
+    </div></aside>
+  </div>
+</section>
+
+<!-- ============================== INSTALL ============================== -->
+<section id="install" class="sec" aria-labelledby="h-install">
+  <div class="wrap">
+    <header class="sec-head">
+      <span class="kicker rv"><svg class="ic"><use href="#i-download"/></svg><span data-i18n="d.kicker">دریافت</span></span>
+      <h2 id="h-install" class="fx-words" data-i18n="i.title">نصب در چهار گام</h2>
+    </header>
+    <ol class="isteps">
+      <li class="rv"><span class="inum" aria-hidden="true"></span><p data-i18n="d.s1">نسخهٔ مناسب دستگاه خود را از صفحهٔ انتشارها دریافت کنید. اندروید: arm64-v8a برای بیشتر گوشی‌ها. ویندوز: x64 یا ARM64.</p></li>
+      <li class="rv"><span class="inum" aria-hidden="true"></span><p data-i18n="d.s2">برنامه را نصب و اجرا کنید.</p></li>
+      <li class="rv"><span class="inum" aria-hidden="true"></span><p data-i18n="d.s3">حالت اتصال و پروتکل موردنظر را انتخاب کنید.</p></li>
+      <li class="rv"><span class="inum" aria-hidden="true"></span><p data-i18n="d.s4">تنظیمات مسیریابی را بررسی کنید و سپس اتصال را برقرار کنید.</p></li>
+    </ol>
+    <div class="warnbox rv"><svg class="ic"><use href="#i-shield"/></svg><span data-i18n="d.warn">فایل‌ها را فقط از ریپوی رسمی دریافت کنید و پیش از نصب، یادداشت انتشار و چک‌سام‌های منتشرشده را بررسی کنید.</span></div>
+  </div>
+</section>
+
+<!-- ============================== FINAL CTA (centred) ============================== -->
+<section id="get" class="sec get centred live" aria-labelledby="h-get">
+  <div class="wrap">
+    <div class="getcard beam rv">
+      <span class="bb" aria-hidden="true"></span>
+      <div class="aurora soft" aria-hidden="true"><i></i><i></i></div>
+      <svg class="bigmark" aria-hidden="true"><use href="#i-mark"/></svg>
+      <h2 id="h-get" class="fx-words" data-i18n="d.title">از صفحهٔ انتشارهای GitHub دریافت کنید</h2>
+      <p data-i18n="hero.meta">اندروید ۷ به بالا · ویندوز ۱۰ و ۱۱ (آزمایشی، x64 و ARM64)</p>
+      <a class="slide" draggable="false" href="https://github.com/CHAKCAAD/AETHONE/releases/latest" rel="noopener">
+        <span class="fill" aria-hidden="true"></span>
+        <span class="knob" aria-hidden="true"><svg class="ic"><use href="#i-download"/></svg></span>
+        <span class="label"><span data-i18n="d.cta">آخرین نسخه</span><small dir="ltr">github.com/CHAKCAAD/AETHONE/releases</small></span>
+      </a>
+      <div class="links">
+        <a class="btn mag" href="https://t.me/AETHONE" rel="noopener"><svg class="ic"><use href="#i-tg"/></svg><span data-i18n="hero.tg">کانال تلگرام</span></a>
+        <a class="btn mag" href="https://github.com/CHAKCAAD/AETHONE" rel="noopener"><img class="gh" src="assets/img/github.svg" alt="" width="20" height="20"><span data-i18n="hero.gh">کد منبع در GitHub</span></a>
+      </div>
+    </div>
   </div>
 </section>
 </main>
@@ -317,14 +398,14 @@ window.aethFill=function(root){(root||document).querySelectorAll('img[data-shot]
   <div class="wrap">
     <div>
       <a class="brand" href="#top" aria-label="AETHONE"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span>AETHONE</span></a>
-      <p style="margin:8px 0 0" data-i18n="ft.ack">بر پایهٔ کار جامعه‌های متن‌باز Aether،‏‏ Zeptun،‏‏ Lantern،‏‏ Psiphon،‏‏ Lyrebird و دیگران.</p>
+      <p data-i18n="ft.ack">بر پایهٔ کار جامعه‌های متن‌باز Aether،‏ Zeptun،‏ Lantern،‏ Psiphon،‏ Lyrebird و دیگران.</p>
     </div>
-    <div class="row">
+    <nav class="row" aria-label="Links">
       <a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/LICENSE" rel="noopener">GNU AGPL-3.0</a>
       <a href="https://github.com/CHAKCAAD/AETHONE" rel="noopener">GitHub</a>
       <a href="https://t.me/AETHONE" rel="noopener" data-i18n="ft.tg">تلگرام</a>
       <a href="https://github.com/CHAKCAAD/AETHONE/blob/HEAD/THIRD_PARTY_NOTICES.md" rel="noopener" data-i18n="ft.notices">اطلاعیه‌های شخص ثالث</a>
-    </div>
+    </nav>
   </div>
 </footer>
 <script src="js/site.js" defer></script>
