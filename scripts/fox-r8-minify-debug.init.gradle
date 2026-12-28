@@ -15,7 +15,7 @@ gradle.beforeProject { p ->
             def wanted = []
             try { wanted << ext.getDefaultProguardFile("proguard-android-optimize.txt") } catch (Throwable ignored) {}
             wanted << p.file("proguard-rules.pro")
-            wanted.each { f -> if (!files.any { it.name == f.name }) files << f }
+            wanted.each { f -> def base = f.name.replaceAll(/\.(txt|pro)$/, ""); if (!files.any { it.name.startsWith(base) }) files << f }
             dbg.proguardFiles.clear()
             dbg.proguardFiles.addAll(files)
             println("fox-r8: debug minifyEnabled=${dbg.minifyEnabled} proguardFiles=${dbg.proguardFiles*.name}")

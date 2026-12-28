@@ -101,9 +101,19 @@ fi
 r="$(poc shutdown)"; row S11 INFO "shutdown: $(echo "$r" | jq_ "d.get('ok')")"
 
 # ---- C3 device rows (files the app made so far; names + modes only)
+# a health check writes no_backup/fox/health.json (start on an ephemeral port + stop)
+r="$(poc health)"; [ "$(echo "$r" | jq_ "d['ok']")" = "true" ] && row H9 PASS "health check on the minified APK (load/start:0/status/stop) ok" || row H9 FAIL "health: $r"
 adb shell run-as "$PKG" ls -laR no_backup 2>/dev/null | tr -d '\r' > "$EV_DIR/no_backup-ls.txt"
+adb shell run-as "$PKG" ls -lad . no_backup files 2>/dev/null | tr -d '\r' > "$EV_DIR/appdata-ls.txt"
 if [ -s "$EV_DIR/no_backup-ls.txt" ]; then
-  if grep -E '^[-d]' "$EV_DIR/no_backup-ls.txt" | grep -vE '^d.{3}------|^-.{3}------' | grep -q .; then row H1 FAIL "group/other bits in no_backup: $(grep -E '^[-d]' "$EV_DIR/no_backup-ls.txt" | grep -vE '^d.{3}------|^-.{3}------' | head -3 | tr '\n' ' ')"; else row H1 PASS "no_backup tree owner-only ($(grep -cE '^[-d]' "$EV_DIR/no_backup-ls.txt") entries)"; fi
+  # the platform creates no_backup itself 0771 (ContextImpl) inside the 0700 app data dir:
+  # recorded, not judged; every entry BELOW it (created by the app) must be owner-only
+  row H0 INFO "platform dirs: $(cat "$EV_DIR/appdata-ls.txt" | awk '{print $1" "$NF}' | tr '\n' ' ')"
+  entries="$(grep -E '^[-d]' "$EV_DIR/no_backup-ls.txt" | grep -vE ' \.\.?$')"
+  bad="$(echo "$entries" | grep -E '^[-d]' | grep -vE '^d.{3}------|^-.{3}------' || true)"
+  if [ -z "$entries" ]; then row H1 "NOT TESTED" "no app-created entry below no_backup"
+  elif [ -n "$bad" ]; then row H1 FAIL "group/other bits below no_backup: $(echo "$bad" | head -3 | tr '\n' ' ')"
+  else row H1 PASS "every app-created entry below no_backup is owner-only ($(echo "$entries" | grep -cE '^[-d]') entries: $(echo "$entries" | awk '{print $1" "$NF}' | tr '\n' ' '))"; fi
 else row H1 "NOT TESTED" "run-as listing empty"; fi
 adb logcat -d > "$EV_DIR/logcat.txt" 2>/dev/null || true
 if grep -E "socks_password\":\"[^<]|refresh_token\":\"[^<]" "$EV_DIR/logcat.txt" | grep -q .; then row H2 FAIL "credential-shaped value in logcat"; else row H2 PASS "no unredacted socks_password/refresh_token in logcat"; fi
