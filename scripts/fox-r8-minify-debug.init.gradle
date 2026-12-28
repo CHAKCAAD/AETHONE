@@ -1,0 +1,24 @@
+// M4.3 C2 — CI ONLY (android-debug.yml job fox-r8; docs/FOX-R8.md).
+// Turns R8 on for the DEBUG variant of :app so the emulator can drive a
+// MINIFIED APK through the debug-only FoxPocReceiver (DUMP-gated, inert
+// unless debug.aethone.foxpoc=1). Uses the SAME ProGuard files as the release
+// build type. Passed with --init-script; android/app/build.gradle.kts is not
+// changed, and no release, signing or package-id setting is touched.
+gradle.beforeProject { p ->
+    p.pluginManager.withPlugin("com.android.application") {
+        def ac = p.extensions.getByName("androidComponents")
+        ac.finalizeDsl { ext ->
+            def rel = ext.buildTypes.getByName("release")
+            def dbg = ext.buildTypes.getByName("debug")
+            dbg.minifyEnabled = true
+            def files = new ArrayList(rel.proguardFiles)
+            def wanted = []
+            try { wanted << ext.getDefaultProguardFile("proguard-android-optimize.txt") } catch (Throwable ignored) {}
+            wanted << p.file("proguard-rules.pro")
+            wanted.each { f -> if (!files.any { it.name == f.name }) files << f }
+            dbg.proguardFiles.clear()
+            dbg.proguardFiles.addAll(files)
+            println("fox-r8: debug minifyEnabled=${dbg.minifyEnabled} proguardFiles=${dbg.proguardFiles*.name}")
+        }
+    }
+}
