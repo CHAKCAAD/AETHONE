@@ -123,13 +123,14 @@ Implemented (`fox/FoxNetPlan.kt`, [JVM] `FoxNetPlanTest`):
   string for logs, never an address). Network facts come from
   `FoxUnderlayProbe.current(ctx)`.
 
-Integration point (not wired by this branch): `fox-m4.3-api2` is adding
-`FoxGuardianEngine(…, options: (FoxCredential, Boolean) -> FoxGuardianConfig)`.
-The engine owner should pass
-`{ c, ack -> FoxStartConfigBuilder.guardian(c, FoxUnderlayProbe.current(ctx), dnsMemory = mem, credentialAck = ack).first }`
-and call `mem.record(net, plan, reply.status?.lastError?.detail)` after each
-Start/Refresh. Until then **no live start sends these fields** (no Dart
-`TransportModes.fox` and no live guardian engine exist on this branch).
+Integration (M4.3 sync, `fox-m4.3-sync`): wired through `FoxGuardianNet`.
+`FoxGuardianEngine(core, vault, net: FoxGuardianNet)` takes its options from
+`FoxStartConfigBuilder.guardian(c, underlay(), pref, dnsMemory, credentialAck = capability)`
+with `underlay = FoxUnderlayProbe.current(ctx)` (`FoxGuardianNetAndroid.create`),
+and records every START and FoxRefresh outcome in `FoxDnsMemory`
+(`last_error.detail`). Tests: `FoxGuardianEngineNetTest` w01–w04, w09, w12.
+Still **no live start sends these fields** from the UI: no Dart
+`TransportModes.fox` and no main-process owner constructs the engine yet.
 
 Core-side evidence [GO], run locally against `m4.2-credential@2ebf39d` with
 scratch tests that were **not committed** to the core
@@ -224,11 +225,16 @@ Not implemented here (proposed, §6): G-1 (no AAAA fakes in BLOCK mode).
   thread (the IPC refresh blocks). It does nothing itself: the session owner
   performs the refresh/restart.
 
-**Not wired**: there is no live guardian session owner on this branch (see
-§2 integration point). The owner starts the follower after a successful
-guardian START with the underlay it started on, and stops it on STOP.
-Isolation: no shared file changes for G-4; `NetworkWatch` (the VpnService's
-sensor) is untouched.
+**Wired (M4.3 sync)**: `FoxGuardianNet` starts one follower after a
+successful guardian START, on the underlay that START was built on, and
+stops it on every end of the session (STOP, sign-out, failed START, a session
+the core ended itself, :fox death). Decisions go to
+`FoxGuardianEngine.onNetworkChange`: REFRESH → `FoxRefresh{network_changed}`
+(+ DoH memory), RESTART → stop (credential persisted first) + start with a
+fresh plan. A RESTART stops the follower from its own worker thread, so
+`stop()` then drains the queue without interrupting that thread. Tests:
+`FoxGuardianEngineNetTest` w05–w11 (fake follower; the Android callback
+itself is not exercised on JVM). Isolation: `NetworkWatch` is untouched.
 
 ## 6. Proposed, not implemented (needs a device A/B)
 

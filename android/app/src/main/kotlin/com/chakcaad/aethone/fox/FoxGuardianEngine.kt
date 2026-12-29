@@ -32,6 +32,13 @@ interface FoxEngineCore : FoxCredentialPort {
     /// FoxIpc nonce of the bound :fox process (0 = none) — the vault's
     /// coreInstance for a 2.0 core that has no `instance` field.
     fun serviceInstance(): Long
+
+    /// M4.3 sync: the core reported that the session it ran is over without
+    /// a STOP from us (fatal upstream error, stopped state). Production
+    /// releases the 1824 Shield guard and forgets the client's session
+    /// ([FoxCoreClient.sessionEndedByCore]); STOP, unbind and :fox death
+    /// already release it inside FoxCoreClient.
+    fun sessionEnded() {}
 }
 
 /// Credential state the UI/diagnostics may show (CORE-API-2 §9.4 + vault).
@@ -86,8 +93,20 @@ class FoxGuardianEngine(
     /// Builds the guardian options for a credential; the Boolean is the
     /// `credential_ack` opt-in (true only with the capability).
     private val options: (FoxCredential, Boolean) -> FoxGuardianConfig,
+    /// M4.3 sync: network side of the session (DNS plan + memory, follower).
+    /// null = the caller builds the options itself (tests, instrumented rows).
+    private val net: FoxGuardianNet? = null,
     private val log: (String) -> Unit = {},
 ) {
+    /// M4.3 sync: options come from [FoxStartConfigBuilder.guardian] through
+    /// [net] (underlay probe, DoH memory, `credential_ack` = capability).
+    constructor(core: FoxEngineCore, vault: FoxVault, net: FoxGuardianNet, log: (String) -> Unit = {}) :
+        this(core, vault, net::options, net, log)
+
+    init {
+        net?.attach { d, n -> onNetworkChange(d, n) }
+    }
+
     sealed class Result {
         abstract val status: FoxCoreStatus?
 
@@ -116,6 +135,27 @@ class FoxGuardianEngine(
     @Volatile private var lastOutcome: Outcome? = null
     @Volatile var renewsSent: Int = 0
         private set
+
+    /// A guardian session we started is (as far as we know) running.
+    @Volatile private var sessionUp = false
+
+    /// Every end of OUR session: follower off, guard released (via the core).
+    private fun endSession(byCore: Boolean) {
+        val was = sessionUp
+        sessionUp = false
+        net?.onSessionEnded()
+        if (was && byCore) {
+            core.sessionEnded()
+            log("session ended by the core: follower stopped, guard released")
+        }
+    }
+
+    /// A Status reply of the current :fox says our session is gone.
+    private fun noteStatus(st: FoxCoreStatus?, r: FoxEngineReply) {
+        if (!sessionUp) return
+        if (r.serviceDied) { endSession(byCore = false); return } // FoxCoreClient released on death
+        if (st != null && !st.running && st.state != FoxCoreStatus.STATE_STARTING) endSession(byCore = true)
+    }
 
     private fun ackCapable(st: FoxCoreStatus?): Boolean = st != null && core.credentialAckSupported() && st.supportsCredentialAck && st.instance != null
 
@@ -179,7 +219,9 @@ class FoxGuardianEngine(
         if (!st.running || !st.isGuardian) return false
         val r = core.refresh(FoxRefreshRequest(renew = true))
         renewsSent++
-        parse(r)?.let { last = it }
+        val rst = parse(r)
+        rst?.let { last = it }
+        net?.onRefreshResult(r.ok && rst?.ok == true, rst)
         log("renew after ack: ok=${r.ok} code=${if (r.ok) "-" else codeOf(r.error)}")
         return r.ok
     }
@@ -222,8 +264,15 @@ class FoxGuardianEngine(
         val r = core.start(session)
         val st = parse(r)
         if (st != null) last = st
-        if (r.serviceDied || st == null) return failed(r, st) // a new :fox holds nothing we did not give it
+        if (r.serviceDied || st == null) {
+            net?.onStartResult(false, st)
+            return failed(r, st) // a new :fox holds nothing we did not give it
+        }
         val ok = r.ok && st.ok
+        // M4.3 sync: DoH memory records the outcome; a successful START starts
+        // the network follower on the start's underlay.
+        net?.onStartResult(ok, st)
+        sessionUp = ok
         // success: TAKE (exchange/rotation during START); failure: §9.3 FxA
         // outputs of a failed START are held too — reconcile what it says.
         val (o2, renewed) = reconcile(st, afterStart = ok)
@@ -234,7 +283,9 @@ class FoxGuardianEngine(
     @Synchronized
     fun tick(): Result {
         val r = core.status()
-        val st = parse(r) ?: return failed(r, null)
+        val st = parse(r)
+        noteStatus(st, r)
+        if (st == null) return failed(r, null)
         last = st
         val (o, renewed) = reconcile(st)
         return when (o) {
@@ -258,6 +309,9 @@ class FoxGuardianEngine(
             if (!FoxCredentialRotation.mayStop(pre, ackCap) && !force) return rotationFailure(pre, st0)
         }
         val r = core.stop()
+        // STOP was sent: the session is over for us whatever the reply says
+        // (FoxCoreClient released the guard before the IPC).
+        endSession(byCore = false)
         val st = parse(r)
         if (st != null) last = st
         if (!r.ok || st == null) return failed(r, st, pre)
@@ -278,6 +332,41 @@ class FoxGuardianEngine(
             vs.isFailure -> Result.Failed(E_VAULT, "wipe failed: ${vs.exceptionOrNull()?.javaClass?.simpleName}", last)
             vs.getOrNull() !is VaultState.Empty -> Result.Failed(E_VAULT, "wipe left ${vs.getOrNull()}", last)
             else -> Result.Ok(last)
+        }
+    }
+
+    /// M4.3 sync (G-4): a settled change of the underlying network while our
+    /// guardian session runs ([FoxNetworkFollower] → [FoxNetworkPolicy]).
+    /// REFRESH: FoxRefresh{network_changed} (new upstream session, listener
+    /// and TUN kept), recorded in the DoH memory, reconciled like any Status.
+    /// RESTART: the new network needs a START-only field (dns_system_fallback)
+    /// → stop (credential persisted first) + start with a fresh plan.
+    /// WAIT/NONE: nothing. Never throws; null when there is no session.
+    @Synchronized
+    fun onNetworkChange(d: FoxNetDecision, next: FoxUnderlay): Result? {
+        if (!sessionUp) return null
+        return when (d.action) {
+            FoxNetAction.NONE, FoxNetAction.WAIT -> Result.Ok(last)
+            FoxNetAction.REFRESH -> {
+                val r = core.refresh(FoxRefreshRequest(networkChanged = true))
+                val st = parse(r)
+                if (st != null) last = st
+                net?.onRefreshResult(r.ok && st?.ok == true, st, next)
+                log("network ${d.reason}: refresh ok=${r.ok && st?.ok == true}")
+                noteStatus(st, r)
+                when {
+                    st == null -> failed(r, null)
+                    !(r.ok && st.ok) -> failed(r, st)
+                    else -> reconcile(st).let { (o, renewed) -> Result.Ok(last, o, renewed) }
+                }
+            }
+            FoxNetAction.RESTART -> {
+                log("network ${d.reason}: restart for a START-only DNS field")
+                when (val s = stop()) {
+                    is Result.Failed -> s
+                    is Result.Ok -> start()
+                }
+            }
         }
     }
 

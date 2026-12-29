@@ -360,6 +360,13 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         FoxPortGuard.release(this, reason)
     }
 
+    /// M4.3 sync: the core reported our session over without a STOP from
+    /// this client (FoxGuardianEngine saw a stopped Status): forget the
+    /// session and release the 1824 guard. No IPC.
+    fun sessionEndedByCore() {
+        if (activeSession != null) endSession(FoxPortGuard.Release.CORE_STOPPED)
+    }
+
     /// M3.2 start contract (replaces "caller must LOAD first"):
     ///  1. bind if needed;
     ///  2. LOAD unless the link already loaded the core in THIS :fox instance
@@ -552,4 +559,5 @@ class FoxCoreClientEngineCore(private val client: FoxCoreClient) : FoxEngineCore
     override fun serviceInstance() = client.serviceInstance()
     override fun takeCredential(): FoxTakenCredential = client.takeCredential()
     override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply = client.ackCredential(instance, gen, drop)
+    override fun sessionEnded() = client.sessionEndedByCore()
 }

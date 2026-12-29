@@ -25,7 +25,8 @@ package com.chakcaad.aethone.fox
 /// Lifecycle (driven by [FoxCoreClient.activeSession]):
 ///  * ARMED only after a START whose reply passed the port contract
 ///    (bound port, 127.0.0.1) — i.e. only while Fox runs;
-///  * RELEASED on STOP, SHUTDOWN/unbind, a port-contract failure and on
+///  * RELEASED on STOP, SHUTDOWN/unbind, a port-contract failure, a
+///    session the core ended itself (FoxGuardianEngine → CORE_STOPPED) and on
 ///    :fox death (binder death / onServiceDisconnected → [Release.FOX_DIED]).
 ///    A :fox crash closes the listener with the process (the kernel closes
 ///    its sockets), so after FOX_DIED the port is either closed, or — if
@@ -46,6 +47,8 @@ object FoxPortGuard {
         FOX_DIED("fox-died"),
         CONTRACT("port-contract"),
         REPLACED("replaced"),
+        /// M4.3 sync: the core ended the session itself (Status stopped).
+        CORE_STOPPED("core-stopped"),
     }
 
     data class Armed(val port: Int, val owner: Any, val sinceMs: Long)

@@ -13,8 +13,9 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.security.MessageDigest
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /// M4.3 Workstream B, audit G-4 (docs/FOX-NETWORK.md §G-4) — following the
 /// underlying network with a running guardian session.
@@ -175,7 +176,8 @@ class FoxNetworkFollower(
     private var link: LinkProperties? = null
     private var settled: FoxUnderlay? = null
     private var pending = false
-    private var worker: ExecutorService? = null
+    private var worker: ThreadPoolExecutor? = null
+    @Volatile private var workerThread: Thread? = null
 
     /// [initial]: the underlay the session was started on (so the first
     /// callback burst, which replays the current network, is not taken for a
@@ -184,7 +186,9 @@ class FoxNetworkFollower(
         synchronized(lock) {
             if (callback != null || cm == null) return
             settled = initial
-            worker = Executors.newSingleThreadExecutor { r -> Thread(r, "fox-netfollow").apply { isDaemon = true } }
+            worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) { r ->
+                Thread(r, "fox-netfollow").apply { isDaemon = true; workerThread = this }
+            }
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(n: Network) = update { network = n }
                 override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update { network = n; caps = c }
@@ -210,7 +214,14 @@ class FoxNetworkFollower(
             runCatching { cm?.unregisterNetworkCallback(cb) }
             main.removeCallbacksAndMessages(null)
             pending = false
-            worker?.shutdownNow(); worker = null
+            // M4.3 sync: a RESTART decision stops this follower FROM its own
+            // worker (engine.stop → session end). Interrupting that thread
+            // would abort the START that follows; drop the queue, no interrupt.
+            val w = worker
+            worker = null
+            if (w != null) {
+                if (Thread.currentThread() === workerThread) { w.queue.clear(); w.shutdown() } else w.shutdownNow()
+            }
         }
     }
 
@@ -227,7 +238,7 @@ class FoxNetworkFollower(
     private fun settle() {
         val prev: FoxUnderlay?
         val next: FoxUnderlay
-        val w: ExecutorService
+        val w: ThreadPoolExecutor
         synchronized(lock) {
             pending = false
             if (callback == null) return
