@@ -92,7 +92,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     private val death = IBinder.DeathRecipient { onDied() }
 
     private fun onDied() {
-        activeSession = null
+        endSession(FoxPortGuard.Release.FOX_DIED)
         service = null
         binder = null
         link.onDisconnected()
@@ -244,7 +244,7 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
 
     fun unbind() {
-        activeSession = null
+        endSession(FoxPortGuard.Release.UNBIND)
         binder?.let { b -> runCatching { b.unlinkToDeath(death, 0) } }
         foxBinder.release()
         service = null
@@ -346,6 +346,27 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     @Volatile var activeSession: FoxSession? = null
         private set
 
+    /// M4.3 C1: the Family Shield guard of the bound port follows the session:
+    /// armed only by [armSession] (START passed the port contract), released
+    /// by every path that ends it ([endSession]). Never armed for a port the
+    /// core did not report as bound on 127.0.0.1.
+    private fun armSession(s: FoxSession) {
+        activeSession = s
+        s.boundPort?.let { FoxPortGuard.arm(this, it) }
+    }
+
+    private fun endSession(reason: FoxPortGuard.Release) {
+        activeSession = null
+        FoxPortGuard.release(this, reason)
+    }
+
+    /// M4.3 sync: the core reported our session over without a STOP from
+    /// this client (FoxGuardianEngine saw a stopped Status): forget the
+    /// session and release the 1824 guard. No IPC.
+    fun sessionEndedByCore() {
+        if (activeSession != null) endSession(FoxPortGuard.Release.CORE_STOPPED)
+    }
+
     /// M3.2 start contract (replaces "caller must LOAD first"):
     ///  1. bind if needed;
     ///  2. LOAD unless the link already loaded the core in THIS :fox instance
@@ -373,22 +394,23 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         // An api-1 core cannot run a guardian session: refuse locally.
         if (session.guardian != null) link.guardianRefusal("guardian start")?.let { return Reply(false, null, it, -1) }
         val r = call(FoxIpc.MSG_START, Bundle().apply { putString(FoxIpc.KEY_CONFIG, session.configJson()) }, session.startIpcTimeoutMs())
-        if (!r.ok) return r
+        // M4.3 C1: a busy port gets a precise error (still E_CONFIG = usage).
+        if (!r.ok) return FoxPortGuard.busyPortError(session.port, r.error, r.json)?.let { r.copy(error = it) } ?: r
         return when (val b = FoxIpc.boundPort(session.port, r.json)) {
             is FoxIpc.Bound.Port -> {
-                activeSession = session.bound(b.port)
+                armSession(session.bound(b.port))
                 r
             }
             is FoxIpc.Bound.Invalid -> {
                 runCatching { call(FoxIpc.MSG_STOP) }
-                activeSession = null
+                endSession(FoxPortGuard.Release.CONTRACT)
                 r.copy(ok = false, error = b.reason)
             }
         }
     }
 
     fun stop(): Reply {
-        activeSession = null
+        endSession(FoxPortGuard.Release.STOP)
         return call(FoxIpc.MSG_STOP)
     }
     fun status() = call(FoxIpc.MSG_STATUS)
@@ -431,6 +453,9 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
 
     /// core_api of the core loaded in the current :fox (0 = none loaded).
     fun coreApi(): Int = link.coreApi
+
+    /// FoxIpc nonce of the bound :fox process (0 = not bound).
+    fun serviceInstance(): Long = link.serviceInstance ?: 0L
 
     /// Ends the :fox process (the only way to unload a Go core). Graceful:
     /// the service closes the listener before it exits.
@@ -511,4 +536,28 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         }
         return last
     }
+}
+
+/// M4.3: [FoxGuardianEngine]'s view of the real :fox link. Every call goes
+/// through [FoxCoreClient] (one request in flight, stale replies dropped by
+/// FoxLink, capability/api refusals local). TAKE results stay redacted.
+class FoxCoreClientEngineCore(private val client: FoxCoreClient) : FoxEngineCore {
+    private fun FoxCoreClient.Reply.engine() = FoxEngineReply(ok, json, error, serviceDied)
+
+    override fun ensureLoaded(): FoxEngineReply {
+        if (!client.bind()) return FoxEngineReply(false, null, client.bindError())
+        if (client.coreApi() > 0) return FoxEngineReply(true, null, null)
+        return client.load().engine()
+    }
+
+    override fun status() = client.status().engine()
+    override fun start(session: FoxSession) = client.start(session).engine()
+    override fun stop() = client.stop().engine()
+    override fun refresh(request: FoxRefreshRequest) = client.refresh(request).engine()
+    override fun credentialAckSupported() = client.credentialAckSupported()
+    override fun coreApi() = client.coreApi()
+    override fun serviceInstance() = client.serviceInstance()
+    override fun takeCredential(): FoxTakenCredential = client.takeCredential()
+    override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply = client.ackCredential(instance, gen, drop)
+    override fun sessionEnded() = client.sessionEndedByCore()
 }

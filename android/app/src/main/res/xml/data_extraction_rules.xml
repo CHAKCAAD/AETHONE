@@ -9,6 +9,9 @@
         <exclude domain="database" path="family_shield.db-shm" />
         <exclude domain="file" path="shield" />
         <exclude domain="root" path="no_backup/fox" />
+        <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
+             exception text; it never leaves the device. -->
+        <exclude domain="file" path="aethone-crash.txt" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="family_shield.db" />
@@ -16,5 +19,8 @@
         <exclude domain="database" path="family_shield.db-shm" />
         <exclude domain="file" path="shield" />
         <exclude domain="root" path="no_backup/fox" />
+        <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
+             exception text; it never leaves the device. -->
+        <exclude domain="file" path="aethone-crash.txt" />
     </device-transfer>
 </data-extraction-rules>

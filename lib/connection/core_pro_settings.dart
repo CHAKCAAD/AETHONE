@@ -53,8 +53,10 @@ String? tlsAlpsValue(TlsAlps a) => switch (a) {
 enum TorRelayMode { auto, only, off }
 
 /// Default loopback ports the Tor / Psiphon HTTP CONNECT fronts propose.
-/// The Tor front moved from 1824 to 1826 in Fox cycle 2: 1824 is Fox's
-/// fixed SOCKS port ([kFoxSocksPort]); a stored 1824 is migrated on load.
+/// The Tor front's default moved from 1824 to 1826 in Fox cycle 2 (owner
+/// decision, M4.3): 1824 is Fox's fixed SOCKS port ([kFoxSocksPort]). A
+/// stored value is NEVER rewritten on load — see [TorHttpPortOrigin] and
+/// [resolveStoredTorHttpPort] for the provenance-aware migration.
 const int kDefaultTorHttpPort = 1826;
 const int kDefaultPsiphonHttpPort = 1825;
 
@@ -64,8 +66,114 @@ const int kDefaultPsiphonHttpPort = 1825;
 const int kFoxSocksPort = 1824;
 
 /// The Tor HTTP front's pre-cycle-2 default, now Fox's port (see
-/// [kFoxSocksPort]); [CoreProSettings.fromJson] moves a stored value off it.
+/// [kFoxSocksPort]). A stored legacy value equal to it can not be told apart
+/// from a user who typed 1824, so it is kept as [TorHttpPortOrigin.legacy]
+/// and resolved at runtime (front not started + visible notice), never
+/// silently rewritten.
 const int kLegacyTorHttpPort = 1824;
+
+/// Port plan 2 (M4.3): where the stored Tor HTTP front port came from.
+/// Persisted in the pro map as `torHttpPortOrigin`; a blob without the key
+/// predates port plan 2 (any build before M4.3, or an older build that
+/// re-saved the blob after a downgrade — older `toJson` drops unknown keys).
+enum TorHttpPortOrigin {
+  /// Never edited by the user: the value FOLLOWS this build's
+  /// [kDefaultTorHttpPort] (so a default move is not a user-setting change).
+  appDefault('default'),
+
+  /// Typed by the user: kept exactly, whatever this build's default is.
+  user('user'),
+
+  /// Carried over from a pre-plan-2 blob holding the old default
+  /// [kLegacyTorHttpPort]: provenance unknown. Kept as stored; the Tor page
+  /// names the conflict and offers an explicit one-tap fix.
+  legacy('legacy');
+
+  const TorHttpPortOrigin(this.wire);
+
+  /// The persisted spelling.
+  final String wire;
+
+  static TorHttpPortOrigin? parse(Object? raw) {
+    for (final o in values) {
+      if (o.wire == raw) return o;
+    }
+    return null;
+  }
+}
+
+/// The provenance-aware load of the Tor HTTP front port (pure; the only
+/// place the 1824 → 1826 move is decided). [storedPort] is the stored value
+/// after range clamping (null = absent or not an int); [storedOrigin] the
+/// raw `torHttpPortOrigin` value (null = absent).
+///
+/// | stored origin | stored port      | result                                   |
+/// |---------------|------------------|------------------------------------------|
+/// | default       | any              | (kDefaultTorHttpPort, default)           |
+/// | user          | p                | (p, user) — never touched                |
+/// | legacy        | p                | (p, legacy) — sticky until the user acts |
+/// | absent/unknown| absent           | (kDefaultTorHttpPort, default)           |
+/// | absent/unknown| 1824 (old default)| (1824, legacy) — NOT rewritten          |
+/// | absent/unknown| any other p      | (p, user) — must have been typed         |
+///
+/// Idempotent: feeding a result back (as [TorHttpPortOrigin.wire]) returns
+/// the same pair.
+({int port, TorHttpPortOrigin origin}) resolveStoredTorHttpPort({
+  required int? storedPort,
+  required Object? storedOrigin,
+}) {
+  final origin = TorHttpPortOrigin.parse(storedOrigin);
+  switch (origin) {
+    case TorHttpPortOrigin.appDefault:
+      return (port: kDefaultTorHttpPort, origin: TorHttpPortOrigin.appDefault);
+    case TorHttpPortOrigin.user:
+    case TorHttpPortOrigin.legacy:
+      if (storedPort == null) {
+        return (
+          port: kDefaultTorHttpPort,
+          origin: TorHttpPortOrigin.appDefault,
+        );
+      }
+      return (port: storedPort, origin: origin!);
+    case null:
+      if (storedPort == null) {
+        return (
+          port: kDefaultTorHttpPort,
+          origin: TorHttpPortOrigin.appDefault,
+        );
+      }
+      if (storedPort == kLegacyTorHttpPort) {
+        return (port: storedPort, origin: TorHttpPortOrigin.legacy);
+      }
+      return (port: storedPort, origin: TorHttpPortOrigin.user);
+  }
+}
+
+/// Why a loopback HTTP front port is not passed to the core (null = it is).
+enum LocalPortIssue {
+  /// Fox's fixed SOCKS port ([kFoxSocksPort]).
+  foxReserved,
+
+  /// One of the app's other fixed engine ports (1819..1822).
+  appReserved,
+
+  /// Outside 1024..65535.
+  outOfRange,
+
+  /// Equal to the main `--http-proxy` port.
+  clashesHttpProxy,
+}
+
+/// The issue of a Tor / Psiphon HTTP front [port] next to the main HTTP
+/// proxy port [httpProxyPort] (mirrors exactly what the adapter refuses to
+/// pass: [isValidHttpProxyPort] and `!= httpProxyPort`).
+LocalPortIssue? localFrontPortIssue(int port, int httpProxyPort) {
+  if (port == kFoxSocksPort) return LocalPortIssue.foxReserved;
+  if (kReservedLocalPorts.contains(port)) return LocalPortIssue.appReserved;
+  if (port < 1024 || port > 65535) return LocalPortIssue.outOfRange;
+  if (port == httpProxyPort) return LocalPortIssue.clashesHttpProxy;
+  return null;
+}
 
 /// `host:port` for AETHER_TOR_CHECK (tor.rs proof_target).
 bool isValidHostPort(String raw) {
@@ -571,8 +679,54 @@ class CoreProSettings {
   String torCheck = ''; // env AETHER_TOR_CHECK
   bool torHttp = false; // --tor-http 127.0.0.1:<port>
   int torHttpPort = kDefaultTorHttpPort;
+
+  /// Port plan 2: where [torHttpPort] came from (see [TorHttpPortOrigin]).
+  /// The UI sets it through [setTorHttpPortByUser] / [useDefaultTorHttpPort].
+  TorHttpPortOrigin torHttpPortOrigin = TorHttpPortOrigin.appDefault;
   bool psiphonHttp = false; // --psiphon-http 127.0.0.1:<port>
   int psiphonHttpPort = kDefaultPsiphonHttpPort;
+
+  /// The user typed a Tor HTTP front port (the only path that marks it
+  /// user-chosen).
+  void setTorHttpPortByUser(int port) {
+    torHttpPort = port;
+    torHttpPortOrigin = TorHttpPortOrigin.user;
+  }
+
+  /// The user accepted this build's default (the one-tap fix of a legacy
+  /// 1824): the value follows [kDefaultTorHttpPort] again.
+  void useDefaultTorHttpPort() {
+    torHttpPort = kDefaultTorHttpPort;
+    torHttpPortOrigin = TorHttpPortOrigin.appDefault;
+  }
+
+  /// The origin as persisted. A value that no longer matches what its
+  /// origin implies (a field set directly, not through the setters) is
+  /// written as user-chosen, so a non-default value is never lost to a
+  /// later default move.
+  TorHttpPortOrigin get effectiveTorHttpPortOrigin => switch (torHttpPortOrigin) {
+    TorHttpPortOrigin.appDefault => torHttpPort == kDefaultTorHttpPort
+        ? TorHttpPortOrigin.appDefault
+        : TorHttpPortOrigin.user,
+    TorHttpPortOrigin.legacy => torHttpPort == kLegacyTorHttpPort
+        ? TorHttpPortOrigin.legacy
+        : TorHttpPortOrigin.user,
+    TorHttpPortOrigin.user => TorHttpPortOrigin.user,
+  };
+
+  /// Why the Tor HTTP front would not be passed (null = it would, when on).
+  LocalPortIssue? get torHttpPortIssue =>
+      localFrontPortIssue(torHttpPort, httpProxyPort);
+
+  /// Why the Psiphon HTTP front would not be passed (null = it would).
+  LocalPortIssue? get psiphonHttpPortIssue =>
+      localFrontPortIssue(psiphonHttpPort, httpProxyPort);
+
+  /// The Tor front is ON but parked on Fox's port: the core is not given
+  /// `--tor-http` (Fox and Tor never both bind 1824), and the Tor page and
+  /// the session log name it.
+  bool get torHttpBlockedByFox =>
+      torHttp && torHttpPortIssue == LocalPortIssue.foxReserved;
 
   /// `--tor-relays` value (null = not passed).
   String? get torRelaysValue => switch (torRelays) {
@@ -743,6 +897,7 @@ class CoreProSettings {
     'torCheck': torCheck,
     'torHttp': torHttp,
     'torHttpPort': torHttpPort,
+    'torHttpPortOrigin': effectiveTorHttpPortOrigin.wire,
     'psiphonHttp': psiphonHttp,
     'psiphonHttpPort': psiphonHttpPort,
   };
@@ -846,9 +1001,13 @@ class CoreProSettings {
     p.torCountry = str('torCountry');
     p.torCheck = str('torCheck');
     p.torHttp = b('torHttp', false);
-    p.torHttpPort = n('torHttpPort', kDefaultTorHttpPort);
-    // Fox cycle 2: 1824 (the old Tor front default) is Fox's reserved port.
-    if (p.torHttpPort == kLegacyTorHttpPort) p.torHttpPort = kDefaultTorHttpPort;
+    // Port plan 2 (M4.3): provenance-aware, never a blind rewrite of 1824.
+    final tor = resolveStoredTorHttpPort(
+      storedPort: m['torHttpPort'] is int ? n('torHttpPort', 0) : null,
+      storedOrigin: m['torHttpPortOrigin'],
+    );
+    p.torHttpPort = tor.port;
+    p.torHttpPortOrigin = tor.origin;
     p.psiphonHttp = b('psiphonHttp', false);
     p.psiphonHttpPort = n('psiphonHttpPort', kDefaultPsiphonHttpPort);
     return p;

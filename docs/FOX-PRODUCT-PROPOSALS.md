@@ -55,8 +55,8 @@ needed before release.
   to `kReservedLocalPorts` and move `kDefaultHttpProxyPort` (migrate a
   stored 1823), or use 1824 for Fox. **Decided (owner, cycle 2): 1824 for
   Fox**, `kDefaultHttpProxyPort` stays 1823, 1824 is in `kReservedLocalPorts`
-  and the Tor HTTP front default moved 1824 → 1826 (a stored 1824 is
-  migrated on load). Still open: start the Fox mode with
+  and the Tor HTTP front default moved 1824 → 1826 (M4.3 port plan 2: a
+  stored 1824 is never silently rewritten; see docs/PORT-PLAN.md). Still open: start the Fox mode with
   `tcpOnly = true` so zeptun refuses UDP with ICMP at the TUN (QUIC falls
   back at once) instead of per-flow SOCKS REP 0x07.
 - **Why.** A WARP user with the HTTP proxy on would break Fox (or the

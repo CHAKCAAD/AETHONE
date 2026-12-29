@@ -1831,7 +1831,11 @@ List<Widget> proTorSection(BuildContext context, ConnectionStore store) {
           keyId: 'tor-http-port',
           value: p.torHttpPort,
           clash: p.torHttpPort == p.httpProxyPort && p.httpProxy,
-          onChanged: (v) => b.set((c) => c.pro.torHttpPort = v),
+          // Port plan 2: a user edit is the only path that marks the port
+          // user-chosen; a legacy 1824 is never rewritten behind the user.
+          onChanged: (v) => b.set((c) => c.pro.setTorHttpPortByUser(v)),
+          defaultPort: kDefaultTorHttpPort,
+          onUseDefault: () => b.set((c) => c.pro.useDefaultTorHttpPort()),
         ),
     ]),
   ];
@@ -1852,6 +1856,9 @@ List<Widget> proPsiphonSection(BuildContext context, ConnectionStore store) {
           value: p.psiphonHttpPort,
           clash: p.psiphonHttpPort == p.httpProxyPort && p.httpProxy,
           onChanged: (v) => b.set((c) => c.pro.psiphonHttpPort = v),
+          defaultPort: kDefaultPsiphonHttpPort,
+          onUseDefault: () =>
+              b.set((c) => c.pro.psiphonHttpPort = kDefaultPsiphonHttpPort),
         ),
     ]),
   ];
@@ -1863,6 +1870,8 @@ class _HttpPortRow extends StatelessWidget {
     required this.value,
     required this.clash,
     required this.onChanged,
+    required this.defaultPort,
+    required this.onUseDefault,
   });
 
   final String keyId;
@@ -1870,11 +1879,18 @@ class _HttpPortRow extends StatelessWidget {
   final bool clash;
   final ValueChanged<int> onChanged;
 
+  /// This build's default for the front (offered when [value] is a fixed
+  /// app port, e.g. a legacy Tor front on Fox's 1824).
+  final int defaultPort;
+  final VoidCallback onUseDefault;
+
   @override
   Widget build(BuildContext context) {
     final s = _sc(context);
     final st = AppStrings.of(context);
     final bad = clash || !isValidHttpProxyPort(value);
+    final fox = value == kFoxSocksPort;
+    final reserved = kReservedLocalPorts.contains(value);
     return Directionality(
       textDirection: appContentDirection(context),
       child: Column(
@@ -1900,8 +1916,22 @@ class _HttpPortRow extends StatelessWidget {
           if (bad) ...[
             SizedBox(height: 6 * s),
             Text(
-              '${st.pro('errPort')} • ${st.pro('notSent')}',
+              fox
+                  ? '${st.pro('errPortFox')} \u2022 ${st.pro('notSent')}'
+                  : '${st.pro('errPort')} \u2022 ${st.pro('notSent')}',
+              key: ValueKey('$keyId-error'),
               style: settingsDescStyle(s).copyWith(color: AethColors.semanticError),
+            ),
+          ],
+          if (reserved && defaultPort != value) ...[
+            SizedBox(height: 6 * s),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: ValueKey('$keyId-use-default'),
+                onPressed: onUseDefault,
+                child: Text(st.proN('useDefaultPort', defaultPort)),
+              ),
             ),
           ],
         ],

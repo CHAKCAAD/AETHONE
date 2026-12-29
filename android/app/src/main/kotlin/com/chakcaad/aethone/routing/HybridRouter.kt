@@ -57,6 +57,11 @@ object HybridRouter {
     private val hits = ConcurrentHashMap<String, AtomicLong>()
     private val refused = AtomicLong()
     private val unattributed = AtomicLong()
+    /// M4.3 (docs/FOX-NETWORK.md §B3): route answers whose UDP flows are
+    /// refused because the route is the TCP-only Fox listener (empty unless
+    /// a hybrid mixes Fox with another tunnel — fox/FoxTunGate).
+    @Volatile private var foxUdpReject: Set<Int> = emptySet()
+    private val foxUdpRefused = AtomicLong()
 
     val appRoutingSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -109,6 +114,7 @@ object HybridRouter {
         appContext = context.applicationContext
         val p = HybridPolicy.build(cfg.profile, cfg.endpoints.keys.toList(), cfg.rules)
         uidPackages = mapPackages(context, p.appPackages)
+        foxUdpReject = com.chakcaad.aethone.fox.FoxTunGate.udpRejectAnswers(cfg.endpoints.values.toList())
         policy.set(p)
         lastError = null
         Log.i(
@@ -132,7 +138,10 @@ object HybridRouter {
 
     fun markLive(on: Boolean) {
         live = on
-        if (!on) policy.set(null)
+        if (!on) {
+            policy.set(null)
+            foxUdpReject = emptySet()
+        }
     }
 
     private fun mapPackages(context: Context, packages: Set<String>): Map<Int, List<String>> {
@@ -210,6 +219,13 @@ object HybridRouter {
             val out = com.chakcaad.aethone.shield.RouteGate.combine(sd, metering) {
                 if (p == null) ROUTE_DEFAULT else hybridAnswer(p, uid, name, dst)
             }
+            // M4.3: a UDP flow the policy sends to Fox (TCP-only core) is
+            // refused here -> zeptun answers ICMP port-unreachable, the app
+            // falls back to TCP at once; the other routes keep their UDP.
+            if (com.chakcaad.aethone.fox.FoxTunGate.refusesUdp(proto, out.answer, foxUdpReject)) {
+                foxUdpRefused.incrementAndGet()
+                return ROUTE_REJECT
+            }
             if (out.observe) observe(proto, src, sport, dst, dport, name, uid, out.answer)
             out.answer
         } catch (t: Throwable) {
@@ -281,12 +297,16 @@ object HybridRouter {
             "hits" to hits.mapValues { it.value.get() },
             "refused" to refused.get(),
             "unattributed" to unattributed.get(),
+            "foxUdpRefused" to foxUdpRefused.get(),
             "appRoutingSupported" to appRoutingSupported,
             "error" to lastError,
         )
     }
 
+    /// Test seam (M4.3): the Fox UDP refusal set [install] computed.
+    internal fun foxUdpRejectForTest(): Set<Int> = foxUdpReject
+
     fun resetCounters() {
-        routed.clear(); hits.clear(); refused.set(0); unattributed.set(0)
+        routed.clear(); hits.clear(); refused.set(0); unattributed.set(0); foxUdpRefused.set(0)
     }
 }

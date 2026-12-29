@@ -722,6 +722,37 @@ class AetherArguments {
     return core.nat64Exit.name.toUpperCase();
   }
 
+  /// Port plan 2 (M4.3) — the loopback front ports this session will NOT
+  /// pass although the user switched them on, each as one log line naming
+  /// why (the Tor page shows the same in the UI). Empty when nothing is
+  /// withheld. Only where the core would read the option ([proArgs] scope).
+  static List<String> proPortNotices(CoreSettings core, ProtocolId? overlay) {
+    final p = core.pro;
+    final out = <String>[];
+    String why(LocalPortIssue i) => switch (i) {
+      LocalPortIssue.foxReserved =>
+        'reserved for Fox SOCKS ($kFoxSocksPort); choose another port',
+      LocalPortIssue.appReserved => 'one of the app\'s fixed engine ports',
+      LocalPortIssue.outOfRange => 'outside 1024..65535',
+      LocalPortIssue.clashesHttpProxy => 'equal to the HTTP proxy port',
+    };
+    if (overlay != null && overlay.isTor && p.torHttp) {
+      final i = p.torHttpPortIssue;
+      if (i != null) {
+        out.add('tor-http front NOT started: 127.0.0.1:${p.torHttpPort} is '
+            '${why(i)} (origin ${p.torHttpPortOrigin.wire})');
+      }
+    }
+    if (overlay != null && overlay.isPsiphon && p.psiphonHttp) {
+      final i = p.psiphonHttpPortIssue;
+      if (i != null) {
+        out.add('psiphon-http front NOT started: 127.0.0.1:'
+            '${p.psiphonHttpPort} is ${why(i)}');
+      }
+    }
+    return out;
+  }
+
   /// Pro mode → CLI (Aether 2.5.0 cli.rs). Each flag folds only when its
   /// value differs from the core's own default, is valid, and only where
   /// the core reads it, so it can never be the reason a start is refused.
@@ -3294,6 +3325,9 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       // v4.34 — the SMART tour's variant settings (masque HTTP/2 vs HTTP/3)
       // replace the user's own for THIS attempt only.
       final effectiveCore = coreOverride ?? config.coreSettings;
+      for (final line in AetherArguments.proPortNotices(effectiveCore, overlay)) {
+        _debugLog(line);
+      }
       // v4.26 — CRITICAL ordering: everything from here to coreStart below
       // is SYNCHRONOUS (no await), so a cancel can never land between this
       // staleness check and the job spawn — a walk that goes stale after the

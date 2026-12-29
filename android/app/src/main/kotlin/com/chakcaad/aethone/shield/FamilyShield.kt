@@ -422,7 +422,10 @@ object FamilyShield {
                 d != null -> d.guard
                 port in LoopbackGuard.guardedPorts -> "own-process"
                 port == SocksAuth.Listener.LANTERN.port && com.chakcaad.aethone.LanternSidecar.authArmed -> "secret"
-                else -> null
+                // M4.3 C1: Fox 1824 — armed only while a Fox session holds the
+                // port with the core's mandatory RFC 1929 auth (FoxPortGuard);
+                // still guarded only when the foreign probe below is refused.
+                else -> com.chakcaad.aethone.fox.FoxPortGuard.guardFor(port)
             }
             // every address that listens must refuse the foreign probe
             val probes = perHost.filterValues { it == LoopbackSession.Reach.LISTENING }.keys

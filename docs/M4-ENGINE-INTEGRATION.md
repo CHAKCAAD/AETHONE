@@ -418,7 +418,7 @@ cleared by sign-out; D11 Private DNS = strict (DoT 853 is not a Mozilla-carried 
 | G-2 | zeptun early-accept turns SOCKS refusals into connect-then-reset | open; matters most for Fox (port allow-list/quota/auth) |
 | G-3 | **`dns_system_fallback` for Fox on v6-only without CLAT** | app side supports it (`FoxGuardianConfig.dnsSystemFallback`, validated by `FoxConfigRules`), **not set by any caller yet** — FoxEngine (A4) must default it to `true` (or ship a v6 DoH literal) when it builds the guardian config |
 | G-4 | Use NetworkWatch's ignored `v4`/`v6` flags | open (Dart/IAPE) |
-| G-5 | **Fox port collision with `kDefaultHttpProxyPort` 1823** | **RESOLVED**: Fox = 1824 (`FoxPorts.FOX_SOCKS` / Dart `kFoxSocksPort`, reserved in `kReservedLocalPorts`); HTTP proxy default stays 1823; Tor HTTP default 1824 → 1826 with load migration; `KT:fox/FoxPortPlanTest`, `T:core_pro_settings_test.dart` |
+| G-5 | **Fox port collision with `kDefaultHttpProxyPort` 1823** | **RESOLVED**: Fox = 1824 (`FoxPorts.FOX_SOCKS` / Dart `kFoxSocksPort`, reserved in `kReservedLocalPorts`); HTTP proxy default stays 1823; Tor HTTP default 1824 → 1826 (M4.3: provenance-aware, a stored 1824 is kept and withheld at runtime, docs/PORT-PLAN.md); `KT:fox/FoxPortPlanTest`, `T:core_pro_settings_test.dart` |
 | G-6 | UI copy for blocked IPv6 | open |
 | G-7 | v4 CIDR rules vs NAT64 forms | open (docs) |
 | H-1 (product) | **Fox mode = `tcpOnly`** | **not implemented** — there is no Dart `TransportModes.fox` yet (S7); requirement stands: `tcpOnly: true` on the mode **and** the native force next to `LanternGate.forcesTcpOnly` (`K:AethoneVpnService.kt:1139-1141`, S5) |

@@ -329,6 +329,23 @@ object FoxIpc {
         return Bound.Port(n)
     }
 
+    /// M4.3: the `ok` field of a core reply, null when the reply is absent,
+    /// not a JSON object, or `ok` is not a boolean.
+    fun coreReplyOkField(json: String?): Boolean? {
+        if (json == null || json.length > 64 * 1024) return null
+        val m = try {
+            MiniJson.parse(json, 6) as? Map<*, *>
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return m["ok"] as? Boolean
+    }
+
+    /// A core reply counts as success ONLY when it is a JSON object with
+    /// `"ok": true` — a NULL (JNI OOM path), empty, truncated or non-JSON
+    /// reply, or one whose `ok` is not literally true, is a failure.
+    fun coreReplyOk(json: String?): Boolean = coreReplyOkField(json) == true
+
     /// core status JSON (core_api 1, internal/host): {"ok":true,"state":"running","listen":"127.0.0.1:N",...}
     fun statusListening(json: String?): Boolean {
         if (json == null) return false

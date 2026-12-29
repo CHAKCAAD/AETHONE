@@ -25,6 +25,7 @@ import java.net.ServerSocket
 /// Listener plan (disjoint): 1819–1822 fixed engine SOCKS listeners
 /// (Aether/Tor/Psiphon/Lantern), 1823 default HTTP proxy (user port),
 /// 1824 Fox, 1825/1826 default Psiphon/Tor HTTP fronts (user ports).
+/// docs/PORT-PLAN.md is the inventory (every definition, file and owner).
 ///
 /// A port that is busy when Fox STARTs is refused by the core with
 /// E_CONFIG (CORE-API-2 §6 "bind failure (port in use)") — a usage-class
@@ -42,6 +43,14 @@ object FoxPorts {
     const val DART_HTTP_PROXY_DEFAULT = 1823
     const val DART_PSIPHON_HTTP_DEFAULT = 1825
     const val DART_TOR_HTTP_DEFAULT = 1826
+
+    /// The Tor HTTP front's pre-plan-2 default (Dart `kLegacyTorHttpPort`),
+    /// equal to [FOX_SOCKS]. Port plan 2 (M4.3): a stored legacy 1824 is
+    /// NEVER rewritten on load (provenance unknown); the Dart adapter
+    /// withholds `--tor-http` while it equals Fox's port, so Tor and Fox never
+    /// both bind 1824 (lib/connection/core_pro_settings.dart
+    /// resolveStoredTorHttpPort, AetherArguments.proPortNotices).
+    const val DART_TOR_HTTP_LEGACY_DEFAULT = 1824
     val USER_CONFIGURABLE_DEFAULTS: Set<Int> = setOf(DART_HTTP_PROXY_DEFAULT, DART_PSIPHON_HTTP_DEFAULT, DART_TOR_HTTP_DEFAULT)
 
     /// Ports no user-chosen local port may take (Dart `kReservedLocalPorts`).

@@ -241,7 +241,9 @@ class FoxCoreService : Service() {
         FoxNative.loadBundled(file)
         val version = FoxNative.nativeVersion()
         val api = FoxNative.nativeApiLevel()
-        FoxBundledCore.contractProblem(api, version)?.let { throw IllegalStateException(it) }
+        // M4.3: Status never blocks (also before START); it names the capabilities.
+        val caps = if (api >= FoxBundledCore.GUARDIAN_MIN_API) FoxCoreStatus.parse(FoxNative.nativeStatus())?.capabilities else null
+        FoxBundledCore.contractProblem(api, version, caps)?.let { throw IllegalStateException(it) }
         FoxNative.onContractAccepted(api)
         out.putBoolean(KEY_OK, true)
         out.putString(
@@ -250,15 +252,25 @@ class FoxCoreService : Service() {
                 linkedMapOf(
                     "version" to version, "api" to api.toLong(), "bundled" to true, "path" to file.absolutePath,
                     "abi" to (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""), "fresh_load" to fresh,
+                    "capabilities" to caps,
                 ),
             ),
         )
     }
 
-    private fun json(out: Bundle, s: String) {
-        val ok = (com.chakcaad.aethone.shield.MiniJson.parse(s) as? Map<*, *>)?.get("ok") == true
+    /// M4.3: a JNI entry point returns NULL when GetStringUTFChars fails
+    /// (jni.c, OutOfMemoryError pending) — Kotlin's `String` return type does
+    /// not check that. NULL or unparseable JSON is a failure, never success
+    /// ([FoxIpc.coreReplyOk]).
+    private fun json(out: Bundle, s: String?) {
+        val ok = FoxIpc.coreReplyOk(s)
         out.putBoolean(KEY_OK, ok)
+        if (s == null) {
+            out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: core returned no reply")
+            return
+        }
         out.putString(KEY_JSON, s)
+        if (!ok && FoxIpc.coreReplyOkField(s) == null) out.putString(KEY_ERROR, "${FoxFailurePolicy.E_IPC}: core reply unparseable")
     }
 
     private fun reply(to: Messenger, req: Message, data: Bundle) {
