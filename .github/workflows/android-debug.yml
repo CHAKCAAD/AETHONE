@@ -1040,8 +1040,10 @@ jobs:
   #      scripts/fox-r8-minify-debug.init.gradle (same ProGuard files);
   #   3. scripts/fox_r8_check.py on both: every Java_* export of the staged
   #      core and every `external fun` of FoxNative.kt is present, NATIVE and
-  #      unrenamed in classes*.dex (dexdump) and in mapping.txt. Generic over
-  #      the lock: PoC core_api 1 today, core_api 2 after the lock switch.
+  #      unrenamed in classes*.dex (dexdump) and in mapping.txt; with the
+  #      core_api 2 lock (M4.3 sync) also R6: nativeRefresh,
+  #      nativeTakeCredential and nativeAckCredential exported by the staged
+  #      core AND native/unrenamed in dex.
   # The minified x86_64 APK is handed to fox-r8-emulator (dispatch + fox_emulator).
   # ===========================================================================
   fox-r8:
@@ -1079,12 +1081,21 @@ jobs:
           flutter pub get
           python3 scripts/fox_r8_check.py --selftest
 
-      - name: Stage libfoxcore.so (arm64-v8a + x86_64, from the lock, hash-checked)
+      # M4.3 sync: the SAME attested gate as the APK job (sha256 + size + ELF +
+      # gh attestation verify), so the R8 check runs on the pinned API2 core
+      # (0.2.0-guardian.1, core_api 2 rev 2.1) and needs the token for gh.
+      - name: Stage libfoxcore.so (arm64-v8a + x86_64, from the lock, attested gate)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh
+          gh --version | head -1
+          bash scripts/stage-fox-core.sh --print-lock
+          FOX_STAGE_SELFTEST=1 bash scripts/stage-fox-core.sh | tail -1
           bash scripts/stage-fox-core.sh arm64-v8a x86_64
-          grep -E '^(version|core_api)=' android/fox-core.lock || true
+          LOCKF=android/fox-core.lock; [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && LOCKF=android/fox-core.ci-artifact.lock
+          echo "FOX_LOCKF=$LOCKF" >> "$GITHUB_ENV"
+          grep -E '^(mode|version|core_api|capabilities)=' "$LOCKF"
           find android/app/src/main/jniLibs -type f -printf '%p  %s bytes\n' | sort
 
       - name: Build RELEASE (arm64-v8a, R8 per Flutter release defaults)
@@ -1124,10 +1135,14 @@ jobs:
             for f in "$d"/classes*.dex; do "$DD" "$f"; done > "r8/$name-dexdump.txt" 2>/dev/null
             [ -s "$map" ] && row "$name/R0" PASS "R8 ran (mapping.txt $(wc -l < "$map") lines)" || row "$name/R0" FAIL "no R8 mapping.txt: minify is OFF for this variant"
             unzip -l "$apk" "lib/$abi/libfoxcore.so" | grep -q libfoxcore.so && row "$name/L0" PASS "lib/$abi/libfoxcore.so packaged" || row "$name/L0" FAIL "lib/$abi/libfoxcore.so missing"
-            want="$(awk -v a="$abi" '$1==a {print $2}' android/fox-core.lock)"
+            want="$(awk -v a="$abi" '$1==a && NF==4 {print $2}' "${FOX_LOCKF:-android/fox-core.lock}")"
             got="$(unzip -p "$apk" "lib/$abi/libfoxcore.so" | sha256sum | cut -d' ' -f1)"
             [ -n "$want" ] && [ "$got" = "$want" ] && row "$name/L1" PASS "packaged core sha256 = lock ($abi)" || row "$name/L1" FAIL "core sha256 $got != lock '$want'"
             args=(--label "$name/" --dexdump "r8/$name-dexdump.txt" --source "$SRC" --so "android/app/src/main/jniLibs/$abi/libfoxcore.so")
+            # core_api 2 lock: the api-2 / rev 2.1 natives must be exported AND kept (R6)
+            if grep -qx 'core_api=2' "${FOX_LOCKF:-android/fox-core.lock}"; then
+              for m in nativeRefresh nativeTakeCredential nativeAckCredential; do args+=(--require-export "$m"); done
+            else row "$name/R6" FAIL "lock is not core_api 2 — the integrated branch must pin the API2 core"; fi
             [ -s "$map" ] && args+=(--mapping "$map")
             python3 scripts/fox_r8_check.py "${args[@]}" | tee -a r8/report.txt
             [ "${PIPESTATUS[0]}" = 0 ] || fail=1

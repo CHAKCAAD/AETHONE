@@ -148,7 +148,7 @@ def mapping_rows(text: str, owner: str):
 
 
 # ------------------------------------------------------------------- decide
-def check(dex_text, sources, so_symbols, mapping_text, owner):
+def check(dex_text, sources, so_symbols, mapping_text, owner, required=()):
     rows = []
     def row(k, ok, msg):
         rows.append((k, "PASS" if ok is True else ("INFO" if ok is None else "FAIL"), msg))
@@ -169,6 +169,17 @@ def check(dex_text, sources, so_symbols, mapping_text, owner):
         absent = [n for n in ext if n not in {m for c, m in jni if c == owner}]
         if absent:
             row("I1", None, f"{so_name}: declared in Kotlin, not exported by this core (lazy JNI, api-guarded): {absent}")
+    # M4.3 integration: the methods the PINNED core must provide (core_api 2
+    # rev 2.1: nativeRefresh, nativeTakeCredential, nativeAckCredential) are
+    # exported by EVERY staged .so AND native + unrenamed in dex. Guards
+    # against a lock that silently pins an older core and against R8
+    # dropping an api-2 native that no code path calls yet.
+    if required:
+        miss_so = sorted({f"{n}@{so}" for so, syms in so_symbols for n in required
+                          if (owner, n) not in {jni_demangle(x) for x in syms if x.startswith("Java_")}})
+        miss_dex = [n for n in required if methods.get(n) is not True]
+        row("R6", bool(so_symbols) and not miss_so and not miss_dex,
+            f"required core natives {list(required)}: missing in .so exports: {miss_so or ('none' if so_symbols else 'NO .so given')}; missing/non-native in dex: {miss_dex or 'none'}")
     if mapping_text is not None:
         target, mm = mapping_rows(mapping_text, owner)
         bad = {k: v for k, v in mm.items() if k in ext and v != k}
@@ -227,6 +238,12 @@ Class #1            -
     expect([s for k, s, _ in other if k == "R4"] == ["FAIL"], "export naming another class -> R4 FAIL")
     rmap = check(dump, src, [], "com.chakcaad.aethone.fox.FoxNative -> com.chakcaad.aethone.fox.FoxNative:\n    java.lang.String nativeVersion() -> a\n", DEFAULT_CLASS)
     expect([s for k, s, _ in rmap if k == "R5"] == ["FAIL"], "mapping renames a native -> R5 FAIL")
+    req = check(dump, src, [("x.so", ["Java_com_chakcaad_aethone_fox_FoxNative_nativeVersion", "Java_com_chakcaad_aethone_fox_FoxNative_nativeStart"])], None, DEFAULT_CLASS, required=("nativeStart",))
+    expect([s for k, s, _ in req if k == "R6"] == ["PASS"], "required native exported + kept -> R6 PASS")
+    noexp = check(dump, src, [("x.so", ["Java_com_chakcaad_aethone_fox_FoxNative_nativeVersion"])], None, DEFAULT_CLASS, required=("nativeStart",))
+    expect([s for k, s, _ in noexp if k == "R6"] == ["FAIL"], "required native not exported by the core (older core pinned) -> R6 FAIL")
+    nodex = check(dump, src, [("x.so", ["Java_com_chakcaad_aethone_fox_FoxNative_nativeAckCredential"])], None, DEFAULT_CLASS, required=("nativeAckCredential",))
+    expect([s for k, s, _ in nodex if k == "R6"] == ["FAIL"], "required native removed by R8 -> R6 FAIL")
     print(f"SELFTEST: {'PASS' if fails == 0 else 'FAIL'} ({fails} failed)")
     return 0 if fails == 0 else 1
 
@@ -236,6 +253,7 @@ def main():
     ap.add_argument("--dexdump"); ap.add_argument("--source"); ap.add_argument("--mapping")
     ap.add_argument("--so", action="append", default=[]); ap.add_argument("--class", dest="owner", default=DEFAULT_CLASS)
     ap.add_argument("--label", default="")
+    ap.add_argument("--require-export", dest="required", action="append", default=[])
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -247,7 +265,7 @@ def main():
         with open(p, "rb") as f:
             so_symbols.append((p, elf_dynsym_names(f.read())))
     mapping = open(a.mapping, encoding="utf-8", errors="replace").read() if a.mapping else None
-    rows = check(open(a.dexdump, encoding="utf-8", errors="replace").read(), open(a.source, encoding="utf-8").read(), so_symbols, mapping, a.owner)
+    rows = check(open(a.dexdump, encoding="utf-8", errors="replace").read(), open(a.source, encoding="utf-8").read(), so_symbols, mapping, a.owner, tuple(a.required))
     fail = False
     for k, s, msg in rows:
         print(f"{a.label}{k} | {s} | {msg}")

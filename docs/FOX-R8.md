@@ -24,9 +24,10 @@ Source of truth: `AETHONE-fox-core` `cmd/libfoxcore/jni.c` (read at `2ebf39d`) a
 * **No callbacks from native into Java/Kotlin**: `jni.c` and the Go sources contain no
   `FindClass`, `GetMethodID`, `GetStaticMethodID` or `Call*Method`. The only JNI
   calls are `NewStringUTF`, `GetStringUTFChars`, `ReleaseStringUTFChars`.
-* Measured exports: PoC `0.1.0-poc` (the current lock, x86_64 and armeabi-v7a
-  release assets) exports the five api-1 symbols; a host build of `2ebf39d`
-  exports all eight. `scripts/fox_r8_check.py` reads them from the ELF `.dynsym`.
+* Measured exports: PoC `0.1.0-poc` exported the five api-1 symbols; the
+  pinned `0.2.0-guardian.1` (M4.3 sync lock, all three ABIs, attested release
+  assets) exports all eight, incl. `nativeRefresh`, `nativeTakeCredential` and
+  `nativeAckCredential`. `scripts/fox_r8_check.py` reads them from the ELF `.dynsym`.
 * Other by-name references: `FoxCoreService` (manifest, `:fox`) and the debug-only
   `FoxPocReceiver` are manifest components, kept by AAPT2's generated rules; the
   `ComponentName` in `FoxCoreClient` uses `FoxCoreService::class.java.name`, which
@@ -77,7 +78,11 @@ an R8 `mapping.txt` exists).
      export of the staged core resolves · `R4` exports name only `FoxNative` ·
      `R5` mapping maps class + natives to themselves · `I1` info: natives the core
      does not export (api-1 PoC; lazily resolved, guarded by `FoxNative`).
-     Generic over the lock (PoC today, core_api 2 after the lock switch).
+     Generic over the lock. M4.3 sync: the job stages through the attested gate
+     (`stage-fox-core.sh`, `GH_TOKEN`), reads the mode's lock, and with a
+     `core_api=2` lock adds `R6`: `nativeRefresh`, `nativeTakeCredential`,
+     `nativeAckCredential` exported by every staged core AND native/unrenamed
+     in dex (`--require-export`); a non-api-2 lock is a FAIL.
 * Job **`fox-r8-emulator`** (dispatch with `fox_emulator=true`): installs the
   minified x86_64 APK, loads `libfoxcore.so` in `:fox` and calls `nativeVersion`,
   `nativeApiLevel`, `nativeStatus`, `nativeStart`, `nativeStop` through the
@@ -85,7 +90,8 @@ an R8 `mapping.txt` exists).
   1824 Shield rows of `docs/FOX-SHIELD.md` (`scripts/fox-r8-emulator.sh`).
 
 `python3 scripts/fox_r8_check.py --selftest` covers the parser and every FAIL path
-(renamed class, removed native, export naming another class, renamed mapping).
+(renamed class, removed native, export naming another class, renamed mapping,
+required native missing from the core or from dex).
 
 ## 5. CI evidence
 
