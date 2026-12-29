@@ -73,6 +73,23 @@ object FoxTunGate {
     fun refusesUdp(proto: Int, answer: Int, rejectAnswers: Set<Int>): Boolean =
         proto == PROTO_UDP && rejectAnswers.isNotEmpty() && answer in rejectAnswers
 
+    /// M4.4: zeptun's RFC 1929 credentials come from the Fox session when
+    /// the tunnel is a single tunnel to Fox (hybrids never contain Fox in
+    /// this cycle: zeptun shares one handshake setting across its route
+    /// servers, and Fox's per-session secret must not reach another listener).
+    fun usesFoxCredentials(port: Int, endpoints: Collection<String>): Boolean =
+        endpoints.isEmpty() && port == FOX_PORT
+
+    /// The credentials zeptun presents: the live Fox session's for a Fox
+    /// tunnel (null when no session runs → the core refuses every flow,
+    /// never the Shield secret), else the Shield gate's, unchanged.
+    fun socksCredentials(
+        foxTunnel: Boolean,
+        fox: Pair<String, String>?,
+        gate: com.chakcaad.aethone.shield.SocksAuth.Credentials?,
+    ): com.chakcaad.aethone.shield.SocksAuth.Credentials? =
+        if (foxTunnel) fox?.let { com.chakcaad.aethone.shield.SocksAuth.Credentials(it.first, it.second) } else gate
+
     /// What the tunnel says it carries, for diagnostics/state ("udp" field):
     /// "off" (zeptun-wide), "fox-routes-off" (per-flow), "unchanged".
     fun udpMode(port: Int, endpoints: List<String>): String = when {
