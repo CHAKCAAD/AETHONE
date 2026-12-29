@@ -38,9 +38,12 @@ class FoxEngineOwner private constructor(private val app: Context) {
 
     /// INSTRUMENTATION ONLY (debuggable builds): the guardian options point
     /// at a loopback mock — Guardian endpoint/server, a dead loopback DoH,
-    /// no system DNS fallback and a synthetic head-start access token, so the
-    /// core never needs FxA. A release build refuses to set it.
-    class TestUpstream(val endpoint: String, val server: String, val accessToken: String, val dns: List<String>, val startTimeoutMs: Int = 20_000, val connectTimeoutMs: Int = 5_000) {
+    /// no system DNS fallback and, when [accessToken] is set, a synthetic
+    /// head-start access token so the core never needs FxA. M4.5: null =
+    /// no head start — the core asks FxA first, which only a HARNESS core
+    /// (capability test_harness, loopback fake Mozilla) can answer. A release
+    /// build refuses to set it.
+    class TestUpstream(val endpoint: String, val server: String, val accessToken: String?, val dns: List<String>, val startTimeoutMs: Int = 20_000, val connectTimeoutMs: Int = 5_000) {
         override fun toString() = "TestUpstream(endpoint=$endpoint, server=$server, access=<redacted>)"
     }
 
@@ -88,7 +91,7 @@ class FoxEngineOwner private constructor(private val app: Context) {
             FoxGuardianEngine(core, vaultOpen(), { cred, ack ->
                 val r = cred as? FoxCredential.Refresh ?: error("test upstream needs a refresh credential")
                 FoxGuardianConfig(
-                    FoxCredential.Refresh(r.refreshToken, t.accessToken, System.currentTimeMillis() / 1000 + 3600),
+                    if (t.accessToken == null) FoxCredential.Refresh(r.refreshToken) else FoxCredential.Refresh(r.refreshToken, t.accessToken, System.currentTimeMillis() / 1000 + 3600),
                     endpoint = t.endpoint, server = t.server, dns = t.dns, dnsSystemFallback = false,
                     startTimeoutMs = t.startTimeoutMs, connectTimeoutMs = t.connectTimeoutMs, credentialAck = ack,
                 )

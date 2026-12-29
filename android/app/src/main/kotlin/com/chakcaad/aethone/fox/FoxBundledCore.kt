@@ -46,6 +46,14 @@ object FoxBundledCore {
     /// `capabilities=`. A library without them is not the pinned one.
     val REQUIRED_CAPABILITIES: Set<String> = setOf(FoxCoreStatus.CAP_CREDENTIAL_ACK)
 
+    /// M4.5: a TEST build of the core (AETHONE-fox-core `-tags foxharness`,
+    /// docs/HARNESS-M4.5.md) reports this capability: its control plane and
+    /// upstream trust point at a loopback fake Mozilla. Accepted ONLY when the
+    /// caller says this is a debuggable build (the emulator rows); a release
+    /// build refuses it at load ([contractProblem]), on top of the packaging
+    /// gate that only lets a harness core into the dispatch-only emulator job.
+    const val CAP_TEST_HARNESS = "test_harness"
+
     /// Whether a NON-debuggable (release) build may turn Fox on.
     ///
     /// FALSE on purpose: the pinned core 0.2.0-guardian.1 is an EXPERIMENTAL
@@ -78,12 +86,13 @@ object FoxBundledCore {
     /// ([capabilities] = the `capabilities` of its first Status; null = the
     /// Status could not be read). Anything else means a wrong library was
     /// loaded — in particular the core_api-1 PoC (0.1.0-poc) is refused.
-    fun contractProblem(api: Int, version: String?, capabilities: Collection<String>?): String? = when {
+    fun contractProblem(api: Int, version: String?, capabilities: Collection<String>?, allowHarness: Boolean = false): String? = when {
         api !in SUPPORTED_CORE_APIS -> "${FoxFailurePolicy.E_API}: core_api $api not in supported ${SUPPORTED_CORE_APIS.sorted()}"
         api != EXPECTED_CORE_API -> "${FoxFailurePolicy.E_API}: core_api $api != pinned $EXPECTED_CORE_API"
         version != EXPECTED_VERSION -> "${FoxFailurePolicy.E_API}: core version $version != expected $EXPECTED_VERSION"
         capabilities == null -> "${FoxFailurePolicy.E_API}: core status unreadable (capabilities unknown)"
         !capabilities.containsAll(REQUIRED_CAPABILITIES) -> "${FoxFailurePolicy.E_API}: core lacks capabilities ${(REQUIRED_CAPABILITIES - capabilities.toSet()).sorted()}"
+        CAP_TEST_HARNESS in capabilities && !allowHarness -> "${FoxFailurePolicy.E_API}: a test-harness core (capability $CAP_TEST_HARNESS) is refused in a non-debuggable build"
         else -> null
     }
 

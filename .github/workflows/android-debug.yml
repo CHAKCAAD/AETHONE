@@ -1019,8 +1019,8 @@ jobs:
           adb shell svc wifi enable >/dev/null 2>&1 || true
           adb logcat -d -s AethoneFox:* AndroidRuntime:E DEBUG:* > emu-evidence/logcat-fox.txt 2>/dev/null || true
           if grep -E 'ITEST-(refresh|access)-[0-9]{4}' emu-evidence/logcat-fox.txt emu-evidence/instr-*.txt >/dev/null 2>&1; then row F4 FAIL "a synthetic token appears in logcat/instrumentation output"; else row F4 PASS "no synthetic token in logcat (AethoneFox) or instrumentation output"; fi
-          echo "F5 | NOT TESTED | successful guardian session, FxA rotation, TAKE/ACK of a rotated token, rotation deferral + renew on device: need a trusted-TLS Guardian + MASQUE proxy mock on the emulator (covered by JVM FoxGuardianEngineTest MOCK and core harness only)" | tee -a "$EV"
-          echo "F7 | NOT TESTED | Fox TUN on the emulator (startVpn 1824 TCP-only through zeptun): the fox-emulator APK carries no x86_64 zeptun; covered by JVM FoxEngineAdapterTest/FoxTunGateTest + Robolectric FoxEngineOwnerRobolectricTest + Flutter fox_engine_wiring_test (mocked channels)" | tee -a "$EV"
+          echo "F5 | SEE fox-harness-emulator | M4.5: the success path runs in the fox-harness-emulator job (TEST core build + loopback fake Mozilla); this job keeps the attested release core" | tee -a "$EV"
+          echo "F7 | SEE fox-harness-emulator | M4.5: zeptun x86_64 is built (frozen pins) in the fox-harness-emulator job, which runs the Fox TUN + data-plane rows" | tee -a "$EV"
           {
             echo "### Fox emulator (x86_64, API $(adb shell getprop ro.build.version.sdk | tr -d '\r'))"
             echo '```'; cat "$EV"; echo '```'
@@ -1035,6 +1035,329 @@ jobs:
           name: fox-emulator-evidence
           path: |
             emu-evidence/
+            emulator-boot.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  # ===========================================================================
+  # M4.5 — fox-harness-emulator (dispatch-only: inputs.fox_emulator == true).
+  # F5 (successful guardian session, FxA rotation, TAKE -> vault PENDING ->
+  # COMMIT -> ACK, renew, Start/Stop, :fox kill mid-session and between
+  # rotation and ACK, app restart) + F7 (the Fox TUN on the x86_64 emulator:
+  # zeptun x86_64 built here at the frozen pins) + the data plane (shell TCP
+  # -> TUN -> 1824 -> core -> fake proxy; UDP refused; nothing outside).
+  #
+  # The core in THIS job's APK is a TEST build: AETHONE-fox-core branch
+  # m4.5-harness @ FOX_HARNESS_SHA (only NEW files on top of the attested
+  # source 2ebf39d — checked below), build tag foxharness: its control plane
+  # dials ONLY 127.0.0.1:18443 and its upstream TLS trusts ONLY a CA generated
+  # in this job (no CA key is kept). The fake Mozilla (cmd/fakemozilla) runs on
+  # the emulator's loopback. The airplane barrier stays on. The harness APK is
+  # never uploaded; FOX_CORE_LOCK_MODE=harness is debug-only (Gradle refuses
+  # release/profile) and the app refuses capability test_harness in a
+  # non-debuggable build.
+  # ===========================================================================
+  fox-harness-emulator:
+    name: "Fox harness emulator — F5 success path + F7 TUN + data plane (x86_64, loopback fake Mozilla)"
+    if: github.event_name == 'workflow_dispatch' && inputs.fox_emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      SDK_ROOT: /usr/local/lib/android/sdk
+      EMU_VERSION: "37.3.10"
+      EMU_BUILD: "16970787"
+      EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
+      SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
+      PKG: com.chakcaad.aethone.da
+      FOX_HARNESS_REPO: https://github.com/CHAKCAAD/AETHONE-fox-core.git
+      FOX_HARNESS_SHA: 7c3259a2e1988f9ed203d2fb961b5805a57383e8   # m4.5-harness (test-only files on 2ebf39d)
+      FOX_HARNESS_BASE: 2ebf39d65e3ea5a724ba1bde4d78ccfa484f7ef4  # attested source of v0.2.0-guardian.1
+      FOX_HARNESS_GO: "1.27.2"                                    # fox-core release-core.yml GO_VERSION
+      ZIG_PREFIX: ${{ github.workspace }}/.tools/zig
+    steps:
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK (Temurin, same pin as the APK job)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+          cache: gradle
+
+      - name: Install Flutter (exact pin)
+        uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Go toolchain (fox-core's pin)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.FOX_HARNESS_GO }}
+          cache: false
+
+      - name: Install Android NDK (exact pin r26d)
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Toolchain pins (fail-closed) + Zig 0.16.0 (sha256)
+        env:
+          NDK_INSTALLED_FULL: ${{ steps.ndk.outputs.ndk-full-version }}
+        run: |
+          set -euo pipefail
+          [ "${NDK_INSTALLED_FULL}" = "${NDK_PKG_REVISION}" ] || { echo "::error::NDK ${NDK_INSTALLED_FULL} != ${NDK_PKG_REVISION}"; exit 1; }
+          go env -w GOTOOLCHAIN=local
+          go version | grep -q "go${FOX_HARNESS_GO} " || { echo "::error::go $(go version) != ${FOX_HARNESS_GO}"; exit 1; }
+          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl -fsSL --retry 3 "$url" -o /tmp/zig.tar.xz
+          echo "${ZIG_SHA256_X86_64}  /tmp/zig.tar.xz" | sha256sum -c -
+          rm -rf "$ZIG_PREFIX" && mkdir -p "$ZIG_PREFIX"
+          tar -xJf /tmp/zig.tar.xz -C "$ZIG_PREFIX" --strip-components=1
+          "$ZIG_PREFIX/zig" version
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          flutter pub get
+
+      - name: Harness core source — only NEW test files on the attested source commit
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none "$FOX_HARNESS_REPO" "$RUNNER_TEMP/foxcore"
+          cd "$RUNNER_TEMP/foxcore"
+          git checkout -q "$FOX_HARNESS_SHA"
+          [ "$(git rev-parse HEAD)" = "$FOX_HARNESS_SHA" ] || { echo "::error::harness pin mismatch"; exit 1; }
+          git merge-base --is-ancestor "$FOX_HARNESS_BASE" HEAD || { echo "::error::harness is not based on the attested source"; exit 1; }
+          changed="$(git diff --diff-filter=MDRT --name-only "$FOX_HARNESS_BASE" HEAD)"
+          [ -z "$changed" ] || { echo "::error::harness MODIFIES release files: $changed"; exit 1; }
+          echo "harness adds (test-only):"; git diff --diff-filter=A --name-only "$FOX_HARNESS_BASE" HEAD | sed 's/^/  + /'
+          # release graph: no tag -> no internal/harness; with the tag -> linked
+          if go list -deps ./cmd/libfoxcore | grep -q internal/harness; then echo "::error::release build links internal/harness"; exit 1; fi
+          go list -tags foxharness -deps ./cmd/libfoxcore | grep -q internal/harness
+          echo "release graph clean (internal/harness only with -tags foxharness)"
+
+      - name: Go layer — harness end-to-end against fakemozilla (loopback) + release-graph test
+        working-directory: ${{ runner.temp }}/foxcore
+        run: |
+          set -euo pipefail
+          go vet ./internal/harness ./internal/fakemozilla ./cmd/fakemozilla
+          go test -count=1 -v ./internal/harness/ 2>&1 | tee "$RUNNER_TEMP/go-harness.txt" | grep -E '^(=== RUN|--- |PASS|FAIL|ok)' || true
+          grep -q '^ok' "$RUNNER_TEMP/go-harness.txt" || { echo "::error::Go harness tests failed"; tail -40 "$RUNNER_TEMP/go-harness.txt"; exit 1; }
+
+      - name: Build the harness core (x86_64) + fakemozilla + a per-run test CA
+        working-directory: ${{ runner.temp }}/foxcore
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/fakemozilla -gen "$RUNNER_TEMP/fm"
+          ls -la "$RUNNER_TEMP/fm"
+          bash scripts/build-harness-android.sh x86_64 "$RUNNER_TEMP/fm/ca.pem" 127.0.0.1:18443 0.2.0-guardian.1
+          cp dist-harness/x86_64/libfoxcore.so "$RUNNER_TEMP/libfoxcore-harness.so"
+          cp dist-harness/x86_64/fakemozilla "$RUNNER_TEMP/fakemozilla"
+          file "$RUNNER_TEMP/fakemozilla" || true
+
+      - name: Build zeptun x86_64 (frozen pins, zeptun stage only — F7)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ZIG: ${{ env.ZIG_PREFIX }}/zig
+        run: |
+          set -euo pipefail
+          bash scripts/fox-emu-zeptun.sh x86_64 "$RUNNER_TEMP/srccache" "$RUNNER_TEMP/zeptun-x86_64" | tee "$RUNNER_TEMP/zeptun-build.txt"
+
+      - name: Stage jniLibs (harness core + zeptun x86_64) + the release core for the negative marker check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # the RELEASE x86_64 core through the normal gate, kept aside: it must NOT carry the harness marker
+          bash scripts/stage-fox-core.sh x86_64
+          cp android/app/src/main/jniLibs/x86_64/libfoxcore.so "$RUNNER_TEMP/libfoxcore-release.so"
+          if grep -aq test_harness "$RUNNER_TEMP/libfoxcore-release.so"; then echo "::error::the release core carries the harness marker"; exit 1; fi
+          grep -aq test_harness "$RUNNER_TEMP/libfoxcore-harness.so" || { echo "::error::harness marker missing"; exit 1; }
+          rm -rf android/app/src/main/jniLibs && mkdir -p android/app/src/main/jniLibs/x86_64
+          cp "$RUNNER_TEMP/libfoxcore-harness.so" android/app/src/main/jniLibs/x86_64/libfoxcore.so
+          cp "$RUNNER_TEMP/zeptun-x86_64/libzeptun-jni.so" android/app/src/main/jniLibs/x86_64/libzeptun-jni.so
+          H="$(sha256sum "$RUNNER_TEMP/libfoxcore-harness.so" | cut -d' ' -f1)"; S="$(stat -c%s "$RUNNER_TEMP/libfoxcore-harness.so")"
+          R="$(sha256sum "$RUNNER_TEMP/libfoxcore-release.so" | cut -d' ' -f1)"
+          [ "$H" != "$R" ] || { echo "::error::harness == release bytes?"; exit 1; }
+          printf 'lock_format=2\nmode=harness-test-only\nsource_commit=%s\nx86_64 %s %s harness://%s\n' "$FOX_HARNESS_SHA" "$H" "$S" "$FOX_HARNESS_SHA" > "$RUNNER_TEMP/fox-core.harness.lock"
+          echo "FOX_HARNESS_LOCK=$RUNNER_TEMP/fox-core.harness.lock" >> "$GITHUB_ENV"
+          echo "HARNESS_SHA256=$H" >> "$GITHUB_ENV"
+          echo "harness core x86_64: $H ($S B); release core x86_64: $R"
+          ls -la android/app/src/main/jniLibs/x86_64/
+
+      - name: Build the .da x86_64 debug APK (harness) + androidTest APK
+        env:
+          ORG_GRADLE_PROJECT_aethoneDaSuffix: ".da"
+          FOX_CORE_LOCK_MODE: harness
+        run: |
+          set -euo pipefail
+          mkdir -p hemu
+          bash scripts/ci_gradle_resilience.sh run -- flutter build apk --debug --target-platform android-x64 --dart-define=AHRE_PRODUCTION=true
+          cp build/app/outputs/flutter-apk/app-debug.apk hemu/app-harness.apk
+          (cd android && bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- ./gradlew --no-daemon :app:assembleDebugAndroidTest -Ptarget-platform=android-x64)
+          TEST_APK="$(find build/app android/app/build -name '*androidTest*.apk' 2>/dev/null | head -1 || true)"
+          [ -n "$TEST_APK" ] || { echo "::error::androidTest APK not found"; exit 1; }
+          cp "$TEST_APK" hemu/app-androidTest.apk
+          unzip -Z1 hemu/app-harness.apk | grep -E '^lib/' | tee hemu/apk-libs.txt
+          unzip -p hemu/app-harness.apk lib/x86_64/libfoxcore.so | sha256sum | grep -q "$HARNESS_SHA256" || { echo "::error::APK core != harness bytes"; exit 1; }
+          grep -q 'lib/x86_64/libzeptun-jni.so' hemu/apk-libs.txt || { echo "::error::no x86_64 zeptun in the APK"; exit 1; }
+          if unzip -Z1 hemu/app-androidTest.apk | grep -q libfoxcore; then echo "::error::the androidTest APK carries a Fox core"; exit 1; fi
+
+      - name: Verify KVM (udev fix)
+        run: |
+          set -euo pipefail
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sleep 2
+          fi
+          [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "::error::/dev/kvm not accessible"; exit 1; }
+
+      - name: Install pinned emulator 37.3.10 + 16 KB x86_64 image (sha1-verified)
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "emulator" "platform-tools" "${SYSIMG_PKG}" | tail -3
+          EMU_ZIP="emulator-linux_x64-${EMU_BUILD}.zip"
+          for i in 1 2 3; do curl -fsSL --retry 3 -o "/tmp/$EMU_ZIP" "https://dl.google.com/android/repository/$EMU_ZIP" && break; sleep 20; done
+          echo "${EMU_SHA1}  /tmp/$EMU_ZIP" | sha1sum -c -
+          rm -rf "$SDK_ROOT/emulator.pinned" && mkdir -p "$SDK_ROOT/emulator.pinned"
+          unzip -q "/tmp/$EMU_ZIP" -d "$SDK_ROOT/emulator.pinned"
+          if [ -f "$SDK_ROOT/emulator/package.xml" ]; then cp "$SDK_ROOT/emulator/package.xml" "$SDK_ROOT/emulator.pinned/emulator/"; fi
+          rm -rf "$SDK_ROOT/emulator" && mv "$SDK_ROOT/emulator.pinned/emulator" "$SDK_ROOT/emulator"
+          if ! ldconfig -p 2>/dev/null | grep -q "libpulse.so.0"; then sudo apt-get update -qq >/dev/null 2>&1 || true; sudo apt-get install -y -qq libpulse0 >/dev/null 2>&1; fi
+          "$SDK_ROOT/emulator/emulator" -version | grep -q "${EMU_VERSION//./\\.}" || { echo "::error::emulator version drift"; exit 1; }
+
+      - name: Create AVD and boot
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+        run: |
+          set -euo pipefail
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$SDK_ROOT/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n aethone-foxh -k "${SYSIMG_PKG}"
+          adb start-server
+          emulator -avd aethone-foxh -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -accel on -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator-boot.log 2>&1 &
+          echo $! > emulator.pid
+          booted=0; i=0
+          while [ "$i" -lt 90 ]; do
+            b="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            [ "$b" = "1" ] && { booted=1; break; }
+            kill -0 "$(cat emulator.pid)" 2>/dev/null || { echo "::error::emulator exited"; tail -60 emulator-boot.log; exit 1; }
+            i=$((i + 1)); sleep 10
+          done
+          [ "$booted" -eq 1 ] || { echo "::error::emulator did not boot"; exit 1; }
+          adb shell settings put global package_verifier_enable 0 || true
+          echo "booted ~$((i * 10))s; sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+
+      - name: F5 / F7 / data-plane rows (harness core, loopback fake Mozilla, airplane barrier)
+        timeout-minutes: 45
+        run: |
+          set +e
+          set -u
+          export PATH="$SDK_ROOT/platform-tools:$PATH"
+          mkdir -p hemu-evidence; EV=hemu-evidence/report.txt; : > "$EV"
+          fail=0
+          row() { echo "$1 | $2 | $3" | tee -a "$EV"; [ "$2" = PASS ] || [ "$2" = PARTIAL ] || fail=1; }
+          echo "run_id=${GITHUB_RUN_ID} sha=${GITHUB_SHA} harness_core=${FOX_HARNESS_SHA} sha256=${HARNESS_SHA256} (TEST build, capability test_harness)" | tee -a "$EV"
+          out="$(adb install hemu/app-harness.apk 2>&1)"; echo "$out" | grep -q Success && row H0 PASS "harness APK installed" || row H0 FAIL "install: $out"
+          out="$(adb install -r hemu/app-androidTest.apk 2>&1)"; echo "$out" | grep -q Success || row H0b FAIL "test APK: $out"
+          RUNNER="$(adb shell pm list instrumentation | tr -d '\r' | grep "target=${PKG})" | head -1 | sed -E 's/^instrumentation:([^ ]+) .*/\1/')"
+          adb shell appops set "$PKG" ACTIVATE_VPN allow
+          adb shell cmd deviceidle whitelist "+$PKG" >/dev/null 2>&1 || true
+          # the fake Mozilla on the emulator's loopback (shell uid); leaf cert + key only (no CA key exists)
+          adb shell mkdir -p /data/local/tmp/fm
+          adb push "$RUNNER_TEMP/fakemozilla" /data/local/tmp/fakemozilla >/dev/null
+          adb push "$RUNNER_TEMP/fm/leaf.pem" /data/local/tmp/fm/leaf.pem >/dev/null
+          adb push "$RUNNER_TEMP/fm/leaf.key" /data/local/tmp/fm/leaf.key >/dev/null
+          adb push scripts/fox-dp.sh /data/local/tmp/foxdp.sh >/dev/null
+          adb shell chmod 755 /data/local/tmp/fakemozilla /data/local/tmp/foxdp.sh
+          adb shell "cd /data/local/tmp && (setsid ./fakemozilla -certs /data/local/tmp/fm > /data/local/tmp/fm.log 2>&1 < /dev/null &)"
+          sleep 3
+          ctl() { adb shell "printf '$1 $2 HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | toybox nc -w 5 127.0.0.1 18445" | tr -d '\r'; }
+          h="$(ctl GET /health)"; echo "$h" | tail -1
+          echo "$h" | grep -q '"ok":true' && row H1 PASS "fakemozilla up on the emulator loopback (cp 127.0.0.1:18443, proxy :18444, ctl :18445)" || row H1 FAIL "fakemozilla not reachable: $(adb shell cat /data/local/tmp/fm.log | tail -5 | tr '\n' ' ')"
+          # the airplane barrier (unchanged recipe)
+          adb shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || adb shell settings put global airplane_mode_on 1
+          adb shell svc wifi disable >/dev/null 2>&1 || true
+          adb shell svc data disable >/dev/null 2>&1 || true
+          sleep 8
+          nb=1
+          for ip in 1.1.1.1 8.8.8.8; do
+            if adb shell "ping -c 2 -W 2 $ip" >/dev/null 2>&1; then nb=0; fi
+            if adb shell "echo | toybox nc -w 3 $ip 443" >/dev/null 2>&1; then nb=0; fi
+          done
+          [ "$nb" = 1 ] && row H2 PASS "airplane barrier verified (1.1.1.1/8.8.8.8 unreachable)" || row H2 FAIL "barrier not verified — harness rows NOT run"
+          adb logcat -c || true
+          # live logcat into the evidence dir from the start: a cancelled or
+          # timed-out step still uploads what happened (run 52493673471 hung
+          # 92 min inside `am instrument` and left no log at all)
+          (adb logcat -v threadtime > hemu-evidence/logcat-live.txt 2>&1 &)
+          if [ "$nb" = 1 ]; then
+            tests="h00_preconditions_barrier_mock_harnessCore:F5.0 h01_mockSignIn_credentialToVault_pendingThenCommit:F5.1 h02_start_success_rotationTaken_vaultCommitted_acked:F5.2 h03_socksProbe_through1824_reachesFakeProxy_domainUnresolved:F5.3 h04_renew_secondRotation_taken_committed_acked:F5.4 h05_tun_tcpThroughTunTo1824ToCoreToFakeProxy_udpRefused_nothingOutside:F7/DP h06_stop_listenerGone_vaultKeepsNewest:F5.5 h07_foxKilledMidSession_detected_noListener_vaultIntact_restartWorks:F5.6 h08_foxKilledBetweenRotationAndAck_characterized:F5.7 h09_leaveSessionRunning_forTheRestartProbe:F5.8"
+            # raw (-r) output streams one status block per test; hard bound per run
+            timeout 1500 adb shell am instrument -r -w -e class com.chakcaad.aethone.fox.FoxHarnessInstrumentedTest -e harness 1 -e netbarrier 1 "$RUNNER" > hemu-evidence/instr-harness.txt 2>&1
+            echo "am instrument (harness) exit=$?" | tee -a "$EV"
+            python3 scripts/fox-instr-parse.py hemu-evidence/instr-harness.txt $tests > hemu-evidence/rows-harness.txt
+            while IFS= read -r line; do id="${line%% | *}"; rest="${line#* | }"; row "$id" "${rest%% | *}" "${rest#* | }"; done < hemu-evidence/rows-harness.txt
+            grep -E '^(INSTRUMENTATION_CODE|INSTRUMENTATION_RESULT: stream=|OK |FAILURES|Tests run)' hemu-evidence/instr-harness.txt | head -5 | tee -a "$EV"
+            adb shell run-as "$PKG" cat files/fox-harness-results.json > hemu-evidence/results.json 2>/dev/null || true
+            timeout 600 adb shell am instrument -r -w -e class com.chakcaad.aethone.fox.FoxHarnessRestartProbe -e harness 1 -e netbarrier 1 "$RUNNER" > hemu-evidence/instr-restart.txt 2>&1
+            python3 scripts/fox-instr-parse.py hemu-evidence/instr-restart.txt r01_newProcess_noAdoption_vaultConsistent_freshStartWorks:F5.9 > hemu-evidence/rows-restart.txt
+            while IFS= read -r line; do id="${line%% | *}"; rest="${line#* | }"; row "$id" "${rest%% | *}" "${rest#* | }"; done < hemu-evidence/rows-restart.txt
+            adb shell run-as "$PKG" cat files/fox-harness-results.json > hemu-evidence/results-after-restart.json 2>/dev/null || true
+          else
+            for id in F5.0 F5.1 F5.2 F5.3 F5.4 F7/DP F5.5 F5.6 F5.7 F5.8 F5.9; do echo "$id | NOT TESTED | needs the barrier (H2)" | tee -a "$EV"; done
+          fi
+          ctl GET /state | sed -n '/^{/,$p' > hemu-evidence/fakemozilla-state.json
+          adb shell cat /data/local/tmp/fm.log > hemu-evidence/fakemozilla.log 2>/dev/null || true
+          adb shell cmd connectivity airplane-mode disable >/dev/null 2>&1 || adb shell settings put global airplane_mode_on 0
+          adb shell svc wifi enable >/dev/null 2>&1 || true
+          adb logcat -d > hemu-evidence/logcat.txt 2>/dev/null || true
+          grep -E 'AethoneFox|AethoneVpn|zeptun' hemu-evidence/logcat.txt | grep -vE 'FMOCK-' | tail -400 > hemu-evidence/logcat-fox-vpn.txt || true
+          if grep -E 'FMOCK-(refresh|access)' hemu-evidence/logcat.txt hemu-evidence/instr-*.txt hemu-evidence/results.json >/dev/null 2>&1; then row H3 FAIL "a synthetic token appears in logcat/instrumentation/results"; else row H3 PASS "no synthetic token in logcat, instrumentation output or results"; fi
+          un="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["unexpected_requests"])' hemu-evidence/fakemozilla-state.json 2>/dev/null || echo '?')"
+          eps="$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(" ".join(sorted({r.get("original_host","")+r.get("path","") for r in s.get("records",[])})))' hemu-evidence/fakemozilla-state.json 2>/dev/null || echo '?')"
+          case "$eps" in
+            "api.accounts.firefox.com/v1/oauth/token guardian.harness.invalid/api/v1/fpn/token") row H4b PASS "control-plane endpoints in the fake's state file = exactly {E1 FxA /v1/oauth/token, E3 Guardian /api/v1/fpn/token}" ;;
+            *) row H4b FAIL "control-plane endpoint set in the fake's state file: [$eps] (expected exactly E1+E3)" ;;
+          esac
+          [ "$un" = 0 ] && row H4 PASS "fakemozilla: 0 unexpected control-plane requests (every request was an FxA token or Guardian call)" || row H4 FAIL "unexpected control-plane requests: $un"
+          python3 - hemu-evidence/fakemozilla-state.json <<'PY' | tee -a "$EV"
+          import json, sys, collections
+          try:
+              s = json.load(open(sys.argv[1]))
+          except Exception as e:
+              print("fakemozilla summary unavailable:", e); sys.exit(0)
+          c = collections.Counter((r.get("method"), r.get("original_host"), r.get("path"), r.get("grant_type") or "", r.get("status")) for r in s.get("records", []))
+          print("control-plane requests the core made (host = what the core addressed):")
+          for k, n in sorted(c.items(), key=lambda x: str(x)):
+              print("  %3d x %s https://%s%s %s -> %s" % (n, k[0], k[1], k[2], ("grant=" + k[3]) if k[3] else "", k[4]))
+          ua = sorted({r.get("user_agent") for r in s.get("records", [])})
+          print("  user agents:", ua)
+          print("  client_ids:", sorted({r.get("client_id") for r in s.get("records", []) if r.get("client_id")}))
+          print("CONNECTs (authority, proto, pass ok):", sorted({(x.get("authority"), x.get("proto"), x.get("pass_ok"), x.get("status")) for x in s.get("connects", [])}, key=str))
+          print("rotations=%s sign_ins=%s passes=%s" % (s.get("rotations"), s.get("sign_ins"), s.get("passes_issued")))
+          PY
+          {
+            echo "### Fox harness emulator (x86_64, API $(adb shell getprop ro.build.version.sdk | tr -d '\r')) — TEST core, loopback fake Mozilla"
+            echo '```'; cat "$EV"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $fail
+
+      - name: Upload harness evidence (text only, expiring; no APK, no core, no key)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-harness-emulator-evidence
+          path: |
+            hemu-evidence/
             emulator-boot.log
           retention-days: 14
           if-no-files-found: warn

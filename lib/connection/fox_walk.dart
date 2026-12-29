@@ -118,7 +118,17 @@ extension FoxWalk on PlatformEngineAdapter {
       if (!_stale(gen)) {
         await _hardCleanup(source: 'fox-tun');
         _lastFailCode = 'vpnStartFailed';
-        _emitFail('vpnStartFailed', '${e.code}: ${e.message}');
+        // M4.5: Fox START can take tens of seconds; if the user left the app
+        // meanwhile, Android (12+) refuses to start the VPN's foreground
+        // service from the background. Same failure code as before, but the
+        // message names the cause (the Fox session was stopped above).
+        _emitFail(
+            'vpnStartFailed',
+            e.code == 'vpnStartBackground'
+                ? 'vpnStartBackground: Android did not allow the VPN to start while '
+                    'AETHONE was in the background (Fox was still connecting). '
+                    'Open AETHONE and connect again. (${e.message})'
+                : '${e.code}: ${e.message}');
       }
       return;
     } on MissingPluginException {
