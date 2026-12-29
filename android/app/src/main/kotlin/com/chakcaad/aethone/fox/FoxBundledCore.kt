@@ -24,7 +24,7 @@ object FoxBundledCore {
 
     /// core_api of the core PINNED in `android/fox-core.lock` (the bytes this
     /// APK bundles). FoxBundledCoreTest checks it against the lock.
-    const val EXPECTED_CORE_API = 1
+    const val EXPECTED_CORE_API = 2
 
     /// M4 S1: the core_api levels this app can drive. core_api 2 is a strict
     /// superset of 1 (docs CORE-API-2 §1): every api-1 config means
@@ -39,16 +39,20 @@ object FoxBundledCore {
 
     /// The version string the pinned core reports (`FoxVersion()`); it must
     /// match `android/fox-core.lock` (FoxBundledCoreTest checks the lock).
-    const val EXPECTED_VERSION = "0.1.0-poc"
+    const val EXPECTED_VERSION = "0.2.0-guardian.1"
+
+    /// M4.3: capabilities the pinned core MUST report in its Status
+    /// (`capabilities`, CORE-API-2 §9.1); the lock records them as
+    /// `capabilities=`. A library without them is not the pinned one.
+    val REQUIRED_CAPABILITIES: Set<String> = setOf(FoxCoreStatus.CAP_CREDENTIAL_ACK)
 
     /// Whether a NON-debuggable (release) build may turn Fox on.
     ///
-    /// FALSE on purpose: the pinned core is the M1 proof of concept — it only
-    /// runs an authenticated loopback SOCKS5 listener and does NOT talk to
-    /// Mozilla yet (no Firefox Account, no Guardian, no MASQUE). Exposing it
-    /// to users as a working engine would be dishonest. Flip to true only in
-    /// the change that bundles a core with the real protocol, together with
-    /// the UI + engine wiring and its device acceptance.
+    /// FALSE on purpose: the pinned core 0.2.0-guardian.1 is an EXPERIMENTAL
+    /// prerelease ("Experimental — Not for Production", owner decision
+    /// 2026-12-28); its Guardian/FxA path has only been exercised against
+    /// fakes (no real Mozilla account traffic is authorised). Flip to true
+    /// only with the owner's production approval, UI + device acceptance.
     const val RELEASE_READY = false
 
     sealed class Located {
@@ -67,14 +71,19 @@ object FoxBundledCore {
     /// Contract check right after System.loadLibrary: null = OK, else
     /// "<E_CODE>: detail" (FoxFailurePolicy codes).
     ///
-    /// M4 S1: the api level may be any of [SUPPORTED_CORE_APIS]; the version
-    /// must still be EXACTLY the pinned [EXPECTED_VERSION] — the APK can only
-    /// contain the lock's bytes, so any other version string means the wrong
-    /// library was loaded. Switching the bundle to an api-2 core therefore
-    /// changes the lock, [EXPECTED_VERSION] and [EXPECTED_CORE_API] together.
-    fun contractProblem(api: Int, version: String?): String? = when {
+    /// M4.3: the APK can only contain the lock's bytes (build-time sha256 +
+    /// attestation gate, post-build APK byte compare), so the loaded core must
+    /// report EXACTLY the pinned core_api ([EXPECTED_CORE_API]), version
+    /// ([EXPECTED_VERSION]) and every [REQUIRED_CAPABILITIES] entry
+    /// ([capabilities] = the `capabilities` of its first Status; null = the
+    /// Status could not be read). Anything else means a wrong library was
+    /// loaded — in particular the core_api-1 PoC (0.1.0-poc) is refused.
+    fun contractProblem(api: Int, version: String?, capabilities: Collection<String>?): String? = when {
         api !in SUPPORTED_CORE_APIS -> "${FoxFailurePolicy.E_API}: core_api $api not in supported ${SUPPORTED_CORE_APIS.sorted()}"
+        api != EXPECTED_CORE_API -> "${FoxFailurePolicy.E_API}: core_api $api != pinned $EXPECTED_CORE_API"
         version != EXPECTED_VERSION -> "${FoxFailurePolicy.E_API}: core version $version != expected $EXPECTED_VERSION"
+        capabilities == null -> "${FoxFailurePolicy.E_API}: core status unreadable (capabilities unknown)"
+        !capabilities.containsAll(REQUIRED_CAPABILITIES) -> "${FoxFailurePolicy.E_API}: core lacks capabilities ${(REQUIRED_CAPABILITIES - capabilities.toSet()).sorted()}"
         else -> null
     }
 
