@@ -354,9 +354,12 @@ void main() {
             .length,
         3,
       );
-      // A Tor front stored on the old default (1824) moves off Fox's port.
-      final migrated = CoreProSettings.fromJson({'torHttpPort': 1824});
-      expect(migrated.torHttpPort, kDefaultTorHttpPort);
+      // Port plan 2 (M4.3): a stored 1824 of unknown provenance is KEPT
+      // (never silently rewritten) and only withheld at runtime; the full
+      // matrix is test/port_plan_migration_test.dart.
+      final kept = CoreProSettings.fromJson({'torHttpPort': 1824});
+      expect(kept.torHttpPort, kLegacyTorHttpPort);
+      expect(kept.torHttpPortOrigin, TorHttpPortOrigin.legacy);
       expect(CoreProSettings.fromJson({'torHttpPort': 5000}).torHttpPort, 5000);
       expect(CoreProSettings().torHttpPort, 1826);
     });

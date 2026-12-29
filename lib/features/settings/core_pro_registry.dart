@@ -323,7 +323,9 @@ final List<ProSpec> kFamilySpecs = <ProSpec>[
       title: _t('torCheck.t'), desc: _t('torCheck.d'),
       risk: ProRisk.advanced, scope: ProScope.tor),
   ProSpec('tor-http', ProCat.tor, '--tor-http',
-      const ['pro.torHttp', 'pro.torHttpPort'],
+      // The origin rides with the port: a reset puts both back, so a reset
+      // front follows this build's default again (port plan 2).
+      const ['pro.torHttp', 'pro.torHttpPort', 'pro.torHttpPortOrigin'],
       title: _t('torHttp.t'), desc: _t('torHttp.d'), scope: ProScope.tor),
   ProSpec('psiphon-http', ProCat.psiphon, '--psiphon-http',
       const ['pro.psiphonHttp', 'pro.psiphonHttpPort'],
