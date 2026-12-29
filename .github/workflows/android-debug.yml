@@ -83,7 +83,7 @@ on:
         default: false
         type: boolean
       fox_core_source:
-        description: "M4.3: where the bundled Fox core (libfoxcore.so) comes from. 'release' = android/fox-core.lock (GitHub release asset v<version>); 'ci-artifact' = the TEMPORARY android/fox-core.ci-artifact.lock (artifact of the attested run named there). Both: sha256 + size + ELF ABI + gh attestation verify before jniLibs, APK bytes re-checked after the build"
+        description: "M4.3: where the bundled Fox core (libfoxcore.so) comes from. 'release' = android/fox-core.lock (GitHub release asset v<version>); 'ci-artifact' = a TEMPORARY android/fox-core.ci-artifact.lock (removed in M4.3 sync after release mode went green in run 52461060655; this mode now fails with 'lock not found' until such a lock is added again). Both: sha256 + size + ELF ABI + gh attestation verify before jniLibs, APK bytes re-checked after the build"
         required: false
         default: "release"
         type: choice
