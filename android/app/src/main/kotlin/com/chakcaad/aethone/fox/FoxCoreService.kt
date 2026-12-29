@@ -243,7 +243,7 @@ class FoxCoreService : Service() {
         val api = FoxNative.nativeApiLevel()
         // M4.3: Status never blocks (also before START); it names the capabilities.
         val caps = if (api >= FoxBundledCore.GUARDIAN_MIN_API) FoxCoreStatus.parse(FoxNative.nativeStatus())?.capabilities else null
-        FoxBundledCore.contractProblem(api, version, caps)?.let { throw IllegalStateException(it) }
+        FoxBundledCore.contractProblem(api, version, caps, allowHarness = FoxFeature.debuggable(this))?.let { throw IllegalStateException(it) }
         FoxNative.onContractAccepted(api)
         out.putBoolean(KEY_OK, true)
         out.putString(

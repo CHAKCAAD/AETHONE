@@ -93,6 +93,10 @@ class FoxBundledCoreTest {
         assertEquals("0.2.0-guardian.1", v)
         assertNull(FoxBundledCore.contractProblem(2, v, caps))
         assertNull(FoxBundledCore.contractProblem(2, v, caps + "future_cap"))
+        // M4.5: a harness core is accepted only where the caller allows it (debuggable)
+        assertTrue(FoxBundledCore.contractProblem(2, v, caps + FoxBundledCore.CAP_TEST_HARNESS)!!.contains("test-harness"))
+        assertTrue(FoxBundledCore.contractProblem(2, v, caps + FoxBundledCore.CAP_TEST_HARNESS, allowHarness = false)!!.startsWith(FoxFailurePolicy.E_API))
+        assertNull(FoxBundledCore.contractProblem(2, v, caps + FoxBundledCore.CAP_TEST_HARNESS, allowHarness = true))
         // M4.3: the core_api-1 PoC is refused whatever it reports
         assertTrue(FoxBundledCore.contractProblem(1, "0.1.0-poc", null)!!.startsWith(FoxFailurePolicy.E_API))
         assertTrue(FoxBundledCore.contractProblem(1, v, caps)!!.contains("pinned 2"))

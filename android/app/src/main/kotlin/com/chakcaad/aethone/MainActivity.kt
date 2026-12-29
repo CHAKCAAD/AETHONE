@@ -349,10 +349,23 @@ class MainActivity : FlutterActivity() {
                     if (!analyticsProfile.isNullOrBlank()) {
                         intent.putExtra(AethoneVpnService.EXTRA_ANALYTICS_PROFILE, analyticsProfile)
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
+                    // M4.5: Android 12+ refuses startForegroundService from the
+                    // background (ForegroundServiceStartNotAllowedException) —
+                    // e.g. the user left the app during a long Fox START. It used
+                    // to escape as a generic channel error; name it so Dart can
+                    // say why (still `vpnStartFailed` there). Nothing else changes.
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                    } catch (e: IllegalStateException) {
+                        if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException) {
+                            result.error("vpnStartBackground", "${e.javaClass.simpleName}: ${e.message}", null)
+                            return@setMethodCallHandler
+                        }
+                        throw e
                     }
                     result.success(null)
                 }
@@ -543,10 +556,23 @@ class MainActivity : FlutterActivity() {
                     val port = call.argument<Int>("port") ?: 1819
                     val intent = Intent(this, CoreHoldService::class.java)
                         .putExtra(CoreHoldService.EXTRA_PORT, port)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
+                    // M4.5: Android 12+ refuses startForegroundService from the
+                    // background (ForegroundServiceStartNotAllowedException) —
+                    // e.g. the user left the app during a long Fox START. It used
+                    // to escape as a generic channel error; name it so Dart can
+                    // say why (still `vpnStartFailed` there). Nothing else changes.
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                    } catch (e: IllegalStateException) {
+                        if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException) {
+                            result.error("vpnStartBackground", "${e.javaClass.simpleName}: ${e.message}", null)
+                            return@setMethodCallHandler
+                        }
+                        throw e
                     }
                     result.success(null)
                 }

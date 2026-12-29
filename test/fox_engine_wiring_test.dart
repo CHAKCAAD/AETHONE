@@ -73,6 +73,10 @@ class _Platform {
   Map<String, Object?> probe = {'ok': true, 'pingMs': 120, 'ip': '198.51.100.7', 'loc': 'NL'};
   Map<String, Object?> status = {'running': true, 'port': 1824};
   bool foxChannel = true;
+  // M4.5: a startVpn refusal (e.g. Android's background-start limit) and a
+  // Fox START that blocks until the test releases it (Stop-during-START).
+  PlatformException? startVpnError;
+  Completer<void>? holdStart;
 
   void install() {
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -84,6 +88,7 @@ class _Platform {
         case 'startVpn':
           final a = ((call.arguments as Map?) ?? const {}).cast<Object?, Object?>();
           startVpnArgs.add(a);
+          if (startVpnError != null) throw startVpnError!;
           final port = a['port'] as int? ?? 0;
           Timer(const Duration(milliseconds: 50), () {
             unawaited(_emit({'event': 'up', 'port': port}));
@@ -109,6 +114,7 @@ class _Platform {
               case 'gate':
                 return gate;
               case 'start':
+                if (holdStart != null) await holdStart!.future;
                 return start;
               case 'stop':
                 return <String, Object?>{'ok': true, 'stopped': true};
@@ -327,6 +333,47 @@ void main() {
       await pumpEventQueue();
       expect(p.fox.last, 'fox.stop');
       expect(p.calls.lastIndexOf('engine.stopVpn'), lessThan(p.calls.lastIndexOf('fox.stop')));
+      expect(_states(events).last, VpnState.disconnected);
+    });
+
+    test('M4.5: Android refuses the VPN start (app went to the background during Fox START): '
+        'vpnStartFailed names the background cause, Fox stopped, no Connected', () async {
+      final p = _Platform()
+        ..startVpnError = PlatformException(
+            code: 'vpnStartBackground',
+            message: 'ForegroundServiceStartNotAllowedException: startForegroundService() not allowed');
+      final (a, events) = await _adapter(p);
+      await a.connect();
+      await pumpEventQueue();
+      final f = _lastFail(events);
+      expect(f.errorCode, 'vpnStartFailed');
+      expect(f.message, contains('background'));
+      expect(_states(events), isNot(contains(VpnState.connected)));
+      expect(p.calls, isNot(contains('fox.probe')));
+      expect(p.fox.last, 'fox.stop');
+    });
+
+    test('M4.5: Stop during Fox START: the walk is abandoned, no TUN is started, Fox is stopped, '
+        'the state ends disconnected', () async {
+      final p = _Platform()..holdStart = Completer<void>();
+      final (a, events) = await _adapter(p);
+      final walk = a.connect();
+      // wait until the native START is in flight
+      for (var i = 0; i < 50 && !p.calls.contains('fox.start'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(p.calls, contains('fox.start'));
+      final stop = a.disconnect();
+      await pumpEventQueue();
+      p.holdStart!.complete(); // the core's START returns (success) after the stop
+      await walk;
+      await stop;
+      await pumpEventQueue();
+      expect(p.startVpnArgs, isEmpty, reason: 'a START that returns after Stop must never get a TUN');
+      expect(p.calls, isNot(contains('fox.probe')));
+      expect(p.fox.where((c) => c == 'fox.stop'), isNotEmpty);
+      expect(p.calls.lastIndexOf('fox.stop'), greaterThan(p.calls.indexOf('fox.start')));
+      expect(_states(events), isNot(contains(VpnState.connected)));
       expect(_states(events).last, VpnState.disconnected);
     });
 
