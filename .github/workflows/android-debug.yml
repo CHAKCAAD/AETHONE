@@ -1070,7 +1070,7 @@ jobs:
       SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
       PKG: com.chakcaad.aethone.da
       FOX_HARNESS_REPO: https://github.com/CHAKCAAD/AETHONE-fox-core.git
-      FOX_HARNESS_SHA: 03cd7ea142f25bd02760cf9cbffbd2a79df41b94   # m4.5-harness (test-only files on 2ebf39d)
+      FOX_HARNESS_SHA: 7c3259a2e1988f9ed203d2fb961b5805a57383e8   # m4.5-harness (test-only files on 2ebf39d)
       FOX_HARNESS_BASE: 2ebf39d65e3ea5a724ba1bde4d78ccfa484f7ef4  # attested source of v0.2.0-guardian.1
       FOX_HARNESS_GO: "1.27.2"                                    # fox-core release-core.yml GO_VERSION
       ZIG_PREFIX: ${{ github.workspace }}/.tools/zig
