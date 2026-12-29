@@ -43,9 +43,13 @@
 ///    visual LEFT, auto on the visual RIGHT) never bidi-flips.
 library;
 
+import 'dart:async' show unawaited;
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import '../../../connection/connection_store.dart';
+import '../../../connection/fox/fox_engine.dart';
 import '../../../connection/lantern_platform.dart';
 import '../../../core/app_assets.dart';
 import '../../../core/app_theme.dart';
@@ -122,7 +126,14 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
 
   void _show({required bool details}) {
     if (_details != details) setState(() => _details = details);
+    // M4.4 — ask the native Fox gate (Android only; hidden everywhere else
+    // and until it answers visible).
+    if (!details && Platform.isAndroid) unawaited(FoxEngineChannel().gate());
     _controller.forward();
+  }
+
+  void _onFoxGate() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -140,6 +151,7 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
     );
     widget.controller._host = this;
     widget.store.addListener(_onStore);
+    FoxExperimental.visible.addListener(_onFoxGate);
   }
 
   @override
@@ -160,6 +172,7 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
   @override
   void dispose() {
     widget.store.removeListener(_onStore);
+    FoxExperimental.visible.removeListener(_onFoxGate);
     if (widget.controller._host == this) widget.controller._host = null;
     _controller.dispose();
     super.dispose();
@@ -269,7 +282,10 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
         // left a blank band under it. Each style now gets its own height.
         final natural = _details
             ? kConnectionDetailsPanelH
-            : protocolSheetHeightFor(widget.store.protocolPickerStyle);
+            : protocolSheetHeightFor(
+                widget.store.protocolPickerStyle,
+                fox: FoxExperimental.visible.value,
+              );
         final sheetH = box.maxHeight >= natural * s + bottomInset
             ? natural * s
             : (box.maxHeight - bottomInset) * 0.92;
@@ -375,8 +391,13 @@ class _ProtocolSheetHostState extends State<ProtocolSheetHost>
 const double _galleryTileH = 96;
 const double _galleryGap = 10;
 
-double protocolSheetHeightFor(ProtocolPickerStyle style) {
-  if (style != ProtocolPickerStyle.gallery) return AethGeometry.protoSheetH;
+double protocolSheetHeightFor(ProtocolPickerStyle style, {bool fox = false}) {
+  // M4.4 — the experimental Fox card adds exactly one row (hidden ⇒ the
+  // heights are unchanged).
+  if (style != ProtocolPickerStyle.gallery) {
+    return AethGeometry.protoSheetH +
+        (fox ? AethGeometry.protoSheetCardH + AethGeometry.protoSheetCardGap : 0);
+  }
   const compactRows = 8; // Auto + 7 pair rows
   const compactGridEnd =
       AethGeometry.protoSheetGridTop +
@@ -389,7 +410,8 @@ double protocolSheetHeightFor(ProtocolPickerStyle style) {
   return AethGeometry.protoSheetGridTop +
       galleryRows * _galleryTileH +
       (galleryRows - 1) * _galleryGap +
-      bottom;
+      bottom +
+      (fox ? _galleryTileH + _galleryGap : 0);
 }
 
 /// The sheet's own surface: handle + the 2×6 grid, LTR-locked. When
@@ -507,10 +529,15 @@ class _SheetPanel extends StatelessWidget {
   Widget _layout(BuildContext context, double s) =>
       store.protocolPickerStyle == ProtocolPickerStyle.gallery
       ? _ProtocolGallery(store: store, pulseId: pulseId, onSelect: onSelect)
-      : _grid(context, s);
+      // M4.4 — the grid rebuilds when the native Fox gate answers.
+      : ValueListenableBuilder<bool>(
+          valueListenable: FoxExperimental.visible,
+          builder: (context, fox, _) => _grid(context, s, fox),
+        );
 
   /// The 2×6 grid — LTR-locked (the frame's own reading order).
-  Widget _grid(BuildContext context, double s) {
+  Widget _grid(BuildContext context, double s, bool fox) {
+    final rows = _withFox(_sheetRows, fox);
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Padding(
@@ -519,19 +546,19 @@ class _SheetPanel extends StatelessWidget {
         ),
         child: Column(
           children: [
-            for (var row = 0; row < _sheetRows.length; row++) ...[
+            for (var row = 0; row < rows.length; row++) ...[
               if (row > 0) SizedBox(height: AethGeometry.protoSheetCardGap * s),
               Row(
                 children: [
-                  for (var col = 0; col < _sheetRows[row].length; col++) ...[
+                  for (var col = 0; col < rows[row].length; col++) ...[
                     if (col > 0)
                       SizedBox(width: AethGeometry.protoSheetCardGap * s),
                     Expanded(
                       child: _ProtoTile(
-                        spec: _sheetRows[row][col],
+                        spec: rows[row][col],
                         selected:
-                            store.selectedProtocol == _sheetRows[row][col].id,
-                        pulsing: pulseId == _sheetRows[row][col].id,
+                            store.selectedProtocol == rows[row][col].id,
+                        pulsing: pulseId == rows[row][col].id,
                         onSelect: onSelect,
                       ),
                     ),
@@ -574,6 +601,16 @@ class _TileSpec {
 // heights untouched; Auto is the one full-width card, and every family is
 // ONE column (only → chain → reverse straight down): Lantern on the right
 // beside the direct cards, then Tor | Psiphon.
+/// M4.4 — Fox (EXPERIMENTAL; docs/M4.4-FOX-ENGINE-WIRING.md): one extra
+/// full-width card appended ONLY while the native gate says visible
+/// ([FoxExperimental.visible]; never in a release build). Hidden ⇒ the
+/// rows are exactly [_sheetRows] / [_galleryRows] as before.
+const _TileSpec _foxTileSpec =
+    _TileSpec(ProtocolId.fox, 'Fox · Experimental', 23, wide: true);
+
+List<List<_TileSpec>> _withFox(List<List<_TileSpec>> rows, bool fox) =>
+    fox ? [...rows, const [_foxTileSpec]] : rows;
+
 const List<List<_TileSpec>> _sheetRows = [
   [_TileSpec(ProtocolId.auto, 'Auto', 23, wide: true)],
   [
@@ -893,6 +930,13 @@ class _ProtocolGallery extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context).width / AethGeometry.refWidth;
     const gap = _galleryGap;
+    return ValueListenableBuilder<bool>(
+      valueListenable: FoxExperimental.visible,
+      builder: (context, fox, _) => _rowsView(s, gap, _withFox(_galleryRows, fox)),
+    );
+  }
+
+  Widget _rowsView(double s, double gap, List<List<_TileSpec>> rows) {
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Padding(
@@ -902,18 +946,18 @@ class _ProtocolGallery extends StatelessWidget {
         ),
         child: Column(
           children: [
-            for (var r = 0; r < _galleryRows.length; r++) ...[
+            for (var r = 0; r < rows.length; r++) ...[
               if (r > 0) SizedBox(height: gap * s),
               Row(
                 children: [
-                  for (var c = 0; c < _galleryRows[r].length; c++) ...[
+                  for (var c = 0; c < rows[r].length; c++) ...[
                     if (c > 0) SizedBox(width: gap * s),
                     Expanded(
                       child: _GalleryTile(
-                        spec: _galleryRows[r][c],
+                        spec: rows[r][c],
                         selected:
-                            store.selectedProtocol == _galleryRows[r][c].id,
-                        pulsing: pulseId == _galleryRows[r][c].id,
+                            store.selectedProtocol == rows[r][c].id,
+                        pulsing: pulseId == rows[r][c].id,
                         onSelect: onSelect,
                       ),
                     ),

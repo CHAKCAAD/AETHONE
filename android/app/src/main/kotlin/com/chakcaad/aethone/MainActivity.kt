@@ -259,6 +259,9 @@ class MainActivity : FlutterActivity() {
         com.chakcaad.aethone.update.UpdateChannel.register(
             this, flutterEngine.dartExecutor.binaryMessenger,
         )
+        // M4.4 — Fox (Experimental) on its own channel; inert unless the
+        // native gate passes (docs/M4.4-FOX-ENGINE-WIRING.md).
+        com.chakcaad.aethone.fox.channel.FoxChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "paths" -> result.success(

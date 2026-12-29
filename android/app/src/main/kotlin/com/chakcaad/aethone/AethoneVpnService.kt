@@ -1153,7 +1153,22 @@ class AethoneVpnService : VpnService() {
             com.chakcaad.aethone.fox.FoxTunGate.tunnelUdpOff(
                 port, routing?.endpoints?.values?.toList() ?: emptyList(),
             )
-        val gateKey = gate?.secret?.take(8) ?: ""
+        // M4.4 (docs/M4.4-FOX-ENGINE-WIRING.md §3.1): a single tunnel to
+        // Fox's 1824 authenticates with the live Fox session's per-session
+        // credentials (main-process memory, never logged); every other
+        // tunnel keeps the Shield gate's exactly as before. No Fox session =
+        // no credentials = the core refuses every flow (fail closed).
+        val foxTunnel = com.chakcaad.aethone.fox.FoxTunGate.usesFoxCredentials(
+            port, routing?.endpoints?.values ?: emptyList(),
+        )
+        val socksCreds = com.chakcaad.aethone.fox.FoxTunGate.socksCredentials(
+            foxTunnel, com.chakcaad.aethone.fox.FoxEngineOwner.tunnelCredentials(port), gate?.credentials,
+        )
+        val gateKey = if (foxTunnel) {
+            com.chakcaad.aethone.fox.FoxEngineOwner.tunnelKey(port) ?: "fox-none"
+        } else {
+            gate?.secret?.take(8) ?: ""
+        }
         val routingKey = routing?.key ?: ""
         // Family Shield — compiled and handed to libzeptun-jni BEFORE any
         // TUN exists; the snapshot is in force before the first packet. A
@@ -1288,7 +1303,7 @@ class AethoneVpnService : VpnService() {
         return try {
             startReserved(
                 token, port, tcpOnly, socksStrict, appMode, apps, routing,
-                gate, gateKey, routingKey, shieldPlan, scopePlan, tunMode, tunApps,
+                gate, socksCreds, gateKey, routingKey, shieldPlan, scopePlan, tunMode, tunApps,
                 onNativeCall = { nativeCalled = true },
                 onNativeOk = { nativeOk = true },
             )
@@ -1327,6 +1342,7 @@ class AethoneVpnService : VpnService() {
         apps: List<String>,
         routing: com.chakcaad.aethone.routing.HybridRouter.Config?,
         gate: com.chakcaad.aethone.shield.LoopbackSession.Session?,
+        socksCreds: com.chakcaad.aethone.shield.SocksAuth.Credentials?,
         gateKey: String,
         routingKey: String,
         shieldPlan: com.chakcaad.aethone.shield.FamilyShield.StartPlan,
@@ -1448,7 +1464,7 @@ class AethoneVpnService : VpnService() {
             ${if (tcpOnly) "udp = false" else ""}
             ${if (socksStrict) "pipeline = false" else ""}
             ${if (socksStrict) "optimistic_data = false" else ""}
-            ${com.chakcaad.aethone.shield.SocksAuth.tomlLines(gate?.credentials).replace("\n", "\n            ")}
+            ${com.chakcaad.aethone.shield.SocksAuth.tomlLines(socksCreds).replace("\n", "\n            ")}
 
             [dns]
             fake_ip = true

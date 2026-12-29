@@ -47,6 +47,13 @@ enum ProtocolId {
   /// zeptun's default target is Aether's 1819; the exit is WARP. Same
   /// naming as [psiphonReverse] («WARP over Psiphon»).
   lanternReverse,
+
+  /// M4.4 — Fox (EXPERIMENTAL, docs/M4.4-FOX-ENGINE-WIRING.md): the bundled
+  /// Mozilla Guardian core in the `:fox` process, SOCKS on 127.0.0.1:1824
+  /// (TCP-only). Selectable only while the native gate (`aethone/fox`
+  /// `gate`) says visible — never in a release build, never part of AUTO,
+  /// SMART, AHRE, hybrids or the button cycle, and never restored at launch.
+  fox,
 }
 
 extension ProtocolIdX on ProtocolId {
@@ -405,6 +412,9 @@ abstract final class AppAssets {
           '$_protocols/lantern-over-warp-${light ? 'light' : 'dark'}.svg',
         ProtocolId.lanternReverse =>
           '$_protocols/warp-over-lantern-${light ? 'light' : 'dark'}.svg',
+        // M4.4 — no Fox artwork exists (and no Mozilla/Firefox branding is
+        // shipped): the neutral shield glyph stands in.
+        ProtocolId.fox => iconShieldTick,
       };
 
   /// Country flag by ISO code (lowercase), e.g. `ir` → ir.png.
