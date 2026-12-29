@@ -1257,6 +1257,7 @@ jobs:
           echo "booted ~$((i * 10))s; sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 
       - name: F5 / F7 / data-plane rows (harness core, loopback fake Mozilla, airplane barrier)
+        timeout-minutes: 45
         run: |
           set +e
           set -u
@@ -1294,20 +1295,23 @@ jobs:
           done
           [ "$nb" = 1 ] && row H2 PASS "airplane barrier verified (1.1.1.1/8.8.8.8 unreachable)" || row H2 FAIL "barrier not verified — harness rows NOT run"
           adb logcat -c || true
+          # live logcat into the evidence dir from the start: a cancelled or
+          # timed-out step still uploads what happened (run 52493673471 hung
+          # 92 min inside `am instrument` and left no log at all)
+          (adb logcat -v threadtime > hemu-evidence/logcat-live.txt 2>&1 &)
           if [ "$nb" = 1 ]; then
-            r="$(adb shell am instrument -w -e class com.chakcaad.aethone.fox.FoxHarnessInstrumentedTest -e harness 1 -e netbarrier 1 "$RUNNER" 2>&1 | tr -d '\r' | tee hemu-evidence/instr-harness.txt)"
             tests="h00_preconditions_barrier_mock_harnessCore:F5.0 h01_mockSignIn_credentialToVault_pendingThenCommit:F5.1 h02_start_success_rotationTaken_vaultCommitted_acked:F5.2 h03_socksProbe_through1824_reachesFakeProxy_domainUnresolved:F5.3 h04_renew_secondRotation_taken_committed_acked:F5.4 h05_tun_tcpThroughTunTo1824ToCoreToFakeProxy_udpRefused_nothingOutside:F7/DP h06_stop_listenerGone_vaultKeepsNewest:F5.5 h07_foxKilledMidSession_detected_noListener_vaultIntact_restartWorks:F5.6 h08_foxKilledBetweenRotationAndAck_characterized:F5.7 h09_leaveSessionRunning_forTheRestartProbe:F5.8"
-            okall=0; echo "$r" | grep -qE '^OK \([0-9]+ tests?\)' && okall=1
-            for t in $tests; do
-              m="${t%%:*}"; id="${t##*:}"
-              if echo "$r" | grep -q "$m"; then row "$id" FAIL "$m: $(echo "$r" | grep -A3 "$m" | head -4 | tr '\n' ' ' | cut -c1-400)"
-              elif [ "$okall" = 1 ] || echo "$r" | grep -qE 'Tests run: [0-9]+'; then row "$id" PASS "$m"
-              else row "$id" FAIL "$m: instrumentation did not complete"; fi
-            done
-            echo "$r" | grep -E '^(OK|FAILURES|Tests run)' | tee -a "$EV"
-            r2="$(adb shell am instrument -w -e class com.chakcaad.aethone.fox.FoxHarnessRestartProbe -e harness 1 -e netbarrier 1 "$RUNNER" 2>&1 | tr -d '\r' | tee hemu-evidence/instr-restart.txt)"
-            echo "$r2" | grep -qE '^OK \(1 test\)' && row F5.9 PASS "app/process restart: new process, no adoption (1824 free, no TUN creds, no guard), vault = last commit, fresh START ok" || row F5.9 FAIL "restart probe: $(echo "$r2" | grep -E 'Error|Exception|expected' | head -4 | tr '\n' ' ' | cut -c1-400)"
+            # raw (-r) output streams one status block per test; hard bound per run
+            timeout 1500 adb shell am instrument -r -w -e class com.chakcaad.aethone.fox.FoxHarnessInstrumentedTest -e harness 1 -e netbarrier 1 "$RUNNER" > hemu-evidence/instr-harness.txt 2>&1
+            echo "am instrument (harness) exit=$?" | tee -a "$EV"
+            python3 scripts/fox-instr-parse.py hemu-evidence/instr-harness.txt $tests > hemu-evidence/rows-harness.txt
+            while IFS= read -r line; do id="${line%% | *}"; rest="${line#* | }"; row "$id" "${rest%% | *}" "${rest#* | }"; done < hemu-evidence/rows-harness.txt
+            grep -E '^(INSTRUMENTATION_CODE|INSTRUMENTATION_RESULT: stream=|OK |FAILURES|Tests run)' hemu-evidence/instr-harness.txt | head -5 | tee -a "$EV"
             adb shell run-as "$PKG" cat files/fox-harness-results.json > hemu-evidence/results.json 2>/dev/null || true
+            timeout 600 adb shell am instrument -r -w -e class com.chakcaad.aethone.fox.FoxHarnessRestartProbe -e harness 1 -e netbarrier 1 "$RUNNER" > hemu-evidence/instr-restart.txt 2>&1
+            python3 scripts/fox-instr-parse.py hemu-evidence/instr-restart.txt r01_newProcess_noAdoption_vaultConsistent_freshStartWorks:F5.9 > hemu-evidence/rows-restart.txt
+            while IFS= read -r line; do id="${line%% | *}"; rest="${line#* | }"; row "$id" "${rest%% | *}" "${rest#* | }"; done < hemu-evidence/rows-restart.txt
+            adb shell run-as "$PKG" cat files/fox-harness-results.json > hemu-evidence/results-after-restart.json 2>/dev/null || true
           else
             for id in F5.0 F5.1 F5.2 F5.3 F5.4 F7/DP F5.5 F5.6 F5.7 F5.8 F5.9; do echo "$id | NOT TESTED | needs the barrier (H2)" | tee -a "$EV"; done
           fi
@@ -1319,6 +1323,11 @@ jobs:
           grep -E 'AethoneFox|AethoneVpn|zeptun' hemu-evidence/logcat.txt | grep -vE 'FMOCK-' | tail -400 > hemu-evidence/logcat-fox-vpn.txt || true
           if grep -E 'FMOCK-(refresh|access)' hemu-evidence/logcat.txt hemu-evidence/instr-*.txt hemu-evidence/results.json >/dev/null 2>&1; then row H3 FAIL "a synthetic token appears in logcat/instrumentation/results"; else row H3 PASS "no synthetic token in logcat, instrumentation output or results"; fi
           un="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["unexpected_requests"])' hemu-evidence/fakemozilla-state.json 2>/dev/null || echo '?')"
+          eps="$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(" ".join(sorted({r.get("original_host","")+r.get("path","") for r in s.get("records",[])})))' hemu-evidence/fakemozilla-state.json 2>/dev/null || echo '?')"
+          case "$eps" in
+            "api.accounts.firefox.com/v1/oauth/token guardian.harness.invalid/api/v1/fpn/token") row H4b PASS "control-plane endpoints in the fake's state file = exactly {E1 FxA /v1/oauth/token, E3 Guardian /api/v1/fpn/token}" ;;
+            *) row H4b FAIL "control-plane endpoint set in the fake's state file: [$eps] (expected exactly E1+E3)" ;;
+          esac
           [ "$un" = 0 ] && row H4 PASS "fakemozilla: 0 unexpected control-plane requests (every request was an FxA token or Guardian call)" || row H4 FAIL "unexpected control-plane requests: $un"
           python3 - hemu-evidence/fakemozilla-state.json <<'PY' | tee -a "$EV"
           import json, sys, collections

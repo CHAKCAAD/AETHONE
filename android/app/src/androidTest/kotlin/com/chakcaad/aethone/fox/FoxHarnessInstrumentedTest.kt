@@ -28,6 +28,8 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.FixMethodOrder
+import org.junit.Rule
+import org.junit.rules.Timeout
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
@@ -35,6 +37,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /// M4.5 (docs/M4.5-LOCAL-TESTS.md) — F5 + F7 + data plane on the emulator,
 /// with a HARNESS build of the core (AETHONE-fox-core m4.5-harness, build tag
@@ -59,6 +62,11 @@ import java.security.MessageDigest
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class FoxHarnessInstrumentedTest {
+    /// Every row is hard-bounded: a hang in one row (a blocked shell probe,
+    /// a main-looper stall) fails THAT row and the run goes on. Run
+    /// 52493673471 had no bound and hung 92 min inside one row.
+    @get:Rule val rowTimeout: Timeout = Timeout.builder().withTimeout(300, TimeUnit.SECONDS).withLookingForStuckThread(true).build()
+
     companion object {
         const val TAG = "AethoneFoxHarness"
         const val CP = 18443
@@ -306,6 +314,18 @@ class FoxHarnessInstrumentedTest {
         try {
             waitFor("the TUN session is up (zeptun on 1824)", 30_000) { AethoneVpnService.protection(ctx)["tunSession"] == true }
             record("h05_tun_up", true)
+            // Which uid is the TUN client: the app's own uid is excluded from
+            // its VPN (TunPlan addDisallowedApplication(self)), so the probes
+            // run as the shell uid 2000 — the kernel's routing answer for uid
+            // 2000 must name the TUN, otherwise every DP row below is moot.
+            val route = sh("sh /data/local/tmp/foxdp.sh route 203.0.113.7")
+            Log.i(TAG, "route evidence:\n$route")
+            val uidLine = route.substringAfter("--- ip route get 203.0.113.7 uid 2000").substringBefore("---").trim()
+            record("h05_route_uid2000", uidLine.take(200))
+            record("h05_shell_id", route.lineSequence().firstOrNull()?.take(120))
+            // a kernel answer naming another device = the shell bypasses the
+            // VPN (hard fail); no answer at all (ip denied) = decided by DP1 below
+            if (uidLine.contains(" dev ")) assertTrue("uid 2000 is routed into the TUN (else the shell is not a TUN client): $uidLine", uidLine.contains("tun"))
             // DP1: TCP from another uid (shell) -> TUN -> zeptun -> 1824 (Fox RFC 1929) -> core -> fake proxy
             var out = ""
             waitFor("an HTTP request through the TUN reached the fake proxy", 30_000) {
