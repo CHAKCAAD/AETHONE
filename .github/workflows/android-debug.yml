@@ -1003,15 +1003,24 @@ jobs:
             row F2 PASS "network barrier verified (airplane mode, 1.1.1.1/8.8.8.8 unreachable from the device)"
             r="$(instrx com.chakcaad.aethone.fox.FoxGuardianBarrierInstrumentedTest 1)"
             okrow F3 "$r" "FoxGuardianBarrierInstrumentedTest (guardian START -> loopback mock only -> E_UPSTREAM, held=false, no listener; FoxGuardianEngine + real AndroidKeyStore vault: failed start leaves vault, no ACK, no token in state/logs, sign-out wipes)"
+            # M4.4: the app path's Kotlin half — the REAL aethone/fox channel handler
+            # (StandardMethodCodec) -> FoxEngineOwner -> FoxGuardianEngine -> :fox -> real core
+            r="$(instrx com.chakcaad.aethone.fox.FoxEngineWiringInstrumentedTest 1)"
+            okrow F6 "$r" "FoxEngineWiringInstrumentedTest (aethone/fox channel: flag off -> E_DISABLED; empty vault -> E_NOT_SIGNED_IN before any core work; fake vault credential + loopback mock -> E_UPSTREAM, guard not armed, no TUN credentials, nothing on 1824, vault untouched, no token in replies/owner log; wipe -> not signed in again)"
+            for t in w01_flagOff_E_DISABLED_throughTheChannel_nothingConstructed w02_flagOn_vaultEmpty_E_NOT_SIGNED_IN_beforeAnyCoreWork w03_fakeCredential_loopbackMock_E_UPSTREAM_noGuard_noCreds_vaultUntouched_noToken w04_signOutState_afterWipe_isNotSignedInAgain; do
+              if echo "$r" | grep -q "$t"; then echo "  F6.$t | FAIL (named in the failure list)" | tee -a "$EV"; else echo "  F6.$t | $(echo "$r" | grep -qE '^OK \(' && echo PASS || echo 'see F6')" | tee -a "$EV"; fi
+            done
           else
             echo "F2 | NOT TESTED | network barrier could not be verified; guardian START NOT attempted (no request may leave for Mozilla)" | tee -a "$EV"
             echo "F3 | NOT TESTED | needs F2" | tee -a "$EV"
+            echo "F6 | NOT TESTED | needs F2" | tee -a "$EV"
           fi
           adb shell cmd connectivity airplane-mode disable >/dev/null 2>&1 || adb shell settings put global airplane_mode_on 0
           adb shell svc wifi enable >/dev/null 2>&1 || true
           adb logcat -d -s AethoneFox:* AndroidRuntime:E DEBUG:* > emu-evidence/logcat-fox.txt 2>/dev/null || true
           if grep -E 'ITEST-(refresh|access)-[0-9]{4}' emu-evidence/logcat-fox.txt emu-evidence/instr-*.txt >/dev/null 2>&1; then row F4 FAIL "a synthetic token appears in logcat/instrumentation output"; else row F4 PASS "no synthetic token in logcat (AethoneFox) or instrumentation output"; fi
           echo "F5 | NOT TESTED | successful guardian session, FxA rotation, TAKE/ACK of a rotated token, rotation deferral + renew on device: need a trusted-TLS Guardian + MASQUE proxy mock on the emulator (covered by JVM FoxGuardianEngineTest MOCK and core harness only)" | tee -a "$EV"
+          echo "F7 | NOT TESTED | Fox TUN on the emulator (startVpn 1824 TCP-only through zeptun): the fox-emulator APK carries no x86_64 zeptun; covered by JVM FoxEngineAdapterTest/FoxTunGateTest + Robolectric FoxEngineOwnerRobolectricTest + Flutter fox_engine_wiring_test (mocked channels)" | tee -a "$EV"
           {
             echo "### Fox emulator (x86_64, API $(adb shell getprop ro.build.version.sdk | tr -d '\r'))"
             echo '```'; cat "$EV"; echo '```'
