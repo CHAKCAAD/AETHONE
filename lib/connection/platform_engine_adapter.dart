@@ -94,6 +94,9 @@ import 'smart_scorecard.dart';
 import 'tor_exe.dart';
 import 'tunnel_probe.dart';
 import 'transport_modes.dart';
+import 'fox/fox_engine.dart';
+
+part 'fox_walk.dart';
 
 /// Builds the Aether CLI arguments (evidence-locked; pure and unit-tested).
 ///
@@ -1159,6 +1162,12 @@ fake_ip = true
 /// over dart:ffi. One active connection at a time; disconnect always cleans
 /// BOTH engines even if connect failed halfway.
 class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
+  /// M4.4 — Fox (EXPERIMENTAL) channel + session state (fox_walk.dart).
+  @visibleForTesting
+  FoxEngineChannel fox = FoxEngineChannel();
+  bool _foxActive = false;
+  Timer? _foxWatch;
+
   PlatformEngineAdapter({
     Duration? statsInterval,
     this._coreFactory,
@@ -1722,7 +1731,10 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
       if (teardown != null) await teardown;
       if (_stale(gen)) return;
       final config = _config;
-      if (config != null &&
+      if (config != null && config.selectedProtocol == ProtocolId.fox) {
+        // M4.4 — Fox (experimental) takes its own walk; never AHRE/SMART.
+        await _foxConnect(gen, config);
+      } else if (config != null &&
           AhreCoordinator.handles(
             config.selectedProtocol,
             _scopeOf(config),
@@ -5103,6 +5115,8 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
     if (afterServiceStop != null) {
       await step('report', afterServiceStop);
     }
+    // M4.4 — Fox (experimental): the TUN is down first, then the session.
+    await step('fox', _foxStopIfActive);
     // v1.2 «Lantern over WARP» — the chain comes down top first: the
     // sidecar riding WARP stops before the WARP job it dials through (no
     // window in which Lantern keeps running with its upstream gone).
@@ -6538,6 +6552,11 @@ class PlatformEngineAdapter implements EngineAdapter, EnginePingProbe {
         // disconnect during the probe must stop the RIGHT service.
         _activePort = port;
         _activeMode = ConnectionMode.tunnel;
+        // M4.4 — a Fox (experimental) tunnel is never adopted.
+        if (port == kFoxSocksPort) {
+          await _foxAbandonAfterRestart();
+          return;
+        }
         if (!await TunnelProbe.isListenerReady(port)) {
           if (_stale(gen)) return;
           // Service alive but the core is gone — stop the zombie service; the

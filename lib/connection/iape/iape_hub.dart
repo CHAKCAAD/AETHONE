@@ -125,6 +125,8 @@ abstract final class IapeCandidates {
         // only, never an Auto candidate: two cores, two bootstraps).
         ProtocolId.lanternChain || ProtocolId.lanternReverse =>
           IapeCandidate(tile.name, WireClass.tcp, energyPrior: .6),
+        // M4.4 — Fox (experimental) is never an IAPE candidate nor recorded.
+        ProtocolId.fox => null,
       };
 }
 

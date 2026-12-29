@@ -672,6 +672,7 @@ class AppStrings {
       ProtocolId.lantern => 'protoLantern',
       ProtocolId.lanternChain => 'protoLanternOverWarp',
       ProtocolId.lanternReverse => 'protoWarpOverLantern',
+      ProtocolId.fox => 'protoFox',
     };
     return _v[key] ?? _v['protoMasque']!;
   }

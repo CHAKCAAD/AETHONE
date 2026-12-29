@@ -183,6 +183,9 @@ class SettingsPersistence {
           }
         }
       }
+      // M4.4 — Fox (experimental) is never restored at launch: a later
+      // start with the gate off must never land on it.
+      if (restored == ProtocolId.fox) restored = null;
       if (restored != null) store.selectedProtocol = restored;
       final modeName = prefs.getString(SettingsKeys.connectionMode);
       if (modeName == ConnectionMode.tunnel.name) {

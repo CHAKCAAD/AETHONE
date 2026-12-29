@@ -36,6 +36,8 @@ extension LanternHybridStrings on AppStrings {
 }
 
 const Map<String, String> _lhFa = {
+  // M4.4 — Fox is experimental: the label always says so.
+  'protoFox': 'فاکس · آزمایشی',
   'protoLanternOverWarp': 'لنترن اور وارپ',
   'protoWarpOverLantern': 'وارپ اور لنترن',
   'hopWarp': 'وارپ',
@@ -71,6 +73,8 @@ const Map<String, String> _lhFa = {
 };
 
 const Map<String, String> _lhEn = {
+  // M4.4 — Fox is experimental: the label always says so.
+  'protoFox': 'FOX · EXPERIMENTAL',
   'protoLanternOverWarp': 'LANTERN OVER WARP',
   'protoWarpOverLantern': 'WARP OVER LANTERN',
   'hopWarp': 'WARP',
@@ -106,6 +110,8 @@ const Map<String, String> _lhEn = {
 };
 
 const Map<String, String> _lhRu = {
+  // M4.4 — Fox is experimental: the label always says so.
+  'protoFox': 'FOX · ЭКСПЕРИМЕНТАЛЬНО',
   'protoLanternOverWarp': 'LANTERN OVER WARP',
   'protoWarpOverLantern': 'WARP OVER LANTERN',
   'hopWarp': 'WARP',
@@ -141,6 +147,8 @@ const Map<String, String> _lhRu = {
 };
 
 const Map<String, String> _lhZh = {
+  // M4.4 — Fox is experimental: the label always says so.
+  'protoFox': 'FOX · 实验性',
   'protoLanternOverWarp': 'LANTERN OVER WARP',
   'protoWarpOverLantern': 'WARP OVER LANTERN',
   'hopWarp': 'WARP',
@@ -169,6 +177,8 @@ const Map<String, String> _lhZh = {
 };
 
 const Map<String, String> _lhTk = {
+  // M4.4 — Fox is experimental: the label always says so.
+  'protoFox': 'FOX · SYNAG',
   'protoLanternOverWarp': 'LANTERN OVER WARP',
   'protoWarpOverLantern': 'WARP OVER LANTERN',
   'hopWarp': 'WARP',

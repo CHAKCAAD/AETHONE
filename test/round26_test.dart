@@ -89,8 +89,13 @@ void main() {
 
   group('protocol cycle order', () {
     test('covers every protocol once and wraps to the first', () {
-      expect(protocolCycleOrder.toSet(), ProtocolId.values.toSet());
-      expect(protocolCycleOrder.length, ProtocolId.values.length);
+      // M4.4 — every protocol EXCEPT the experimental Fox (never in the
+      // button cycle; selectable only from the gated sheet tile).
+      final cyclable =
+          ProtocolId.values.where((p) => p != ProtocolId.fox).toSet();
+      expect(protocolCycleOrder.toSet(), cyclable);
+      expect(protocolCycleOrder.length, cyclable.length);
+      expect(nextProtocolInCycle(ProtocolId.fox), protocolCycleOrder.first);
       for (var i = 0; i < protocolCycleOrder.length; i++) {
         expect(
           nextProtocolInCycle(protocolCycleOrder[i]),

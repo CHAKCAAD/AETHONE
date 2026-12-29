@@ -6,6 +6,7 @@
 library;
 
 import '../core/app_assets.dart';
+import 'core_pro_settings.dart' show kFoxSocksPort;
 
 /// What leaves the tunnel (defines which listener Zeptun must use).
 enum ExitKind {
@@ -15,6 +16,9 @@ enum ExitKind {
 
   /// Lantern's own public servers (the sidecar core, not Aether).
   lanternExit,
+
+  /// M4.4 — Mozilla's proxy servers reached by the experimental Fox core.
+  foxExit,
 }
 
 class TransportMode {
@@ -238,7 +242,26 @@ abstract final class TransportModes {
     lanternReverse,
   ];
 
-  static TransportMode byId(ProtocolId id) => all.firstWhere((m) => m.id == id);
+  /// M4.4 — FOX (EXPERIMENTAL; docs/M4.4-FOX-ENGINE-WIRING.md): the bundled
+  /// Guardian core in `:fox` serves 127.0.0.1:1824 ([kFoxSocksPort], reserved)
+  /// with MANDATORY per-session RFC 1929 credentials that never leave the
+  /// native side; the TUN reaches it TCP-only (FoxTunGate). Deliberately NOT
+  /// in [all]: the standard table (SMART, scorecards, the sheet's fixed grid)
+  /// is unchanged; [byId] still resolves it.
+  static final TransportMode fox = TransportMode(
+    id: ProtocolId.fox,
+    label: 'FOX (EXPERIMENTAL)',
+    cliValue: 'aethone/fox start (FoxGuardianEngine in the main process, '
+        'libfoxcore.so in :fox)',
+    socksEndpoint: Uri(scheme: 'socks5', host: _host, port: kFoxSocksPort),
+    exitKind: ExitKind.foxExit,
+    tcpOnly: true,
+    evidence: 'android fox/FoxEngineOwner.kt, fox/FoxTunGate.kt; '
+        'fox-core CORE-API-2 §4 (tcp_only, UDP ASSOCIATE refused)',
+  );
+
+  static TransportMode byId(ProtocolId id) =>
+      id == ProtocolId.fox ? fox : all.firstWhere((m) => m.id == id);
 }
 
 /// v4.19 (#5) — the SEED set of countries the Psiphon network has been
