@@ -72,3 +72,4 @@ packaging/linux/flatpak/aethone-bundle.tar.gz
 
 # M4.3: stage-fox-core.sh ci-artifact download cache (never committed)
 /.fox-core-ci-artifact/
+__pycache__/
