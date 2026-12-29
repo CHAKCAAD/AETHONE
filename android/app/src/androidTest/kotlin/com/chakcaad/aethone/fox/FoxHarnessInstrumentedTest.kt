@@ -343,12 +343,19 @@ class FoxHarnessInstrumentedTest {
             assertEquals("no CONNECT for port 22", before22, records("connects").count { it.optString("authority").endsWith(":22") })
             record("h05_dp_port22", "refused before upstream")
             // DP3: UDP is refused at the TUN (tcpOnly) — nothing reaches the core or the fake
+            // Count by TARGET, not in total: with the TUN up, other uids'
+            // TCP (the image's Google services) also rides TUN -> 1824 ->
+            // core -> fake proxy (run 52595520933: 25 extra CONNECTs to
+            // *.googleapis.com, all answered by the fake, none dialled out).
             val nBefore = records("connects").size
             val u = sh("sh /data/local/tmp/foxdp.sh udp 203.0.113.9 443")
             assertFalse(u.contains("FAKEMOZILLA"))
-            assertEquals("UDP produced no upstream request", nBefore, records("connects").size)
-            assertTrue("no record mentions the UDP target", records("connects").none { it.optString("authority").startsWith("203.0.113.9") })
-            record("h05_dp_udp", "no upstream request (${u.trim().take(40)})")
+            val all = records("connects")
+            assertTrue("no CONNECT for the UDP target", all.none { it.optString("authority").startsWith("203.0.113.9") })
+            assertTrue("no control-plane record mentions the UDP target", records("records").none { it.toString().contains("203.0.113.9") })
+            record("h05_dp_udp", "no upstream request for 203.0.113.9 (${u.trim().replace("\n", " ").take(40)})")
+            record("h05_other_uid_connects_during_udp_probe", all.size - nBefore)
+            record("h05_other_uid_authorities", all.map { it.optString("authority") }.filterNot { it.startsWith("203.0.113.") || it.startsWith("www.cloudflare.com") }.distinct().sorted().joinToString(",").take(400))
             // DP4: a name -> the TUN's DNS -> zeptun -> the core CONNECTs by NAME (remote resolution)
             val outName = sh("sh /data/local/tmp/foxdp.sh tcp fox-dp.example 80")
             record("h05_dp_name", if (outName.contains("FAKEMOZILLA-OK authority=fox-dp.example:80")) "ok (remote name)" else "not observed: ${outName.take(80)}")
