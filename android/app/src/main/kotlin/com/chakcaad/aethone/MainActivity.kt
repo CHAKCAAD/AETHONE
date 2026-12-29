@@ -776,9 +776,13 @@ class MainActivity : FlutterActivity() {
             runCatching {
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                     .format(Date())
+                // M4.3 C3: scrub credential-shaped JSON (Fox refresh/session/
+                // access tokens, SOCKS credentials) from exception messages
+                // before they reach disk; the file is also excluded from
+                // backups (res/xml/backup_rules.xml, data_extraction_rules.xml).
                 File(filesDir, CRASH_LOG).appendText(
                     "=== $stamp  thread=${thread.name} ===\n" +
-                        Log.getStackTraceString(throwable) + "\n",
+                        com.chakcaad.aethone.fox.FoxRedact.json(Log.getStackTraceString(throwable)) + "\n",
                 )
             }
             previous?.uncaughtException(thread, throwable)

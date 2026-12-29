@@ -14,4 +14,7 @@
     <!-- Fox vault (AndroidVaultIo.RELATIVE_DIR = "fox/vault" under noBackupFilesDir):
          the platform never backs up no_backup/, this is defence in depth. -->
     <exclude domain="root" path="no_backup/fox" />
+    <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
+         exception text; it never leaves the device. -->
+    <exclude domain="file" path="aethone-crash.txt" />
 </full-backup-content>
