@@ -45,6 +45,14 @@ data class FoxCoreStatus(
     /// The core implements TAKE/ACK (§9.5/§9.6) and `guardian.credential_ack`.
     val supportsCredentialAck: Boolean get() = capabilities?.contains(CAP_CREDENTIAL_ACK) == true
 
+    /// M4.6.1: the core can run the browser sign-in exchange the way the app
+    /// uses it — rev 2.2 FoxExchangeSession AND rev 2.3-draft FoxEndSession
+    /// (two-phase: session kept until vault commit + ACK) AND rev 2.1 ACK.
+    /// The released, pinned core (v0.2.0-guardian.1, rev 2.1) has none of
+    /// the first two: the sign-in is refused (E_UNSUPPORTED) with it.
+    val supportsBrowserSignIn: Boolean
+        get() = capabilities?.let { it.contains(CAP_SESSION_EXCHANGE) && it.contains(CAP_SESSION_END) && it.contains(CAP_CREDENTIAL_ACK) } == true
+
     /// [instance] as the vault's 8-byte coreInstance (§9.2), null when absent.
     fun instanceId(): Long? = instance?.let { instanceIdOf(it) }
 
@@ -84,6 +92,10 @@ data class FoxCoreStatus(
     companion object {
         /// §9.1 capability name of the durable credential contract (rev 2.1).
         const val CAP_CREDENTIAL_ACK = "credential_ack"
+        /// CORE-API-2 rev 2.2 §10 (fox-core m4.6-session-exchange, unreleased).
+        const val CAP_SESSION_EXCHANGE = "session_exchange"
+        /// CORE-API-2 rev 2.3 DRAFT §11 (fox-core m4.6.1-auth, LOCAL only).
+        const val CAP_SESSION_END = "session_end"
 
         /// §9.2: exactly 16 lowercase hex chars.
         fun validInstance(s: String?): Boolean = s != null && s.length == 16 && s.all { it in '0'..'9' || it in 'a'..'f' }

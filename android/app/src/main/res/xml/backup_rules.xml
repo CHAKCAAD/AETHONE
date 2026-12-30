@@ -17,4 +17,8 @@
     <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
          exception text; it never leaves the device. -->
     <exclude domain="file" path="aethone-crash.txt" />
+    <!-- M4.6.1: WebView data (cookies, storage of the Fox sign-in page)
+         must never leave the device (getDir("webview") is in Auto Backup's
+         default set). The sign-in wipes it anyway; defence in depth. -->
+    <exclude domain="root" path="app_webview" />
 </full-backup-content>

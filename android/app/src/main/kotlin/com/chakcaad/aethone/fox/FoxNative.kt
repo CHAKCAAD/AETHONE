@@ -86,4 +86,33 @@ object FoxNative {
         if (st?.supportsCredentialAck != true) throw IllegalStateException("${FoxFailurePolicy.E_UNSUPPORTED}: ack-credential needs core capability ${FoxCoreStatus.CAP_CREDENTIAL_ACK}")
         return nativeAckCredential(requestJson)
     }
+
+    // M4.6.1 — CORE-API-2 rev 2.2 §10 / rev 2.3 DRAFT §11. Absent from the
+    // pinned release core (rev 2.1): JNI resolves lazily, so declaring them
+    // is safe; NEVER call them directly — use the guarded wrappers, which
+    // refuse unless the loaded core's own Status lists the capabilities.
+    /// FoxExchangeSession(req) → Exchange reply (no secret). The request holds the session token: never log it.
+    @JvmStatic external fun nativeExchangeSession(requestJson: String): String
+    /// FoxEndSession(req) → End reply (no secret). The request holds the session token.
+    @JvmStatic external fun nativeEndSession(requestJson: String): String
+
+    private fun signInProblem(op: String): String? {
+        FoxBundledCore.guardianCallProblem(loadedPath != null, loadedApi, op)?.let { return it }
+        val st = FoxCoreStatus.parse(nativeStatus())
+        if (st?.supportsBrowserSignIn != true) return "${FoxFailurePolicy.E_UNSUPPORTED}: $op needs core capabilities ${FoxCoreStatus.CAP_SESSION_EXCHANGE}+${FoxCoreStatus.CAP_SESSION_END}"
+        if (st.running) return "${FoxFailurePolicy.E_STATE}: a Fox session is running"
+        return null
+    }
+
+    /// Guarded FoxExchangeSession.
+    fun exchangeSession(requestJson: String): String {
+        signInProblem("exchange-session")?.let { throw IllegalStateException(it) }
+        return nativeExchangeSession(requestJson)
+    }
+
+    /// Guarded FoxEndSession.
+    fun endSession(requestJson: String): String {
+        signInProblem("end-session")?.let { throw IllegalStateException(it) }
+        return nativeEndSession(requestJson)
+    }
 }

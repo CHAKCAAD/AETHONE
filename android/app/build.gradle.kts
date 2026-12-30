@@ -291,6 +291,11 @@ dependencies {
     // M2: NotificationCompat + ServiceCompat for the VpnService foreground
     // notification (specialUse type gating per API level).
     implementation("androidx.core:core-ktx:1.13.1")
+    // M4.6.1: Fox native sign-in WebView bridge (WebMessageListener with an
+    // exact origin rule, document-start script, isolated profile). DEBUG
+    // ONLY — the sign-in screen exists only in the debug source set; a
+    // release APK never contains it (FoxSignInSecurityTest.releaseCannotContainOrStartTheSignIn).
+    debugImplementation("androidx.webkit:webkit:1.12.1")
     // v1.1.0 — JVM unit tests of the hybrid-routing policy engine
     // (src/test/kotlin; run by CI's android-apk job).
     testImplementation("junit:junit:4.13.2")

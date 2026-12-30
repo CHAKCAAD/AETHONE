@@ -101,11 +101,15 @@ class FoxWebChannelGate(
 
     private var closed = false
     private var lastToken: String? = null
+    /// M4.6.1: every session token this attempt already saw. A token that
+    /// was superseded can never come back (replayed / out-of-order message).
+    private val seen = HashSet<String>()
 
     @Synchronized
     fun close() {
         closed = true
         lastToken = null
+        seen.clear()
     }
 
     @Synchronized
@@ -168,8 +172,10 @@ class FoxWebChannelGate(
         }
         val dropped = data.keys.any { it in KEY_FIELDS }
         if (token == lastToken) return Result.Ignored("duplicate")
+        if (token in seen) return Result.Rejected("replayed_session")
         val supersedes = lastToken != null
         lastToken = token
+        seen += token
         return Result.Captured(
             FoxCapturedSession(attemptId, token, uid, email, data["verified"] == true, dropped),
             supersedes,

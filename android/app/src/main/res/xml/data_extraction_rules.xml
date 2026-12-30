@@ -12,6 +12,8 @@
         <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
              exception text; it never leaves the device. -->
         <exclude domain="file" path="aethone-crash.txt" />
+        <!-- M4.6.1: Fox sign-in WebView data never leaves the device. -->
+        <exclude domain="root" path="app_webview" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="family_shield.db" />
@@ -22,5 +24,7 @@
         <!-- M4.3 C3: the crash breadcrumb (MainActivity.CRASH_LOG) may quote
              exception text; it never leaves the device. -->
         <exclude domain="file" path="aethone-crash.txt" />
+        <!-- M4.6.1: Fox sign-in WebView data never leaves the device. -->
+        <exclude domain="root" path="app_webview" />
     </device-transfer>
 </data-extraction-rules>
