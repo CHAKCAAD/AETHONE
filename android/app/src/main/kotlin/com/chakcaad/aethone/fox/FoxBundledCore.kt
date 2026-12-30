@@ -86,12 +86,23 @@ object FoxBundledCore {
     /// ([capabilities] = the `capabilities` of its first Status; null = the
     /// Status could not be read). Anything else means a wrong library was
     /// loaded — in particular the core_api-1 PoC (0.1.0-poc) is refused.
-    fun contractProblem(api: Int, version: String?, capabilities: Collection<String>?, allowHarness: Boolean = false): String? = when {
+    fun contractProblem(
+        api: Int,
+        version: String?,
+        capabilities: Collection<String>?,
+        allowHarness: Boolean = false,
+        /// M4.6.2: the build-time pin (FoxCoreBuildPin.PIN). Default = the release pin.
+        pin: FoxCorePin = FoxCorePin.RELEASE,
+        /// M4.6.2: the process is debuggable. A debug-only pin (dev-api2) is
+        /// refused without it, whatever the library reports.
+        debuggable: Boolean = false,
+    ): String? = when {
+        pin.debugOnly && !debuggable -> "${FoxFailurePolicy.E_API}: the ${pin.channel} Fox core channel is debug-only; refused in a non-debuggable build"
         api !in SUPPORTED_CORE_APIS -> "${FoxFailurePolicy.E_API}: core_api $api not in supported ${SUPPORTED_CORE_APIS.sorted()}"
-        api != EXPECTED_CORE_API -> "${FoxFailurePolicy.E_API}: core_api $api != pinned $EXPECTED_CORE_API"
-        version != EXPECTED_VERSION -> "${FoxFailurePolicy.E_API}: core version $version != expected $EXPECTED_VERSION"
+        api != pin.coreApi -> "${FoxFailurePolicy.E_API}: core_api $api != pinned ${pin.coreApi}"
+        version != pin.version -> "${FoxFailurePolicy.E_API}: core version $version != expected ${pin.version} (channel ${pin.channel}; no fallback to another core)"
         capabilities == null -> "${FoxFailurePolicy.E_API}: core status unreadable (capabilities unknown)"
-        !capabilities.containsAll(REQUIRED_CAPABILITIES) -> "${FoxFailurePolicy.E_API}: core lacks capabilities ${(REQUIRED_CAPABILITIES - capabilities.toSet()).sorted()}"
+        !capabilities.containsAll(pin.capabilities) -> "${FoxFailurePolicy.E_API}: core lacks capabilities ${(pin.capabilities - capabilities.toSet()).sorted()}"
         CAP_TEST_HARNESS in capabilities && !allowHarness -> "${FoxFailurePolicy.E_API}: a test-harness core (capability $CAP_TEST_HARNESS) is refused in a non-debuggable build"
         else -> null
     }

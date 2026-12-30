@@ -29,6 +29,14 @@
 #   scripts/stage-fox-core.sh --print-lock     (resolved lock path + mode)
 #   FOX_CORE_LOCK_MODE=release (default)     -> android/fox-core.lock
 #   FOX_CORE_LOCK_MODE=ci-artifact           -> android/fox-core.ci-artifact.lock (TEMPORARY)
+#   FOX_CORE_LOCK_MODE=dev-api2              -> android/fox-core.dev-api2.lock (M4.6.2, DEBUG-ONLY
+#        channel: unreleased Core API 2 rev 2.2/2.3-draft from a named release-core CI run;
+#        staged into android/app/src/foxcore-dev-api2/jniLibs, never src/main. NOT attested
+#        (PR runs carry no attestation): pinned by sha256+size, the run must be the pinned
+#        repo's release-core.yml run on source_commit (FOX_DEV_RUN_JSON or `gh api`), and,
+#        when FOX_CORE_SRC names a fox-core clone, tree(source_commit) == build_tree.)
+#        FOX_DEV_ARTIFACT_DIR=dir  use dir/<abi>/libfoxcore.so (the run's artifacts, pre-downloaded)
+#   FOX_STAGE_SELFTEST=dev scripts/stage-fox-core.sh   # offline negative tests of the dev-api2 mode
 #   FOX_CORE_CACHE=dir   use <dir>/<abi>/libfoxcore.so when present (still fully verified)
 #   FOX_STAGE_SELFTEST=1 scripts/stage-fox-core.sh   # offline negative tests (stub gh)
 set -euo pipefail
@@ -39,6 +47,8 @@ PIN_REPO="CHAKCAAD/AETHONE-fox-core"
 PIN_SIGNER="CHAKCAAD/AETHONE-fox-core/.github/workflows/release-core.yml"
 PIN_CORE_API=2
 PIN_CAPS="credential_ack"
+DEV_PIN_CAPS="credential_ack session_exchange session_end"
+KT_DEV_PIN="$ROOT/android/app/src/foxcore-dev-api2/kotlin/com/chakcaad/aethone/fox/FoxCoreBuildPin.kt"
 CI_ARTIFACT_NAME="fox-core-release-candidate"
 KT_CORE="$ROOT/android/app/src/main/kotlin/com/chakcaad/aethone/fox/FoxBundledCore.kt"
 
@@ -46,10 +56,16 @@ MODE="${FOX_CORE_LOCK_MODE:-release}"
 case "$MODE" in
   release)     DEFAULT_LOCK="$ROOT/android/fox-core.lock";             WANT_LOCK_MODE=release ;;
   ci-artifact) DEFAULT_LOCK="$ROOT/android/fox-core.ci-artifact.lock"; WANT_LOCK_MODE=ci-artifact-temporary ;;
-  *) echo "stage-fox-core: FOX_CORE_LOCK_MODE must be release or ci-artifact (got $MODE)" >&2; exit 2 ;;
+  dev-api2)    DEFAULT_LOCK="$ROOT/android/fox-core.dev-api2.lock"; WANT_LOCK_MODE=dev-api2-debug-only ;;
+  *) echo "stage-fox-core: FOX_CORE_LOCK_MODE must be release, ci-artifact or dev-api2 (got $MODE)" >&2; exit 2 ;;
 esac
 LOCK="${FOX_CORE_LOCK:-$DEFAULT_LOCK}"
-JL="${FOX_JNILIBS:-$ROOT/android/app/src/main/jniLibs}"
+if [ "$WANT_LOCK_MODE" = dev-api2-debug-only ]; then
+  JL="${FOX_JNILIBS:-$ROOT/android/app/src/foxcore-dev-api2/jniLibs}"
+  case "$JL" in */src/main/jniLibs*|*/src/release/*|*/src/profile/*) echo "stage-fox-core: the dev-api2 core never goes into $JL (debug-only directory src/foxcore-dev-api2/jniLibs)" >&2; exit 2 ;; esac
+else
+  JL="${FOX_JNILIBS:-$ROOT/android/app/src/main/jniLibs}"
+fi
 GH="${FOX_GH:-gh}"
 ALLOW_FILE_URL="${_FOX_ALLOW_FILE_URL:-0}" # selftest only
 
@@ -58,6 +74,8 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 kv() { awk -F= -v k="$1" '$0 !~ /^[[:space:]]*#/ && $1==k {sub(/^[^=]*=/, ""); print; n++} END{exit n!=1}' "$LOCK"; }
 lock_line() { awk -v a="$1" '$1==a && NF==4 {print; f++} END{exit f!=1}' "$LOCK"; }
 expected_version() { sed -n 's/.*const val EXPECTED_VERSION = "\([^"]*\)".*/\1/p' "$KT_CORE" | head -1; }
+dev_pin_version() { sed -n 's/^ *version = "\([^"]*\)",.*/\1/p' "$KT_DEV_PIN" | head -1; }
+dev_pin_source() { sed -n 's/^ *sourceCommit = "\([0-9a-f]*\)",.*/\1/p' "$KT_DEV_PIN" | head -1; }
 expected_api() { sed -n 's/.*const val EXPECTED_CORE_API = \([0-9]*\).*/\1/p' "$KT_CORE" | head -1; }
 
 # e_machine of an ELF64/ELF32 little-endian shared object vs the Android ABI
@@ -82,11 +100,21 @@ check_lock() {
   v="$(kv version || true)"; api="$(kv core_api || true)"; caps="$(kv capabilities || true)"
   src="$(kv source_commit || true)"; bc="$(kv build_commit || true)"; br="$(kv build_run || true)"
   repo="$(kv attest_repo || true)"; signer="$(kv attest_signer_workflow || true)"
-  ev="$(expected_version)"; ea="$(expected_api)"
-  [ -n "$ev" ] && [ "$v" = "$ev" ] || { die "lock version '$v' != FoxBundledCore.EXPECTED_VERSION '$ev'"; return 1; }
+  ea="$(expected_api)"
+  if [ "$WANT_LOCK_MODE" = dev-api2-debug-only ]; then
+    ev="$(dev_pin_version)"
+    [ -n "$ev" ] && [ "$v" = "$ev" ] || { die "dev lock version '$v' != dev FoxCoreBuildPin version '$ev'"; return 1; }
+    [ "$src" = "$(dev_pin_source)" ] || { die "dev lock source_commit '$src' != dev FoxCoreBuildPin sourceCommit"; return 1; }
+    [ "$v" != "$(expected_version)" ] || { die "dev lock version equals the RELEASE version: the two channels must never be confusable"; return 1; }
+    [[ "$(kv build_tree || true)" =~ ^[0-9a-f]{40}$ ]] || { die "dev lock build_tree must be 40 hex"; return 1; }
+  else
+    ev="$(expected_version)"
+    [ -n "$ev" ] && [ "$v" = "$ev" ] || { die "lock version '$v' != FoxBundledCore.EXPECTED_VERSION '$ev'"; return 1; }
+  fi
   [ "$api" = "$PIN_CORE_API" ] && [ "$api" = "$ea" ] || { die "lock core_api '$api' != pinned $PIN_CORE_API / EXPECTED_CORE_API $ea (the core_api-1 PoC is refused)"; return 1; }
   case "$v" in *poc*) die "PoC core version '$v' refused"; return 1 ;; esac
-  for c in $PIN_CAPS; do grep -q ",$c," <<<",$caps," || { die "lock capabilities '$caps' lack $c"; return 1; }; done
+  local want_caps="$PIN_CAPS"; [ "$WANT_LOCK_MODE" = dev-api2-debug-only ] && want_caps="$DEV_PIN_CAPS"
+  for c in $want_caps; do grep -q ",$c," <<<",$caps," || { die "lock capabilities '$caps' lack $c"; return 1; }; done
   [[ "$src" =~ ^[0-9a-f]{40}$ ]] || { die "source_commit must be 40 hex"; return 1; }
   [[ "$bc" =~ ^[0-9a-f]{40}$ ]] || { die "build_commit must be 40 hex"; return 1; }
   [[ "$br" =~ ^[1-9][0-9]{0,19}$ ]] || { die "build_run must be a run id"; return 1; }
@@ -101,6 +129,7 @@ url_ok() {
   case "$WANT_LOCK_MODE" in
     release) [ "$url" = "https://github.com/$PIN_REPO/releases/download/v$v/libfoxcore-$v-$abi.so" ] && return 0 ;;
     ci-artifact-temporary) [ "$url" = "ci-artifact:$CI_ARTIFACT_NAME/libfoxcore-$v-$abi.so" ] && return 0 ;;
+    dev-api2-debug-only) [ "$url" = "ci-run-artifact:libfoxcore-$abi/libfoxcore.so" ] && return 0 ;;
   esac
   [ "$ALLOW_FILE_URL" = 1 ] && [[ "$url" == file://* ]] && return 0
   return 1
@@ -112,6 +141,17 @@ fetch() { # abi url size dest
     cp "$FOX_CORE_CACHE/$abi/libfoxcore.so" "$dest"; return 0
   fi
   case "$url" in
+    ci-run-artifact:*)
+      local an="${url#ci-run-artifact:}"; an="${an%%/*}"
+      d="${FOX_DEV_ARTIFACT_DIR:-$ROOT/.fox-core-ci-artifact/$LOCK_BUILD_RUN-dev}"
+      if [ -z "${FOX_DEV_ARTIFACT_DIR:-}" ] && [ ! -f "$d/$abi/libfoxcore.so" ]; then
+        mkdir -p "$d/$abi.tmp"
+        "$GH" run download "$LOCK_BUILD_RUN" -R "$PIN_REPO" -n "$an" -D "$d/$abi.tmp" >&2 || { rm -rf "$d/$abi.tmp"; return 1; }
+        rm -rf "$d/$abi"; mv "$d/$abi.tmp" "$d/$abi"
+      fi
+      [ -f "$d/$abi/libfoxcore.so" ] || return 1
+      [ "$(stat -c%s "$d/$abi/libfoxcore.so")" -le $((size + 1)) ] || return 1
+      cp "$d/$abi/libfoxcore.so" "$dest" ;;
     ci-artifact:*)
       d="${FOX_CI_ARTIFACT_DIR:-$ROOT/.fox-core-ci-artifact/$LOCK_BUILD_RUN}"
       if [ ! -d "$d" ]; then
@@ -147,6 +187,28 @@ attest_ok() { # file abi want_sha
   echo "attested $abi: $PIN_SIGNER @ $LOCK_BUILD_COMMIT run $LOCK_BUILD_RUN"
 }
 
+# M4.6.2 dev-api2 provenance (no attestation exists for a PR run): the run named by
+# the lock is the pinned repo's release-core.yml, finished green, on source_commit;
+# optionally tree(source_commit) == build_tree in a local fox-core clone.
+DEV_PROV_DONE=0
+dev_provenance_ok() {
+  [ "$DEV_PROV_DONE" = 1 ] && return 0
+  local j src tree
+  src="$(kv source_commit)"; tree="$(kv build_tree)"
+  if [ -n "${FOX_DEV_RUN_JSON:-}" ]; then j="$(cat "$FOX_DEV_RUN_JSON")" || { die "FOX_DEV_RUN_JSON unreadable"; return 1; }
+  else j="$("$GH" api "repos/$PIN_REPO/actions/runs/$LOCK_BUILD_RUN" 2>/dev/null)" || { die "cannot read run $LOCK_BUILD_RUN of $PIN_REPO"; return 1; }; fi
+  echo "$j" | jq -e --arg id "$LOCK_BUILD_RUN" --arg src "$src" --arg repo "$PIN_REPO" '(.data // .) as $r |
+      ($r.id|tostring) == $id and $r.head_sha == $src and $r.status == "completed" and $r.conclusion == "success" and
+      $r.path == ".github/workflows/release-core.yml" and $r.repository.full_name == $repo' >/dev/null \
+    || { die "run $LOCK_BUILD_RUN is not a green $PIN_REPO release-core.yml run on source_commit $src"; return 1; }
+  if [ -n "${FOX_CORE_SRC:-}" ]; then
+    [ "$(git -C "$FOX_CORE_SRC" rev-parse "$src^{tree}" 2>/dev/null)" = "$tree" ] || { die "tree($src) in $FOX_CORE_SRC != build_tree $tree"; return 1; }
+    echo "dev provenance: tree($src) = build_tree $tree"
+  fi
+  echo "dev provenance: run $LOCK_BUILD_RUN = green release-core.yml on $src (NOT attested; sha256-pinned, debug-only)"
+  DEV_PROV_DONE=1
+}
+
 stage_one() {
   local abi="$1" line want size url tmp got
   check_lock || return 1
@@ -163,7 +225,11 @@ stage_one() {
   got="$(sha "$tmp")"
   [ "$got" = "$want" ] || { rm -f "$tmp"; die "$abi sha256 $got != $want"; return 1; }
   elf_abi_ok "$tmp" "$abi" || { rm -f "$tmp"; die "$abi: ELF class/e_machine does not match the ABI"; return 1; }
-  attest_ok "$tmp" "$abi" "$want" || { rm -f "$tmp"; return 1; }
+  if [ "$WANT_LOCK_MODE" = dev-api2-debug-only ]; then
+    dev_provenance_ok || { rm -f "$tmp"; return 1; }
+  else
+    attest_ok "$tmp" "$abi" "$want" || { rm -f "$tmp"; return 1; }
+  fi
   chmod 0644 "$tmp"
   mv -f "$tmp" "$JL/$abi/libfoxcore.so"
   echo "staged $abi/libfoxcore.so  $size bytes  sha256 $want  version $LOCK_VERSION  lock-mode $WANT_LOCK_MODE"
@@ -330,13 +396,85 @@ STUB
   [ "$failn" = 0 ]
 }
 
+selftest_dev() {
+  local pass=0 failn=0
+  T="$(mktemp -d)"; _FOX_SELFTEST_DIR="$T"; trap 'rm -rf "$_FOX_SELFTEST_DIR"' EXIT
+  mkelf() { python3 - "$1" "$2" "$3" "$4" <<'PY'
+import sys, struct
+out, cls, mach, payload = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4].encode()
+open(out, "wb").write(b"\x7fELF" + bytes([cls, 1, 1]) + b"\0" * 9 + struct.pack("<HH", 3, mach) + b"\0" * 44 + payload)
+PY
+  }
+  ok()  { if ( "$@" ) >"$T/out" 2>&1; then pass=$((pass+1)); echo "ok   $*"; else failn=$((failn+1)); echo "FAIL $*"; sed 's/^/     /' "$T/out"; fi; }
+  bad() { if ( "$@" ) >"$T/out" 2>&1; then failn=$((failn+1)); echo "FAIL (accepted) $*"; else pass=$((pass+1)); echo "ok   refused: $* -> $(tail -1 "$T/out")"; fi; }
+  local V SRC; V="$(dev_pin_version)"; SRC="$(dev_pin_source)"
+  mkdir -p "$T/art/arm64-v8a" "$T/art/x86_64" "$T/art/armeabi-v7a"
+  mkelf "$T/art/arm64-v8a/libfoxcore.so" 2 183 dev-arm64; mkelf "$T/art/x86_64/libfoxcore.so" 2 62 dev-x86; mkelf "$T/art/armeabi-v7a/libfoxcore.so" 1 40 dev-v7a
+  mkelf "$T/evil.so" 2 183 evil
+  BT=4444444444444444444444444444444444444444
+  wl() { # file mode version caps src [abi lines]
+    local f="$1" m="$2" v="$3" c="$4" s="$5"; shift 5
+    { echo lock_format=2; echo "mode=$m"; echo "version=$v"; echo core_api=2; echo "capabilities=$c"; echo "source_commit=$s"
+      echo build_commit=5555555555555555555555555555555555555555; echo "build_tree=$BT"; echo build_run=52690545443
+      echo "attest_repo=$PIN_REPO"; echo "attest_signer_workflow=$PIN_SIGNER"; printf '%s\n' "$@"; } > "$f"; }
+  ln_() { echo "$1 $(sha "$T/art/$1/libfoxcore.so") $(stat -c%s "$T/art/$1/libfoxcore.so") ci-run-artifact:libfoxcore-$1/libfoxcore.so"; }
+  CAPS=credential_ack,session_exchange,session_end
+  run_json() { printf '{"id":52690545443,"head_sha":"%s","status":"completed","conclusion":"%s","path":"%s","repository":{"full_name":"%s"}}' "$1" "$2" "$3" "$4" > "$T/run.json"; }
+  run_json "$SRC" success .github/workflows/release-core.yml "$PIN_REPO"
+  st() { LOCK="$1" JL="$T/jl" WANT_LOCK_MODE=dev-api2-debug-only LOCK_CHECKED=0 DEV_PROV_DONE=0 FOX_DEV_ARTIFACT_DIR="$T/art" FOX_DEV_RUN_JSON="$T/run.json" stage_one "$2"; }
+  wl "$T/good.lock" dev-api2-debug-only "$V" "$CAPS" "$SRC" "$(ln_ arm64-v8a)" "$(ln_ x86_64)" "$(ln_ armeabi-v7a)"
+  ok  st "$T/good.lock" arm64-v8a
+  ok  st "$T/good.lock" x86_64
+  ok  st "$T/good.lock" armeabi-v7a
+  # D1 wrong bytes in the artifact
+  cp "$T/art/arm64-v8a/libfoxcore.so" "$T/keep.so"; cp "$T/evil.so" "$T/art/arm64-v8a/libfoxcore.so"
+  bad st "$T/good.lock" arm64-v8a
+  ok  test ! -e "$T/jl/arm64-v8a/libfoxcore.so"
+  cp "$T/keep.so" "$T/art/arm64-v8a/libfoxcore.so"
+  # D2 the release lock mode never accepts a dev lock, and the dev mode never accepts a release-mode lock
+  wl "$T/d2.lock" release "$V" "$CAPS" "$SRC" "$(ln_ arm64-v8a)"; bad st "$T/d2.lock" arm64-v8a
+  ( WANT_LOCK_MODE=release; LOCK="$T/good.lock"; LOCK_CHECKED=0; check_lock ) >/dev/null 2>&1 && { failn=$((failn+1)); echo "FAIL release mode accepted the dev lock"; } || { pass=$((pass+1)); echo "ok   refused: release mode with the dev lock"; }
+  # D3 dev lock claiming the RELEASE version (channels confusable) / other version than the dev pin
+  wl "$T/d3.lock" dev-api2-debug-only "$(expected_version)" "$CAPS" "$SRC" "$(ln_ arm64-v8a)"; bad st "$T/d3.lock" arm64-v8a
+  wl "$T/d3b.lock" dev-api2-debug-only "0.0.0-ci.14" "$CAPS" "$SRC" "$(ln_ arm64-v8a)"; bad st "$T/d3b.lock" arm64-v8a
+  # D4 capabilities without the sign-in pair
+  wl "$T/d4.lock" dev-api2-debug-only "$V" credential_ack "$SRC" "$(ln_ arm64-v8a)"; bad st "$T/d4.lock" arm64-v8a
+  # D5 source commit other than the dev pin's
+  wl "$T/d5.lock" dev-api2-debug-only "$V" "$CAPS" 6666666666666666666666666666666666666666 "$(ln_ arm64-v8a)"; bad st "$T/d5.lock" arm64-v8a
+  # D6 provenance: run on another commit / failed run / other workflow / other repo
+  run_json 7777777777777777777777777777777777777777 success .github/workflows/release-core.yml "$PIN_REPO"; bad st "$T/good.lock" arm64-v8a
+  run_json "$SRC" failure .github/workflows/release-core.yml "$PIN_REPO"; bad st "$T/good.lock" arm64-v8a
+  run_json "$SRC" success .github/workflows/other.yml "$PIN_REPO"; bad st "$T/good.lock" arm64-v8a
+  run_json "$SRC" success .github/workflows/release-core.yml evil/AETHONE-fox-core; bad st "$T/good.lock" arm64-v8a
+  run_json "$SRC" success .github/workflows/release-core.yml "$PIN_REPO"
+  # D7 url form: a release asset url / another artifact name in a dev lock
+  wl "$T/d7.lock" dev-api2-debug-only "$V" "$CAPS" "$SRC" "arm64-v8a $(sha "$T/keep.so") $(stat -c%s "$T/keep.so") https://github.com/$PIN_REPO/releases/download/v$V/libfoxcore-$V-arm64-v8a.so"; bad st "$T/d7.lock" arm64-v8a
+  wl "$T/d7b.lock" dev-api2-debug-only "$V" "$CAPS" "$SRC" "arm64-v8a $(sha "$T/keep.so") $(stat -c%s "$T/keep.so") ci-run-artifact:libfoxcore-x86_64/libfoxcore.so"; bad st "$T/d7b.lock" arm64-v8a
+  # D8 wrong ELF machine for the ABI line
+  wl "$T/d8.lock" dev-api2-debug-only "$V" "$CAPS" "$SRC" "arm64-v8a $(sha "$T/art/x86_64/libfoxcore.so") $(stat -c%s "$T/art/x86_64/libfoxcore.so") ci-run-artifact:libfoxcore-arm64-v8a/libfoxcore.so"
+  cp "$T/art/x86_64/libfoxcore.so" "$T/art/arm64-v8a/libfoxcore.so"; bad st "$T/d8.lock" arm64-v8a; cp "$T/keep.so" "$T/art/arm64-v8a/libfoxcore.so"
+  # D9 the dev core can never be staged into src/main/jniLibs
+  bad env FOX_CORE_LOCK_MODE=dev-api2 FOX_JNILIBS="$ROOT/android/app/src/main/jniLibs" FOX_CORE_LOCK="$T/good.lock" bash "$0" --print-lock
+  # D10 APK check in dev mode: dev bytes pass; release-channel bytes (any other) fail
+  mkdir -p "$T/apk/lib/arm64-v8a"; cp "$T/keep.so" "$T/apk/lib/arm64-v8a/libfoxcore.so"; (cd "$T/apk" && zip -q -r "$T/dev.apk" lib)
+  ( LOCK="$T/good.lock" WANT_LOCK_MODE=dev-api2-debug-only LOCK_CHECKED=0 check_apk "$T/dev.apk" arm64-v8a ) >"$T/out" 2>&1 && { pass=$((pass+1)); echo "ok   dev apk = dev lock"; } || { failn=$((failn+1)); echo "FAIL dev apk"; cat "$T/out"; }
+  cp "$T/evil.so" "$T/apk/lib/arm64-v8a/libfoxcore.so"; (cd "$T/apk" && zip -q -r "$T/rel.apk" lib)
+  ( LOCK="$T/good.lock" WANT_LOCK_MODE=dev-api2-debug-only LOCK_CHECKED=0 check_apk "$T/rel.apk" arm64-v8a ) >"$T/out" 2>&1 && { failn=$((failn+1)); echo "FAIL (accepted) other core in a dev apk"; } || { pass=$((pass+1)); echo "ok   refused: other core in a dev apk -> $(tail -1 "$T/out")"; }
+  echo "DEV SELFTEST: $pass passed, $failn failed"
+  [ "$failn" = 0 ]
+}
+
 if [ "${FOX_STAGE_SELFTEST:-}" = 1 ]; then selftest; exit $?; fi
+if [ "${FOX_STAGE_SELFTEST:-}" = dev ]; then selftest_dev; exit $?; fi
 
 case "${1:-}" in
   --print-lock) check_lock; echo "lock=$LOCK mode=$WANT_LOCK_MODE version=$LOCK_VERSION build_commit=$LOCK_BUILD_COMMIT build_run=$LOCK_BUILD_RUN"; exit 0 ;;
   --check-apk) shift; [ $# -ge 2 ] || { echo "usage: $0 --check-apk <apk> <abi>..." >&2; exit 2; }; a="$1"; shift; check_apk "$a" "$@"; exit $? ;;
 esac
 [ $# -ge 1 ] || { echo "usage: $0 <abi> [<abi>...]" >&2; exit 2; }
+if [ "$WANT_LOCK_MODE" = dev-api2-debug-only ]; then
+  echo "::warning::stage-fox-core: DEBUG-ONLY dev-api2 channel ($LOCK): unreleased Core API 2 core from CI run $(kv build_run || echo '?') into $JL — never a release input" >&2
+fi
 if [ "$WANT_LOCK_MODE" = ci-artifact-temporary ]; then
   echo "::warning::stage-fox-core: TEMPORARY test lock ($LOCK): the Fox core comes from a CI artifact of run $(kv build_run || echo '?'), not from a release" >&2
 fi

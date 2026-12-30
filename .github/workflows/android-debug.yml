@@ -90,6 +90,11 @@ on:
         options:
           - release
           - ci-artifact
+          # M4.6.2: DEBUG-ONLY channel — android/fox-core.dev-api2.lock (unreleased Core API 2
+          # rev 2.2 + 2.3-draft, CI artifacts of fox-core run 52690545443, sha256-pinned,
+          # NOT attested) staged into src/foxcore-dev-api2/jniLibs and packaged ONLY into the
+          # DA debug APK (-PfoxCoreChannel=dev-api2). Release/R8/emulator jobs stay on release.
+          - dev-api2
       fox_emulator:
         description: "Fox cycle 2: also run the fox-emulator job (x86_64 emulator — real AndroidKeyStore vault androidTest + .da install-chain N -> N+1 check). Dispatch-only; push builds never run it"
         required: false
@@ -426,7 +431,9 @@ jobs:
           for d in native-out/native-*; do
             bash scripts/stage-fox-core.sh "${d##*/native-}"
           done
-          bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
+          FOX_CORE_LOCK_MODE=release bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
+          # M4.6.2: offline negative tests of the dev-api2 channel gate (always run)
+          FOX_STAGE_SELFTEST=dev bash scripts/stage-fox-core.sh | tail -1 | tee fox-gate-dev-selftest.txt
 
           echo "staged jniLibs:"
           find "$JL" -type f -printf '%p  %s bytes\n' | sort
@@ -506,6 +513,8 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
           ORG_GRADLE_PROJECT_aethoneDaVersionCode: ${{ env.DA_VERSION_CODE }}
+          # M4.6.2: build-time Fox core channel (debug build type only; Gradle refuses release tasks with dev-api2)
+          ORG_GRADLE_PROJECT_foxCoreChannel: ${{ inputs.fox_core_source == 'dev-api2' && 'dev-api2' || 'release' }}
           # M2.0b: optional fixed TEST key for the debug variant (repo secrets;
           # absent -> AGP's per-runner debug key, as before). Never a release key.
           AETHONE_DA_KEYSTORE_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 }}
@@ -688,6 +697,10 @@ jobs:
           # M4.3: every lib/*/libfoxcore.so in the APK is the lock's bytes for
           # its ABI, exactly the staged ABIs carry one, no other libfoxcore*
           bash scripts/stage-fox-core.sh --check-apk "$APK" $ABIS
+          # M4.6.2: channel gate — the APK's cores AND its compiled FoxCoreBuildPin match the
+          # selected channel; ELF 16 KB PT_LOAD, DT_NEEDED allow-list, JNI exports per channel
+          python3 scripts/check_fox_core_apk.py selftest | tail -1
+          python3 scripts/check_fox_core_apk.py apk "$APK" debug "$( [ "$FOX_CORE_LOCK_MODE" = dev-api2 ] && echo dev-api2 || echo release )" $ABIS
 
           # 4) the retired Firefox engine must NOT ship anymore
           if grep -q 'libfirefoxvpn' apk-contents.txt; then
@@ -747,8 +760,13 @@ jobs:
             echo
             echo "# M4.3 bundled Fox core"
             bash scripts/stage-fox-core.sh --print-lock
-            grep -E '^(version|core_api|capabilities|source_commit|build_commit|build_run)=' "$( [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && echo android/fox-core.ci-artifact.lock || echo android/fox-core.lock )" | sed 's/^/fox_core_/'
-            [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && echo "fox_core_source=TEMPORARY ci-artifact lock (attested CI artifact, NOT a release asset)" || echo "fox_core_source=release asset"
+            FOXLOCK=android/fox-core.lock; [ "$FOX_CORE_LOCK_MODE" = ci-artifact ] && FOXLOCK=android/fox-core.ci-artifact.lock; [ "$FOX_CORE_LOCK_MODE" = dev-api2 ] && FOXLOCK=android/fox-core.dev-api2.lock
+            grep -E '^(version|core_api|capabilities|source_commit|build_commit|build_tree|build_run)=' "$FOXLOCK" | sed 's/^/fox_core_/'
+            case "$FOX_CORE_LOCK_MODE" in
+              ci-artifact) echo "fox_core_source=TEMPORARY ci-artifact lock (attested CI artifact, NOT a release asset)" ;;
+              dev-api2) echo "fox_core_channel=dev-api2 (DEBUG-ONLY unreleased Core API 2 core, CI run artifact, sha256-pinned, NOT attested)" ;;
+              *) echo "fox_core_source=release asset" ;;
+            esac
             tail -1 fox-gate-selftest.txt | sed 's/^/fox_gate_/'
             tail -1 fox-gate-negative.txt | sed 's/^/fox_gate_/'
             echo
@@ -801,6 +819,8 @@ jobs:
       EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
       SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
       PKG: com.chakcaad.aethone.da
+      # M4.6.2: this job stays on the release core (dev-api2 is the DA job's channel only)
+      FOX_CORE_LOCK_MODE: ${{ inputs.fox_core_source == 'ci-artifact' && 'ci-artifact' || 'release' }}
     steps:
       - name: Checkout AETHONE repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1068,6 +1088,8 @@ jobs:
       EMU_BUILD: "16970787"
       EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
       SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
+      # M4.6.2: emulator jobs stay on the release core (dev-api2 = DA job only)
+      FOX_CORE_LOCK_MODE: ${{ inputs.fox_core_source == 'ci-artifact' && 'ci-artifact' || 'release' }}
       PKG: com.chakcaad.aethone.da
       FOX_HARNESS_REPO: https://github.com/CHAKCAAD/AETHONE-fox-core.git
       FOX_HARNESS_SHA: 7c3259a2e1988f9ed203d2fb961b5805a57383e8   # m4.5-harness (test-only files on 2ebf39d)
@@ -1384,6 +1406,8 @@ jobs:
     timeout-minutes: 50
     env:
       ORG_GRADLE_PROJECT_aethoneDaSuffix: ".da"
+      # M4.6.2: the release/R8 build NEVER uses the dev-api2 channel
+      FOX_CORE_LOCK_MODE: ${{ inputs.fox_core_source == 'ci-artifact' && 'ci-artifact' || 'release' }}
     steps:
       - name: Checkout AETHONE repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1436,6 +1460,12 @@ jobs:
           bash scripts/ci_gradle_resilience.sh run -- flutter build apk --release --target-platform android-arm64 --dart-define=AHRE_PRODUCTION=true
           mkdir -p r8
           cp build/app/outputs/flutter-apk/app-release.apk r8/release-arm64.apk
+          # M4.6.2 release gates (run on the real release APK): Fox core channel = release
+          # (bytes, ELF, JNI, no dev pin in dex) + the manifest gate (not debuggable, no
+          # FoxSignInActivity / DeviceTestReceiver)
+          python3 scripts/check_fox_core_apk.py apk r8/release-arm64.apk release release arm64-v8a x86_64
+          "$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}/aapt2" dump xmltree --file AndroidManifest.xml r8/release-arm64.apk > r8/release-manifest-xmltree.txt
+          python3 scripts/check_device_test_apk.py release r8/release-manifest-xmltree.txt
           M="$(find build/app/outputs/mapping -path '*release*' -name mapping.txt | head -1 || true)"
           [ -n "$M" ] && cp "$M" r8/release-mapping.txt || echo "no release mapping.txt"
 
@@ -1515,6 +1545,8 @@ jobs:
       EMU_BUILD: "16970787"
       EMU_SHA1: "5f7314368fc6c05c937f6991bb4106214dc389e7"
       SYSIMG_PKG: "system-images;android-36;google_apis_ps16k;x86_64"
+      # M4.6.2: emulator jobs stay on the release core (dev-api2 = DA job only)
+      FOX_CORE_LOCK_MODE: ${{ inputs.fox_core_source == 'ci-artifact' && 'ci-artifact' || 'release' }}
       PKG: com.chakcaad.aethone.da
     steps:
       - name: Checkout AETHONE repository

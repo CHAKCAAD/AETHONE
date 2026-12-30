@@ -257,7 +257,9 @@ class FoxCoreService : Service() {
         val api = FoxNative.nativeApiLevel()
         // M4.3: Status never blocks (also before START); it names the capabilities.
         val caps = if (api >= FoxBundledCore.GUARDIAN_MIN_API) FoxCoreStatus.parse(FoxNative.nativeStatus())?.capabilities else null
-        FoxBundledCore.contractProblem(api, version, caps, allowHarness = FoxFeature.debuggable(this))?.let { throw IllegalStateException(it) }
+        val debuggable = FoxFeature.debuggable(this)
+        // M4.6.2: the build-time pin decides WHICH core must be loaded (no fallback).
+        FoxBundledCore.contractProblem(api, version, caps, allowHarness = debuggable, pin = FoxCoreBuildPin.PIN, debuggable = debuggable)?.let { throw IllegalStateException(it) }
         FoxNative.onContractAccepted(api)
         out.putBoolean(KEY_OK, true)
         out.putString(
@@ -267,6 +269,7 @@ class FoxCoreService : Service() {
                     "version" to version, "api" to api.toLong(), "bundled" to true, "path" to file.absolutePath,
                     "abi" to (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""), "fresh_load" to fresh,
                     "capabilities" to caps,
+                    "core_channel" to FoxCoreBuildPin.PIN.channel, "core_source" to FoxCoreBuildPin.PIN.sourceCommit,
                 ),
             ),
         )

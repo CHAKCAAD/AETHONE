@@ -83,7 +83,7 @@ object FoxFeature {
     /// Crash-loop guard keyed by this APK (versionCode + bundled core version).
     fun health(ctx: Context) = FoxCoreHealth(
         File(storeRoot(ctx), FoxCoreHealth.FILE_NAME),
-        FoxCoreHealth.buildKey(versionCode(ctx), FoxBundledCore.EXPECTED_VERSION),
+        FoxCoreHealth.buildKey(versionCode(ctx), FoxCoreBuildPin.PIN.version),
     )
 
     @Volatile private var migrated: FoxLegacyMigration.Report? = null

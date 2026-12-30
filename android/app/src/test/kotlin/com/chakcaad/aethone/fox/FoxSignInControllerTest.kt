@@ -101,11 +101,19 @@ class FoxSignInControllerTest {
         var beforeExchangeReply: (() -> Unit)? = null
         var crashBeforeAck = false
         var ackFails = false
+        /// M4.6.2: model the REAL FoxLink after a :fox death — TAKE/ACK are
+        /// refused with E_IPC "core not loaded" until status() re-binds and
+        /// re-loads (FoxCoreClientSignInCore.status()); the scripted mock used
+        /// to answer E_STATE from the new instance at once.
+        var linkModel = false
+        private var loaded = true
+        var crashBeforeTake = false
 
         fun crash() {
             instance = "%016x".format((instance.toLong(16) + 1))
             gen = 0; token = null; ackedGen = 0; exchangedFp = null; exchangedGen = 0; exchangedEmail = null
             calls += "CRASH"
+            if (linkModel) loaded = false
         }
 
         private fun st(extra: Map<String, Any?> = emptyMap()): String = MiniJson.write(linkedMapOf<String, Any?>(
@@ -117,6 +125,7 @@ class FoxSignInControllerTest {
         override fun status(): FoxCoreStatus? {
             calls += "status"
             if (!reachable) return null
+            loaded = true
             return FoxCoreStatus.parse(st())
         }
 
@@ -164,6 +173,8 @@ class FoxSignInControllerTest {
 
         override fun takeCredential(): FoxTakenCredential {
             calls += "take"
+            if (crashBeforeTake) { crashBeforeTake = false; crash() }
+            if (!loaded) return FoxTakenCredential.failed("E_IPC: core not loaded")
             val t = token ?: return FoxTakenCredential.parse("""{"ok":false,"error":"no credential held","error_code":"E_STATE","instance":"$instance","gen":0,"seq":0,"acked":false}""")
             return FoxTakenCredential.parse(MiniJson.write(linkedMapOf("ok" to true, "instance" to instance, "gen" to gen, "seq" to gen, "acked" to (gen <= ackedGen), "refresh_token" to t)))
         }
@@ -171,6 +182,7 @@ class FoxSignInControllerTest {
         override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply {
             calls += if (drop) "ack-drop" else "ack"
             if (crashBeforeAck) { crashBeforeAck = false; crash() }
+            if (!loaded) return FoxAckReply.failed("E_IPC: core not loaded")
             if (ackFails) return FoxAckReply.failed("E_IPC: ack lost")
             if (instance != this.instance) return FoxAckReply.parse("""{"ok":false,"error_code":"E_STATE","detail":"instance_mismatch","instance":"${this.instance}","gen":${this.gen},"acked_gen":$ackedGen,"unacked":false,"held":${token != null}}""")
             if (gen < 1 || gen > this.gen) return FoxAckReply.parse("""{"ok":false,"error_code":"E_STATE","detail":"gen_unknown","instance":"$instance","gen":${this.gen},"acked_gen":$ackedGen,"unacked":true,"held":true}""")
@@ -553,6 +565,34 @@ class FoxSignInControllerTest {
         assertEquals(FoxSignInUi.DONE, c.ui().state)
         assertEquals("two grants, one sign-in (rev 2.3 two-phase)", 2, count(GRANT))
         audit(c, v, true)
+    }
+
+    /// M4.6.2 regression (found by the host mock E2E, row T4): :fox dies after
+    /// the exchange REPLY, before TAKE, and the link answers like the real one
+    /// (E_IPC "core not loaded"). Before the fix: 3 commit retries → FAILED
+    /// commit_E_IPC although the FxA session was still open.
+    @Test fun foxCrashAfterExchangeReplyBeforeTakeOverTheRealLinkReExchanges() {
+        val v = openVault(); val c = controller(v)
+        val t = sessionToken(29); fxa.add(t, "user@example.com")
+        core.linkModel = true; core.crashBeforeTake = true
+        c.begin(); page(c, t); sched.drain()
+        assertEquals(c.ui().toString(), FoxSignInUi.DONE, c.ui().state)
+        assertEquals("the lost grant + the re-exchange", 2, count(GRANT))
+        assertEquals("the session ended once, after the commit", 1, count(DESTROY))
+        assertTrue(core.calls.indexOf("CRASH") < core.calls.lastIndexOf("exchange"))
+        audit(c, v, true)
+    }
+
+    /// Same window, but the new :fox cannot be reached: bounded, honest failure.
+    @Test fun foxCrashBeforeTakeWithUnreachableCoreFailsBounded() {
+        val v = openVault(); val c = controller(v)
+        val t = sessionToken(30); fxa.add(t, "user@example.com")
+        core.linkModel = true; core.crashBeforeTake = true
+        core.beforeExchangeReply = { core.reachable = false }
+        c.begin(); page(c, t); sched.drain()
+        assertEquals(FoxSignInUi.FAILED, c.ui().state)
+        assertFalse(v.state() is VaultState.Ready)
+        audit(c, v, false)
     }
 
     @Test fun foxCrashBetweenTakeAndAckKeepsTheDurableToken() {
