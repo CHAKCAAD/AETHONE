@@ -47,9 +47,15 @@ class FoxLink {
     var coreInstance: String? = null
         private set
 
+    /// M4.6.1: the core in THIS :fox instance reported session_exchange +
+    /// session_end + credential_ack (FoxCoreStatus.supportsBrowserSignIn).
+    var browserSignIn: Boolean = false
+        private set
+
     private fun forgetCore() {
         coreApi = 0
         credentialAck = false
+        browserSignIn = false
         coreInstance = null
     }
 
@@ -102,6 +108,11 @@ class FoxLink {
     @Synchronized fun guardianRefusal(op: String): String? =
         FoxBundledCore.guardianCallProblem(state == State.LOADED || state == State.RUNNING, coreApi, op)
 
+    /// Why MSG_EXCHANGE_SESSION / MSG_END_SESSION would be refused now (null = allowed).
+    @Synchronized fun signInRefusal(): String? = guardianRefusal("exchange-session")
+        ?: if (!browserSignIn) "${FoxFailurePolicy.E_UNSUPPORTED}: browser sign-in needs core capabilities ${FoxCoreStatus.CAP_SESSION_EXCHANGE}+${FoxCoreStatus.CAP_SESSION_END}+${FoxCoreStatus.CAP_CREDENTIAL_ACK} (CORE-API-2 rev 2.3 draft; the pinned release core is rev 2.1)"
+        else if (state == State.RUNNING) "${FoxFailurePolicy.E_STATE}: a Fox session is running" else null
+
     /// Why MSG_ACK_CREDENTIAL would be refused now (null = allowed).
     @Synchronized fun ackRefusal(): String? = guardianRefusal("ack-credential")
         ?: if (!credentialAck) "${FoxFailurePolicy.E_UNSUPPORTED}: ack-credential needs core capability ${FoxCoreStatus.CAP_CREDENTIAL_ACK} (CORE-API-2 rev 2.1)" else null
@@ -123,6 +134,9 @@ class FoxLink {
                 FoxIpc.MSG_REFRESH, FoxIpc.MSG_TAKE_CREDENTIAL -> FoxBundledCore.guardianCapable(coreApi)
                 // rev 2.1: only once the core in THIS instance reported the capability
                 FoxIpc.MSG_ACK_CREDENTIAL -> FoxBundledCore.guardianCapable(coreApi) && credentialAck
+                // M4.6.1: never while a Fox session runs; only a sign-in-capable core
+                FoxIpc.MSG_EXCHANGE_SESSION, FoxIpc.MSG_END_SESSION ->
+                    state == State.LOADED && FoxBundledCore.guardianCapable(coreApi) && browserSignIn
                 else -> true
             }
             else -> false
@@ -183,9 +197,11 @@ class FoxLink {
             // a different core process answered on this binding: never carry
             // the previous instance's capability over
             credentialAck = false
+            browserSignIn = false
         }
         if (inst != null) coreInstance = inst
         credentialAck = st.supportsCredentialAck && inst != null
+        browserSignIn = st.supportsBrowserSignIn && inst != null
     }
 
     @Synchronized fun onTimeout(o: Outstanding) {
@@ -216,6 +232,13 @@ object FoxIpc {
     /// CORE-API-2 rev 2.1 §9.6: FoxAckCredential(req) → Ack reply (no secret).
     /// Sent only when the loaded core reported capability credential_ack.
     const val MSG_ACK_CREDENTIAL = 9
+    /// M4.6.1: CORE-API-2 rev 2.2 §10 FoxExchangeSession(req) → Exchange
+    /// reply (no secret). Sent only when the core in THIS :fox reported
+    /// capabilities session_exchange + session_end + credential_ack, and
+    /// only while no Fox session runs (LOADED, never RUNNING).
+    const val MSG_EXCHANGE_SESSION = 10
+    /// M4.6.1: CORE-API-2 rev 2.3 DRAFT §11 FoxEndSession(req) (no secret).
+    const val MSG_END_SESSION = 11
 
     const val KEY_OK = "ok"
     const val KEY_JSON = "json"
@@ -233,7 +256,7 @@ object FoxIpc {
     const val MAX_REQUEST_CHARS = 16_384
     const val MAX_ACK_CHARS = 256
 
-    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_ACK_CREDENTIAL
+    fun isKnownRequest(what: Int) = what in MSG_LOAD..MSG_END_SESSION
 
     /// core_api from a LOAD reply ({"version":..,"api":N,..}); 0 = unknown.
     fun loadedApi(json: String?): Int {
@@ -270,7 +293,7 @@ object FoxIpc {
         if (!isKnownRequest(what)) return "unknown request $what"
         val allowedKeys = when (what) {
             MSG_START -> setOf(KEY_CONFIG)
-            MSG_REFRESH, MSG_ACK_CREDENTIAL -> setOf(KEY_REQUEST)
+            MSG_REFRESH, MSG_ACK_CREDENTIAL, MSG_EXCHANGE_SESSION, MSG_END_SESSION -> setOf(KEY_REQUEST)
             else -> emptySet()
         }
         if (!allowedKeys.containsAll(dataKeys)) return "unexpected request data"
@@ -285,6 +308,12 @@ object FoxIpc {
             if (c.length > MAX_REQUEST_CHARS) return "request too large"
             val m = parseObject(c) ?: return "request not a JSON object"
             return FoxConfigRules.refreshProblem(m)
+        }
+        if (what == MSG_EXCHANGE_SESSION || what == MSG_END_SESSION) {
+            val c = config ?: return "no request"
+            if (c.length > MAX_REQUEST_CHARS) return "request too large"
+            val m = parseObject(c) ?: return "request not a JSON object"
+            return if (what == MSG_EXCHANGE_SESSION) FoxExchangeRequest.problem(m) else FoxEndSessionRequest.problem(m)
         }
         if (what == MSG_ACK_CREDENTIAL) {
             val c = config ?: return "no request"

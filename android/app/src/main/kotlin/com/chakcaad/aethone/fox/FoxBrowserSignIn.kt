@@ -190,6 +190,51 @@ class FoxBrowserSignIn(private val clock: () -> Long = System::currentTimeMillis
         return Step(true, listOf(FoxAccountEvent.LoginCancelled), cancelCoreExchange = cancelCore)
     }
 
+    // ---- M4.6.1 (FoxSignInController) ----
+
+    /// The page-reported email of the session currently held for attempt
+    /// [id] (display/binding input only — FxA's own answer decides).
+    @Synchronized
+    fun capturedEmail(id: Long): String? = current?.takeIf { it.id == id && !it.ended }?.session?.email
+
+    /// The core lost the exchanged token before the vault commit (`:fox`
+    /// died: TAKE E_STATE / binding mismatch). Two-phase sign-in: the session
+    /// is still alive at FxA, so go back to CONFIRMING and exchange it again.
+    @Synchronized
+    fun onCoreLost(id: Long): Step {
+        val a = current
+        if (a == null || a.id != id || a.phase != Phase.EXCHANGED) return Step(false, why = "not_exchanged")
+        if (live(id) == null) return Step(false, listOf(FoxAccountEvent.LoginCancelled), why = "deadline")
+        a.exchanged = null
+        a.phase = Phase.CONFIRMING
+        return Step(true, why = "re_exchange")
+    }
+
+    /// Ends attempt [id] as FAILED for a reason the controller decided
+    /// (account mismatch, repeated transient failures, unusable core, a
+    /// vault failure the person gave up on). Also ends an EXCHANGED attempt:
+    /// the caller then drops the core's copy (ACK drop) and ends the session.
+    @Synchronized
+    fun fail(id: Long, why: String): Step {
+        val a = current
+        if (a == null || a.id != id || a.ended) return Step(false, why = "stale_attempt")
+        val cancelCore = a.exchangeInFlight
+        end(a, Phase.FAILED, why)
+        return Step(true, listOf(FoxAccountEvent.LoginCancelled), why = why, cancelCoreExchange = cancelCore)
+    }
+
+    /// Is [token] still the session the page last reported for attempt [id]?
+    /// (false = the page signed in again meanwhile, or the attempt ended).
+    @Synchronized
+    fun isCurrentSession(id: Long, token: String): Boolean =
+        current?.takeIf { it.id == id && !it.ended }?.session?.sessionToken == token
+
+    /// The session token of an EXCHANGED attempt (commit retry / abandon
+    /// only). Never logged by callers.
+    @Synchronized
+    fun takeSessionForCommit(id: Long): String? =
+        current?.takeIf { it.id == id && !it.ended && it.phase == Phase.EXCHANGED }?.session?.sessionToken
+
     /// Periodic check (UI tick): ends an attempt past its deadline.
     @Synchronized
     fun tick(): Step {

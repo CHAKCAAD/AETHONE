@@ -5,6 +5,7 @@ Reads `aapt2 dump xmltree --file AndroidManifest.xml <apk>` output and checks:
 
   release APK (com.chakcaad.aethone, the one users get):
     * <application> is NOT debuggable;
+    * M4.6.1: FoxSignInActivity (debug-only Fox sign-in screen) is NOT declared;
     * DeviceTestReceiver (the debug-only device hook) is NOT declared;
     * ShieldTestReceiver (CI emulator driver) is declared exported=false;
   DA APK (com.chakcaad.aethone.da, device-test only):
@@ -20,6 +21,8 @@ import sys
 
 DEVICE_HOOK = "com.chakcaad.aethone.shield.DeviceTestReceiver"
 CI_HOOK = "com.chakcaad.aethone.shield.ShieldTestReceiver"
+# M4.6.1: the Fox native sign-in screen exists only in the debug source set.
+FOX_SIGNIN = "com.chakcaad.aethone.fox.FoxSignInActivity"
 
 
 def elements(text):
@@ -69,6 +72,8 @@ def main():
     def full(n):  # relative class names (".shield.X") resolve against the namespace
         return "com.chakcaad.aethone" + n if n and n.startswith(".") else n
     receivers = {full(val(a.get("name"))): a for t, a in els if t == "receiver"}
+    activities = {full(val(a.get("name"))): a for t, a in els if t == "activity"}
+    fox_signin = activities.get(FOX_SIGNIN)
     dev = receivers.get(DEVICE_HOOK)
     ci = receivers.get(CI_HOOK)
     print(f"package={pkg} debuggable={debuggable} receivers={sorted(k for k in receivers if k)}")
@@ -83,11 +88,15 @@ def main():
             errors.append("release APK is debuggable")
         if dev is not None:
             errors.append(f"release APK declares the debug-only {DEVICE_HOOK}")
+        if fox_signin is not None:
+            errors.append(f"release APK declares the debug-only {FOX_SIGNIN} (Fox sign-in must never ship in release)")
     elif kind == "da":
         if pkg != "com.chakcaad.aethone.da":
             errors.append(f"DA package is {pkg}")
         if not debuggable:
             errors.append("DA APK is not debuggable (run-as / hooks would not work)")
+        if fox_signin is not None and val(fox_signin.get("exported")) != "false":
+            errors.append(f"{FOX_SIGNIN} exported={val(fox_signin.get('exported'))} (must be false)")
         if dev is None:
             errors.append(f"DA APK lacks {DEVICE_HOOK}")
         else:

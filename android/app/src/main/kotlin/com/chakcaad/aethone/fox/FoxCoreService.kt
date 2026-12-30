@@ -125,7 +125,7 @@ class FoxCoreService : Service() {
         // passed to the core, NEVER logged (refusal reasons name fields only).
         val config = when (msg.what) {
             MSG_START -> data?.getString(KEY_CONFIG)
-            MSG_REFRESH, MSG_ACK_CREDENTIAL -> data?.getString(FoxIpc.KEY_REQUEST)
+            MSG_REFRESH, MSG_ACK_CREDENTIAL, FoxIpc.MSG_EXCHANGE_SESSION, FoxIpc.MSG_END_SESSION -> data?.getString(FoxIpc.KEY_REQUEST)
             else -> null
         }
         val refusal = FoxIpc.validate(msg.what, msg.sendingUid, Process.myUid(), replyTo != null, keys, config)
@@ -148,7 +148,9 @@ class FoxCoreService : Service() {
         // turned OFF (fresh read per request; STOP/STATUS/SHUTDOWN stay allowed).
         // M4 S2: REFRESH can hand the core a new credential and dial Mozilla,
         // so it is gated like START.
-        if ((msg.what == MSG_LOAD || msg.what == MSG_START || msg.what == MSG_REFRESH) && !FoxFeature.enabledFresh(this)) {
+        // M4.6.1: an exchange dials FxA too; gated like START (END_SESSION is
+        // allowed while OFF: it only ends a session the app already holds).
+        if ((msg.what == MSG_LOAD || msg.what == MSG_START || msg.what == MSG_REFRESH || msg.what == FoxIpc.MSG_EXCHANGE_SESSION) && !FoxFeature.enabledFresh(this)) {
             out.putBoolean(KEY_OK, false)
             out.putString(KEY_ERROR, "${FoxFailurePolicy.E_DISABLED}: Fox feature disabled")
             reply(replyTo!!, msg, out)
@@ -182,6 +184,18 @@ class FoxCoreService : Service() {
                 MSG_ACK_CREDENTIAL -> {
                     requireLoaded()
                     json(out, FoxNative.ackCredential(config!!))
+                }
+                // M4.6.1: blocks this handler thread for one bounded exchange
+                // (wait_ms is 0 from the app: one status check + one grant
+                // with ≤5 lag retries). Request holds the session token:
+                // validated, passed on, never logged.
+                FoxIpc.MSG_EXCHANGE_SESSION -> {
+                    requireLoaded()
+                    json(out, FoxNative.exchangeSession(config!!))
+                }
+                FoxIpc.MSG_END_SESSION -> {
+                    requireLoaded()
+                    json(out, FoxNative.endSession(config!!))
                 }
                 MSG_TAKE_CREDENTIAL -> {
                     requireLoaded()

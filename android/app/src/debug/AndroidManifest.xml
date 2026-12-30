@@ -32,5 +32,17 @@
                 <action android:name="com.chakcaad.aethone.FOX_POC"/>
             </intent-filter>
         </receiver>
+        <!-- M4.6.1 Fox native sign-in screen. DEBUG SOURCE SET ONLY (class in
+             src/debug/kotlin/.../fox/signin/, androidx.webkit is
+             debugImplementation): a release APK has neither the class nor
+             this entry (FoxSignInSecurityTest.releaseCannotContainOrStartTheSignIn). Not exported: only the
+             app itself (FoxEngineOwner.signInBegin) can open it. -->
+        <activity
+            android:name="com.chakcaad.aethone.fox.FoxSignInActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.chakcaad.aethone.foxsignin"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
     </application>
 </manifest>

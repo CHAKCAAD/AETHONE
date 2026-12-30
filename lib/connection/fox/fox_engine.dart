@@ -183,11 +183,69 @@ class FoxEngineChannel {
   Future<FoxReply> probe({int timeoutMs = 15000}) async => FoxReply.fromMap(
       await _call('probe', {'timeoutMs': timeoutMs}) ?? _unavailable);
 
+  /// M4.6.1 — opens the native Fox sign-in screen (debug builds only; the
+  /// native side refuses everywhere else and says why in `code`).
+  Future<FoxReply> signInBegin() async =>
+      FoxReply.fromMap(await _call('signInBegin') ?? _unavailable);
+
+  /// M4.6.1 — the sign-in's non-secret state (no token ever crosses here).
+  Future<FoxSignInState> signInState() async =>
+      FoxSignInState.fromMap(await _call('signInState'));
+
+  Future<FoxSignInState> signInCancel() async =>
+      FoxSignInState.fromMap(await _call('signInCancel'));
+
   static const Map<Object?, Object?> _unavailable = {
     'ok': false,
     'code': 'E_UNAVAILABLE',
     'message': 'the aethone/fox channel is not available in this build',
   };
+}
+
+/// M4.6.1 — what Dart may know about a Fox browser sign-in. By contract the
+/// native side sends states, codes and a MASKED email only; unknown keys
+/// (and anything token-shaped) are ignored, never kept.
+class FoxSignInState {
+  const FoxSignInState({
+    required this.attempt,
+    required this.state,
+    this.reason,
+    this.retryable = false,
+    this.accountHint,
+    this.sessionLeftOpen = false,
+    this.policy,
+  });
+
+  factory FoxSignInState.fromMap(Map<Object?, Object?>? m) {
+    if (m == null) {
+      return const FoxSignInState(attempt: 0, state: 'idle', policy: 'unavailable');
+    }
+    final a = m['attempt'];
+    final s = m['state'];
+    final r = m['reason'];
+    final h = m['accountHint'];
+    final p = m['policy'];
+    return FoxSignInState(
+      attempt: a is int ? a : 0,
+      state: s is String ? s : 'idle',
+      reason: r is String ? r : null,
+      retryable: m['retryable'] == true,
+      accountHint: h is String && h.contains('***') ? h : null,
+      sessionLeftOpen: m['sessionLeftOpen'] == true,
+      policy: p is String ? p : null,
+    );
+  }
+
+  final int attempt;
+  final String state;
+  final String? reason;
+  final bool retryable;
+  final String? accountHint;
+  final bool sessionLeftOpen;
+  final String? policy;
+
+  /// "done" means the account is stored — NOT that Fox is connected.
+  bool get signedIn => state == 'done';
 }
 
 /// UI visibility of the experimental Fox tile. False until the native gate

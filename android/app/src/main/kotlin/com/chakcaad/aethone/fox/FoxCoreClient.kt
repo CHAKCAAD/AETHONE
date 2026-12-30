@@ -39,6 +39,8 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
     }
 
     companion object {
+        /// M4.6.1: see [exchangeSession]. 5 × (15 s + 3 s) + 15 s + margin.
+        const val EXCHANGE_TIMEOUT_MS = 125_000L
         /// FoxRetire.FALLBACK_MS plus margin: the longest a retiring :fox may live.
         const val RETIRE_WAIT_MS = FoxRetire.FALLBACK_MS + 2_000L
     }
@@ -448,6 +450,27 @@ class FoxCoreClient(context: Context, warmTtlMs: Long = FoxWarmIdle.TTL_MS) {
         return FoxAckReply.parse(r.json)
     }
 
+    /// M4.6.1 — FoxExchangeSession (rev 2.2 §10). Refused locally (never
+    /// sent) unless the core in this :fox reported the sign-in capabilities
+    /// and no Fox session runs. Bound: one status check + one grant with
+    /// FxA's ≤5 lag retries (each ≤15 s request timeout, 3 s apart) +
+    /// margin; a shorter timeout would mark the link UNRESPONSIVE and force
+    /// a :fox restart that loses the exchanged token (two-phase recovers).
+    fun exchangeSession(req: FoxExchangeRequest): FoxExchangeReply {
+        link.signInRefusal()?.let { return FoxExchangeReply.failed(it) }
+        val r = call(FoxIpc.MSG_EXCHANGE_SESSION, Bundle().apply { putString(FoxIpc.KEY_REQUEST, req.toJson()) }, EXCHANGE_TIMEOUT_MS + req.waitMs)
+        if (r.json == null) return FoxExchangeReply.failed(r.error ?: "${FoxFailurePolicy.E_IPC}: no reply")
+        return FoxExchangeReply.parse(r.json)
+    }
+
+    /// M4.6.1 — FoxEndSession (rev 2.3 draft §11), bounded 10 s in the core.
+    fun endSession(req: FoxEndSessionRequest): FoxEndSessionReply {
+        link.signInRefusal()?.let { return FoxEndSessionReply.failed(it) }
+        val r = call(FoxIpc.MSG_END_SESSION, Bundle().apply { putString(FoxIpc.KEY_REQUEST, req.toJson()) }, 20_000)
+        if (r.json == null) return FoxEndSessionReply.failed(r.error ?: "${FoxFailurePolicy.E_IPC}: no reply")
+        return FoxEndSessionReply.parse(r.json)
+    }
+
     /// The loaded core reported capability credential_ack (rev 2.1).
     fun credentialAckSupported(): Boolean = link.credentialAck
 
@@ -560,4 +583,20 @@ class FoxCoreClientEngineCore(private val client: FoxCoreClient) : FoxEngineCore
     override fun takeCredential(): FoxTakenCredential = client.takeCredential()
     override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply = client.ackCredential(instance, gen, drop)
     override fun sessionEnded() = client.sessionEndedByCore()
+}
+
+/// M4.6.1 — [FoxSignInCore] over the :fox link. status() loads the core in
+/// this :fox when needed (LOAD is gated by the runtime flag in :fox).
+class FoxCoreClientSignInCore(private val client: FoxCoreClient) : FoxSignInCore {
+    override fun status(): FoxCoreStatus? {
+        if (!client.bind()) return null
+        if (client.coreApi() == 0 && !client.load().ok) return null
+        val r = client.status()
+        return if (r.json == null) null else FoxCoreStatus.parse(r.json)
+    }
+
+    override fun exchangeSession(req: FoxExchangeRequest) = client.exchangeSession(req)
+    override fun endSession(req: FoxEndSessionRequest) = client.endSession(req)
+    override fun takeCredential(): FoxTakenCredential = client.takeCredential()
+    override fun ackCredential(instance: String, gen: Long, drop: Boolean): FoxAckReply = client.ackCredential(instance, gen, drop)
 }

@@ -18,6 +18,9 @@ import io.flutter.plugin.common.MethodChannel
 ///  * `stop`   → {ok, stopped}
 ///  * `status` → {running, port, code?, kind?, message?, credential{flags}}
 ///  * `probe`  → {ok, pingMs, ip, loc} | {ok:false, code, kind, message}
+///  * `signInBegin` → {ok} | {ok:false, code}  (M4.6.1; opens FoxSignInActivity, debug only)
+///  * `signInState` → {attempt, state, reason, retryable, accountHint (masked), sessionLeftOpen, policy}
+///  * `signInCancel` → same shape as signInState
 /// A failure is a normal reply with `ok:false` + a typed E_* code (Dart maps
 /// it to FoxErrorKind); PlatformException is reserved for "the call itself
 /// broke" (code `foxChannelFailed`).
@@ -35,6 +38,11 @@ object FoxChannel {
                 "stop" -> owner::stop
                 "status" -> owner::status
                 "probe" -> fun(): Map<String, Any?> = owner.probe(call.argument<Int>("timeoutMs") ?: 15_000)
+                // M4.6.1: native sign-in (debug builds only); replies carry
+                // states, codes and a masked email — never a token.
+                "signInBegin" -> owner::signInBegin
+                "signInState" -> owner::signInState
+                "signInCancel" -> owner::signInCancel
                 else -> null
             }
             if (block == null) {

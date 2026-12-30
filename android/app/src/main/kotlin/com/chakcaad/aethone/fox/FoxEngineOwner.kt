@@ -2,8 +2,12 @@ package com.chakcaad.aethone.fox
 
 import android.content.Context
 import android.util.Log
+import android.content.ComponentName
 import com.chakcaad.aethone.fox.vault.AndroidVaultIo
+import com.chakcaad.aethone.fox.vault.FoxAccountEvent
+import com.chakcaad.aethone.fox.vault.FoxAccountMachine
 import com.chakcaad.aethone.fox.vault.FoxVault
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -111,6 +115,12 @@ class FoxEngineOwner private constructor(private val app: Context) {
     fun gate(): Map<String, Any?> = adapterOrNew().gate()
 
     fun start(): Map<String, Any?> {
+        // M4.6.1: a browser sign-in owns the core (exchange / commit): refuse
+        // before any IPC instead of queueing behind it (the core would answer
+        // E_STATE busy as well).
+        if (signIn?.busy() == true) {
+            return linkedMapOf("ok" to false, "code" to FoxFailurePolicy.E_STATE, "kind" to "state", "message" to "a Fox sign-in is in progress")
+        }
         val r = adapterOrNew().start()
         if (r["ok"] == true) startWatch()
         return r
@@ -127,6 +137,59 @@ class FoxEngineOwner private constructor(private val app: Context) {
         val creds = tunnelCredentials(FoxEngineAdapter.PORT)
             ?: return FoxSocksProbe.Result(false, FoxFailurePolicy.E_STATE, "no running Fox session", 0).toMap()
         return FoxSocksProbe.run(FoxEngineAdapter.PORT, creds.first, creds.second, timeoutMs).toMap()
+    }
+
+    // ---- M4.6.1 browser sign-in (debuggable builds only; FoxSignInPolicy) ----
+
+    @Volatile private var signIn: FoxSignInController? = null
+    private val signInExec: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "aethone-fox-signin").apply { isDaemon = true } }
+
+    private fun signInUiPresent(): Boolean = runCatching {
+        app.packageManager.getActivityInfo(ComponentName(app, FoxSignInPolicy.ACTIVITY_CLASS), 0)
+        true
+    }.getOrDefault(false)
+
+    fun signInPolicy(): String? = FoxSignInPolicy.refusal(FoxFeature.debuggable(app), FoxFeature.enabled(app), signInUiPresent())
+
+    /// The one sign-in controller (shares this owner's :fox client and vault).
+    @Synchronized
+    fun signInController(): FoxSignInController = signIn ?: run {
+        val c = client ?: FoxCoreClient(app).also { client = it }
+        val v = vaultOpen()
+        val machine = FoxAccountMachine().also { it.apply(FoxAccountEvent.RestoredFromVault(v.state())) }
+        FoxSignInController(
+            core = FoxCoreClientSignInCore(c),
+            vault = v,
+            account = machine,
+            marker = FoxSignInMarker(File(FoxFeature.storeRoot(app), FoxSignInMarker.FILE_NAME)),
+            scheduler = { delay, task -> signInExec.schedule({ runCatching(task).onFailure { log("sign-in job failed: ${it.javaClass.simpleName}") } }, delay, TimeUnit.MILLISECONDS) },
+            policy = ::signInPolicy,
+            foxRunning = { adapter?.sessionUp == true },
+            log = { log("signin: $it") },
+        ).also { ctl ->
+            signIn = ctl
+            // restart restoration of an attempt a previous main process left behind
+            signInExec.execute { runCatching { ctl.restore() } }
+        }
+    }
+
+    /// Channel: non-secret state only.
+    fun signInState(): Map<String, Any?> = (signIn?.ui() ?: FoxSignInUi(0, FoxSignInUi.IDLE)).toChannelMap() + ("policy" to signInPolicy())
+
+    /// Channel: opens the native sign-in screen (debug builds only). The
+    /// Activity calls [FoxSignInController.begin] itself (after its WebView
+    /// feature check), so a refusal is shown there and reported here.
+    fun signInBegin(): Map<String, Any?> {
+        signInPolicy()?.let { return linkedMapOf("ok" to false, "code" to it) }
+        val i = android.content.Intent().setClassName(app, FoxSignInPolicy.ACTIVITY_CLASS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { app.startActivity(i); linkedMapOf<String, Any?>("ok" to true) }
+            .getOrElse { linkedMapOf("ok" to false, "code" to FoxSignInPolicy.UI_ABSENT) }
+    }
+
+    fun signInCancel(): Map<String, Any?> {
+        val c = signIn ?: return linkedMapOf("ok" to true)
+        val a = c.ui().attempt
+        return c.cancel(a).toChannelMap()
     }
 
     /// Runs [block] on the owner's worker (serialised start/stop/probe).
