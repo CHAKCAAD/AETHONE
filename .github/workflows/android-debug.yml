@@ -466,7 +466,22 @@ jobs:
           for d in native-out/native-*; do
             bash scripts/stage-fox-core.sh "${d##*/native-}"
           done
-          FOX_CORE_LOCK_MODE=release bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
+          if [ "$FOX_CORE_LOCK_MODE" = dev-api2 ]; then
+            # The release-gate negatives need the attested RELEASE core as their input;
+            # dev-api2 mode stages only the dev core (src/foxcore-dev-api2). Stage the
+            # release core (full release gate) into a throwaway dir OUTSIDE the checkout,
+            # so it is in no Gradle source set and can never be packaged, then delete it.
+            RJL="$(mktemp -d "$RUNNER_TEMP/fox-release-negatives.XXXXXX")"
+            case "$RJL" in "$GITHUB_WORKSPACE"|"$GITHUB_WORKSPACE"/*) echo "::error::$RJL is inside the checkout"; exit 1 ;; esac
+            FOX_CORE_LOCK_MODE=release FOX_JNILIBS="$RJL" bash scripts/stage-fox-core.sh arm64-v8a
+            FOX_CORE_LOCK_MODE=release FOX_JNILIBS="$RJL" bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
+            rm -rf "$RJL"
+            # only the dev core may be on disk in any source set (Gradle verifyFoxCoreJniLibs re-checks)
+            [ -z "$(find android/app/src -name 'libfoxcore*' -not -path '*/src/foxcore-dev-api2/jniLibs/*' -print -quit)" ] \
+              || { echo "::error::a Fox core outside src/foxcore-dev-api2/jniLibs in dev-api2 mode"; exit 1; }
+          else
+            FOX_CORE_LOCK_MODE=release bash scripts/fox-core-gate-negative.sh arm64-v8a | tee fox-gate-negative.txt
+          fi
           # M4.6.2: offline negative tests of the dev-api2 channel gate (always run)
           FOX_STAGE_SELFTEST=dev bash scripts/stage-fox-core.sh | tail -1 | tee fox-gate-dev-selftest.txt
 
