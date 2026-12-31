@@ -1,0 +1,34 @@
+# AETHONE — DEVELOPMENT Fox core (Core API 2 rev 2.2 + rev 2.3 DRAFT) for the
+# DEBUG-ONLY "dev-api2" channel (M4.6.2). NEVER a release input:
+#   * scripts/stage-fox-core.sh reads this file only with FOX_CORE_LOCK_MODE=dev-api2
+#     and stages into android/app/src/foxcore-dev-api2/jniLibs (never src/main);
+#   * android/app/build.gradle.kts adds that directory (and the dev FoxCoreBuildPin)
+#     ONLY to the debug build type, and refuses any release/profile task while
+#     -PfoxCoreChannel=dev-api2 is set;
+#   * the app refuses this core in a non-debuggable build (FoxBundledCore.contractProblem,
+#     FoxCorePin.debugOnly), and refuses the release core in a dev build (version pin);
+#   * scripts/check_fox_core_apk.py fails a release APK that carries these bytes.
+#
+# Core: CHAKCAAD/AETHONE-fox-core branch m4.6.1-auth @ source_commit (rev 2.3 draft,
+#       capabilities credential_ack + session_exchange + session_end). UNRELEASED.
+# Bytes: the CI artifacts libfoxcore-<abi> of release-core run build_run (pull_request
+#       event on PR #6, attempt 1), checked out at build_commit = the PR merge commit
+#       refs/pull/6/merge, whose TREE equals source_commit's tree (build_tree below;
+#       recorded by the run's own fox-core.lock.proposed). Go 1.27.2, NDK r26d, API 24.
+# Provenance: NOT attested (release-core.yml attests only on workflow_dispatch). The
+#       pin is the per-ABI sha256 + size. M4.6.2 reproduced all three files byte for byte
+#       from source_commit locally (see docs/M4.6.2-API2-INTEGRATION.md §3).
+lock_format=2
+mode=dev-api2-debug-only
+version=0.0.0-ci.15
+core_api=2
+capabilities=credential_ack,session_exchange,session_end
+source_commit=c31813c4151c1989beb9265887ac6cf6160ff781
+build_commit=6d2053da9b386a2ae4e3a9e30633c26297bf6656
+build_tree=01d3be259c005e7ad7849dfca8c9bcc575dcb6da
+build_run=52690545443
+attest_repo=CHAKCAAD/AETHONE-fox-core
+attest_signer_workflow=CHAKCAAD/AETHONE-fox-core/.github/workflows/release-core.yml
+arm64-v8a 6d935fa6e121405b11e1de67aa9dedf68da5cd3bf5c2822836cc1c1da9c88465 11695416 ci-run-artifact:libfoxcore-arm64-v8a/libfoxcore.so
+armeabi-v7a 1e01eee62caa9ed8e926634126ebc21f992c8a7a15ee126f82f72dd7505f988f 11717188 ci-run-artifact:libfoxcore-armeabi-v7a/libfoxcore.so
+x86_64 23d12f7b51419b894546c9a185313a907f0d66c99bb3ecdffc5df993dbf77f1a 12606872 ci-run-artifact:libfoxcore-x86_64/libfoxcore.so

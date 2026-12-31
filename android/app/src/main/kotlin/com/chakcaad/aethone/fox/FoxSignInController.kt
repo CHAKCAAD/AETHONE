@@ -412,7 +412,13 @@ class FoxSignInController(
     }
 
     private fun endSessionQuietly(token: String): Boolean {
-        val r = runCatching { core.endSession(FoxEndSessionRequest(token)) }.getOrElse { FoxEndSessionReply.failed(FoxFailurePolicy.E_IPC) }
+        fun once() = runCatching { core.endSession(FoxEndSessionRequest(token)) }.getOrElse { FoxEndSessionReply.failed(FoxFailurePolicy.E_IPC) }
+        var r = once()
+        // M4.6.2 (mock E2E row T5): :fox died after the commit — the link
+        // refuses with E_IPC until it is re-bound/re-loaded. The session
+        // token is still in this job, so re-load once and end it, instead of
+        // leaving the FxA session open until it expires.
+        if (!r.ok && r.errorCode == FoxFailurePolicy.E_IPC && runCatching { core.status() }.getOrNull() != null) r = once()
         log("end session: ok=${r.ok} code=${r.errorCode}")
         return r.ok
     }
@@ -440,6 +446,16 @@ class FoxSignInController(
             FoxCredentialRotation.Outcome.TakeFailed(FoxFailurePolicy.E_IPC)
         }
         log("commit: $outcome")
+        // M4.6.2 (found by the Kotlin→JNI→core mock E2E, row T4): after a :fox
+        // death the REAL link refuses TAKE with E_IPC "core not loaded" — it
+        // never answers E_STATE/new-instance like the scripted mock did — so a
+        // plain commit retry could only fail (commit_E_IPC) and cost the
+        // sign-in although the FxA session is still open (two-phase). On an
+        // IPC failure, re-bind/re-load (status()) and, when the core that
+        // answers is not the instance that holds our exchange, exchange again.
+        val coreRestarted = (outcome as? FoxCredentialRotation.Outcome.TakeFailed)?.code == FoxFailurePolicy.E_IPC &&
+            runCatching { core.status() }.getOrNull()?.instance.let { it != null && it != inst }
+        if (coreRestarted) log("commit: core restarted (new instance) — the exchange's token died with the old :fox")
         var end = false
         var reExchange = false
         var abandon = false
@@ -457,7 +473,7 @@ class FoxSignInController(
                 }
                 is FoxCredentialRotation.Outcome.NothingHeld, is FoxCredentialRotation.Outcome.Unchanged -> reExchange = true
                 is FoxCredentialRotation.Outcome.TakeFailed ->
-                    if (outcome.code == "E_BINDING" || outcome.code == FoxFailurePolicy.E_STATE) reExchange = true
+                    if (outcome.code == "E_BINDING" || outcome.code == FoxFailurePolicy.E_STATE || coreRestarted) reExchange = true
                     else if (++commitRetries <= MAX_COMMIT_RETRY && stillOurs) {
                         scheduler.schedule(POLL_MS) { runCommit(id, token, reply) }
                     } else {

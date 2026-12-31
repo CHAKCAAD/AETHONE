@@ -73,3 +73,5 @@ packaging/linux/flatpak/aethone-bundle.tar.gz
 # M4.3: stage-fox-core.sh ci-artifact download cache (never committed)
 /.fox-core-ci-artifact/
 __pycache__/
+# M4.6.2: dev-api2 Fox core staging (debug-only channel, never committed)
+/android/app/src/foxcore-dev-api2/jniLibs/
