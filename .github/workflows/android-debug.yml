@@ -65,11 +65,12 @@ on:
           - dam
           - dam2
       signing:
-        description: "M3.2: 'auto' = fixed test key when all four AETHONE_DA_* secrets exist, else the per-runner key (old behaviour); 'fixed-required' = FAIL early unless the fixed key is configured (use for every upgrade-chain build)"
+        description: "M4.6.2: 'ephemeral' (default; push builds too) = per-runner AGP debug key, the four AETHONE_DA_* secrets are NOT referenced at all; 'auto' = explicit opt-in to the M3.2 behaviour (fixed test key when all four secrets exist, else the per-runner key); 'fixed-required' = FAIL early unless the fixed key is configured (use for every upgrade-chain build). package=dam2 always forces fixed-required"
         required: false
-        default: "auto"
+        default: "ephemeral"
         type: choice
         options:
+          - ephemeral
           - auto
           - fixed-required
       expected_signer_sha256:
@@ -126,15 +127,19 @@ env:
   DA_PACKAGE_ID:        ${{ inputs.package == 'dam2' && 'com.chakcaad.aethone.dam2' || inputs.package == 'dam' && 'com.chakcaad.aethone.dam' || 'com.chakcaad.aethone.da' }}
   DA_LABEL:             ${{ inputs.package == 'dam2' && 'AETHONE DAM2' || inputs.package == 'dam' && 'AETHONE DAM' || 'AETHONE DA' }}
   # M4.1: the .dam2 chain is fixed-key only, whatever the 'signing' input says
-  DA_SIGNING:           ${{ inputs.package == 'dam2' && 'fixed-required' || inputs.signing || 'auto' }}
+  # M4.6.2: no input (push builds) -> 'ephemeral'. Only 'auto' / 'fixed-required'
+  # reach a step that references the AETHONE_DA_* secrets; every such step is
+  # guarded by `if: env.DA_SIGNING != 'ephemeral'` (scripts/check_debug_signing_secrets.py).
+  DA_SIGNING:           ${{ inputs.package == 'dam2' && 'fixed-required' || inputs.signing || 'ephemeral' }}
   DA_SIGNER_PIN_FILE:   android/signing/dam2-signer.sha256
   # M4.3: which fox-core lock stages libfoxcore.so (scripts/stage-fox-core.sh,
   # and the Gradle task verifyFoxCoreJniLibs reads the same variable)
   FOX_CORE_LOCK_MODE:   ${{ inputs.fox_core_source || 'release' }}
-  # M2.0b: which key signed the debug APK (recorded in the build report only)
-  # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four;
-  # with one missing it silently used the per-runner key while this said "fixed").
-  DA_KEY_SOURCE:        ${{ (secrets.AETHONE_DA_KEYSTORE_B64 != '' && secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && secrets.AETHONE_DA_KEY_ALIAS != '' && secrets.AETHONE_DA_KEY_PASSWORD != '') && 'fixed (repo secrets AETHONE_DA_KEYSTORE_*)' || 'ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)' }}
+  # M2.0b/M3.2: DA_KEY_SOURCE (which key signed the debug APK) is no longer a
+  # workflow-level expression over the four secrets (that evaluated the secrets
+  # context in EVERY job of EVERY run). M4.6.2: job da-debug-apk sets it in its
+  # "Signing source" steps, and the packaging gate cross-checks it against what
+  # Gradle actually did (build/app/signing/da-debug.p12 exists <=> fixed key).
 
   # ---------- native cores — the project's frozen pins (native-ci N1/N8) ----------
   AETHER_REPO:  https://github.com/CluvexStudio/Aether.git
@@ -168,24 +173,54 @@ jobs:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fox_emulator && inputs.fox_emulator_only) }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Signing secrets — presence only
+      - name: Checkout AETHONE repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # M4.6.2: static gate — no AETHONE_DA_* secret is reachable unless a fixed
+      # key was asked for (signing=auto/fixed-required or package=dam2); the
+      # selftest proves the gate catches the known regressions (mutants).
+      - name: Signing secrets are unreachable on the ephemeral path (static check)
+        run: python3 scripts/check_debug_signing_secrets.py --selftest .github/workflows/android-debug.yml
+
+      # M4.6.2: this step references NO secret; it always runs.
+      - name: Signing mode (no secrets referenced)
+        env:
+          SIGNING: ${{ env.DA_SIGNING }}
+          EXPECTED: ${{ inputs.expected_signer_sha256 || '' }}
+        run: |
+          set -euo pipefail
+          echo "signing=$SIGNING expected_signer_sha256=${EXPECTED:-<none>}"
+          case "$SIGNING" in
+            ephemeral|auto|fixed-required) ;;
+            *) echo "::error::unknown signing mode '$SIGNING'"; exit 1 ;;
+          esac
+          if [ -n "$EXPECTED" ] && ! [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::expected_signer_sha256 must be 64 lowercase hex characters (no colons)"; exit 1
+          fi
+          if [ "$SIGNING" = "ephemeral" ]; then
+            # a per-runner key can never equal a pinned certificate: fail now, not after a 15 min build
+            [ -z "$EXPECTED" ] || { echo "::error::expected_signer_sha256 is set but signing=ephemeral (per-runner key) — use signing=fixed-required"; exit 1; }
+            echo "AETHONE_DA_* secrets: NOT referenced (signing=ephemeral -> per-runner AGP debug key)"
+          fi
+
+      # M3.2 presence check — reached ONLY with signing=auto / fixed-required
+      # (or package=dam2). Prints set/unset, never a value.
+      - name: Signing secrets — presence only (fixed-key modes only)
+        if: env.DA_SIGNING != 'ephemeral'
         env:
           S_B64: ${{ secrets.AETHONE_DA_KEYSTORE_B64 != '' && 'set' || 'unset' }}
           S_STOREPASS: ${{ secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && 'set' || 'unset' }}
           S_ALIAS: ${{ secrets.AETHONE_DA_KEY_ALIAS != '' && 'set' || 'unset' }}
           S_KEYPASS: ${{ secrets.AETHONE_DA_KEY_PASSWORD != '' && 'set' || 'unset' }}
           SIGNING: ${{ env.DA_SIGNING }}
-          EXPECTED: ${{ inputs.expected_signer_sha256 || '' }}
         run: |
           set -euo pipefail
           echo "AETHONE_DA_KEYSTORE_B64=$S_B64"
           echo "AETHONE_DA_KEYSTORE_PASSWORD=$S_STOREPASS"
           echo "AETHONE_DA_KEY_ALIAS=$S_ALIAS"
           echo "AETHONE_DA_KEY_PASSWORD=$S_KEYPASS"
-          echo "signing=$SIGNING expected_signer_sha256=${EXPECTED:-<none>}"
-          if [ -n "$EXPECTED" ] && ! [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::expected_signer_sha256 must be 64 lowercase hex characters (no colons)"; exit 1
-          fi
           if [ "$SIGNING" = "fixed-required" ]; then
             for v in "$S_B64" "$S_STOREPASS" "$S_ALIAS" "$S_KEYPASS"; do
               [ "$v" = set ] || { echo "::error::signing=fixed-required but the fixed test key is not fully configured (all four AETHONE_DA_* secrets are needed)"; exit 1; }
@@ -509,11 +544,57 @@ jobs:
             echo "DA_VERSION_CODE=" >> "$GITHUB_ENV"
           fi
 
+      # M4.6.2: which key signs the debug APK. The ephemeral step references no
+      # secret; the fixed-key step is reached only with signing=auto/fixed-required.
+      - name: Signing source — ephemeral (no secrets referenced)
+        if: env.DA_SIGNING == 'ephemeral'
+        run: |
+          set -euo pipefail
+          echo "DA_KEY_SOURCE=ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)" >> "$GITHUB_ENV"
+          echo "DA_KEY_SOURCE=ephemeral (signing=ephemeral: AETHONE_DA_* secrets not referenced)"
+
+      - name: Signing source — fixed-key modes (presence only)
+        if: env.DA_SIGNING != 'ephemeral'
+        env:
+          # M3.2: "fixed" only when ALL FOUR secrets exist (build.gradle.kts needs all four)
+          S_ALL: ${{ (secrets.AETHONE_DA_KEYSTORE_B64 != '' && secrets.AETHONE_DA_KEYSTORE_PASSWORD != '' && secrets.AETHONE_DA_KEY_ALIAS != '' && secrets.AETHONE_DA_KEY_PASSWORD != '') && 'set' || 'unset' }}
+        run: |
+          set -euo pipefail
+          if [ "$S_ALL" = set ]; then
+            echo "DA_KEY_SOURCE=fixed (repo secrets AETHONE_DA_KEYSTORE_*)" >> "$GITHUB_ENV"
+            echo "DA_KEY_SOURCE=fixed (signing=$DA_SIGNING)"
+          else
+            echo "DA_KEY_SOURCE=ephemeral (per-runner AGP debug key - a later APK will NOT install over this one)" >> "$GITHUB_ENV"
+            echo "DA_KEY_SOURCE=ephemeral (signing=$DA_SIGNING, fixed key not fully configured)"
+          fi
+
       - name: Build the DA debug APK
+        if: env.DA_SIGNING == 'ephemeral'
         env:
           ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
           ORG_GRADLE_PROJECT_aethoneDaVersionCode: ${{ env.DA_VERSION_CODE }}
           # M4.6.2: build-time Fox core channel (debug build type only; Gradle refuses release tasks with dev-api2)
+          ORG_GRADLE_PROJECT_foxCoreChannel: ${{ inputs.fox_core_source == 'dev-api2' && 'dev-api2' || 'release' }}
+          # M4.6.2: signing=ephemeral — no AETHONE_DA_* variable: build.gradle.kts
+          # keeps AGP's per-runner debug key (.dam2 never gets here: forced fixed-required).
+        run: |
+          set -euo pipefail
+          if [ "$ABI_SCOPE" = "arm64-v8a" ]; then
+            # lean v8a round — the owner's standing rule: the debug build is
+            # arm64-v8a ONLY, never universal
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --target-platform android-arm64 --dart-define=AHRE_PRODUCTION=true
+          else
+            bash "$GITHUB_WORKSPACE/scripts/ci_gradle_resilience.sh" run -- flutter build apk --debug --dart-define=AHRE_PRODUCTION=true
+          fi
+          ls -la build/app/outputs/flutter-apk/
+
+      # Same run body as the step above (scripts/check_debug_signing_secrets.py
+      # asserts they are identical); only the fixed-key env differs.
+      - name: Build the DA debug APK (fixed-key modes)
+        if: env.DA_SIGNING != 'ephemeral'
+        env:
+          ORG_GRADLE_PROJECT_aethoneDaSuffix: ${{ env.DA_SUFFIX }}
+          ORG_GRADLE_PROJECT_aethoneDaVersionCode: ${{ env.DA_VERSION_CODE }}
           ORG_GRADLE_PROJECT_foxCoreChannel: ${{ inputs.fox_core_source == 'dev-api2' && 'dev-api2' || 'release' }}
           # M2.0b: optional fixed TEST key for the debug variant (repo secrets;
           # absent -> AGP's per-runner debug key, as before). Never a release key.
@@ -603,9 +684,20 @@ jobs:
             [ "$GOT" = "$EXPECTED_SIGNER" ] || { echo "::error::APK signer $GOT != expected_signer_sha256 $EXPECTED_SIGNER"; exit 1; }
             echo "gate PASS: signer = expected_signer_sha256"
           fi
-          if [ "${SIGNING_MODE:-auto}" = "fixed-required" ] && [ "${DA_KEY_SOURCE#fixed}" = "$DA_KEY_SOURCE" ]; then
+          if [ "${SIGNING_MODE:-ephemeral}" = "fixed-required" ] && [ "${DA_KEY_SOURCE#fixed}" = "$DA_KEY_SOURCE" ]; then
             echo "::error::signing=fixed-required but the APK was not signed with the fixed key"; exit 1
           fi
+          # M4.6.2: DA_KEY_SOURCE must match what Gradle actually did —
+          # build.gradle.kts writes build/app/signing/da-debug.p12 only when it
+          # creates the daDebug (fixed key) signing config.
+          [ -n "${DA_KEY_SOURCE:-}" ] || { echo "::error::DA_KEY_SOURCE not set (no Signing source step ran)"; exit 1; }
+          if [ -f build/app/signing/da-debug.p12 ]; then USED=fixed; else USED=ephemeral; fi
+          case "$DA_KEY_SOURCE" in fixed*) SAID=fixed ;; *) SAID=ephemeral ;; esac
+          [ "$USED" = "$SAID" ] || { echo "::error::DA_KEY_SOURCE says $SAID but Gradle used the $USED key"; exit 1; }
+          if [ "${SIGNING_MODE:-ephemeral}" = "ephemeral" ] && [ "$USED" != ephemeral ]; then
+            echo "::error::signing=ephemeral but a fixed DA key was used"; exit 1
+          fi
+          echo "gate PASS: signing_mode=${SIGNING_MODE:-ephemeral} key_used=$USED (DA_KEY_SOURCE consistent)"
           # M4.1 .dam2 chain: the certificate is pinned in the repo after the
           # FIRST .dam2 build (owner records it); every later build must match.
           if [ "$DA_SUFFIX" = ".dam2" ]; then

@@ -52,7 +52,26 @@ Dispatch `android-debug.yml` with `signing=fixed-required` and
   (never a value) and fails in seconds if any is missing;
 * the packaging gate fails if the APK's signer differs from the fingerprint.
 
-`signing=auto` (default, push builds) keeps the old behaviour.
+### Signing modes (M4.6.2)
+
+| `signing` | AETHONE_DA_* secrets | Key that signs the debug APK | Missing secret |
+|---|---|---|---|
+| `ephemeral` (**default**, and every push build) | **not referenced** by any step that runs | per-runner AGP debug key | n/a |
+| `auto` (explicit opt-in, the old M3.2 default) | presence-checked, passed to Gradle | fixed key if all four exist, else per-runner key | silent fallback (by design of `auto`) |
+| `fixed-required` (upgrade chains) | presence-checked, passed to Gradle | fixed key | preflight FAILS; packaging gate FAILS |
+| `package=dam2` (any `signing`) | forced to `fixed-required` | fixed key | preflight FAILS; Gradle refuses `.dam2` |
+
+Why `ephemeral` is the default: before M4.6.2 every run (all triggers) evaluated
+the four secrets — in the workflow-level `DA_KEY_SOURCE`, in the preflight and in
+the DA build step — even when nobody asked for a fixed key. Now every step that
+references them carries `if: env.DA_SIGNING != 'ephemeral'` (secrets may not appear
+in an `if:`; a step skipped by its `if:` is never evaluated), and
+`scripts/check_debug_signing_secrets.py --selftest` (run first in
+`signing-preflight`) fails the run if a secret becomes reachable on the ephemeral
+path. The packaging gate also cross-checks `DA_KEY_SOURCE` against what Gradle
+did (`build/app/signing/da-debug.p12` exists only when the fixed key was used).
+`expected_signer_sha256` with `signing=ephemeral` is refused in the preflight (a
+per-runner key can never match a pin). `build.gradle.kts` is unchanged.
 
 ## 4. The `.dam2` chain (M4.1, owner decision 2026-12-26 — option B)
 
